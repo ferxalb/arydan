@@ -10,6 +10,7 @@ static bool condition(Parser *p, Value *v) {
 }
 static void declare(Parser *p, unsigned id, Bind b) {
   p->bind[id] = b;
+  p->naming = 0;
   p->scope[p->nscope++] = id;
 }
 static bool block(Parser *p, unsigned depth) {
@@ -190,6 +191,7 @@ static bool let(Parser *p) {
     return false;
   if (p->bind[id].type || p->bind[id].nominal)
     return fail(p, 207, at, "duplicate binding");
+  p->naming = id + 1;
   if (take(p, ':') && !annotation(p, &declared_))
     return false;
   Value v = {0};

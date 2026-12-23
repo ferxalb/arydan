@@ -2,7 +2,7 @@
 
 **Implemented.** Scalar types are the integers `u8 u16 u32 u64 i8 i16 i32 i64` and `bool`. A file may declare [structs and enums](#declared-types). Element storage and read-only slices are specified in [memory](memory.md).
 
-`uN` holds 0 through 2^N - 1. `iN` holds -2^(N-1) through 2^(N-1) - 1. Widths are exact and independent of pointer size and of C's promotion rules. There is no implicit conversion: the two operands of an operator have the same type, and so do a value and the place that receives it. A number without a suffix is `u64`. A literal that does not fit its type is rejected at check time (E203). Check and inspect never evaluate.
+`uN` holds 0 through 2^N - 1. `iN` holds -2^(N-1) through 2^(N-1) - 1. Widths are exact and independent of pointer size and of C's promotion rules. There is no implicit conversion: the two operands of a binary operator have the same type, except that the count of a shift is always `u64`, and a value has the type of the place that receives it. So `1u8 << 1` is valid and `1u8 << 1u8` is E208. A number without a suffix is `u64`. A literal that does not fit its type is rejected at check time (E203). Check and inspect never evaluate.
 
 ## Operators
 
@@ -85,6 +85,6 @@ Programs may fail to terminate. That is defined behavior and native code preserv
 
 ## Compatibility
 
-Every accepted program of the Memory Core keeps its meaning, result, traps, interpreter cost and emitted C. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed.
+Every accepted program of the Memory Core keeps its meaning, result, traps, interpreter cost and emitted C. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
 
 **Provisional.** Transparent aliases expand to their referent. Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, unwinding and cross-thread destruction remain open.

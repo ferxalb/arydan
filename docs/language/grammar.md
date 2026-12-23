@@ -67,7 +67,9 @@ Maximal ASCII tokens in UTF-8. Reserved words: `fn let mut if else while return 
 
 ## Numbers
 
-Leading zeros are decimal. `0x` and `0b` select hexadecimal and binary, followed by at least one digit of that base. A suffix names the type and must end the token: `255u8`. Without a suffix a number is `u64`. A `0x` or `0b` number followed by a letter or digit that is no part of it is E218. A decimal number followed by a letter still ends before the letter.
+Leading zeros are decimal. `0x` and `0b` select hexadecimal and binary, followed by at least one digit of that base. A suffix names the type and must end the token: `255u8`. Without a suffix a number is `u64`. A `0x` or `0b` number followed by a letter or digit that is no part of it is E218. A decimal number followed by a letter that starts no suffix ends before the letter.
+
+A decimal number followed at once by a name in use ends before that name. This applies when the whole word after the leading digits (`u8` in `1u8`, `x10` in `0x10`) is a binding in scope, the binding whose `let` is being read, or an earlier function. So `let u8=2 let x=1u8` binds 1 and then reads `u8`, as it did before numbers had prefixes and suffixes. The word is otherwise part of the literal where it can be. While such a name is in scope, a literal spelled with it is not available: rename the binding, or write another spelling of the number such as `0x010`.
 
 A `-` written before a number is part of the literal, so `-128i8` is valid. It requires a signed suffix.
 

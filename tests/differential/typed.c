@@ -4,7 +4,8 @@
    is wide.h, which shares no method with the compiler.
 
    typed DIR CHECKED WRITTEN   check CHECKED programs, write the first WRITTEN
-   typed DIR exhaustive        check and write the 8-bit operand sweeps */
+   typed DIR exhaustive        check and write the sweeps of 8-bit operands
+                               that do not trap */
 #include "erydan/ery.h"
 #include "wide.h"
 #include <inttypes.h>
@@ -487,7 +488,9 @@ static Node *leaf(unsigned type) {
   }
   if (r == 4 && type < KINDS) {
     int var = find_array((int)type, false);
-    if (var >= 0)
+    /* No index of an empty slice is in bounds, so only a program that may trap
+       reads one. */
+    if (var >= 0 && (!safe || cur->vars[var].len))
       return element(var);
   }
   if (r == 5 && type == U64K) {
@@ -926,6 +929,7 @@ static uint64_t cells[1 << 16];
 static unsigned ncells, steps;
 static struct {
   unsigned code, at, end;
+  bool empty; /* the trap indexes an empty slice */
 } state;
 
 static uint64_t *reserve(unsigned n) {
@@ -1023,6 +1027,7 @@ static Value eval(Frame *f, const Func *fn, const Node *n) {
     if (state.code)
       return r;
     if (i.w[0] >= f->array[n->var].len) {
+      state.empty = !f->array[n->var].len;
       trap(n, 403);
       return r;
     }
@@ -1192,10 +1197,11 @@ static void save(const char *dir, unsigned n, const char *suffix,
   if (!f || fputs(data, f) < 0 || fclose(f))
     fatal("cannot write");
 }
-/* Every operand pair of u8 and i8 in native code. Each program folds the
-   results of one group of operations over all pairs; guards written in the
-   program exclude exactly the pairs that would trap, which the trap programs
-   cover one at a time. */
+/* Every u8 and i8 operand pair that does not trap, in native code: shift counts
+   stop below the width and the unary operators appear once per pair. Each
+   program folds the results of one group of operations over all pairs; guards
+   written in the program exclude exactly the pairs that would trap. Traps of
+   native code are only sampled, by typed.cmake and the generated programs. */
 typedef struct {
   Operation op;
   const char *expression, *guard;
@@ -1314,12 +1320,17 @@ int main(int argc, char **argv) {
     fatal("usage");
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            written = (unsigned)strtoul(argv[3], NULL, 10);
-  unsigned seen[10] = {0};
+  unsigned seen[10] = {0}, empty = 0;
   for (unsigned n = 0; n < checked; n++) {
     char want[64], got[64];
     program(n);
     expect(want, sizeof want);
     seen[state.code ? state.code - 400 : 0]++;
+    empty += state.empty;
+    if (safe && state.code) {
+      fprintf(stderr, "case %u: safe program traps, %s%s", n, want, text);
+      return 1;
+    }
     Error e = {0};
     Program *p = compile((const unsigned char *)text, length, &e);
     if (!p) {
@@ -1344,10 +1355,12 @@ int main(int argc, char **argv) {
     }
   }
   printf("checked %u: %u values, E401 %u, E402 %u, E403 %u, E404 %u, E407 %u, "
-         "E408 %u, E409 %u\n",
+         "E408 %u, E409 %u, empty slice reads %u\n",
          checked, seen[0], seen[1], seen[2], seen[3], seen[4], seen[7], seen[8],
-         seen[9]);
+         seen[9], empty);
   /* A generator that stops reaching an outcome no longer tests it. */
+  if (!empty)
+    return 1;
   for (unsigned i = 0; i < 10; i++)
     if (i != 5 && i != 6 && !seen[i])
       return 1;

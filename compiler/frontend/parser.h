@@ -67,6 +67,7 @@ typedef struct {
   bool live;    /* the current point is reachable */
   bool pending; /* an identifier was consumed to look for '=' */
   unsigned pending_id;
+  unsigned naming; /* symbol plus one of the let whose initializer is read */
   Span pending_at;
   bool parsed; /* an access was consumed to look for '=' */
   Value parsed_value;
@@ -99,6 +100,7 @@ bool fail(Parser *, unsigned code, Span, const char *);
 bool utf8(Parser *);
 bool word(Parser *, const char *);
 void advance(Parser *);
+unsigned numeral(Parser *, unsigned start, unsigned letter);
 bool take(Parser *, unsigned);
 bool need(Parser *, unsigned);
 bool name(Parser *, unsigned *);

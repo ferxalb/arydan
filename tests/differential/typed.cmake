@@ -1,5 +1,6 @@
-# Typed programs natively: the examples against handwritten C, every 8-bit
-# operand pair, generated programs and failed typed allocations. Inputs: cli,
+# Typed programs natively: the examples against handwritten C, the 8-bit operand
+# pairs that do not trap, one trap of each kind, sources older than suffixed
+# numbers, generated programs and failed typed allocations. Inputs: cli,
 # tool (the generator), emit (emits C), reference, root, native, cc, strict
 # (GCC or Clang), sanitize and count (generated programs run natively).
 cmake_minimum_required(VERSION 4.5)
@@ -46,7 +47,7 @@ foreach(pair IN LISTS pairs)
   both("${root}/examples/types/${name}.ery" "${result}")
 endforeach()
 
-# Every u8 and i8 operand pair. The generator has already checked the
+# Every u8 and i8 operand pair that does not trap. The generator has already checked the
 # interpreter against its own oracle.
 execute_process(COMMAND "${tool}" "${work}/exhaustive" exhaustive TIMEOUT 60
   COMMAND_ERROR_IS_FATAL ANY)
@@ -61,6 +62,58 @@ foreach(source IN LISTS sweeps)
   string(STRIP "${result}" result)
   both("${source}" "${result}")
 endforeach()
+
+# Native traps are sampled: each kind at an 8-bit type, not every operand pair
+# that traps. The program is before, token and after; the trap is at the token.
+function(trap code before token after)
+  set(source "${before}${token}${after}")
+  file(WRITE "${work}/trap.ery" "${source}")
+  string(LENGTH "${before}" start)
+  string(LENGTH "${before}${token}" end)
+  both("${work}/trap.ery" "${code} ${start} ${end}")
+endfunction()
+set(main "fn main()->u64{")
+set(unsigned "${main}let a=255u8 let b=1u8 let z=0u8 let x=")
+set(signed "${main}let a=-128i8 let b=-1i8 let z=0i8 let x=")
+trap(E401 "${unsigned}a" "+" "b 0}")
+trap(E401 "${unsigned}z" "-" "b 0}")
+trap(E401 "${unsigned}a" "*" "a 0}")
+trap(E402 "${unsigned}a" "/" "z 0}")
+trap(E402 "${unsigned}a" "%" "z 0}")
+trap(E401 "${unsigned}a" "<<" "1 0}")
+trap(E408 "${unsigned}b" "<<" "8 0}")
+trap(E408 "${unsigned}b" ">>" "8 0}")
+trap(E401 "${signed}a" "+" "b 0}")
+trap(E401 "${signed}a" "-" "1i8 0}")
+trap(E401 "${signed}a" "*" "b 0}")
+trap(E401 "${signed}a" "/" "b 0}")
+trap(E401 "${signed}a" "%" "b 0}")
+trap(E402 "${signed}a" "/" "z 0}")
+trap(E402 "${signed}a" "%" "z 0}")
+trap(E401 "${signed}a" "<<" "1 0}")
+trap(E408 "${signed}b" "<<" "8 0}")
+trap(E408 "${signed}b" ">>" "8 0}")
+trap(E401 "${signed}" "-" "a 0}")
+trap(E407 "${signed}" "cast" "(u8,a) 0}")
+trap(E409 "enum E:u8{A=1}${main}let v=2u8 let x=" "cast" "(E,v) 0}")
+trap(E403 "${main}let a=[1u8,2u8] let s=a[1..1] let x=s" "[" "0] 0}")
+trap(E404 "${main}let a=[1u8,2u8] let s=a[2" ".." "1] 0}")
+
+# Sources from before numbers had prefixes and suffixes, where a number ended at
+# its first letter. The result is worked out from that rule.
+function(legacy result source)
+  file(WRITE "${work}/legacy.ery" "${source}")
+  both("${work}/legacy.ery" "${result}")
+endfunction()
+legacy(2 "${main}let u8=2 let x=1u8}")
+legacy(4 "fn u64(x:u64)->u64{x+1}${main}let a=5u64(3)}")
+legacy(15 "fn x1(x:u64)->u64{x+10}${main}let a=0x1(5)}")
+legacy(15 "fn b1(x:u64)->u64{x+10}${main}let a=0b1(5)}")
+legacy(5 "${main}let u64=5u64}")
+legacy(7 "${main}let mut b1=1 let y=0b1=7 b1+y}")
+legacy(3 "${main}let x1g=3 let y=0x1g}")
+legacy(4 "${main}let xffu8=3 let y=0xffu8+1}")
+legacy(9 "${main}let mut b1=[1,2] if true{let y=0b1[0]=9} b1[0]}")
 
 # 20000 programs checked against the interpreter, the first ones natively too.
 if(NOT DEFINED count)

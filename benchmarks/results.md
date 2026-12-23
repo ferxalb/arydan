@@ -1,5 +1,107 @@
 # Recorded results
 
+## Inference and ownership
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is version 0.2. Each figure is the median of 21 fresh processes per side, alternated and pinned to one processor. "Ratio" is new over old, the median of paired ratios. Running one build against itself moved this set of medians by up to 7%. See [how to reproduce](README.md).
+
+### Compile, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/compile | 0.6 / 0.6 | 1.00 | 0.8 / 0.8 | 1.02 |
+| nested/compile | 8.9 / 8.8 | 0.99 | 9.7 / 10.0 | 1.02 |
+| terms/compile | 63.5 / 58.1 | 0.94 | 65.9 / 65.8 | 1.01 |
+| literal/compile | 72.8 / 72.5 | 0.96 | 98.9 / 99.0 | 1.01 |
+| names/compile | 165.4 / 161.4 | 0.99 | 171.1 / 171.3 | 1.01 |
+| deep/compile | 136.1 / 135.4 | 0.99 | 85.7 / 86.1 | 1.01 |
+| cfg/compile | 193.0 / 190.1 | 0.98 | 196.1 / 199.3 | 1.01 |
+| rejected/reject | 113.4 / 109.2 | 1.03 | 110.5 / 110.0 | 0.99 |
+
+### Validation, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| nested/validate | 2.3 / 2.0 | 0.85 | 2.5 / 2.6 | 1.04 |
+| terms/validate | 27.9 / 23.2 | 0.79 | 29.1 / 31.4 | 1.03 |
+| literal/validate | 47.7 / 39.0 | 0.84 | 48.8 / 49.5 | 1.02 |
+| names/validate | 12.8 / 11.2 | 0.80 | 18.2 / 19.4 | 1.06 |
+| deep/validate | 46.3 / 42.9 | 0.93 | 29.5 / 30.1 | 1.03 |
+| cfg/validate | 51.3 / 48.1 | 0.94 | 58.9 / 60.5 | 1.03 |
+| hostile/validate | 54.3 / 53.4 | 0.95 | 71.5 / 70.7 | 0.98 |
+
+### Interpretation, milliseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| arith/eval | 6.5 / 6.1 | 0.93 | 7.7 / 7.7 | 1.01 |
+| gcd/eval | 2.3 / 2.2 | 0.97 | 2.9 / 2.9 | 1.01 |
+| primes/eval | 5.7 / 5.3 | 0.97 | 7.4 / 7.3 | 1.00 |
+| collatz/eval | 9.6 / 9.0 | 0.93 | 9.6 / 9.8 | 1.02 |
+| calls/eval | 4.5 / 4.3 | 0.99 | 5.2 / 5.2 | 1.00 |
+| scan/eval | 5.5 / 5.2 | 0.94 | 8.0 / 7.7 | 0.99 |
+| stencil/eval | 4.1 / 3.8 | 0.94 | 2.9 / 3.0 | 1.06 |
+| churn/eval | 2.4 / 2.4 | 1.04 | 1.4 / 1.4 | 1.03 |
+| copies/eval | 0.6 / 0.6 | 1.01 | 0.3 / 0.3 | 1.03 |
+
+Lexing, parsing and emission stayed between 0.83 and 1.04.
+
+Four medians moved up by more than 5%:
+
+* `small/eval`, 68 to 75 ns with GCC (1.08) and 62 to 70 ns with Clang (1.14), and `stencil/eval` with Clang (1.06). Both interpreters execute exactly as many instructions as before for these programs: 567 and 472 for `small`, 2,280,359 and 2,163,642 for a short `stencil`. The new opcode moved the unlikely paths of the interpreter within its machine code. With functions and loops aligned to 64 bytes in both Clang builds the ratios are 1.01 and 0.99.
+* `names/validate` with Clang (1.06, about 1 of the 171 microseconds of its compile). The validator now also inspects calls and executes 2.7% more instructions on such a program. Aligned, the ratio is 1.05. The remaining difference was not attributed. GCC executes 12% fewer instructions than before.
+
+### New workloads, microseconds
+
+`open` is `names` without a type in any function header, so its difference from `names` is the cost of inference, which is within noise here. `loans` passes exclusive loans through many calls. `lend` interprets the kernel of that name.
+
+| Workload | GCC | Clang |
+| --- | --- | --- |
+| open/parse | 144.9 | 129.6 |
+| open/compile | 159.1 | 149.1 |
+| loans/validate | 97.2 | 130.7 |
+| loans/compile | 184.6 | 206.9 |
+| lend/eval | 1698.8 | 1876.2 |
+
+### Memory and size
+
+| Measure | Old | New |
+| --- | --- | --- |
+| Peak heap of one `compile`, small program | 175,584 B | 177,280 B |
+| Peak heap of one `compile`, about 900 blocks | 339,920 B | 339,920 B |
+| Peak heap of the parse step alone | 45,752 B | 47,448 B |
+| Peak heap of one `evaluate` | unchanged | unchanged |
+| `erydan` binary, GCC | 69,536 B | 81,592 B |
+| `erydan` binary, Clang | 64,928 B | 72,904 B |
+
+The parse step holds 1,696 bytes more after adding a fixed table of unknown types and narrowing the scope table. No allocation was added to any stage. The binary grew by the inference code, the new validator rules and inspection v2.
+
+### Native execution, milliseconds
+
+The emitted C is byte identical to the old build's for all 22 examples and kernels that existed, and so are the seven linked kernels with GCC, so their execution did not change. Medians of 11 runs in this session, at `-O2`, Erydan / C / C without index checks:
+
+| Kernel | GCC | Clang |
+| --- | --- | --- |
+| mix | 159.9 / 161.0 / – | 133.6 / 136.8 / – |
+| gcd | 98.7 / 98.7 / – | 89.4 / 88.3 / – |
+| primes | 255.0 / 244.2 / – | 295.6 / 297.6 / – |
+| collatz | 59.2 / 60.7 / – | 81.6 / 76.5 / – |
+| scan | 354.5 / 351.7 / 352.8 | 370.2 / 373.1 / 373.9 |
+| stencil | 294.6 / 307.5 / 306.1 | 350.3 / 351.7 / 358.7 |
+| churn | 89.2 / 87.4 / 86.7 | 104.5 / 90.6 / 88.0 |
+| lend | 64.3 / 65.6 / 65.4 | 80.6 / 80.0 / 69.6 |
+
+`lend` writes 61 million elements through exclusive loans at the speed of its checked C counterpart. With Clang, `collatz` and `churn` were 7% and 15% slower than theirs. Their emitted C did not change with this version and the cause was not examined.
+
+### Command line, milliseconds (old / new), GCC build, 21 runs
+
+| Command | Time | ratio |
+| --- | --- | --- |
+| cli/version | 0.77 / 0.77 | 0.99 |
+| cli/check | 1.00 / 1.05 | 1.00 |
+| cli/run | 1.37 / 1.33 | 0.97 |
+| cli/build-O0 | 65.3 / 65.6 | 0.99 |
+| cli/build-O2 | 77.4 / 76.5 | 0.99 |
+
 ## Core acceleration
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is the tree before the acceleration work, built from the same sources for the benchmark tools. Each figure is the median of 31 fresh processes per side, alternated, pinned to one processor, on a warm cache. "Ratio" is new over old, the median of paired ratios. Running one build against itself moved medians by up to about 6%, so treat smaller differences as noise. Only software timers were used. See [how to reproduce](README.md).

@@ -1,48 +1,109 @@
 #include "frontend/parser.h"
 static bool require(Parser *p, const Value *v, unsigned t, Span at) {
-  return v->type == t || fail(p, 208, at, "type mismatch");
+  return is(p, v, (uint16_t)t) || fail(p, 208, at, "type mismatch");
 }
 static bool emit(Parser *p, Inst i, Value *out) {
   out->type = i.type;
   out->root = 0;
+  out->lend = out->fresh = false;
   return push(p, i, &out->reg);
 }
-static bool load(Parser *p, uint16_t slot, Span at, Value *out) {
-  return emit(
-      p,
-      (Inst){.op = LOAD, .type = p->ir->slots[slot], .at = at, .target = slot},
-      out);
+/* The result may still have an open type, which elaborate fills in later. */
+static bool emit_open(Parser *p, Inst i, uint16_t term, Value *out) {
+  i.type = term < OPEN ? (unsigned char)term : decided(&p->types, term);
+  if (!emit(p, i, out))
+    return false;
+  out->type = term;
+  return true;
+}
+/* The storage behind a loan is a parameter of this function: record that the
+   parameter itself must be exclusive. */
+void written(Parser *p, unsigned root) {
+  unsigned x = root - p->fn->first;
+  if (root >= p->fn->first && x < p->fn->arity)
+    p->exclusive |= 1u << x;
+}
+/* Does a named slice, other than the parameter itself, read this storage? */
+bool viewed(Parser *p, unsigned root) {
+  for (unsigned s = 0; s < p->nscope; s++) {
+    const Bind *held = &p->bind[p->scope[s]];
+    if (held->root == root && !held->lend &&
+        settle(&p->types, held->type) == VIEW)
+      return true;
+  }
+  return false;
+}
+/* Turns the arguments for exclusive parameters into loans. For the length of
+   the call nothing else may reach the storage: no other argument, no argument
+   that an enclosing call already holds and no named slice. Overlap is decided
+   by storage, whatever the ranges. */
+static bool loans(Parser *p, const Function *g, const Inst *call,
+                  const Value *args, unsigned outer) {
+  for (unsigned x = 0; x < call->n; x++) {
+    if (p->ir->ins[g->first + x].type != LOAN)
+      continue;
+    const Value *a = &args[x];
+    if (!a->lend)
+      return fail(p, 220, a->at, "exclusive loan needs writable storage");
+    bool shared = viewed(p, a->root);
+    for (unsigned y = 0; y < call->n && !shared; y++)
+      shared = y != x && args[y].root == a->root &&
+               settle(&p->types, args[y].type) == VIEW;
+    for (unsigned h = 0; h < outer && !shared; h++)
+      shared = p->held[h] == a->root;
+    if (shared)
+      return fail(p, 218, a->at, "exclusive loan of storage in use");
+    written(p, a->root);
+    if (a->fresh) {
+      p->ir->ins[a->reg].op = BORROW;
+      p->ir->ins[a->reg].type = LOAN;
+    }
+  }
+  return true;
+}
+/* What a call must supply. A position of open type constrains both sides, so
+   every call of one function sees the same signature. */
+static uint16_t expected(const Parser *p, unsigned k, unsigned position) {
+  const Function *g = &p->ir->f[k];
+  unsigned t =
+      position == RESULT ? g->returns : p->ir->ins[g->first + position].type;
+  return t == LOAN ? VIEW : t ? (uint16_t)t : term_of(k, position);
 }
 static bool call(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   int k = resolve(p->ir, id);
   if (k < 0)
     return fail(p, 205, at, "expected earlier function");
   const Function *g = &p->ir->f[k];
-  Inst i = {.op = CALL, .type = g->returns, .at = at, .target = (uint16_t)k};
-  Span where[ARGS];
-  unsigned char types[ARGS];
+  Inst i = {.op = CALL, .at = at, .target = (uint16_t)k};
+  Value args[ARGS];
+  unsigned outer = p->nheld;
   if (!take(p, ')')) {
     do {
-      Value arg;
+      Value *arg = &args[i.n];
       if (i.n == ARGS)
         return fail(p, 206, at, "argument limit");
-      if (!expression(p, &arg, depth + 1))
+      if (!expression(p, arg, depth + 1))
         return false;
-      where[i.n] = arg.at;
-      types[i.n] = arg.type;
-      i.arg[i.n++] = arg.reg;
+      i.arg[i.n++] = arg->reg;
+      if (arg->type > BOOL && possible(&p->types, arg->type, VIEW))
+        p->held[p->nheld++] = arg->root;
     } while (take(p, ','));
     if (!need(p, ')'))
       return false;
   }
   if (i.n != g->arity)
     return fail(p, 206, at, "wrong argument count");
-  for (unsigned x = 0; x < i.n; x++)
-    if (types[x] != p->ir->ins[g->first + x].type)
-      return fail(p, 208, where[x], "type mismatch");
-  return emit(p, i, out);
+  bool lends = false;
+  for (unsigned x = 0; x < i.n; x++) {
+    if (!is(p, &args[x], expected(p, (unsigned)k, x)))
+      return fail(p, 208, args[x].at, "type mismatch");
+    lends |= p->ir->ins[g->first + x].type == LOAN;
+  }
+  if (lends && !loans(p, g, &i, args, outer))
+    return false;
+  p->nheld = outer;
+  return emit_open(p, i, expected(p, (unsigned)k, RESULT), out);
 }
-static bool reference(unsigned t) { return t == OWN || t == VIEW; }
 static bool number(Parser *p, uint16_t *out, unsigned depth) {
   Value v;
   if (!expression(p, &v, depth + 1) || !require(p, &v, U64, v.at))
@@ -50,16 +111,22 @@ static bool number(Parser *p, uint16_t *out, unsigned depth) {
   *out = v.reg;
   return true;
 }
+/* An owner, or a slice, which an undecided parameter becomes by this use. */
+static bool storage(Parser *p, const Bind *b) {
+  return b->type == OWN || b->type == VIEW ||
+         constrain(&p->types, b->type, 1 << VIEW);
+}
 /* '[' is the current token. Emits the operands only, so the caller can still
    decide between a read and a store. */
 bool subscript(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
   Bind b = p->bind[id];
   if (!b.type)
     return fail(p, 204, at, "unknown local");
-  if (!reference(b.type))
+  if (!storage(p, &b))
     return fail(p, 208, at, "type mismatch");
   *a = (Access){.base = b.index, .at = p->tok};
   a->root = b.type == OWN ? b.index : b.root;
+  a->lend = b.type == OWN ? b.mut : b.lend;
   advance(p);
   bool low = p->kind != TK_DOTS;
   if (low && !number(p, &a->index, depth))
@@ -94,6 +161,8 @@ bool element(Parser *p, const Access *a, Span at, Value *out) {
   if (!emit(p, i, out))
     return false;
   out->root = a->root;
+  out->lend = a->lend;
+  out->fresh = true;
   out->at = at;
   return true;
 }
@@ -118,7 +187,7 @@ static bool length(Parser *p, Value *out, unsigned depth) {
     base = v.reg;
   } else if (!p->bind[id].type)
     return fail(p, 204, where, "unknown local");
-  else if (!reference(p->bind[id].type))
+  else if (!storage(p, &p->bind[id]))
     return fail(p, 208, where, "type mismatch");
   Inst i = {.op = LEN, .type = U64, .at = at, .n = 1};
   i.arg[0] = base;
@@ -140,11 +209,14 @@ static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     out->reg = b.index;
     out->type = b.type;
     out->root = b.root;
+    out->lend = b.lend;
+    out->fresh = false;
     return true;
   }
   if (!initialized(p, b.index))
     return fail(p, 210, at, "binding may be uninitialized");
-  return load(p, b.index, at, out);
+  return emit_open(p, (Inst){.op = LOAD, .at = at, .target = b.index}, b.type,
+                   out);
 }
 static bool primary(Parser *p, Value *out, unsigned depth) {
   if (p->parsed) {
@@ -300,7 +372,8 @@ static bool logical(Parser *p, bool conjunction, Value *left,
   b[head].to = (uint16_t)(conjunction ? rest : p->block);
   b[head].other = (uint16_t)(conjunction ? p->block : rest);
   b[tail].to = (uint16_t)p->block;
-  return load(p, slot, at, left);
+  return emit(p, (Inst){.op = LOAD, .type = BOOL, .at = at, .target = slot},
+              left);
 }
 static bool conjunct(Parser *p, Value *out, unsigned depth) {
   if (!compare(p, out, depth))

@@ -4,6 +4,7 @@
 
    generated DIR CHECKED WRITTEN   generate, check and write
    generated --emit SOURCE OUTPUT  write the backend's C for one source */
+#include "erase.h"
 #include "erydan/ery.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -403,6 +404,9 @@ int main(int argc, char **argv) {
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            written = (unsigned)strtoul(argv[3], NULL, 10);
   unsigned traps[3] = {0};
+  FILE *sinks[2] = {tmpfile(), tmpfile()};
+  if (!sinks[0] || !sinks[1])
+    fatal("cannot open sink");
   for (unsigned n = 0; n < checked; n++) {
     char expected[64], got[64];
     unsigned code = program(n, expected, sizeof expected);
@@ -414,6 +418,16 @@ int main(int argc, char **argv) {
       fprintf(stderr, "case %u: E%03u %u\n%s", n, e.code, e.at.start, text);
       return 1;
     }
+    /* The same program without a type in any function header. */
+    static char bare[sizeof text];
+    memcpy(bare, text, length + 1);
+    erase(bare);
+    Program *q = compile((const unsigned char *)bare, length, &e);
+    if (!q || !same_c(p, q, sinks[0], sinks[1])) {
+      fprintf(stderr, "case %u: inference differs\n%s", n, bare);
+      return 1;
+    }
+    release(q);
     if (evaluate(p, &result, &e))
       snprintf(got, sizeof got, "%" PRIu64 "\n", result);
     else
@@ -425,10 +439,12 @@ int main(int argc, char **argv) {
       return 1;
     }
     if (n < written) {
-      save(argv[1], n, "ery", text);
+      save(argv[1], n, "ery", n % 2 ? bare : text);
       save(argv[1], n, "expected", expected);
     }
   }
+  if (fclose(sinks[0]) || fclose(sinks[1]))
+    fatal("cannot close sink");
   printf("checked %u: %u values, %u E401, %u E402\n", checked, traps[0],
          traps[1], traps[2]);
   /* A generator that stops reaching an outcome no longer tests it. */

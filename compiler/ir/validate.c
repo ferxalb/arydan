@@ -3,7 +3,12 @@
 #include <string.h>
 static bool inside(Span s, unsigned n) { return s.start < s.end && s.end <= n; }
 static bool scalar(unsigned t) { return t == U64 || t == BOOL; }
-static bool reference(unsigned t) { return t == OWN || t == VIEW; }
+static bool reference(unsigned t) { return t == OWN || t == VIEW || t == LOAN; }
+/* Storage that can be written: an owner, or a parameter that is a loan. Loans
+   made for a call are not named by anything but that call. */
+static bool writable(const Inst *i) {
+  return i->type == OWN || (i->type == LOAN && i->op == PARAM);
+}
 static bool local(const Function *f, unsigned r) {
   return r >= f->first && r < f->end;
 }
@@ -14,7 +19,18 @@ static bool reg(const IR *p, const Function *f, unsigned r, unsigned type) {
 /* Storage operands must also come earlier, so their origin is known when a
    later instruction is classified. */
 static bool storage(const IR *p, const Function *f, unsigned r, unsigned k) {
-  return local(f, r) && r < k && reference(p->ins[r].type);
+  return local(f, r) && r < k &&
+         (p->ins[r].type == VIEW || writable(&p->ins[r]));
+}
+static bool written_to(const IR *p, const Function *f, unsigned r, unsigned k) {
+  return local(f, r) && r < k && writable(&p->ins[r]);
+}
+/* An argument has its parameter's type, except that a loan held by the caller
+   may be shared for the call. */
+static bool argument(const IR *p, const Function *f, unsigned r,
+                     unsigned type) {
+  return reg(p, f, r, type) ||
+         (type == VIEW && reg(p, f, r, LOAN) && p->ins[r].op == PARAM);
 }
 static bool owned(const IR *p, const Function *f, unsigned r, unsigned k) {
   return local(f, r) && r < k && p->ins[r].type == OWN;
@@ -42,10 +58,13 @@ static bool memory(const IR *p, const Function *f, unsigned at, const Inst *i) {
     return i->n == 2 && i->type == U64 && storage(p, f, i->arg[0], at) &&
            reg(p, f, i->arg[1], U64);
   case SET:
-    return i->n == 3 && !i->type && owned(p, f, i->arg[0], at) &&
+    return i->n == 3 && !i->type && written_to(p, f, i->arg[0], at) &&
            reg(p, f, i->arg[1], U64) && reg(p, f, i->arg[2], U64);
   case SLICE:
     return i->n == 3 && i->type == VIEW && storage(p, f, i->arg[0], at) &&
+           reg(p, f, i->arg[1], U64) && reg(p, f, i->arg[2], U64);
+  case BORROW:
+    return i->n == 3 && i->type == LOAN && written_to(p, f, i->arg[0], at) &&
            reg(p, f, i->arg[1], U64) && reg(p, f, i->arg[2], U64);
   default:
     return false;
@@ -56,7 +75,7 @@ static bool instruction(const IR *p, const Function *f, unsigned k, unsigned at,
   unsigned in = U64, out = U64, count = 2;
   switch (i->op) {
   case PARAM:
-    return !i->n && (scalar(i->type) || i->type == VIEW);
+    return !i->n && (scalar(i->type) || i->type == VIEW || i->type == LOAN);
   case CONSTANT:
     return !i->n && scalar(i->type) && (i->type != BOOL || i->value <= 1);
   case ADD:
@@ -91,7 +110,7 @@ static bool instruction(const IR *p, const Function *f, unsigned k, unsigned at,
     if (i->n != g->arity || i->type != g->returns)
       return false;
     for (unsigned j = 0; j < i->n; j++)
-      if (!reg(p, f, i->arg[j], p->ins[g->first + j].type))
+      if (!argument(p, f, i->arg[j], p->ins[g->first + j].type))
         return false;
     return true;
   }
@@ -135,13 +154,13 @@ enum { NONE = UINT16_MAX };
 
    A function's dataflow state is `facts` words (one bit per register, then one
    per slot, both counted from the function's first: defined and live on every
-   path) followed by `stale` words (one bit per register: a view that may have
+   path) followed by `stale` words (one bit per register: a window that may have
    seen a write since it was made). */
 typedef struct {
   const IR *p;
   const Function *f;
-  uint16_t *root;      /* the owner, or the parameter, a register reads */
-  uint16_t *view_head; /* by owner: its views, linked by view_next */
+  uint16_t *root; /* the owner or parameter whose storage a register names */
+  uint16_t *view_head; /* by root: windows made from it, linked by view_next */
   uint16_t *view_next;
   uint16_t *region_next; /* the storage a region releases */
   uint16_t *extent;      /* elements of an ARRAY or COPY */
@@ -153,12 +172,14 @@ typedef struct {
   uint16_t parent[REGIONS + 1];
   unsigned slots; /* bit of the function's first slot */
   unsigned facts, stale;
+  bool loans; /* the function makes or passes on an exclusive loan */
 } Flow;
 /* Where each storage register comes from, fixed by the instruction order. */
 static void origins(Flow *o) {
   const IR *p = o->p;
   const Function *f = o->f;
   bool views = false;
+  o->loans = false;
   for (unsigned r = 0; r <= REGIONS; r++)
     o->region_head[r] = NONE;
   for (unsigned j = f->first; j < f->end; j++) {
@@ -166,13 +187,14 @@ static void origins(Flow *o) {
     o->view_head[j] = NONE;
     if (!reference(i->type))
       continue;
-    unsigned root = i->op == SLICE ? o->root[i->arg[0]] : j;
+    unsigned root = i->op == SLICE || i->op == BORROW ? o->root[i->arg[0]] : j;
     o->root[j] = (uint16_t)root;
-    if (i->type == VIEW) {
+    if (i->type != OWN && i->op != PARAM) {
       views = true;
       o->view_next[j] = o->view_head[root];
       o->view_head[root] = (uint16_t)j;
     }
+    o->loans |= i->type == LOAN;
     /* A root comes first, so its own home is already decided. */
     const Inst *from = &p->ins[root];
     if (from->op == ALLOC && region(p, from->target)) {
@@ -185,13 +207,31 @@ static void origins(Flow *o) {
   o->facts = (registers + (f->slot_end - f->slot) + 63) / 64;
   o->stale = views ? (registers + 63) / 64 : 0;
 }
-/* A write to an owner makes every other view of it unusable until remade. */
-static void written(const Flow *o, uint64_t *stale, unsigned owner) {
-  for (unsigned r = o->view_head[owner]; r != NONE; r = o->view_next[r])
+/* A write to storage makes every window made from it unusable until remade. */
+static void written(const Flow *o, uint64_t *stale, unsigned root) {
+  for (unsigned r = o->view_head[root]; r != NONE; r = o->view_next[r])
     add(stale, r - o->f->first);
 }
-/* Applies one instruction to the facts and the innermost open region. */
-static bool step(Flow *o, uint64_t *set, uint16_t *open, unsigned j) {
+/* A call that is given loans. While it runs, storage reached through a loan is
+   reached through nothing else, so no other argument may come from the same
+   owner or parameter. The callee may write through each loan, and every loan
+   ends with it. */
+static bool lent(const Flow *o, uint64_t *stale, const Inst *i) {
+  const Inst *parameter = &o->p->ins[o->p->f[i->target].first];
+  for (unsigned a = 0; a < i->n; a++) {
+    if (parameter[a].type != LOAN)
+      continue;
+    unsigned root = o->root[i->arg[a]];
+    for (unsigned b = 0; b < i->n; b++)
+      if (b != a && reference(parameter[b].type) && o->root[i->arg[b]] == root)
+        return false;
+    written(o, stale, root);
+  }
+  return true;
+}
+/* Applies one instruction to the facts and the innermost open region. Inline
+   in both of its loops, which is where validation spends its time. */
+static inline bool step(Flow *o, uint64_t *set, uint16_t *open, unsigned j) {
   const Inst *i = &o->p->ins[j];
   uint64_t *stale = set + o->facts;
   unsigned first = o->f->first;
@@ -224,7 +264,12 @@ static bool step(Flow *o, uint64_t *set, uint16_t *open, unsigned j) {
     written(o, stale, i->arg[0]);
     break;
   case SLICE:
+  case BORROW:
     drop(stale, j - first);
+    break;
+  case CALL:
+    if (o->loans && !lent(o, stale, i))
+      return false;
     break;
   default:
     break;
@@ -282,7 +327,7 @@ static bool meet(const Flow *o, uint64_t *in, const uint64_t *out) {
 static bool usable(const Flow *o, const uint64_t *live, unsigned r) {
   unsigned bit = r - o->f->first;
   return has(live, bit) &&
-         (o->p->ins[r].type != VIEW || !has(live + o->facts, bit));
+         (o->p->ins[r].type < VIEW || !o->stale || !has(live + o->facts, bit));
 }
 enum { PENDING = 1, REACHED = 2 };
 /* Every block is reachable, every use follows a definition on all paths into
@@ -367,6 +412,7 @@ static bool structure(const IR *p, Flow *o) {
         f->end > p->count || f->block != block || f->block_end <= block ||
         f->block_end > p->nb || f->slot != cell || f->slot_end < cell ||
         f->slot_end > p->ns || f->arity > ARGS ||
+        f->inferred & ~(((1u << f->arity) - 1) | 1u << ARGS) ||
         f->arity > p->blocks[block].end - next)
       return false;
     for (; cell < f->slot_end; cell++)

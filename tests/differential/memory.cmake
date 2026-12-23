@@ -38,6 +38,7 @@ both("${root}/examples/memory/prefix.ery" 50500155)
 both("${root}/examples/memory/histogram.ery" 166167314)
 both("${root}/examples/memory/nested.ery" 6142200)
 both("${root}/examples/memory/window.ery" 632460)
+both("${root}/examples/memory/sort.ery" 1235789)
 
 # The debug profile preserves the same observations.
 if(native)
@@ -62,6 +63,9 @@ endfunction()
 set(m "fn main()->u64{")
 trap(E403 "${m}region{let b=alloc(3) let mut i=0 let mut s=0 while true{s=s+b" "["
   "i] i=i+1}} 0}")
+# A bad index in the callee and a bad range in the caller, both under a loan.
+trap(E403 "fn w(a){a" "[" "1]=1 0} fn main(){region{let mut b=alloc(1) return w(b[..])}}")
+trap(E404 "fn w(a){a[0]=1 0} fn main(){region{let mut b=alloc(1) return w(b[2" ".." "])}}")
 trap(E404 "${m}region{let b=alloc(3) region{let c=alloc(1) return len(b[2" ".."
   "1])}}}")
 trap(E405 "${m}region{while true{let b=" "alloc" "(1000)}} 0}")

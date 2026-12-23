@@ -6,11 +6,11 @@ static bool statement(Parser *, unsigned);
 static bool condition(Parser *p, Value *v) {
   if (!expression(p, v, 0))
     return false;
-  return v->type == BOOL || fail(p, 208, v->at, "type mismatch");
+  return is(p, v, BOOL) || fail(p, 208, v->at, "type mismatch");
 }
 static void declare(Parser *p, unsigned id, Bind b) {
   p->bind[id] = b;
-  p->scope[p->nscope++] = id;
+  p->scope[p->nscope++] = (uint16_t)id;
 }
 static bool block(Parser *p, unsigned depth) {
   if (depth > NEST)
@@ -53,7 +53,7 @@ static bool literal(Parser *p, uint16_t *out) {
       return false;
     if (!expression(p, &v, 0))
       return false;
-    if (v.type != U64)
+    if (!is(p, &v, U64))
       return fail(p, 208, v.at, "type mismatch");
     i.arg[2] = v.reg;
     if (!push(p, i, NULL))
@@ -118,7 +118,7 @@ static bool allocation(Parser *p, uint16_t *out) {
   Value v;
   if (!expression(p, &v, 0))
     return false;
-  if (v.type != U64)
+  if (!is(p, &v, U64))
     return fail(p, 208, v.at, "type mismatch");
   Inst i = {.op = ALLOC, .type = OWN, .at = at, .n = 1};
   i.target = p->open[p->nopen - 1];
@@ -162,16 +162,16 @@ static bool let(Parser *p) {
   if (value) {
     if (!expression(p, &v, 0))
       return false;
-    if (declared && v.type != declared)
+    if (declared && !is(p, &v, declared))
       return fail(p, 208, v.at, "type mismatch");
   }
-  b.type = value ? v.type : declared;
+  b.type = declared ? declared : v.type;
   b.index = v.reg;
   b.root = v.root;
-  if (b.type == VIEW && b.mut)
+  if (b.mut && !constrain(&p->types, b.type, SCALAR))
     return fail(p, 214, at, "a view binding cannot be mutable");
   if (b.mut) {
-    if (!new_slot(p, b.type, at, &b.index))
+    if (!new_slot(p, decided(&p->types, b.type), at, &b.index))
       return false;
     if (value) {
       if (!store(p, b.index, v.reg, at))
@@ -195,7 +195,7 @@ static bool assignment(Parser *p, unsigned id, Span at) {
   Value v;
   if (!expression(p, &v, 0))
     return false;
-  if (v.type != b.type)
+  if (!is(p, &v, b.type))
     return fail(p, 208, v.at, "type mismatch");
   if (!store(p, b.index, v.reg, at))
     return false;
@@ -206,22 +206,21 @@ static bool assignment(Parser *p, unsigned id, Span at) {
    storage it reads until the end of its block. */
 static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
   Bind b = p->bind[id];
-  if (b.type == VIEW)
+  bool owner = b.type == OWN;
+  if (!owner && !b.lend)
     return fail(p, 215, at, "cannot write through a read-only view");
-  if (!b.mut)
+  if (owner && !b.mut)
     return fail(p, 209, at, "binding is not mutable");
   if (a->slice)
     return fail(p, 102, p->tok, "unexpected token");
-  for (unsigned s = 0; s < p->nscope; s++) {
-    Bind held = p->bind[p->scope[s]];
-    if (held.type == VIEW && held.root == b.index)
-      return fail(p, 216, at, "storage is read by a view in scope");
-  }
+  if (viewed(p, b.index))
+    return fail(p, 216, at, "storage is read by a view in scope");
+  written(p, b.index);
   advance(p);
   Value v;
   if (!expression(p, &v, 0))
     return false;
-  if (v.type != U64)
+  if (!is(p, &v, U64))
     return fail(p, 208, v.at, "type mismatch");
   Inst i = {.op = SET, .at = a->at, .n = 3};
   i.arg[0] = b.index;
@@ -341,7 +340,7 @@ static bool loop(Parser *p, unsigned depth) {
   return true;
 }
 static bool result(Parser *p, const Value *v, Span at) {
-  if (v->type != p->fn->returns)
+  if (!is(p, v, p->returns))
     return fail(p, 208, v->at, "type mismatch");
   for (unsigned r = p->nopen; r > 0; r--)
     if (!region_mark(p, REGION_EXIT, p->open[r - 1], at))
@@ -452,31 +451,52 @@ static bool body(Parser *p) {
   advance(p);
   return true;
 }
+/* name, name: type, name: u64[] or name: mut u64[]. Without a type the uses of
+   the parameter and its callers decide both type and access. */
 static bool parameter(Parser *p) {
   Span at = p->tok;
-  unsigned id;
+  unsigned id, position = p->fn->arity;
+  Inst i = {.op = PARAM, .at = at};
   Bind b = {0};
   if (!name(p, &id))
     return false;
   if (p->bind[id].type)
     return fail(p, 207, at, "duplicate binding");
-  if (!need(p, ':'))
-    return false;
-  if (p->kind == TK_ID && word(p, "u64")) {
-    advance(p);
-    b.type = U64;
-    if (take(p, '[')) {
-      if (!need(p, ']'))
-        return false;
-      b.type = VIEW;
-    }
-  } else if (!type(p, &b.type))
-    return false;
-  if (!push(p, (Inst){.op = PARAM, .type = b.type, .at = at}, &b.index))
+  if (p->kind == ',' || p->kind == ')') {
+    b.type = variable(&p->types, p->ir->nf, position, ANY);
+    b.lend = true;
+    p->fn->inferred |= (uint16_t)(1u << position);
+  } else {
+    if (!need(p, ':'))
+      return false;
+    b.lend = take(p, TK_MUT);
+    if (p->kind == TK_ID && word(p, "u64")) {
+      advance(p);
+      i.type = U64;
+      if (b.lend && p->kind != '[')
+        return need(p, '[');
+      if (take(p, '[')) {
+        if (!need(p, ']'))
+          return false;
+        i.type = b.lend ? LOAN : VIEW;
+      }
+    } else if (b.lend)
+      return fail(p, p->kind == TK_ID ? 202 : 103, p->tok, "expected u64[]");
+    else if (!type(p, &i.type))
+      return false;
+    b.type = i.type == LOAN ? VIEW : i.type;
+  }
+  if (!push(p, i, &b.index))
     return false;
   b.root = b.index;
   declare(p, id, b);
   return true;
+}
+/* The body has shown which parameters are written or lent on. */
+static void access_modes(Parser *p) {
+  for (unsigned x = 0; x < p->fn->arity; x++)
+    if (p->exclusive >> x & 1)
+      p->ir->ins[p->fn->first + x].type = LOAN;
 }
 static bool file(Parser *p) {
   IR *r = p->ir;
@@ -530,21 +550,34 @@ static bool file(Parser *p) {
       main_seen = true;
       r->main_id = r->nf;
     }
-    if (!need(p, TK_ARROW))
-      return false;
-    Span returns = p->tok;
-    if (!type(p, &f->returns))
-      return false;
-    if (main_name && f->returns != U64)
-      return fail(p, 202, returns, "expected u64");
+    if (take(p, TK_ARROW)) {
+      Span returns = p->tok;
+      if (!type(p, &f->returns))
+        return false;
+      if (main_name && f->returns != U64)
+        return fail(p, 202, returns, "expected u64");
+      p->returns = f->returns;
+    } else {
+      f->inferred |= 1u << RESULT;
+      if (main_name)
+        p->returns = f->returns = U64;
+      else
+        p->returns = variable(&p->types, r->nf, RESULT, SCALAR);
+    }
+    p->exclusive = 0;
     if (!body(p))
       return false;
+    access_modes(p);
     f->end = r->count;
     f->block_end = r->nb;
     f->slot_end = r->ns;
     r->nf++;
   } while (p->kind);
-  return main_seen || fail(p, 201, r->f[0].name, "missing main");
+  if (!main_seen)
+    return fail(p, 201, r->f[0].name, "missing main");
+  Span open;
+  return elaborate(&p->types, r, &open) ||
+         fail(p, 219, open, "type cannot be inferred");
 }
 bool parse(IR *ir, const unsigned char *src, Error *err) {
   ir->nf = ir->count = ir->nb = ir->ns = ir->nr = ir->main_id = ir->terms = 0;
@@ -555,6 +588,7 @@ bool parse(IR *ir, const unsigned char *src, Error *err) {
   }
   memset(p, 0, offsetof(Parser, names));
   memset(p->index, 0, sizeof p->index);
+  p->types.used = false;
   p->ir = ir;
   p->src = src;
   p->err = err;

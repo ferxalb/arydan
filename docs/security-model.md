@@ -4,11 +4,15 @@ Treat source bytes, agent requests, caches, dependencies and future proof files 
 
 ## Memory
 
-The validator checks types, targets, reachability, definition-before-use, region balance and storage lifetime on every path, so EryIR that passes cannot use released storage or a forged handle. The program arena is not cleared, so every consumer must stay below the validated counts. It does not prove index or slice bounds. Those are checked at run time by the interpreter and by the emitted C, before any address is formed.
+The validator checks types, targets, reachability, definition-before-use, region balance, storage lifetime and the exclusivity of loans on every path, so EryIR that passes cannot use released storage or a forged handle, write through a read-only window, or give a callee an exclusive slice that overlaps another of its arguments. The program arena is not cleared, so every consumer must stay below the validated counts. It does not prove index or slice bounds. Those are checked at run time by the interpreter and by the emitted C, before any address is formed.
 
 A running program holds at most 1,048,576 buffer elements (8 MiB of elements) in at most 4,096 allocations, plus at most 4,096 fixed array elements on the stack. These bound the language's own storage. They do not bound process memory, stack limits imposed by the host, or time.
 
 Memory safety of a native program rests on the emitter and on the C compiler. Sanitized tests sample it. Nothing proves it. There is no leak detector on every host: release is checked by counting in tests.
+
+## Inference
+
+Inference reads hostile source. Its table is fixed at 576 variables, it allocates nothing and does not recurse, and each constraint costs a few table steps, so its work is bounded by the file limits. An undecided or contradictory type is a diagnostic. The solver is not trusted for safety: it only fills in types that the validator then checks as if they had been written. An error in it could still assign a type or access the source did not imply, which the validator cannot see. Inspection version 2 prints identifiers from the source. They are ASCII letters, digits and underscores, so they need no escaping, and their total length is bounded by the file.
 
 ## Hosts
 

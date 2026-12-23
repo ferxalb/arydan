@@ -1,0 +1,10 @@
+fn copy_(to, from: u64[], on) {
+    if on { to[0] = from[1] }
+    2
+}
+fn main() -> u64 {
+    let mut x = [9]
+    let y = [2, 3]
+    let n = copy_(x[..], y[..], true)
+    n * 10 + x[0]
+}

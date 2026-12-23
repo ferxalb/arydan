@@ -1,9 +1,10 @@
 #ifndef INTERNAL_H
 #define INTERNAL_H
 #include "erydan/ery.h"
-/* OWN is owning element storage, VIEW a read-only window onto it. Elements are
-   always u64. Neither can be held in a slot or returned. */
-enum { U64 = 1, BOOL, OWN, VIEW };
+/* OWN is owning element storage, VIEW a read-only window onto it and LOAN an
+   exclusive writable window that lasts for one call. Elements are
+   always u64. None can be held in a slot or returned. */
+enum { U64 = 1, BOOL, OWN, VIEW, LOAN };
 enum {
   PARAM = 1,
   CONSTANT,
@@ -29,12 +30,13 @@ enum {
   COPY,  /* independent copy of a fixed array */
   LEN,
   INDEX,
-  SET, /* owner, index, value */
-  SLICE
+  SET,   /* owner, index, value */
+  SLICE, /* a VIEW */
+  BORROW /* a LOAN, only ever an argument of a call */
 };
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most dataflow words the validator keeps for one block: one bit per
-   register and slot, then one bit per register for stale views. */
+   register and slot, then one bit per register for stale windows. */
 enum { FLOW = (OPS + SLOTS + 63) / 64 + (OPS + 63) / 64 };
 typedef struct {
   Span at;
@@ -57,6 +59,7 @@ typedef struct {
   Span name;
   unsigned first, end, block, block_end, slot, slot_end, arity, symbol;
   unsigned char returns;
+  uint16_t inferred; /* one bit per parameter, then the result at bit ARGS */
 } Function;
 typedef struct {
   Function f[FUNCS];

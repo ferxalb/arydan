@@ -132,6 +132,7 @@ static const char *const pieces[] = {" ",
                                      "len",
                                      "copy",
                                      "u64[]",
+                                     "mut u64[]",
                                      "\xff",
                                      "\xc3\xa9",
                                      "\n"};
@@ -222,10 +223,10 @@ int main(int argc, char **argv) {
       unsigned x = pick(4) ? pick(r->count + 4) : pick(70000);
       switch (pick(13)) {
       case 0:
-        i->op = (unsigned char)pick(SLICE + 3);
+        i->op = (unsigned char)pick(BORROW + 3);
         break;
       case 1:
-        i->type = (unsigned char)pick(6);
+        i->type = (unsigned char)pick(LOAN + 2);
         break;
       case 2:
         i->n = (unsigned char)pick(5);

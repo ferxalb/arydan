@@ -1,0 +1,54 @@
+fn swap(xs, i, j) {
+    let held = xs[i]
+    xs[i] = xs[j]
+    xs[j] = held
+    held
+}
+fn partition(xs) {
+    let last = len(xs) - 1
+    let mut store = 0
+    let mut i = 0
+    let mut moved = 0
+    while i < last {
+        if xs[i] < xs[last] {
+            moved = swap(xs, i, store)
+            store = store + 1
+        }
+        i = i + 1
+    }
+    moved = swap(xs, store, last)
+    store
+}
+fn sort(xs) {
+    region {
+        let mut from = alloc(len(xs) + 1)
+        let mut to = alloc(len(xs) + 1)
+        let mut open = 1
+        to[0] = len(xs)
+        while open > 0 {
+            open = open - 1
+            let low = from[open]
+            let high = to[open]
+            if low + 1 < high {
+                let middle = low + partition(xs[low..high])
+                from[open] = low
+                to[open] = middle
+                from[open + 1] = middle + 1
+                to[open + 1] = high
+                open = open + 2
+            }
+        }
+    }
+    len(xs)
+}
+fn main() {
+    let mut data = [5, 3, 9, 1, 7, 2, 8]
+    let count = sort(data[..])
+    let mut digits = 0
+    let mut i = 0
+    while i < count {
+        digits = digits * 10 + data[i]
+        i = i + 1
+    }
+    digits
+}

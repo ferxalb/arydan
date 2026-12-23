@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:inspect:2",
+  "type": "object",
+  "$defs": {
+    "span": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "scalar": {
+      "enum": [
+        "u64",
+        "bool"
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 65536
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "type": {
+          "enum": [
+            "u64",
+            "bool",
+            "u64[]"
+          ]
+        },
+        "access": {
+          "enum": [
+            "copy",
+            "shared",
+            "exclusive"
+          ]
+        },
+        "inferred": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "span",
+        "type",
+        "access",
+        "inferred"
+      ],
+      "if": {
+        "properties": {
+          "type": {
+            "const": "u64[]"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "access": {
+            "enum": [
+              "shared",
+              "exclusive"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "access": {
+            "const": "copy"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "function": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "pattern": "^root::[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 65542
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          },
+          "maxItems": 8
+        },
+        "returns": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/scalar"
+            },
+            "inferred": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "inferred"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "symbol",
+        "span",
+        "parameters",
+        "returns"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "kind": {
+      "const": "inspect"
+    },
+    "ok": {
+      "const": true
+    },
+    "entry": {
+      "const": "root::main"
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/function"
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "terms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1024
+    },
+    "effects": {
+      "const": []
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "entry",
+    "functions",
+    "terms",
+    "effects"
+  ],
+  "additionalProperties": false
+}

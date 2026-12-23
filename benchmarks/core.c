@@ -192,6 +192,36 @@ static void literals(const char *dir) {
     say(",1");
   say("] a[0]+a[1] }\n");
 }
+/* The names workload with no type in any header. Every signature stays open
+   until the call in main decides the whole chain. */
+static void open_(const char *dir) {
+  (void)dir;
+  for (unsigned f = 0; f < FUNCS - 1; f++) {
+    say("fn function_number_%u(parameter_of_%u) {\n", f, f);
+    for (unsigned v = 0; v < 13; v++)
+      say(" let local_value_%u_in_function_%u = %u\n", v, f, v);
+    if (f)
+      say(" function_number_%u(parameter_of_%u)\n}\n", f - 1, f);
+    else
+      say(" parameter_of_0\n}\n");
+  }
+  say("fn main() { function_number_%u(1) }\n", FUNCS - 2);
+}
+/* As many exclusive loans as the atom limit allows, under named slices of
+   other storage that each overlap test has to pass. */
+static void loans(const char *dir) {
+  (void)dir;
+  say("fn w(a, n) { a[0] = n n }\n"
+      "fn main() { let mut a = [0] let b = [0] let mut t = 0\n");
+  for (unsigned j = 0; j < 200; j++)
+    say(" let s%u = b[..]\n", j);
+  for (unsigned j = 0; j < 160; j++)
+    say(" t = w(a[..], t)\n");
+  say(" t }\n");
+}
+static void lend(const char *dir) {
+  kernel(dir, "benchmarks/kernels/lend.ery", 20, 7);
+}
 static void rejected(const char *dir) {
   cfg(dir);
   length -= strlen(" n\n}\n");
@@ -209,6 +239,8 @@ static const struct {
     {"names", names, "lex parse validate compile emit"},
     {"deep", deep, "lex parse validate compile emit"},
     {"cfg", cfg, "lex parse validate compile emit"},
+    {"open", open_, "parse validate compile emit"},
+    {"loans", loans, "parse validate compile emit eval"},
     {"rejected", rejected, "reject"},
     {"hostile", NULL, "validate"},
     {"arith", arith, "eval"},
@@ -220,6 +252,7 @@ static const struct {
     {"stencil", stencil, "eval"},
     {"churn", churn, "eval"},
     {"copies", copies, "eval"},
+    {"lend", lend, "eval"},
 };
 
 /* Hostile EryIR that no frontend emits: a chain of blocks laid out against the

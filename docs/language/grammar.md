@@ -2,8 +2,8 @@
 
 ```ebnf
 file      = function, { function }, EOF ;
-function  = "fn", id, "(", [ param, { ",", param } ], ")", "->", type, body ;
-param     = id, ":", ( type | "u64", "[", "]" ) ;
+function  = "fn", id, "(", [ param, { ",", param } ], ")", [ "->", type ], body ;
+param     = id, [ ":", ( type | [ "mut" ], "u64", "[", "]" ) ] ;
 type      = "u64" | "bool" ;
 body      = "{", { statement }, [ expr ], "}" ;
 block     = "{", { statement }, "}" ;
@@ -42,6 +42,8 @@ Maximal ASCII tokens in UTF-8. Reserved words: `fn let mut if else while return 
 A statement ends where its expression cannot continue. An identifier followed by `(` is always a call, and one followed by `[` is always an access, so a tail expression that starts with `(` must not follow an expression ending in an identifier. An identifier followed by `=` starts an assignment. A tail expression is allowed only as the last item of a function body, never in a `block`. Comparisons do not associate: `a < b < c` is rejected.
 
 `storage` appears only as a `let` initializer. `len` applies to a name or to an access that is a slice.
+
+A parameter type and a result type may be left out. [Inference](semantics.md#inference) then decides them. `let mut x` without an initializer still needs its type.
 
 Require exactly one nullary `main` returning `u64`. Functions are unique and calls resolve only to earlier functions of matching arity and parameter types. Function and value namespaces are separate. There is no recursion.
 

@@ -7,7 +7,7 @@ typedef struct {
   FILE *out;
   const IR *p;
 } Unit;
-static bool reference(unsigned t) { return t == OWN || t == VIEW; }
+static bool reference(unsigned t) { return t == OWN || t == VIEW || t == LOAN; }
 static void trap(const Unit *u, unsigned code, Span at) {
   fprintf(u->out, "{%sputs(\"E%u %u %u\");exit(1);}\n",
           u->p->nr ? "ery_release(0);" : "", code, at.start, at.end);
@@ -56,6 +56,7 @@ static bool memory(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "p%u[v%u]=v%u;\n", a, b, c);
     return true;
   case SLICE:
+  case BORROW:
     fprintf(out, "if(v%u>v%u||v%u>n%u)", b, c, c, a);
     trap(u, 404, i->at);
     fprintf(out, "p%u=p%u+v%u;n%u=v%u-v%u;\n", j, a, b, j, c, b);
@@ -113,7 +114,7 @@ static bool instruction(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "v%u=f%u(", j, (unsigned)i->target);
     for (unsigned x = 0; x < i->n; x++) {
       unsigned r = i->arg[x];
-      if (u->p->ins[g->first + x].type == VIEW)
+      if (reference(u->p->ins[g->first + x].type))
         fprintf(out, "%sp%u,n%u", x ? "," : "", r, r);
       else
         fprintf(out, "%sv%u", x ? "," : "", r);
@@ -161,8 +162,9 @@ static bool function(const Unit *u, unsigned k) {
     fputs("void", out);
   for (unsigned x = 0; x < f->arity; x++) {
     unsigned r = f->first + x;
-    if (p->ins[r].type == VIEW)
-      fprintf(out, "%sconst uint64_t *p%u,uint64_t n%u", x ? "," : "", r, r);
+    if (reference(p->ins[r].type))
+      fprintf(out, "%s%suint64_t *p%u,uint64_t n%u", x ? "," : "",
+              p->ins[r].type == VIEW ? "const " : "", r, r);
     else
       fprintf(out, "%suint64_t v%u", x ? "," : "", r);
   }

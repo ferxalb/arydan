@@ -39,9 +39,9 @@ void __wrap_free(void *p) {
 }
 
 int main(void) {
-  const char *s = "fn f(x:u64[])->u64{x[0]}"
+  const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
-                  "let mut b=alloc(4) b[n]=a[0] n=n+f(b[n..])-2}} n}";
+                  "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";
   Error e;
   unsigned failures = 0;
   Program *p = NULL;

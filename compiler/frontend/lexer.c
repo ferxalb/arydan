@@ -58,23 +58,28 @@ static unsigned keyword(const Parser *p) {
   return TK_ID;
 }
 static unsigned pair(unsigned a, unsigned b) {
-  if (a == '-' && b == '>')
-    return TK_ARROW;
-  if (a == '=' && b == '=')
-    return TK_EQ;
-  if (a == '!' && b == '=')
-    return TK_NE;
-  if (a == '<' && b == '=')
-    return TK_LE;
-  if (a == '>' && b == '=')
-    return TK_GE;
-  if (a == '&' && b == '&')
-    return TK_AND;
-  if (a == '|' && b == '|')
-    return TK_OR;
-  if (a == '.' && b == '.')
-    return TK_DOTS;
-  return 0;
+  switch (a) {
+  case '-':
+    return b == '>' ? TK_ARROW : 0;
+  case '=':
+    return b == '=' ? TK_EQ : 0;
+  case '!':
+    return b == '=' ? TK_NE : 0;
+  case '<':
+    return b == '=' ? TK_LE : b == '<' ? TK_SHL : 0;
+  case '>':
+    return b == '=' ? TK_GE : b == '>' ? TK_SHR : 0;
+  case '&':
+    return b == '&' ? TK_AND : 0;
+  case '|':
+    return b == '|' ? TK_OR : 0;
+  case '.':
+    return b == '.' ? TK_DOTS : 0;
+  case ':':
+    return b == ':' ? TK_PATH : 0;
+  default:
+    return 0;
+  }
 }
 static bool single(unsigned c) {
   switch (c) {
@@ -95,10 +100,104 @@ static bool single(unsigned c) {
   case '<':
   case '>':
   case '!':
+  case '&':
+  case '|':
+  case '^':
+  case '~':
+  case '.':
     return true;
   default:
     return false;
   }
+}
+static bool hex(unsigned c) {
+  return digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+static const struct {
+  char text[4];
+  unsigned char length, type;
+} suffixes[] = {{"u8", 2, U8},   {"u16", 3, U16}, {"u32", 3, U32},
+                {"u64", 3, U64}, {"i8", 2, I8},   {"i16", 3, I16},
+                {"i32", 3, I32}, {"i64", 3, I64}};
+/* The suffix that ends a number at s[b], or 0. One followed by a letter or
+   digit is not a suffix, so a plain decimal still ends where it always did. */
+static unsigned suffix_at(const unsigned char *s, unsigned n, unsigned b,
+                          unsigned *length) {
+  for (unsigned i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
+    unsigned w = suffixes[i].length;
+    if (n - b >= w && !memcmp(s + b, suffixes[i].text, w) &&
+        (b + w == n || !(letter(s[b + w]) || digit(s[b + w])))) {
+      *length = w;
+      return suffixes[i].type;
+    }
+  }
+  return 0;
+}
+/* Consumes a number with a prefix or a letter after its digits, starting at a,
+   and returns its end. */
+static unsigned numeral(Parser *p, unsigned a) {
+  const unsigned char *s = p->src;
+  unsigned n = p->ir->bytes, b = a + 1, w = 0;
+  bool prefixed = false;
+  if (s[a] == '0' && b + 1 < n &&
+      ((s[b] == 'x' && hex(s[b + 1])) ||
+       (s[b] == 'b' && (s[b + 1] == '0' || s[b + 1] == '1')))) {
+    bool binary = s[b] == 'b';
+    prefixed = true;
+    b++;
+    while (b < n && (binary ? s[b] == '0' || s[b] == '1' : hex(s[b])))
+      b++;
+  } else
+    while (b < n && digit(s[b]))
+      b++;
+  if (suffix_at(s, n, b, &w))
+    return b + w;
+  if (prefixed && b < n && (letter(s[b]) || digit(s[b])))
+    fail(p, 218, (Span){a, b + 1}, "malformed integer literal");
+  return b;
+}
+bool number_value(const Parser *p, Span at, uint64_t *out,
+                  unsigned char *suffix) {
+  const unsigned char *s = p->src;
+  unsigned i = at.start, end = at.end, base = 10, w = 0;
+  /* Plain decimal, the common form, divides by a constant only. */
+  uint64_t value = 0;
+  /* Nineteen digits cannot exceed u64, so only a longer number is checked. */
+  unsigned safe = end - i < 19 ? end : i + 19;
+  for (; i < safe && digit(s[i]); i++)
+    value = value * 10 + (s[i] - '0');
+  for (; i < end && digit(s[i]); i++) {
+    unsigned d = s[i] - '0';
+    if (value > (UINT64_MAX - d) / 10)
+      break;
+    value = value * 10 + d;
+  }
+  if (i == end) {
+    *suffix = 0;
+    *out = value;
+    return true;
+  }
+  i = at.start;
+  value = 0;
+  if (end - i > 2 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'b')) {
+    base = s[i + 1] == 'x' ? 16 : 2;
+    i += 2;
+  }
+  *suffix = 0;
+  for (unsigned j = i; j < end; j++)
+    if (s[j] == 'u' || s[j] == 'i') {
+      *suffix = (unsigned char)suffix_at(s, end, j, &w);
+      end = j;
+      break;
+    }
+  for (; i < end; i++) {
+    unsigned c = s[i], d = digit(c) ? c - '0' : (c | 32) - 'a' + 10;
+    if (value > (UINT64_MAX - d) / base)
+      return false;
+    value = value * base + d;
+  }
+  *out = value;
+  return true;
 }
 void advance(Parser *p) {
   const unsigned char *s = p->src;
@@ -110,7 +209,7 @@ void advance(Parser *p) {
   p->kind = 0;
   if (a == n)
     return;
-  unsigned c = s[a], b = a + 1, two = b < n ? pair(c, s[b]) : 0;
+  unsigned c = s[a], b = a + 1, two = 0;
   if (letter(c)) {
     while (b < n && (letter(s[b]) || digit(s[b])))
       b++;
@@ -119,8 +218,11 @@ void advance(Parser *p) {
   } else if (digit(c)) {
     while (b < n && digit(s[b]))
       b++;
+    /* Only a base prefix or a suffix puts a letter here. */
+    if (b < n && letter(s[b]))
+      b = numeral(p, a);
     p->kind = TK_NUM;
-  } else if (two) {
+  } else if (b < n && (two = pair(c, s[b])) != 0) {
     b++;
     p->kind = two;
   } else if (single(c))
@@ -171,16 +273,36 @@ bool name(Parser *p, unsigned *id) {
   p->index[at] = (uint16_t)p->ns;
   return true;
 }
+unsigned type_here(Parser *p) {
+  static const struct {
+    const char *text;
+    unsigned char type;
+  } names[] = {{"u64", U64}, {"bool", BOOL}, {"u8", U8},
+               {"u16", U16}, {"u32", U32},   {"i8", I8},
+               {"i16", I16}, {"i32", I32},   {"i64", I64}};
+  if (p->kind != TK_ID)
+    return 0;
+  for (unsigned i = 0; i < sizeof names / sizeof *names; i++)
+    if (word(p, names[i].text))
+      return names[i].type;
+  /* A declared name is already interned, so this adds nothing for one. */
+  unsigned n = p->tok.end - p->tok.start;
+  unsigned at = hash(p->src + p->tok.start, n) % INDEXED;
+  for (; p->index[at]; at = (at + 1) % INDEXED) {
+    Span a = p->names[p->index[at] - 1];
+    if (n == a.end - a.start &&
+        !memcmp(p->src + p->tok.start, p->src + a.start, n))
+      return p->bind[p->index[at] - 1].nominal;
+  }
+  return 0;
+}
+/* A type held by value. Storage and view types are spelled separately. */
 bool type(Parser *p, unsigned char *out) {
   if (p->kind != TK_ID)
     return fail(p, 103, p->tok, "expected identifier");
-  if (word(p, "u64"))
-    *out = U64;
-  else if (word(p, "bool"))
-    *out = BOOL;
-  else
-    return fail(p, 202, p->tok, "expected u64 or bool");
+  *out = (unsigned char)type_here(p);
+  if (!*out)
+    return fail(p, 202, p->tok, "expected a type name");
   advance(p);
-  /* Only a parameter may name a view type, and it is parsed separately. */
-  return p->kind != '[' || fail(p, 202, p->tok, "expected u64 or bool");
+  return true;
 }

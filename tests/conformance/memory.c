@@ -173,7 +173,7 @@ static void diagnostics(void) {
   AT(208, "fn f(x:u64[])->u64{", "x", "}" M "0}");
   AT(202, "fn f()->u64", "[", "]{0}" M "0}");
   AT(202, M "let x:u64", "[", "4]=0 0}");
-  AT(208, M "let a=[", "true", "] 0}");
+  AT(208, M "let a=[1,", "true", "] 0}");
   AT(208, M "let a=[1] a[", "true", "]}");
   AT(208, M "let x=1 ", "x", "[0]}");
   AT(208, M "let x=1 len(", "x", ")}");
@@ -192,7 +192,7 @@ static void diagnostics(void) {
   AT(104, M "region{} ", "}", "");
   AT(103, M "let ", "region", "=1 0}");
   AT(103, M "let ", "len", "=1 0}");
-  AT(101, M "let a=[1] a[0", ".", "1]}");
+  AT(208, M "let a=[1] a[0", ".", "1]}"); /* a single dot reads a field */
 }
 static void compiles(int line, const char *s, unsigned code) {
   Error e;

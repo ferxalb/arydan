@@ -26,4 +26,6 @@ taskset -c 2 bench_compare core OLD/core_bench OLD_SOURCE NEW/core_bench NEW_SOU
 taskset -c 2 bench_compare cli OLD/erydan NEW/erydan . WORK_DIR 41 cli.csv
 ```
 
+Each side runs its own `core_bench`, since a hand-built EryIR workload follows the IR of its build. The workloads and their source text are the same on both sides. Element width is a property rather than a timing: tests/conformance/oom.c asserts on Linux that the interpreter requests one byte per `u8` or `bool` element.
+
 Each sample is a fresh process, the two sides alternate which runs first and one pair is discarded as warm-up. It prints medians, p95, interquartile range, CPU time, the median of paired ratios with a 95% bootstrap interval, peak resident memory, allocations and peak heap, and writes every sample to the CSV. It stops if the two builds observe different behavior. Run it once with the same build on both sides to see the noise floor of the host.

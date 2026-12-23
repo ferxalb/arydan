@@ -1,27 +1,61 @@
 # Value and execution rules
 
-**Implemented.** Two primitive types, plus `u64` element storage and read-only slices of it, specified in [memory](memory.md). `u64` holds 0 through 18446744073709551615, independent of pointer size. `bool` holds `true` or `false`. No conversion, implicit or explicit, exists between them. Decimal literals must fit `u64` at check time. Check and inspect never evaluate.
+**Implemented.** Scalar types are the integers `u8 u16 u32 u64 i8 i16 i32 i64` and `bool`. A file may declare [structs and enums](#declared-types). Element storage and read-only slices are specified in [memory](memory.md).
+
+`uN` holds 0 through 2^N - 1. `iN` holds -2^(N-1) through 2^(N-1) - 1. Widths are exact and independent of pointer size and of C's promotion rules. There is no implicit conversion: the two operands of an operator have the same type, and so do a value and the place that receives it. A number without a suffix is `u64`. A literal that does not fit its type is rejected at check time (E203). Check and inspect never evaluate.
 
 ## Operators
 
 | Operators | Operands | Result | Trap |
 | --- | --- | --- | --- |
-| `+` | u64, u64 | u64 | E401 if the sum exceeds the maximum |
-| `-` | u64, u64 | u64 | E401 if the left is less than the right |
-| `*` | u64, u64 | u64 | E401 if the product exceeds the maximum |
-| `/` | u64, u64 | u64, truncated | E402 if the right is zero |
-| `%` | u64, u64 | u64 | E402 if the right is zero |
-| `==` `!=` `<` `<=` `>` `>=` | u64, u64 | bool | none |
+| `+` `-` `*` | integer T, T | T | E401 if the exact result is outside T |
+| `/` `%` | integer T, T | T | E402 if the right is zero. E401 for the minimum of a signed T and -1 |
+| unary `-` | signed T | T | E401 for the minimum of T |
+| `&` `\|` `^` | integer T, T | T | none |
+| unary `~` | integer T | T | none |
+| `<<` | integer T, u64 | T | E408 if the count is not below the width of T. E401 if the exact result is outside T |
+| `>>` | integer T, u64 | T | E408 as above |
+| `wrapping_add` `wrapping_sub` `wrapping_mul` | integer T, T | T | none: the exact result modulo 2^N, read as T |
+| `==` `!=` | integer T, T or enum E, E | bool | none |
+| `<` `<=` `>` `>=` | integer T, T | bool | none |
 | `!` | bool | bool | none |
 | `&&` `\|\|` | bool, bool | bool | none |
 
-Equality is defined on integers only. Operators of one precedence level associate to the left.
+Signed division truncates toward zero and the remainder takes the sign of the dividend, so `-7i32 / 2i32` is -3 and `-7i32 % 2i32` is -1. The minimum of a signed type divided by -1 has no representable quotient, so both `/` and `%` trap on it.
+
+`<<` multiplies by a power of two and checks the result like any multiplication: `64i8 << 1` traps and `-64i8 << 1` is -128. `>>` of a signed value copies the sign bit, which divides by a power of two rounding toward negative infinity. `>>` of an unsigned value fills with zeros. Counts are never masked.
+
+`&`, `|`, `^` and `~` act on the two's complement form of a value in its own width.
+
+Operators of one precedence level associate to the left. From loosest to tightest: `||`, `&&`, comparisons, `|`, `^`, `&`, `<<` `>>`, `+` `-`, `*` `/` `%`, unary operators, field access.
+
+## Conversions
+
+`cast(T, v)` converts and checks.
+
+| From | To | Trap |
+| --- | --- | --- |
+| integer | integer | E407 if the value is outside the destination |
+| enum E | the backing type of E | none |
+| the backing type of E | enum E | E409 if no variant of E has the value |
+
+No other conversion exists, including from or to `bool`.
+
+## Declared types
+
+`struct Name { field: T, ... }` declares fields of integer, `bool`, enum or earlier struct types. `enum Name: uN { A = 1, ... }` declares named values of an unsigned backing type, each with its own discriminant. Both have nominal identity: two declarations with the same shape are different types. A declaration is visible after its closing brace.
+
+A struct is constructed by `Name { field: value, ... }`, which names every field exactly once, in any order. The values are evaluated in the order written. `v.field` reads a field and may be chained. A struct is a value: binding, assignment, argument and result make independent copies. `v.a.b = e` replaces one field of a `let mut` binding that is already initialized on every path. Structs have no equality. Their padding cannot be observed.
+
+`Name::Variant` is a value of an enum. Every value of an enum type is one of its variants.
+
+`sizeof(T)` and `alignof(T)` are `u64` constants of the program, described in [layout](memory.md#layout).
 
 ## Evaluation order and traps
 
-Operands and call arguments are evaluated left to right, completely, before the operation is applied. This includes indexes and slice bounds. An element store evaluates the index, then the value, then checks the bound. `a && b` evaluates `a`, and evaluates `b` only if `a` is true. `a || b` evaluates `b` only if `a` is false. A part that is not evaluated cannot trap. Every binding initializer runs in textual order even when unused.
+Operands and call arguments are evaluated left to right, completely, before the operation is applied. This includes indexes and slice bounds. An element store evaluates the index, then the value, then checks the bound. A field store evaluates the value and cannot itself trap. `a && b` evaluates `a`, and evaluates `b` only if `a` is true. `a || b` evaluates `b` only if `a` is false. A part that is not evaluated cannot trap. Every binding initializer runs in textual order even when unused.
 
-The first trap ends execution. It reports its code and the half-open byte span of the operator. No later work runs, including in callers. The observable behavior of a program is one `u64` result, one trap or non-termination.
+The first trap ends execution. It reports its code and the half-open byte span of the operator, or of the word `cast` for a conversion. No later work runs, including in callers. The observable behavior of a program is one `u64` result, one trap or non-termination.
 
 ## Bindings and scope
 
@@ -35,7 +69,7 @@ The first trap ends execution. It reports its code and the half-open byte span o
 * an `if` without `else` adds nothing;
 * a `while` body adds nothing to the code after the loop, because it may run zero times.
 
-Condition values are never used to prune paths: `if true` is analyzed like any other condition.
+A struct binding is initialized only as a whole. Condition values are never used to prune paths: `if true` is analyzed like any other condition.
 
 ## Control flow and returns
 
@@ -47,14 +81,10 @@ Arguments are evaluated left to right before the callee starts with fresh parame
 
 ## Termination and interpreter budget
 
-Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator and one more per element zeroed, copied or allocated, then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, passed or returned. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
-## Compatibility with Foundation 1
+## Compatibility
 
-Every accepted Foundation 1 program keeps its meaning, with one exception: `mut`, `if`, `else`, `while`, `return`, `true` and `false` are now reserved and can no longer be names. Some previously rejected sources, such as ones using `*`, are now valid.
+Every accepted program of the Memory Core keeps its meaning, result, traps, interpreter cost and emitted C. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed.
 
-**Provisional.** New named types have declaration identity. Transparent aliases expand to their referent. No implicit width changes. Signed minimum divided by minus one (including remainder), invalid conversions and shift counts outside [0,width) trap. Signed division truncates toward zero. Left shifts check representability. Right shifts sign-extend signed inputs. Wrapping requires explicit operations. No host undefined behavior or masked shift counts.
-
-Further element types would give a fixed array its element type and length as identity. No observation of padding or uninitialized storage.
-
-Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, layout, unwinding and cross-thread destruction remain open.
+**Provisional.** Transparent aliases expand to their referent. Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, unwinding and cross-thread destruction remain open.

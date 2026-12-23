@@ -210,8 +210,11 @@ static void generate(IR *p) {
       case 2:
         if (!p->ns)
           continue;
-        i = (Inst){
-            .op = STORE, .at = at, .n = 1, .target = (uint16_t)pick(p->ns)};
+        i = (Inst){.op = STORE,
+                   .elem = U64,
+                   .at = at,
+                   .n = 1,
+                   .target = (uint16_t)pick(p->ns)};
         /* The operand may be a later register; it is chosen below. */
         break;
       case 3:
@@ -237,6 +240,7 @@ static void generate(IR *p) {
         if (!entered)
           continue;
         i = (Inst){.op = ALLOC,
+                   .elem = U64,
                    .type = OWN,
                    .at = at,
                    .n = 1,
@@ -244,13 +248,13 @@ static void generate(IR *p) {
                                                         : 1 + pick(entered))};
         break;
       case 7:
-        i = (Inst){.op = ARRAY, .type = OWN, .at = at, .value = 2};
+        i = (Inst){.op = ARRAY, .type = OWN, .elem = U64, .at = at, .value = 2};
         break;
       case 8:
         r = one_of(p, j, OWN, ARRAY);
         if (r == MAXI)
           continue;
-        i = (Inst){.op = COPY, .type = OWN, .at = at, .n = 1};
+        i = (Inst){.op = COPY, .type = OWN, .elem = U64, .at = at, .n = 1};
         i.arg[0] = (uint16_t)r;
         break;
       case 9:
@@ -266,14 +270,14 @@ static void generate(IR *p) {
         r = pick(3) ? one_of(p, j, OWN, 0) : one_of(p, j, VIEW, 0);
         if (r == MAXI)
           continue;
-        i = (Inst){.op = SLICE, .type = VIEW, .at = at, .n = 3};
+        i = (Inst){.op = SLICE, .type = VIEW, .elem = U64, .at = at, .n = 3};
         i.arg[0] = (uint16_t)r;
         break;
       default:
         q = one_of(p, j, OWN, 0);
         if (q == MAXI)
           continue;
-        i = (Inst){.op = SET, .at = at, .n = 3};
+        i = (Inst){.op = SET, .elem = U64, .at = at, .n = 3};
         i.arg[0] = (uint16_t)q;
         break;
       }
@@ -339,7 +343,7 @@ static void reversed(IR *p, bool defined) {
                  .first = p->count,
                  .term = b == 1 ? RETURN : JUMP,
                  .to = (uint16_t)(b - 1)};
-    Inst i = {.op = EQ, .type = BOOL, .at = at, .n = 2};
+    Inst i = {.op = EQ, .type = BOOL, .elem = U64, .at = at, .n = 2};
     p->ins[p->count++] = i;
     k->end = p->count;
   }

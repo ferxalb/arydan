@@ -241,7 +241,7 @@ static void reversed(IR *r) {
     k->at = at;
     k->first = r->count;
     for (unsigned j = 0; j < 2; j++) {
-      Inst i = {.op = EQ, .type = BOOL, .at = at, .n = 2};
+      Inst i = {.op = EQ, .type = BOOL, .elem = U64, .at = at, .n = 2};
       r->ins[r->count++] = i;
     }
     k->end = r->count;

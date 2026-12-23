@@ -1,5 +1,138 @@
 # Recorded results
 
+## Type & Data Core
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is the accelerated tree before typed values, "new" the tree with them. Method: the median of 31 fresh processes per side, alternated and pinned to one processor; 41 for commands. "Ratio" is new over old, the median of paired ratios. Running the old GCC build against itself gave ratios from 0.99 to 1.04, most within 0.01. See [how to reproduce](README.md).
+
+### Lexing, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/lex | 0.1 / 0.1 | 0.74 | 0.2 / 0.1 | 0.70 |
+| nested/lex | 1.9 / 1.5 | 0.80 | 2.9 / 2.2 | 0.76 |
+| terms/lex | 11.8 / 10.1 | 0.81 | 12.4 / 8.4 | 0.67 |
+| names/lex | 54.9 / 41.3 | 0.73 | 43.2 / 33.9 | 0.80 |
+| deep/lex | 19.9 / 17.5 | 0.88 | 14.9 / 10.3 | 0.69 |
+| cfg/lex | 35.5 / 21.2 | 0.73 | 23.8 / 16.4 | 0.69 |
+
+### Parsing with name resolution and lowering, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/parse | 2.6 / 2.7 | 1.04 | 3.2 / 3.4 | 1.06 |
+| nested/parse | 6.9 / 6.8 | 0.98 | 6.3 / 6.0 | 0.94 |
+| terms/parse | 36.0 / 33.4 | 0.95 | 31.5 / 33.3 | 1.05 |
+| literal/parse | 45.2 / 41.2 | 0.90 | 38.7 / 35.1 | 0.90 |
+| names/parse | 116.9 / 111.9 | 0.94 | 148.1 / 138.3 | 0.93 |
+| deep/parse | 72.1 / 70.4 | 0.97 | 66.7 / 59.5 | 0.91 |
+| cfg/parse | 68.8 / 64.8 | 0.94 | 59.4 / 52.6 | 0.89 |
+
+### Validation, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/validate | 0.1 / 0.1 | 0.99 | 0.2 / 0.2 | 1.03 |
+| nested/validate | 1.8 / 1.7 | 0.93 | 2.4 / 2.6 | 1.07 |
+| terms/validate | 32.6 / 26.6 | 0.82 | 18.0 / 19.7 | 1.09 |
+| literal/validate | 43.8 / 37.3 | 0.84 | 26.2 / 27.1 | 1.03 |
+| names/validate | 12.9 / 11.4 | 0.85 | 17.7 / 17.5 | 0.99 |
+| deep/validate | 30.6 / 30.1 | 0.98 | 28.7 / 29.2 | 1.02 |
+| cfg/validate | 56.0 / 52.9 | 0.96 | 49.1 / 41.7 | 0.99 |
+| hostile/validate | 43.1 / 43.4 | 1.00 | 43.6 / 45.1 | 1.03 |
+
+### Compilation, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/compile | 0.5 / 0.5 | 0.97 | 0.8 / 0.8 | 0.99 |
+| nested/compile | 5.9 / 5.5 | 0.94 | 10.4 / 10.0 | 0.96 |
+| terms/compile | 72.0 / 65.3 | 0.91 | 49.9 / 52.0 | 1.05 |
+| literal/compile | 97.3 / 84.3 | 0.86 | 63.0 / 60.4 | 0.96 |
+| names/compile | 164.1 / 154.3 | 0.94 | 166.5 / 155.8 | 0.94 |
+| deep/compile | 135.1 / 115.5 | 0.84 | 82.3 / 67.6 | 0.82 |
+| cfg/compile | 128.4 / 124.4 | 0.98 | 186.1 / 177.5 | 0.95 |
+
+### C emission, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/emit | 0.9 / 0.9 | 1.03 | 1.3 / 1.3 | 1.02 |
+| nested/emit | 30.2 / 31.0 | 1.02 | 28.9 / 29.3 | 1.02 |
+| terms/emit | 620.4 / 628.2 | 1.01 | 465.7 / 460.2 | 1.01 |
+| literal/emit | 512.5 / 526.3 | 1.01 | 430.7 / 434.0 | 1.00 |
+| names/emit | 144.6 / 149.2 | 1.03 | 151.3 / 155.9 | 1.03 |
+| deep/emit | 211.9 / 213.8 | 1.01 | 201.5 / 204.2 | 1.01 |
+| cfg/emit | 223.1 / 223.6 | 1.00 | 356.5 / 361.5 | 1.01 |
+
+### Interpretation, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/eval | 0.049 / 0.057 | 1.17 | 0.061 / 0.067 | 1.10 |
+| nested/eval | 76.6 / 82.5 | 1.07 | 75.1 / 78.9 | 1.03 |
+| literal/eval | 6.4 / 7.7 | 1.20 | 5.6 / 6.8 | 1.21 |
+| arith/eval | 5754.3 / 5658.4 | 0.98 | 6033.0 / 6149.4 | 1.02 |
+| gcd/eval | 1997.3 / 2035.8 | 1.01 | 2299.9 / 2375.4 | 1.03 |
+| primes/eval | 6317.4 / 6600.4 | 1.04 | 7350.3 / 7592.3 | 1.03 |
+| collatz/eval | 10579.6 / 11055.3 | 1.01 | 9685.7 / 10022.4 | 1.04 |
+| calls/eval | 3653.5 / 3949.5 | 1.08 | 5478.3 / 5929.8 | 1.06 |
+| scan/eval | 5376.6 / 5611.5 | 1.04 | 4680.4 / 4898.8 | 1.04 |
+| stencil/eval | 3372.1 / 3469.0 | 1.03 | 2885.8 / 2908.0 | 1.01 |
+| churn/eval | 1585.4 / 1632.7 | 1.04 | 1373.0 / 1413.8 | 1.03 |
+| copies/eval | 506.2 / 441.5 | 1.05 | 339.1 / 351.1 | 1.04 |
+
+### Rejection, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| rejected/reject | 117.9 / 101.8 | 0.86 | 106.0 / 84.9 | 0.80 |
+
+Lexing, emission, compilation and rejection stayed within 5%, apart from one row below. These cases exceeded it, and noise does not explain them. The target of no regression beyond 5% is therefore not met for the interpreter, nor for a few Clang front-end cases.
+
+| Case | GCC | Clang | Cause |
+| --- | --- | --- | --- |
+| `literal/eval` | 1.20 | 1.21 | frame setup now classifies every instruction, about 1.3 microseconds for some 3,000 |
+| `small/eval` | 1.17 | 1.10 | the same setup, 6 to 8 nanoseconds |
+| `calls/eval` | 1.08 | 1.07 | calls and returns test for struct values |
+| `nested/eval` | 1.07 | 1.03 | not isolated |
+| `copies/eval` | 1.05 | 1.04 | not isolated |
+| `terms/validate` | 0.82 | 1.09 | added type checks, with Clang only |
+| `nested/validate` | 0.93 | 1.07 | the same |
+| `small/parse` | 1.04 | 1.06 | not isolated |
+| `terms/compile` | 0.91 | 1.05 | added type checks, with Clang only |
+
+### Command line, milliseconds (old / new)
+
+| Command | GCC build | ratio | Clang build | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 0.86 / 0.86 | 0.99 | 0.82 / 0.83 | 1.01 |
+| cli/check | 0.93 / 0.92 | 1.01 | 1.19 / 1.22 | 1.03 |
+| cli/run | 0.99 / 0.98 | 0.99 | 1.29 / 1.29 | 1.00 |
+| cli/build-O0 | 38.44 / 38.22 | 0.99 | 51.61 / 51.84 | 1.00 |
+| cli/build-O2 | 63.55 / 63.51 | 1.00 | 75.84 / 76.03 | 1.00 |
+
+### Native execution
+
+For programs that use no new feature the emitted C is byte for byte unchanged, so native execution of them cannot differ. This was checked by comparing emitted C across 65,929 accepted mutants of the existing programs. Linked sizes of the kernels are unchanged.
+
+### Memory and size
+
+| Measure | Old | New |
+| --- | --- | --- |
+| Peak heap of one `compile`, small program | 175,584 B | 190,504 B |
+| Peak heap of one `compile`, about 900 blocks | 339,920 B | 349,336 B |
+| Peak heap of the parse step alone | 45,752 B | 51,256 B |
+| Peak heap of one `evaluate`, `calls` | 936 B | 984 B |
+| Peak heap of one `evaluate`, `literal` | 87,720 B | 90,808 B |
+| `erydan` binary, stripped, GCC | 67,800 B | 100,568 B |
+| `erydan` binary, stripped, Clang | 59,952 B | 88,632 B |
+| Code section, GCC | 53,354 B | 90,059 B |
+| Code section, Clang | 46,412 B | 78,771 B |
+
+Allocation counts are unchanged, and peak resident memory of the measured stages fell slightly. The binary grew by about half, and its code section by about 70%, because the lexer, parser, validator, interpreter and emitter each handle nine integer types, typed storage, structs and enums, and layout is new.
+
+A typed buffer or array takes its element width per element, rounded up to eight bytes per allocation, so 1,048,576 `u8` elements take 1 MiB where `u64` elements take 8 MiB. The allocation-failure test asserts this bound for the interpreter.
+
 ## Core acceleration
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is the tree before the acceleration work, built from the same sources for the benchmark tools. Each figure is the median of 31 fresh processes per side, alternated, pinned to one processor, on a warm cache. "Ratio" is new over old, the median of paired ratios. Running one build against itself moved medians by up to about 6%, so treat smaller differences as noise. Only software timers were used. See [how to reproduce](README.md).

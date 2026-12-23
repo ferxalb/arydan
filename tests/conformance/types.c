@@ -1,9 +1,10 @@
-/* Type & Data Core: diagnostics, semantics, traps, limits on both sides,
-   layout, exhaustive 8-bit operations, every width's boundaries, hostile EryIR
-   and host allocation failure. Expected numbers come from
+/* Type & Data Core: earlier sources, diagnostics, semantics, traps, limits on
+   both sides, layout, exhaustive 8-bit operations, every width's boundaries,
+   hostile EryIR and host allocation failure. Expected numbers come from
    tests/differential/wide.h or are written out by hand. */
 #include "../differential/wide.h"
 #include "ir/internal.h"
+#include "tables.h"
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -68,6 +69,65 @@ static void value(int line, const char *s, uint64_t want) {
   "enum C:u8{R=1,G=2}enum W:u32{Z=0,H=4294967295}"                             \
   "struct P{x:u8,y:i32}struct Q{p:P,c:C,on:bool}"
 
+/* Sources from before numbers had prefixes and suffixes. There a number ended
+   at its first letter, so putting a space at that point changes nothing but the
+   spans. Each value is also written out from that rule. */
+static void legacy_numbers(void) {
+  static const char *const digits[] = {"0", "5", "00", "255"};
+  static const char *const words[] = {
+      "u8",  "u16", "u32", "u64",   "i8",  "i16",  "i32",   "i64",
+      "x1",  "xf",  "xF0", "xffu8", "x1g", "b1",   "b10",   "b1u8",
+      "b12", "x",   "b",   "b1x",   "xu8", "u8u8", "x1i64", "u8_"};
+  /* # is the word, @ the digits and the word. */
+  static const struct {
+    const char *source;
+    unsigned value, times; /* value plus times the digits */
+  } shapes[] = {
+      {M "let #=2 let X=@}", 2, 0},
+      {M "let #=2 let X=@+X}", 2, 1},
+      {"fn #(X:u64)->u64{X+10}" M "let A=@(5)}", 15, 0},
+      {"fn #(X:u64)->u64{X+10}" M "let mut A=1 A=@ (A)}", 10, 1},
+      {"fn #()->u64{9}" M "let mut A=[1,2] A[1]=@()}", 9, 0},
+      {M "let #=@}", 0, 1},
+      {M "let #=1+@*3}", 3, 3},
+      {M "let mut #=@=7 #}", 7, 0},
+      {M "let mut #:u64=@=7 #}", 7, 0},
+      {M "let mut #=1 let Y=@=7 #+Y}", 7, 1},
+      {M "let mut #=[1,2] if true{let Y=@[0]=9} #[0]}", 9, 0},
+      {M "let #=[8,9] let Y=@[1]}", 9, 0},
+      {"fn F(#:u64)->u64{let Y=@}" M "F(3)}", 3, 0},
+      {"fn F(#:u64[])->u64{let Y=@[1]}" M "let A=[4,6] F(A[..])}", 6, 0},
+      {M "let mut #=1 let mut I=0 while I<3{I=I+1 let Y=@=#+Y} #}", 1, 3}};
+  for (unsigned c = 0; c < sizeof shapes / sizeof *shapes; c++)
+    for (unsigned w = 0; w < sizeof words / sizeof *words; w++)
+      for (unsigned d = 0; d < sizeof digits / sizeof *digits; d++)
+        for (unsigned space = 0; space < 2; space++) {
+          char s[256];
+          size_t n = 0;
+          for (const char *q = shapes[c].source; *q; q++)
+            n += (size_t)(*q == '#'
+                              ? snprintf(s + n, sizeof s - n, "%s", words[w])
+                          : *q == '@'
+                              ? snprintf(s + n, sizeof s - n, "%s%s%s",
+                                         digits[d], space ? " " : "", words[w])
+                              : snprintf(s + n, sizeof s - n, "%c", *q));
+          VALUE(s, shapes[c].value +
+                       shapes[c].times * strtoull(digits[d], NULL, 10));
+        }
+  /* A trap keeps the span it had. */
+  AT(402, M "let u8=2 let z=0 let x=1u8", "/", "z}");
+  AT(401, "fn x1(x:u64)->u64{x}" M "let a=0x1(5)", "-", "9}");
+  /* The word is a literal's own when nothing it could name is in scope. */
+  VALUE(M "if true{let u8=9} let x=1u8 cast(u64,x)}", 1);
+  VALUE("fn f(u8:u64)->u64{u8}" M "let x=1u8 cast(u64,x)}", 1);
+  VALUE(M "let x=0x10 let x10=3 x+x10}", 19);
+  VALUE("fn f()->u64{let x=0b11 x}fn b11()->u64{7}" M "f()+b11()}", 10);
+  VALUE("struct xff{u8:u64}" M "let s=xff{u8:0xff} s.u8+cast(u64,1u8)}", 256);
+  VALUE(M "let u8=7 let x=1u16 u8+cast(u64,x)}", 8);
+  /* A name in scope wins, so mixing the two readings is never silent. */
+  AT(208, M "let u8=2 let x:u8=", "1", "u8 0}");
+  AT(105, M "let u8=1u8 ", "let", " x=0 x}");
+}
 static void diagnostics(void) {
   /* Literals. */
   AT(203, M "let x=", "256u8", " 0}");
@@ -507,7 +567,8 @@ static void operands(const Subject *t, Operation op, const Kind *k, uint64_t x,
     exit(1);
   }
 }
-/* Every operand pair of the 8-bit types, for every operation. */
+/* Every operand pair of the 8-bit types, for every operation, including the
+   pairs that trap. This sweep runs in the interpreter only. */
 static void exhaustive(void) {
   for (unsigned t = 0; t < KINDS; t += 4)
     for (Operation op = W_ADD; op <= W_NEG; op++) {
@@ -641,6 +702,7 @@ static void malformed_ir(void) {
   Error e;
   Program *p = build(shape, &e);
   REQUIRE(p);
+  clear_unused(&p->ir);
   const IR *good = &p->ir;
   IR *bad = malloc(sizeof *bad);
   REQUIRE(bad && validate(good) && good->nt == 4);
@@ -842,6 +904,7 @@ static void host_failure(void) {
   release(p);
 }
 int main(void) {
+  legacy_numbers();
   diagnostics();
   diagnostics_types();
   semantics();

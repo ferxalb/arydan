@@ -133,13 +133,48 @@ static unsigned suffix_at(const unsigned char *s, unsigned n, unsigned b,
   }
   return 0;
 }
-/* Consumes a number with a prefix or a letter after its digits, starting at a,
-   and returns its end. */
-static unsigned numeral(Parser *p, unsigned a) {
+/* FNV-1a. A source can collide names on purpose, which costs at most a scan of
+   the SYMS names the limit allows. */
+static uint32_t hash(const unsigned char *s, unsigned n) {
+  uint32_t h = UINT32_C(2166136261);
+  for (unsigned i = 0; i < n; i++)
+    h = (h ^ s[i]) * UINT32_C(16777619);
+  return h;
+}
+/* The symbol a name was interned as, plus one, or 0. Adds nothing. */
+static unsigned interned(const Parser *p, unsigned start, unsigned n) {
+  const unsigned char *s = p->src + start;
+  unsigned at = hash(s, n) % INDEXED;
+  for (; p->index[at]; at = (at + 1) % INDEXED) {
+    Span a = p->names[p->index[at] - 1];
+    if (n == a.end - a.start && !memcmp(s, p->src + a.start, n))
+      return p->index[at];
+  }
+  return 0;
+}
+/* Whether the word at s[b] is a binding in scope, the one being initialized or
+   an earlier function. Before numbers had prefixes and suffixes, a number ended
+   at its first letter and such a word began the next statement or the tail, as
+   in `let a=5u64(3)`. No other word there could be accepted, so splitting
+   exactly these keeps every earlier program. */
+static bool separate(const Parser *p, unsigned b) {
+  unsigned end = b;
+  while (end < p->ir->bytes && (letter(p->src[end]) || digit(p->src[end])))
+    end++;
+  unsigned id = interned(p, b, end - b);
+  return id && (id == p->naming || p->bind[id - 1].type ||
+                resolve(p->ir, id - 1) >= 0);
+}
+/* External so that this rare path stays out of the token loop. The end of the
+   number at s[a], whose leading digits stop at the letter s[b].
+ */
+unsigned numeral(Parser *p, unsigned a, unsigned b) {
   const unsigned char *s = p->src;
-  unsigned n = p->ir->bytes, b = a + 1, w = 0;
+  unsigned n = p->ir->bytes, w = 0;
   bool prefixed = false;
-  if (s[a] == '0' && b + 1 < n &&
+  if (separate(p, b))
+    return b;
+  if (s[a] == '0' && b == a + 1 && b + 1 < n &&
       ((s[b] == 'x' && hex(s[b + 1])) ||
        (s[b] == 'b' && (s[b + 1] == '0' || s[b + 1] == '1')))) {
     bool binary = s[b] == 'b';
@@ -147,9 +182,7 @@ static unsigned numeral(Parser *p, unsigned a) {
     b++;
     while (b < n && (binary ? s[b] == '0' || s[b] == '1' : hex(s[b])))
       b++;
-  } else
-    while (b < n && digit(s[b]))
-      b++;
+  }
   if (suffix_at(s, n, b, &w))
     return b + w;
   if (prefixed && b < n && (letter(s[b]) || digit(s[b])))
@@ -220,7 +253,7 @@ void advance(Parser *p) {
       b++;
     /* Only a base prefix or a suffix puts a letter here. */
     if (b < n && letter(s[b]))
-      b = numeral(p, a);
+      b = numeral(p, a, b);
     p->kind = TK_NUM;
   } else if (b < n && (two = pair(c, s[b])) != 0) {
     b++;
@@ -242,14 +275,6 @@ bool take(Parser *p, unsigned k) {
 }
 bool need(Parser *p, unsigned k) {
   return take(p, k) || fail(p, 102, p->tok, "unexpected token");
-}
-/* FNV-1a. A source can collide names on purpose, which costs at most a scan of
-   the SYMS names the limit allows. */
-static uint32_t hash(const unsigned char *s, unsigned n) {
-  uint32_t h = UINT32_C(2166136261);
-  for (unsigned i = 0; i < n; i++)
-    h = (h ^ s[i]) * UINT32_C(16777619);
-  return h;
 }
 bool name(Parser *p, unsigned *id) {
   Span t = p->tok;
@@ -286,15 +311,8 @@ unsigned type_here(Parser *p) {
     if (word(p, names[i].text))
       return names[i].type;
   /* A declared name is already interned, so this adds nothing for one. */
-  unsigned n = p->tok.end - p->tok.start;
-  unsigned at = hash(p->src + p->tok.start, n) % INDEXED;
-  for (; p->index[at]; at = (at + 1) % INDEXED) {
-    Span a = p->names[p->index[at] - 1];
-    if (n == a.end - a.start &&
-        !memcmp(p->src + p->tok.start, p->src + a.start, n))
-      return p->bind[p->index[at] - 1].nominal;
-  }
-  return 0;
+  unsigned id = interned(p, p->tok.start, p->tok.end - p->tok.start);
+  return id ? p->bind[id - 1].nominal : 0;
 }
 /* A type held by value. Storage and view types are spelled separately. */
 bool type(Parser *p, unsigned char *out) {

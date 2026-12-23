@@ -8,6 +8,8 @@ Extends ADR 004 and ADR 013. Semantics are in [semantics](../language/semantics.
 
 **Unsuffixed numbers stay `u64`.** No existing program changes meaning, and no inference pass is needed.
 
+**A name in use ends a number.** Earlier programs could write a name directly after a number, and `5u64(3)` or `0x1` would silently read differently as a literal. The lexer therefore asks whether the word is a visible binding or function before it reads a prefix or suffix. The word could not be accepted there otherwise, so this keeps every earlier program and costs a lookup only when a letter follows the digits. Breaking earlier sources is acceptable when it buys speed or a simpler language. Here it would buy neither: plain numbers pay nothing.
+
 **No new reserved words.** Type names and `struct` and `enum` are recognized by position, builtins by not being declared functions.
 
 **Declare before use.** A type refers only to earlier types. Recursive layouts cannot be written, the validator checks the same order, and layout needs one pass.

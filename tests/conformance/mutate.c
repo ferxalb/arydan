@@ -4,6 +4,7 @@
 
    mutate SOURCE_CASES IR_CASES SEED_FILE... */
 #include "ir/internal.h"
+#include "tables.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -241,6 +242,7 @@ int main(int argc, char **argv) {
     valid[n] = compile((const unsigned char *)s, got, &e);
     if (!valid[n])
       die("a seed does not compile");
+    clear_unused(&valid[n]->ir);
   }
   sink = tmpfile();
   if (!sink)

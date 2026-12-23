@@ -20,6 +20,35 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      # The runner images ship an older CMake than the floor. Fetch the pinned
+      # official release, check its digest, then unpack it outside the checkout.
+      - name: Provision CMake
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux)
+              name=cmake-4.5.2-linux-x86_64 ext=tar.gz bin=bin
+              sum=0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a ;;
+            macOS)
+              name=cmake-4.5.2-macos-universal ext=tar.gz bin=CMake.app/Contents/bin
+              sum=55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778 ;;
+            Windows)
+              name=cmake-4.5.2-windows-x86_64 ext=zip bin=bin
+              sum=146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d ;;
+            *) exit 1 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          gh release download v4.5.2 --repo Kitware/CMake --pattern "$name.$ext"
+          if [ "$RUNNER_OS" = macOS ]; then check="shasum -a 256"; else check=sha256sum; fi
+          echo "$sum *$name.$ext" | $check -c -
+          cmake -E tar xf "$name.$ext"
+          echo "$RUNNER_TEMP/$name/$bin" >> "$GITHUB_PATH"
+      - name: Confirm CMake
+        shell: bash
+        run: cmake --version | grep -F 'version 4.5.2'
       - run: cmake -P tooling/public.cmake
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSANITIZE=${{ matrix.sanitize }}
       - run: cmake --build build --config Release --parallel 4

@@ -34,7 +34,7 @@ fn main() -> u64 {
 }
 ```
 
-Windows is experimental: the interpreter and checks are built there, and there is no native driver.
+Windows is not supported: CI does not build or test it, and there is no native driver.
 
 Native builds use `-O2`. Add `--opt 0` for a debugging build, and `--json` to print the [build record](schemas/build.v1.json).
 

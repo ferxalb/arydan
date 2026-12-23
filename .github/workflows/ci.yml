@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [ubuntu-24.04, macos-15]
         sanitize: [OFF]
         include:
           - os: ubuntu-24.04
@@ -30,21 +30,18 @@ jobs:
           set -euo pipefail
           case "$RUNNER_OS" in
             Linux)
-              name=cmake-4.5.2-linux-x86_64 ext=tar.gz bin=bin
+              name=cmake-4.5.2-linux-x86_64 bin=bin
               sum=0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a ;;
             macOS)
-              name=cmake-4.5.2-macos-universal ext=tar.gz bin=CMake.app/Contents/bin
+              name=cmake-4.5.2-macos-universal bin=CMake.app/Contents/bin
               sum=55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778 ;;
-            Windows)
-              name=cmake-4.5.2-windows-x86_64 ext=zip bin=bin
-              sum=146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d ;;
             *) exit 1 ;;
           esac
           cd "$RUNNER_TEMP"
-          gh release download v4.5.2 --repo Kitware/CMake --pattern "$name.$ext"
+          gh release download v4.5.2 --repo Kitware/CMake --pattern "$name.tar.gz"
           if [ "$RUNNER_OS" = macOS ]; then check="shasum -a 256"; else check=sha256sum; fi
-          echo "$sum *$name.$ext" | $check -c -
-          cmake -E tar xf "$name.$ext"
+          echo "$sum *$name.tar.gz" | $check -c -
+          cmake -E tar xf "$name.tar.gz"
           echo "$RUNNER_TEMP/$name/$bin" >> "$GITHUB_PATH"
       - name: Confirm CMake
         shell: bash

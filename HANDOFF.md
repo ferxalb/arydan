@@ -29,7 +29,8 @@ Record host and target by OS name, major version and architecture only, as set o
 * Old against new: 400,000 source mutations. All 65,929 that the earlier compiler accepted gave the same verdict, result, trap span and emitted C.
 * Performance: benchmarks/results.md. Lexing, compilation and emission are level or faster except one Clang case at 1.055. The target of no regression beyond 5% is not met for `literal/eval` (1.21), `small/eval` (1.17), `calls/eval` (1.08), `nested/eval` (1.07), `copies/eval` (1.05) and, with Clang, `terms/validate` (1.09), `nested/validate` (1.07) and `small/parse` (1.06).
 * Size: the stripped `erydan` binary grew about 48% (GCC 67,800 to 100,568 bytes, Clang 59,952 to 88,632) and its code section about 70%. Peak heap of a small compile rose from 175,584 to 190,504 bytes.
-* Not run for this change: macOS, Windows, hosted CI, Memcheck, coverage-guided fuzzing, model checking.
+* Hosted CI on commit dbca597: Ubuntu 24 x86_64 passed in Release and with sanitizers. macOS 15 arm64 has no result, because no hosted runner accepted the jobs in three attempts. Windows failed to build three test files under MSVC (tests/conformance/types.c, tests/differential/typed.c and reference.c); the library and `erydan` built. The Windows job has since been removed at the maintainer's request.
+* Not run for this change: macOS, Windows tests, Linux arm64, macOS x86_64, Memcheck, coverage-guided fuzzing, model checking.
 
 ## Risks and limits
 
@@ -37,9 +38,9 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 
 ## Dependency-ordered backlog
 
-1. **Recommended next task**: run the hosted CI on macOS and Windows for this change, and check the new test files under MSVC /W4 /WX.
+1. **Recommended next task**: get a hosted macOS result for this change.
 2. Close the remaining interpreter regressions: frame setup classifies each instruction on every run, and calls test for struct values.
-3. Give Windows a native driver, or state that Windows stays interpreter-only. Also move the checkout action to a release that runs on the current action runtime.
+3. Move the checkout action to a release that runs on the current action runtime.
 4. Let a callee write caller storage through an exclusive, call-scoped loan, with overlap rejection in the validator.
 5. Arrays of structs and tagged unions, once element access has a rule for aggregates.
 6. Retain declaration spellings and expose a revision-bound read-only symbol and direct-dependency query using the existing schemas. Leave writes disabled.

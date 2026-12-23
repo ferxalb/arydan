@@ -9,7 +9,11 @@ enum {
   OPS = 3072,
   FUNCS = 64,
   ARGS = 8,
-  WORK = 100000
+  WORK = 100000,
+  BLOCKS = 1024,
+  SLOTS = 4096,
+  NEST = 32,
+  FUEL = 10000000 /* interpreter only, not part of program meaning */
 };
 typedef struct {
   unsigned start, end;

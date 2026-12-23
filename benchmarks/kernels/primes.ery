@@ -1,0 +1,23 @@
+fn is_prime(n: u64) -> bool {
+    if n < 2 { return false }
+    if n < 4 { return true }
+    if n % 2 == 0 { return false }
+    let mut d = 3
+    while d <= n / d {
+        if n % d == 0 { return false }
+        d = d + 2
+    }
+    true
+}
+fn kernel(n: u64, seed: u64) -> u64 {
+    let mut x = seed
+    let mut count = 0
+    while x < n {
+        if is_prime(x) && x % 10 != 5 { count = count + 1 }
+        x = x + 1
+    }
+    count
+}
+fn main() -> u64 {
+    kernel(10, 1)
+}

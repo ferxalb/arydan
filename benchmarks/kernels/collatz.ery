@@ -1,0 +1,18 @@
+fn kernel(n: u64, seed: u64) -> u64 {
+    let mut start = seed
+    let mut longest = 0
+    while start < n {
+        let mut x = start
+        let mut steps = 0
+        while x != 1 {
+            if x % 2 == 0 { x = x / 2 } else { x = 3 * x + 1 }
+            steps = steps + 1
+        }
+        if steps > longest { longest = steps }
+        start = start + 1
+    }
+    longest
+}
+fn main() -> u64 {
+    kernel(10, 1)
+}

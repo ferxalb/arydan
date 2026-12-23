@@ -20,7 +20,8 @@ else()
     add_link_options(-fsanitize=address,undefined)
   endif()
 endif()
-add_library(ery STATIC compiler/compile.c compiler/frontend/parser.c compiler/semantic/names.c
+add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/frontend/lower.c
+  compiler/frontend/expr.c compiler/frontend/parser.c compiler/semantic/names.c
   compiler/ir/validate.c interpreter/eval.c compiler/backend/c/emit.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 add_executable(erydan driver/main.c)
@@ -39,4 +40,30 @@ if(BUILD_TESTING)
   add_test(NAME protocol COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -P ${PROJECT_SOURCE_DIR}/tests/differential/cli.cmake)
   set_tests_properties(core protocol PROPERTIES TIMEOUT 120)
+  add_executable(control_test tests/conformance/control.c)
+  target_link_libraries(control_test PRIVATE ery)
+  target_include_directories(control_test PRIVATE compiler)
+  add_test(NAME control COMMAND control_test)
+  set_tests_properties(control PROPERTIES TIMEOUT 120)
+  add_executable(generated_tool tests/differential/generated.c)
+  target_link_libraries(generated_tool PRIVATE ery)
+  if(NOT MSVC)
+    set(strict ON)
+  endif()
+  if(SANITIZE AND NOT MSVC)
+    set(generated_sanitize "-fsanitize=undefined;-fno-sanitize-recover=all")
+  endif()
+  add_test(NAME native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Dtool=$<TARGET_FILE:generated_tool> -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
+    -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/native.cmake)
+  set_tests_properties(native PROPERTIES TIMEOUT 170)
+  if(native)
+    add_executable(bench_runner benchmarks/bench.c)
+    target_link_libraries(bench_runner PRIVATE ery)
+    add_custom_target(bench
+      COMMAND bench_runner $<TARGET_FILE:erydan> $<TARGET_FILE:generated_tool>
+        ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR}/benchmarks ${CMAKE_CURRENT_BINARY_DIR}/bench-work
+      DEPENDS erydan generated_tool USES_TERMINAL VERBATIM)
+  endif()
 endif()

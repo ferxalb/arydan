@@ -1,6 +1,6 @@
 # Ownership proposal
 
-Only copyable integers exist. No ownership checker runs. Reject reference syntax until its full dataflow path is implemented.
+Only copyable integers and booleans exist. No ownership checker runs. Reject reference syntax until its full dataflow path is implemented.
 
 Start with affine owners and deterministic destruction. A non-copy assignment, argument or return moves the resource and invalidates its old place. At CFG joins require initialization on all predecessors and conservatively union active loans. Reject partial moves initially. For each place include overlapping projections, treating unknown indexes as overlapping. Allow many read loans or one exclusive loan. Freeze an owner against incompatible writes, moves and destruction until all conflicting loans end. Start with lexical regions and no escaping local borrows. Reject unresolved lifetime relationships.
 

@@ -32,7 +32,7 @@ static void malformed(void) {
   reject("fn other()->u64{0}", 201, 3, 8);
   reject("fn main()->i64{0}", 202, 11, 14);
   reject("fn main()->u64{18446744073709551616}", 203, 15, 35);
-  reject("fn main()->u64{1*2}", 101, 16, 17);
+  reject("fn main()->u64{1^2}", 101, 16, 17);
   reject("fn main()->u64{\xf0\x9f\x92\xa1}", 101, 15, 19);
   reject("fn main()->u64{1", 105, 16, 16);
   reject("fn main()->u64{1} fn", 102, 18, 20);

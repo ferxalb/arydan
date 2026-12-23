@@ -1,208 +1,269 @@
-#include "ir/internal.h"
+#include "frontend/parser.h"
 #include <stdlib.h>
 #include <string.h>
-enum { ID = 256, NUM, ARROW, FN, LET, BAD, SYMS = 2048 };
-typedef struct {
-  IR *ir;
-  const unsigned char *src;
-  Error *err;
-  Span tok, names[SYMS];
-  unsigned ns, kind, locals[SYMS];
-} Parser;
-static bool fail(Parser *p, unsigned code, Span at, const char *msg) {
-  if (!p->err->code)
-    *p->err = (Error){code, at, msg};
-  return false;
+static bool statement(Parser *, unsigned);
+static bool condition(Parser *p, Value *v) {
+  if (!expression(p, v, 0))
+    return false;
+  return v->type == BOOL || fail(p, 208, v->at, "type mismatch");
 }
-static unsigned width(unsigned c) {
-  return c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
+static void declare(Parser *p, unsigned id, Bind b) {
+  p->bind[id] = b;
+  p->scope[p->nscope++] = id;
 }
-static bool utf8(Parser *p) {
-  for (unsigned i = 0; i < p->ir->bytes;) {
-    unsigned c = p->src[i], w = width(c), j = 1;
-    if (c < 128) {
-      i++;
+static bool block(Parser *p, unsigned depth) {
+  if (depth > NEST)
+    return fail(p, 2, p->tok, "nesting limit");
+  if (!need(p, '{'))
+    return false;
+  unsigned mark = p->nscope;
+  while (p->kind != '}')
+    if (!statement(p, depth))
+      return false;
+  while (p->nscope > mark)
+    p->bind[p->scope[--p->nscope]].type = 0;
+  advance(p);
+  return true;
+}
+static bool let(Parser *p) {
+  advance(p);
+  Bind b = {.mut = take(p, TK_MUT)};
+  Span at = p->tok;
+  unsigned id;
+  unsigned char declared = 0;
+  if (!name(p, &id))
+    return false;
+  if (p->bind[id].type)
+    return fail(p, 207, at, "duplicate binding");
+  if (take(p, ':') && !type(p, &declared))
+    return false;
+  Value v = {0};
+  bool value = take(p, '=');
+  if (!value && (!b.mut || !declared))
+    return need(p, '=');
+  if (value) {
+    if (!expression(p, &v, 0))
+      return false;
+    if (declared && v.type != declared)
+      return fail(p, 208, v.at, "type mismatch");
+  }
+  b.type = value ? v.type : declared;
+  b.index = v.reg;
+  if (b.mut) {
+    if (!new_slot(p, b.type, at, &b.index))
+      return false;
+    if (value) {
+      if (!store(p, b.index, v.reg, at))
+        return false;
+      initialize(p, b.index);
+    }
+  }
+  declare(p, id, b);
+  return true;
+}
+/* The name is consumed and '=' is the current token. */
+static bool assignment(Parser *p, unsigned id, Span at) {
+  Bind b = p->bind[id];
+  if (!b.type)
+    return fail(p, 204, at, "unknown local");
+  if (!b.mut)
+    return fail(p, 209, at, "binding is not mutable");
+  advance(p);
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (v.type != b.type)
+    return fail(p, 208, v.at, "type mismatch");
+  if (!store(p, b.index, v.reg, at))
+    return false;
+  initialize(p, b.index);
+  return true;
+}
+/* Ends a branch that can fall through. Returns the block to patch, or 0. */
+static unsigned leave(Parser *p, Span at) {
+  if (!p->live)
+    return 0;
+  close_block(p, JUMP, 0, at);
+  return p->block;
+}
+static bool conditional(Parser *p, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  Value c;
+  if (!condition(p, &c))
+    return false;
+  unsigned head = p->block;
+  close_block(p, BRANCH, c.reg, at);
+  Init before = p->init;
+  if (!open_block(p, at))
+    return false;
+  p->ir->blocks[head].to = (uint16_t)p->block;
+  if (!block(p, depth + 1))
+    return false;
+  /* Block 0 is the first entry, so it can never end a branch. */
+  unsigned yes = leave(p, at), no = 0;
+  Init after = p->init;
+  bool yes_live = p->live, no_live = true, other = false;
+  p->init = before;
+  p->live = true;
+  if (take(p, TK_ELSE)) {
+    other = true;
+    if (!open_block(p, at))
+      return false;
+    p->ir->blocks[head].other = (uint16_t)p->block;
+    if (p->kind == TK_IF) {
+      if (depth >= NEST)
+        return fail(p, 2, p->tok, "nesting limit");
+      if (!conditional(p, depth + 1))
+        return false;
+    } else if (!block(p, depth + 1))
+      return false;
+    no_live = p->live;
+    no = leave(p, at);
+  }
+  p->live = yes_live || no_live;
+  if (!p->live)
+    return true;
+  if (!open_block(p, at))
+    return false;
+  if (!other)
+    p->ir->blocks[head].other = (uint16_t)p->block;
+  if (yes)
+    p->ir->blocks[yes].to = (uint16_t)p->block;
+  if (no)
+    p->ir->blocks[no].to = (uint16_t)p->block;
+  /* Join: intersect the branches that fall through. */
+  if (yes_live && no_live)
+    for (unsigned w = 0; w < SLOTS / 64; w++)
+      p->init.bits[w] &= after.bits[w];
+  else if (yes_live)
+    p->init = after;
+  return true;
+}
+static bool loop(Parser *p, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  unsigned before_loop = p->block;
+  close_block(p, JUMP, 0, at);
+  if (!open_block(p, at))
+    return false;
+  unsigned header = p->block;
+  p->ir->blocks[before_loop].to = (uint16_t)header;
+  Value c;
+  if (!condition(p, &c))
+    return false;
+  unsigned head = p->block;
+  close_block(p, BRANCH, c.reg, at);
+  Init before = p->init;
+  if (!open_block(p, at))
+    return false;
+  p->ir->blocks[head].to = (uint16_t)p->block;
+  if (!block(p, depth + 1))
+    return false;
+  unsigned back = leave(p, at);
+  if (back)
+    p->ir->blocks[back].to = (uint16_t)header;
+  p->init = before;
+  p->live = true;
+  if (!open_block(p, at))
+    return false;
+  p->ir->blocks[head].other = (uint16_t)p->block;
+  return true;
+}
+static bool result(Parser *p, const Value *v, Span at) {
+  if (v->type != p->fn->returns)
+    return fail(p, 208, v->at, "type mismatch");
+  close_block(p, RETURN, v->reg, at);
+  p->live = false;
+  return true;
+}
+static bool reachable(Parser *p) {
+  if (p->live)
+    return true;
+  if (!p->kind)
+    return fail(p, 102, p->tok, "unexpected token");
+  return fail(p, 212, p->tok, "unreachable code");
+}
+static bool statement(Parser *p, unsigned depth) {
+  if (!reachable(p))
+    return false;
+  switch (p->kind) {
+  case TK_LET:
+    return let(p);
+  case TK_IF:
+    return conditional(p, depth);
+  case TK_WHILE:
+    return loop(p, depth);
+  case TK_RETURN: {
+    Span at = p->tok;
+    advance(p);
+    Value v;
+    return expression(p, &v, 0) && result(p, &v, at);
+  }
+  case TK_ID: {
+    Span at = p->tok;
+    unsigned id;
+    if (!name(p, &id))
+      return false;
+    if (p->kind != '=')
+      return fail(p, 102, at, "unexpected token");
+    return assignment(p, id, at);
+  }
+  default:
+    return fail(p, 102, p->tok, "unexpected token");
+  }
+}
+/* A function body may end in a tail expression, unlike a nested block. */
+static bool body(Parser *p) {
+  if (!need(p, '{'))
+    return false;
+  while (p->kind != '}') {
+    unsigned k = p->kind;
+    if (k == TK_LET || k == TK_IF || k == TK_WHILE || k == TK_RETURN) {
+      if (!statement(p, 0))
+        return false;
       continue;
     }
-    if (c >= 194 && c <= 244) {
-      while (j < w && i + j < p->ir->bytes) {
-        unsigned d = p->src[i + j];
-        if (d < 128 || d > 191 ||
-            (j == 1 && ((c == 224 && d < 160) || (c == 237 && d >= 160) ||
-                        (c == 240 && d < 144) || (c == 244 && d >= 144))))
-          break;
-        j++;
+    if (!reachable(p))
+      return false;
+    if (k == TK_ID) {
+      Span at = p->tok;
+      unsigned id;
+      if (!name(p, &id))
+        return false;
+      if (p->kind == '=') {
+        if (!assignment(p, id, at))
+          return false;
+        continue;
       }
+      p->pending = true;
+      p->pending_id = id;
+      p->pending_at = at;
     }
-    if (j != w)
-      return fail(p, 11, (Span){i, i + j}, "invalid UTF-8");
-    i += w;
-  }
-  return true;
-}
-static bool letter(unsigned c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-}
-static bool digit(unsigned c) { return c >= '0' && c <= '9'; }
-static bool word(Parser *p, const char *s) {
-  return strlen(s) == p->tok.end - p->tok.start &&
-         !memcmp(p->src + p->tok.start, s, strlen(s));
-}
-static void advance(Parser *p) {
-  const unsigned char *s = p->src;
-  unsigned n = p->ir->bytes, a = p->tok.end;
-  while (a < n && s[a] && strchr(" \t\r\n\f", s[a]))
-    a++;
-  p->tok = (Span){a, a};
-  p->kind = 0;
-  if (a == n)
-    return;
-  unsigned c = s[a], b = a + 1;
-  if (letter(c)) {
-    while (b < n && (letter(s[b]) || digit(s[b])))
-      b++;
-    p->tok.end = b;
-    p->kind = word(p, "fn") ? FN : word(p, "let") ? LET : ID;
-  } else if (digit(c)) {
-    while (b < n && digit(s[b]))
-      b++;
-    p->kind = NUM;
-  } else if (c == '-' && b < n && s[b] == '>') {
-    b++;
-    p->kind = ARROW;
-  } else if (c && strchr("(){},:=+", (int)c))
-    p->kind = c;
-  else {
-    b = a + width(c);
-    p->kind = BAD;
-    fail(p, 101, (Span){a, b}, "unsupported character");
-  }
-  p->tok.end = b;
-}
-static bool take(Parser *p, unsigned k) {
-  if (p->kind != k)
-    return false;
-  advance(p);
-  return true;
-}
-static bool need(Parser *p, unsigned k) {
-  return take(p, k) || fail(p, 102, p->tok, "unexpected token");
-}
-static bool name(Parser *p, unsigned *id) {
-  Span t = p->tok;
-  if (!take(p, ID))
-    return fail(p, 103, t, "expected identifier");
-  for (unsigned i = 0; i < p->ns; i++) {
-    Span a = p->names[i];
-    if (t.end - t.start == a.end - a.start &&
-        !memcmp(p->src + t.start, p->src + a.start, a.end - a.start)) {
-      *id = i;
-      return true;
-    }
-  }
-  if (p->ns == SYMS)
-    return fail(p, 2, t, "symbol limit");
-  *id = p->ns;
-  p->names[p->ns++] = t;
-  return true;
-}
-static bool type(Parser *p) {
-  if (p->kind != ID)
-    return fail(p, 103, p->tok, "expected identifier");
-  if (!word(p, "u64"))
-    return fail(p, 202, p->tok, "expected u64");
-  advance(p);
-  return true;
-}
-static bool push(Parser *p, Inst i, unsigned *out) {
-  if (p->ir->count == OPS)
-    return fail(p, 2, i.at, "instruction limit");
-  i.type = U64;
-  *out = p->ir->count;
-  p->ir->ins[p->ir->count++] = i;
-  return true;
-}
-static bool expr(Parser *, unsigned *, unsigned);
-static bool atom(Parser *p, unsigned *out, unsigned depth) {
-  Inst i = {.at = p->tok};
-  if (++p->ir->terms > TERMS)
-    return fail(p, 2, p->tok, "too many terms");
-  if (take(p, NUM)) {
-    i.op = CONST64;
-    for (unsigned j = i.at.start; j < i.at.end; j++) {
-      unsigned d = p->src[j] - '0';
-      if (i.value > (UINT64_MAX - d) / 10)
-        return fail(p, 203, i.at, "literal outside u64");
-      i.value = i.value * 10 + d;
-    }
-    return push(p, i, out);
-  }
-  if (p->kind != ID)
-    return fail(p, 104, p->tok, "expected expression");
-  unsigned id;
-  if (!name(p, &id))
-    return false;
-  if (!take(p, '(')) {
-    if (!p->locals[id])
-      return fail(p, 204, i.at, "unknown local");
-    *out = p->locals[id] - 1;
+    Value v;
+    if (!expression(p, &v, 0) || !result(p, &v, v.at))
+      return false;
+    if (!take(p, '}'))
+      return fail(p, 105, p->tok, "expected operator or }");
     return true;
   }
-  int k = resolve(p->ir, id);
-  if (k < 0)
-    return fail(p, 205, i.at, "expected earlier function");
-  i.op = CALL;
-  i.target = (uint16_t)k;
-  if (!take(p, ')')) {
-    do {
-      unsigned arg;
-      if (i.n == ARGS)
-        return fail(p, 206, i.at, "argument limit");
-      if (!expr(p, &arg, depth + 1))
-        return false;
-      i.arg[i.n++] = (uint16_t)arg;
-    } while (take(p, ','));
-    if (!need(p, ')'))
-      return false;
-  }
-  if (i.n != p->ir->f[k].arity)
-    return fail(p, 206, i.at, "wrong argument count");
-  return push(p, i, out);
-}
-static bool expr(Parser *p, unsigned *out, unsigned depth) {
-  if (depth > 32)
-    return fail(p, 2, p->tok, "nesting limit");
-  if (!atom(p, out, depth))
-    return false;
-  while (p->kind == '+') {
-    Inst i = {.op = ADD, .at = p->tok, .n = 2};
-    if (p->ir->terms == TERMS)
-      return fail(p, 2, i.at, "too many terms");
-    advance(p);
-    unsigned right;
-    if (!atom(p, &right, depth))
-      return false;
-    i.arg[0] = (uint16_t)*out;
-    i.arg[1] = (uint16_t)right;
-    if (!push(p, i, out))
-      return false;
-  }
+  if (p->live)
+    return fail(p, 104, p->tok, "expected expression");
+  advance(p);
   return true;
 }
-static bool binding(Parser *p, bool param) {
+static bool parameter(Parser *p) {
   Span at = p->tok;
-  unsigned id, value;
+  unsigned id;
+  Bind b = {0};
   if (!name(p, &id))
     return false;
-  if (p->locals[id])
+  if (p->bind[id].type)
     return fail(p, 207, at, "duplicate binding");
-  if (param) {
-    if (!need(p, ':') || !type(p) ||
-        !push(p, (Inst){.op = PARAM, .at = at}, &value))
-      return false;
-  } else if (!need(p, '=') || !expr(p, &value, 0))
+  if (!need(p, ':') || !type(p, &b.type) ||
+      !push(p, (Inst){.op = PARAM, .type = b.type, .at = at}, &b.index))
     return false;
-  p->locals[id] = value + 1;
+  declare(p, id, b);
   return true;
 }
 static bool file(Parser *p) {
@@ -215,13 +276,16 @@ static bool file(Parser *p) {
     if (r->nf == FUNCS)
       return fail(p, 2, p->tok, "function limit");
     Span declaration = p->tok;
-    if (!need(p, FN))
+    if (!need(p, TK_FN))
       return false;
     if (r->nf && !p->kind)
       return fail(p, 102, declaration, "incomplete declaration");
     Function *f = &r->f[r->nf];
     f->name = p->tok;
     f->first = r->count;
+    f->block = r->nb;
+    f->slot = r->ns;
+    p->fn = f;
     bool main_name = word(p, "main");
     if (!name(p, &f->symbol))
       return false;
@@ -229,12 +293,17 @@ static bool file(Parser *p) {
       return fail(p, 207, f->name, "duplicate function");
     if (!need(p, '('))
       return false;
-    memset(p->locals, 0, sizeof p->locals);
+    memset(p->bind, 0, sizeof p->bind);
+    memset(&p->init, 0, sizeof p->init);
+    p->nscope = 0;
+    p->live = true;
+    if (!open_block(p, f->name))
+      return false;
     if (!take(p, ')')) {
       do {
         if (f->arity == ARGS)
           return fail(p, 206, p->tok, "parameter limit");
-        if (!binding(p, true))
+        if (!parameter(p))
           return false;
         f->arity++;
       } while (take(p, ','));
@@ -247,16 +316,18 @@ static bool file(Parser *p) {
       main_seen = true;
       r->main_id = r->nf;
     }
-    if (!need(p, ARROW) || !type(p) || !need(p, '{'))
+    if (!need(p, TK_ARROW))
       return false;
-    while (take(p, LET))
-      if (!binding(p, false))
-        return false;
-    if (!expr(p, &f->result, 0))
+    Span returns = p->tok;
+    if (!type(p, &f->returns))
       return false;
-    if (!take(p, '}'))
-      return fail(p, 105, p->tok, "expected + or }");
+    if (main_name && f->returns != U64)
+      return fail(p, 202, returns, "expected u64");
+    if (!body(p))
+      return false;
     f->end = r->count;
+    f->block_end = r->nb;
+    f->slot_end = r->ns;
     r->nf++;
   } while (p->kind);
   return main_seen || fail(p, 201, r->f[0].name, "missing main");

@@ -20,6 +20,7 @@ Rules for every contributor, human or automated, working on Erydan. "Must" and "
 | driver | paths, JSON output, processes | the only place for host access |
 | schemas | versioned JSON contracts | a published version never changes meaning |
 | tests, examples | evidence | expectations independent of the code under test |
+| benchmarks | measurements against equivalent C | matched semantics and flags, inputs opaque to the compiler |
 
 ## Invariants
 
@@ -27,6 +28,9 @@ Rules for every contributor, human or automated, working on Erydan. "Must" and "
 * Portable C17. Errors are explicit values. Arithmetic on sizes and offsets is checked.
 * Memory is bounded. The limits in include/erydan/ery.h change only with boundary tests on both sides and updated documents.
 * Execute or emit only EryIR that passed `validate`.
+* The parser and the validator each prove definite initialization. Keep both.
+* Interpreter fuel limits the tool and never changes program meaning. Native code has no budget.
+* Generated C uses `goto` for control flow, never iteration statements, and performs every check before the operation.
 * Evaluate in written order. The first trap wins and keeps its half-open byte span.
 * A diagnostic code keeps its meaning forever. New meaning needs a new code. See docs/internals/frontend.md.
 * Diagnostic messages are fixed strings. They never carry paths, environment values or source excerpts.
@@ -47,6 +51,7 @@ Rules for every contributor, human or automated, working on Erydan. "Must" and "
 * Keep each change to one purpose. No unrelated reformatting.
 * A behavior change needs positive, negative and boundary tests, plus a differential test that compares interpreter and native results with an independent expectation.
 * A bug fix starts from a reproducer that fails without the fix.
+* Every test that runs a native program or may not terminate has an enforced timeout.
 * A language or IR change updates the grammar or semantics, the relevant ADR and the schemas it touches.
 * Run `cmake -P tooling/gates.cmake` on a POSIX host as described in DEVELOPMENT.md. If it cannot run, say so.
 * Never disable, skip or weaken a test, warning, sanitizer or check to make a change pass.

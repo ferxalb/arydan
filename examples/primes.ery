@@ -1,0 +1,20 @@
+fn is_prime(n: u64) -> bool {
+    if n < 2 { return false }
+    if n < 4 { return true }
+    if n % 2 == 0 { return false }
+    let mut d = 3
+    while d <= n / d {
+        if n % d == 0 { return false }
+        d = d + 2
+    }
+    true
+}
+fn main() -> u64 {
+    let mut n = 0
+    let mut count = 0
+    while n < 10000 {
+        if is_prime(n) { count = count + 1 }
+        n = n + 1
+    }
+    count
+}

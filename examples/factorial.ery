@@ -1,0 +1,12 @@
+fn factorial(n: u64) -> u64 {
+    let mut result = 1
+    let mut i = 2
+    while i <= n {
+        result = result * i
+        i = i + 1
+    }
+    result
+}
+fn main() -> u64 {
+    factorial(20)
+}

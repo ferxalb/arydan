@@ -1,0 +1,25 @@
+fn step(x: u64) -> u64 {
+    if x % 2 == 0 { return x / 2 }
+    3 * x + 1
+}
+fn main() -> u64 {
+    let mut start = 1
+    let mut longest = 0
+    let mut best = 0
+    while start < 1000 {
+        let mut x = start
+        let mut length = 1
+        while x != 1 {
+            x = step(x)
+            length = length + 1
+        }
+        if length > longest {
+            longest = length
+            best = start
+        } else if length == longest && start % 2 == 1 {
+            best = start
+        }
+        start = start + 1
+    }
+    best * 1000 + longest
+}

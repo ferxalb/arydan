@@ -1,0 +1,22 @@
+fn gcd(x: u64, y: u64) -> u64 {
+    let mut a = x
+    let mut b = y
+    while b != 0 {
+        let rest = a % b
+        a = b
+        b = rest
+    }
+    a
+}
+fn kernel(n: u64, seed: u64) -> u64 {
+    let mut total = 0
+    let mut i = 1
+    while i <= n {
+        total = total + gcd(i * seed + 1000003, i)
+        i = i + 1
+    }
+    total
+}
+fn main() -> u64 {
+    kernel(10, 1)
+}

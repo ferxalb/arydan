@@ -7,15 +7,19 @@ Program *compile(const unsigned char *s, size_t n, Error *e) {
     return NULL;
   }
   Program *p = calloc(1, sizeof *p);
-  if (!p) {
+  uint64_t *scratch = calloc((size_t)BLOCKS * FACTS, sizeof *scratch);
+  bool ok = false;
+  if (!p || !scratch)
     *e = (Error){4, {0, 0}, "allocation failed"};
-    return NULL;
+  else {
+    p->ir.bytes = (unsigned)n;
+    ok = parse(&p->ir, s, e) && validate_with(&p->ir, scratch);
+    if (!ok && !e->code)
+      *e = (Error){301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
   }
-  p->ir.bytes = (unsigned)n;
-  if (parse(&p->ir, s, e) && validate(&p->ir))
+  free(scratch);
+  if (ok)
     return p;
-  if (!e->code)
-    *e = (Error){301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
   free(p);
   return NULL;
 }

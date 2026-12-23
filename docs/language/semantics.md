@@ -1,11 +1,60 @@
 # Value and execution rules
 
-**Implemented.** The sole primitive identity is u64, independent of pointer size. Decimal literals must fit 0 through 18446744073709551615 at check time. The immutable function result is the body value. Evaluate left to right, adding one operand at a time. The first mathematical sum above the maximum traps at its plus token in every build mode. Check and inspect never evaluate. Source programs contain no loops, external effects or mutable state. An exhausted interpreter budget is a tool error distinct from a program trap.
+**Implemented.** Two primitive types. `u64` holds 0 through 18446744073709551615, independent of pointer size. `bool` holds `true` or `false`. No conversion, implicit or explicit, exists between them. Decimal literals must fit `u64` at check time. Check and inspect never evaluate.
 
-**Provisional.** New named types have declaration identity. Transparent aliases expand to their referent. No implicit width changes. Copies require copyable values, mutation requires a mutable binding and exclusive access. Evaluate operands and call arguments in written order. Trap on unrepresentable arithmetic, zero divisors, signed minimum divided by minus one (including remainder operation), invalid conversions and shift counts outside [0,width). Signed division truncates toward zero. Left shifts check representability. Right shifts sign-extend signed inputs. Wrapping requires explicit operations. No host undefined behavior or masked shift counts.
+## Operators
 
-Fixed arrays include element identity and length in their type. Require definite initialization on every incoming path before reads. Borrowed slices carry an element count. Check index < length and slice start ≤ end ≤ length before address arithmetic, including checked byte scaling. No observation of padding or uninitialized storage.
+| Operators | Operands | Result | Trap |
+| --- | --- | --- | --- |
+| `+` | u64, u64 | u64 | E401 if the sum exceeds the maximum |
+| `-` | u64, u64 | u64 | E401 if the left is less than the right |
+| `*` | u64, u64 | u64 | E401 if the product exceeds the maximum |
+| `/` | u64, u64 | u64, truncated | E402 if the right is zero |
+| `%` | u64, u64 | u64 | E402 if the right is zero |
+| `==` `!=` `<` `<=` `>` `>=` | u64, u64 | bool | none |
+| `!` | bool | bool | none |
+| `&&` `\|\|` | bool, bool | bool | none |
 
-Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. General termination remains undecided. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, layout, unwinding and cross-thread destruction remain open.
+Equality is defined on integers only. Operators of one precedence level associate to the left.
 
-**Foundation 1 calls.** Execute every initializer in textual order even when unused, extending the environment with a copy. Reads return that copy. Evaluate call arguments from left to right before entering a fresh parameter environment. Return the final sum. For a,b in [0,2^64), add(a,b) returns their mathematical sum iff a ≤ 2^64−1−b, otherwise trap E401 at the plus byte. Each left fold step precedes evaluation of the next atom. The earliest trap aborts all remaining work including callers. The observable trace is one result or one trap with its original half-open span. No Erydan memory access, capability or external effect occurs.
+## Evaluation order and traps
+
+Operands and call arguments are evaluated left to right, completely, before the operation is applied. `a && b` evaluates `a`, and evaluates `b` only if `a` is true. `a || b` evaluates `b` only if `a` is false. A part that is not evaluated cannot trap. Every binding initializer runs in textual order even when unused.
+
+The first trap ends execution. It reports its code and the half-open byte span of the operator. No later work runs, including in callers. The observable behavior of a program is one `u64` result, one trap or non-termination.
+
+## Bindings and scope
+
+`let` introduces an immutable binding, visible after its initializer. `let mut` introduces a mutable one. Only `let mut` bindings may be assigned. Parameters are immutable. Each `{ }` block opens a lexical scope. A name is visible to the end of its block. No name may be declared while another binding of that name is visible (no shadowing). Sibling blocks may reuse a name. Values are copied.
+
+## Definite initialization
+
+`let mut x: T` declares without a value. Every read must be preceded by an assignment on every path, decided from program structure alone:
+
+* after `if`/`else`, a binding is initialized if it is initialized at the end of every branch that can fall through;
+* an `if` without `else` adds nothing;
+* a `while` body adds nothing to the code after the loop, because it may run zero times.
+
+Condition values are never used to prune paths: `if true` is analyzed like any other condition.
+
+## Control flow and returns
+
+A condition must be `bool`. `while` evaluates its condition before every iteration. `return e` ends the current function with `e`. The final expression of a function body is equivalent to `return`. Every path must end in one of the two: control that reaches the closing brace is rejected. A `while` is assumed able to exit, even `while true`, so a result is required after it. A statement or expression that no path can reach is rejected.
+
+## Arguments and calls
+
+Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings.
+
+## Termination and interpreter budget
+
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it executes at most 10,000,000 EryIR instructions and terminators, then reports E003 at the span of the next one. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+
+## Compatibility with Foundation 1
+
+Every accepted Foundation 1 program keeps its meaning, with one exception: `mut`, `if`, `else`, `while`, `return`, `true` and `false` are now reserved and can no longer be names. Some previously rejected sources, such as ones using `*`, are now valid.
+
+**Provisional.** New named types have declaration identity. Transparent aliases expand to their referent. No implicit width changes. Signed minimum divided by minus one (including remainder), invalid conversions and shift counts outside [0,width) trap. Signed division truncates toward zero. Left shifts check representability. Right shifts sign-extend signed inputs. Wrapping requires explicit operations. No host undefined behavior or masked shift counts.
+
+Fixed arrays include element identity and length in their type. Borrowed slices carry an element count. Check index < length and slice start ≤ end ≤ length before address arithmetic, including checked byte scaling. No observation of padding or uninitialized storage.
+
+Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, layout, unwinding and cross-thread destruction remain open.

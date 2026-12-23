@@ -1,0 +1,13 @@
+fn gcd(x: u64, y: u64) -> u64 {
+    let mut a = x
+    let mut b = y
+    while b != 0 {
+        let rest = a % b
+        a = b
+        b = rest
+    }
+    a
+}
+fn main() -> u64 {
+    gcd(1071, 462)
+}

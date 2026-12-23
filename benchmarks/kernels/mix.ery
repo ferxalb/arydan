@@ -1,0 +1,18 @@
+fn kernel(n: u64, seed: u64) -> u64 {
+    let mut state = seed
+    let mut total = 0
+    let mut i = 0
+    while i < n {
+        state = (state * 48271 + 1) % 2147483647
+        if state % 2 == 0 {
+            total = total + state / 3
+        } else {
+            total = total + state % 1000
+        }
+        i = i + 1
+    }
+    total
+}
+fn main() -> u64 {
+    kernel(10, 1)
+}

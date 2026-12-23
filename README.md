@@ -1,4 +1,4 @@
-# Erydan · Foundation 1
+# Erydan · Computational Core
 
 Experimental systems language with a C17 compiler, validated EryIR, reference interpreter and C-mediated native compilation. A hosted C17 toolchain and CMake 3.20+ suffice. Native builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
@@ -14,9 +14,17 @@ build/erydan build examples/calculate.ery --backend c --out program
 ./program
 ```
 
-Use a fresh output path. The example prints 42. Run returns a decimal string in [JSON v1](schemas/run.v1.json). Check and inspect never execute. Native stdout is one decimal line on success or `E401 start end` on overflow. Status 0 means success, 1 rejection, tool failure or trap, 2 CLI usage or input I/O failure. The result is independent of exit-code width.
+The language has `u64` and `bool`, checked arithmetic, comparisons, short-circuit logic, `let mut`, `if`, `while` and `return`:
 
-Read the [grammar](docs/language/grammar.md), [architecture](docs/architecture.md), [development guide](DEVELOPMENT.md) and [security model](docs/security-model.md).
+```sh
+build/erydan run examples/primes.ery --json
+```
+
+[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops.
+
+Use a fresh output path. The example prints 42. Run returns a decimal string in [JSON v1](schemas/run.v1.json). Check and inspect never execute. Native stdout is one decimal line on success, `E401 start end` on overflow or underflow, or `E402 start end` on a zero divisor. The interpreter stops after a fixed budget with `E003`. Native programs have no budget. Status 0 means success, 1 rejection, tool failure or trap, 2 CLI usage or input I/O failure. The result is independent of exit-code width.
+
+Read the [grammar](docs/language/grammar.md), [architecture](docs/architecture.md), [semantics](docs/language/semantics.md), [development guide](DEVELOPMENT.md), [benchmarks](benchmarks/README.md) and [security model](docs/security-model.md).
 
 ## License
 

@@ -25,7 +25,7 @@ Measurements are in benchmarks/results.md.
 
 ## Compatibility
 
-`region alloc array len copy` are reserved, and `[ ] ..` are tokens. Codes E213 to E217 and E403 to E406 belong to the Memory Core. `erydan build` optimizes by default. The interpreter budget also charges one unit per zeroed, copied or allocated element. The CMake floor is 4.5. The gates also passed in a scratch copy with the floor lowered to 3.20, so the floor is a policy choice that only a maintainer should change. The version string is still 0.2.0.
+`region alloc array len copy` are reserved, and `[ ] ..` are tokens. Codes E213 to E217 and E403 to E406 belong to the Memory Core. `erydan build` optimizes by default. The interpreter budget also charges one unit per zeroed, copied or allocated element. The CMake floor is 4.5 and hosted CI provisions it as DEVELOPMENT.md describes. The gates also passed in a scratch copy with the floor lowered to 3.20, so the floor is a policy choice that only a maintainer should change. The version string is still 0.2.0.
 
 ## Evidence
 
@@ -36,7 +36,11 @@ Record host and target by OS name, major version and architecture only, as set o
 * Old against new: 400,000 source mutations and 200,000 EryIR mutations gave identical verdicts, diagnostics, results, trap spans and emitted C.
 * Validator: agreed with a path-state model on 2,000,000 random graphs. The model caught four planted defects.
 * Memcheck: conformance binaries and a smaller observe run reported no uninitialized read or leak.
-* Not run: coverage-guided fuzzing, model checking, MSVC, any other host. Hosted CI has not run. The Windows native driver still reports E502.
+* Hosted CI, Ubuntu 24 x86_64 with GCC: passed, nine suites in a Release build and nine in a Release build with ASan and UBSan. Native programs were built and run there.
+* Hosted CI, macOS 15 arm64 with Apple Clang: the Release job passed all eight suites, including native execution. The ASan and UBSan job passed all eight on the preceding commit, which has the same C sources. On the CI provisioning commit GitHub assigned it no runner in two attempts.
+* Hosted CI, Windows Server 2022 x86_64 with MSVC: built with /W4 /WX and passed seven suites. No native program is built or run there, so those suites cover the library, the CLI and interpreter results only. The native driver still reports E502.
+* Hosted CI has no Clang job on Linux, and its sanitizer jobs use a Release build where the local gates use Debug.
+* Not run: coverage-guided fuzzing, model checking, any other host.
 
 ## Risks and limits
 
@@ -44,7 +48,7 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 
 ## Dependency-ordered backlog
 
-1. **Recommended next task**: run hosted CI and fix any GCC or MSVC findings. Confirm that the runners provide the required CMake, or install a pinned one.
+1. **Recommended next task**: give Windows a native driver, or state that Windows stays interpreter-only. Also move the checkout action to a release that runs on the current action runtime, since the pinned one draws a deprecation warning.
 2. Retain declaration spellings and expose a revision-bound read-only symbol and direct-dependency query using the existing schemas. Leave writes disabled.
 3. Let a callee write caller storage through an exclusive, call-scoped loan, with overlap rejection in the validator.
 4. Add bounded evidence replay before removing any check.

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:inspect:1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "inspect"
+    },
+    "ok": {
+      "const": true
+    },
+    "symbol": {
+      "const": "root::main"
+    },
+    "span": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "const": "u64"
+    },
+    "terms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1024
+    },
+    "effects": {
+      "const": []
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "symbol",
+    "span",
+    "returns",
+    "terms",
+    "effects"
+  ],
+  "additionalProperties": false
+}

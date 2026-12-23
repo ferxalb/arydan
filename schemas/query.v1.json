@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:query:1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "query"
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "select": {
+      "enum": [
+        "symbol",
+        "dependencies",
+        "dependents"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "revision",
+    "target",
+    "select"
+  ],
+  "additionalProperties": false
+}

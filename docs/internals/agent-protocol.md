@@ -1,0 +1,15 @@
+# Semantic services v1
+
+[JSON schemas](../../schemas/) use draft 2020-12 and closed objects. Dispatch by kind and integer version. Reject unknown fields, duplicate keys, unsupported versions and invalid UTF-8. Validate semantic ranges separately, including u64 decimal ≤ 18446744073709551615 and span order within the actual file. Future adapters limit requests to 128 KiB and nesting depth 16 before allocation. Never silently truncate a query result.
+
+Implemented check, inspect, run and diagnostic responses cover one file. Inspect gives the resolved entry identity, identifier span, result type, file-wide atom count and external effects. It has no revision and cannot authorize an edit. Diagnostics include an empty repairs list. A suggestion will be an untrusted proposal requiring independent approval and checks.
+
+## Future snapshot transactions
+
+1. CLI, LSP and MCP bind to the same workspace service and authorized revision. A query selects a symbol, direct dependencies or reverse edges. Return symbols sorted by identity with declaration span, dependencies and SHA-256 of exact bytes between body braces. Reject absent or ambiguous targets and oversized responses.
+2. Validate the edit schema and writer authority. Require the current baseRevision, one to sixteen replaceBody operations, unique resolved targets and matching expected body digests. Check all targets against the same snapshot. Reject overlaps and generated or read-only locations.
+3. Parse each replacement as a complete expression, bounded to 4,096 characters and the general file budget. Render only inside the selected braces. Reparse staged source, compare the changed AST regions against the request and rerun all affected deterministic checks and required verification profiles. Reject scope expansion, conflicts or any failure.
+4. Under a writer lock recheck revision and actual source bytes, including external changes. Publish the entire staged source snapshot by atomic compare-and-swap of the active revision pointer. Persist and sync staging before switching. Readers observe only complete snapshots. Refuse multi-file writes on adapters without atomic snapshot support. A failed transaction discards staging, leaves the old revision unchanged and publishes no indexes. Crash recovery follows the durable pointer.
+5. Report the committed revision and refreshed observations. Undo submits a new guarded transaction. Agents never grant authority, waive checks or certify their own work.
+
+Source bytes remain authoritative. EryIR, indexes, repairs, validation evidence and receipts are derived. No service, transaction engine or model SDK runs today.

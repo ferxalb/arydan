@@ -1,0 +1,21 @@
+/target/
+/build*/
+/archive/
+
+# Local tool and editor state
+.claude/
+.codex/
+.cursor/
+.idea/
+.vscode/
+.DS_Store
+
+# Secrets, logs and dumps
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.log
+*.dmp
+core.[0-9]*

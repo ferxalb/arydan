@@ -1,0 +1,7 @@
+fn calculate(x: u64) -> u64 {
+    let result = x + 2
+    result
+}
+fn main() -> u64 {
+    calculate(40)
+}

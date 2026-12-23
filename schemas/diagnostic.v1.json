@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:diagnostic:1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "diagnostic"
+    },
+    "ok": {
+      "const": false
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^E[0-9]{3}$"
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "span": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "repairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "kind": {
+                "const": "edit"
+              },
+              "baseRevision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "operations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "const": "replaceBody"
+                    },
+                    "target": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "expectedBodySha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "expression": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "target",
+                    "expectedBodySha256",
+                    "expression"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 16
+              }
+            },
+            "required": [
+              "version",
+              "kind",
+              "baseRevision",
+              "operations"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "description",
+          "proposal"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 4
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "code",
+    "message",
+    "span",
+    "repairs"
+  ],
+  "additionalProperties": false
+}

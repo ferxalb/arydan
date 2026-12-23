@@ -1,0 +1,5 @@
+# Measurement plan
+
+No performance results yet. First measure cold parsing and checking at 1, 32 and 1,024 terms, malformed input near EOF and interpreter throughput separately from CLI startup. Add edit/undo dependency workloads once caching exists. Later add scalar kernels, branches, arrays, allocation and capability calls.
+
+Require agreement with conformance values, traps and effect traces before timing. Compare equivalent algorithms, inputs, overflow checks, target CPU, optimization level, LTO, linker and allocation policy. Report any mismatch in settings. Consume results to prevent dead-code elimination. Record source hashes, toolchain families, OS major version, architecture, cache state and repository-relative command lines. Keep hardware, power policy and affinity records private, as AGENTS.md requires, and state that published timings are not reproducible from the public record alone. Separate compilation, linking, startup and steady state. Interleave variants after warmup and publish raw samples, median, dispersion, peak RSS and binary size. Repeat across clean runs and flag noise before interpreting differences.

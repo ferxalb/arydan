@@ -1,0 +1,14 @@
+# Host and target
+
+Host means where erydan runs. Target means where its artifact runs. The current C driver selects the configured compiler's default native target. It forwards no cross flags. No target selector exists. Disable native invocation for CMake cross builds. A future descriptor must independently name ISA and features, OS, byte order, pointer width, ABI, object format, linker, SDK and runtime/import profile.
+
+| Intended target | ABI and artifact | Evidence |
+| --- | --- | --- |
+| macOS x86_64 | Darwin C ABI, Mach-O, hosted libSystem | built and executed |
+| Linux x86_64 | SysV, ELF, selected libc | objects cross-compiled, CI configured |
+| Windows x64 | Microsoft x64, COFF to PE, UCRT | objects cross-compiled, compiler CI configured, native driver unavailable |
+| macOS arm64 | Darwin arm64, Mach-O, libSystem | untested |
+| wasm32 | Wasm module, explicit imports or WASI | design only |
+| Freestanding | board-specific calling convention, image and entry | design only |
+
+Windows needs wide paths, explicit argument quoting, job limits and atomic output publication. Wasm needs explicit checked add and trap imports. Freestanding requires a specified result sink and startup code. None inherits hosted stdout by default.

@@ -1,0 +1,5 @@
+# Qualification
+
+Run the [gates](../DEVELOPMENT.md). tests/conformance/core.c exercises direct compiler calls, historical spans, malformed UTF-8, immutable scope, fuel-equivalent expansion limits, exact byte and term limits, mutated IR, deterministic emission and 512 generated sums. A separate two-limb accumulator counts carries beyond 64 bits. tests/differential/cli.cmake repeats JSON observations and compares native output and exit status with independent expectations on enabled hosts. It tests output collision and paths containing spaces.
+
+These checks sample behavior. They cannot establish equivalence of every program, absence of C undefined behavior or toolchain trust. Sanitizers instrument the compiler and core tests. The generated executables use the normal host C driver. Future CBMC harnesses should first target validator range checks with explicit array bounds, complete unwinding checks and initialized nondeterministic fields. Treat assumptions and model limits as evidence inputs.

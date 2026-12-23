@@ -1,0 +1,3 @@
+# Contributing
+
+Read AGENTS.md and follow DEVELOPMENT.md. Describe the observed failure or intended language rule, smallest reproducer, stage affected and compatibility impact. Include regression tests, relevant schema or ADR changes and exact gate results. Keep generated binaries and caches out of source. Follow the publication rules in AGENTS.md and remove local paths and user names from reproducers, logs and reports. Obtain permission before distributing third-party code. By submitting a contribution you agree to license it under [LICENSE](LICENSE) and confirm that you have the right to do so. Report vulnerabilities privately as described in SECURITY.md.

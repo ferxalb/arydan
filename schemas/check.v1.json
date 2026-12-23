@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:check:1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "check"
+    },
+    "ok": {
+      "const": true
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok"
+  ],
+  "additionalProperties": false
+}

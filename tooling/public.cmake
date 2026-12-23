@@ -15,6 +15,7 @@ set(rules
   "[0-9]+ ?(GB|GiB) (of )?(RA[M]|memory)"
   "Intel Cor[e]|Cor[e] i[3579]|i[3579]-[0-9][0-9][0-9]|Ry[z]en|Xeo[n]|EPY[C]|Apple M[0-9]"
   "MacBoo[k]|iMa[c]|Mac[ ]?min[i]|ThinkPa[d]"
+  "[Ee]t a[l]\\.|[Aa]rXi[v]|[Dd]oi\\.or[g]|PLD[I]|POP[L]|OOPSL[A]|[Ii]nspired b[y]"
   "https?://[^ )\"'>]+")
 # Identifiers that are part of a standard, not links to projects.
 set(allowed "https://json-schema.org/draft/2020-12/schema")
@@ -34,7 +35,8 @@ endfunction()
 # Self-test. Samples are split so this file passes its own scan.
 foreach(sample "/Us@ers/someone/x" "C:\\Us@ers\\someone" "/tm@p/tool/bin" "a.person@@example.org"
     "BEGIN RSA PRIVATE@ KEY" "ghp@_abcd1234" "AKIA@ABCD1234" "Darwin @1.2.3" "https:@//example.org/x"
-    "macOS @26.1" "16 G@B RAM" "Ry@zen 7" "Apple @M2" "Mac@Book")
+    "macOS @26.1" "16 G@B RAM" "Ry@zen 7" "Apple @M2" "Mac@Book"
+    "et @al." "ar@Xiv" "PL@DI" "inspired @by")
   string(REPLACE "@_" "_" bad "${sample}")
   string(REPLACE "@@" "%AT%" bad "${bad}")
   string(REPLACE "@" "" bad "${bad}")

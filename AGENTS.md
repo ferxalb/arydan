@@ -77,9 +77,13 @@ Also never commit:
 * personal email addresses or other personal data;
 * private notes, machine history, local workarounds, agent or editor state;
 * logs, crash dumps, sanitizer reports or built artifacts that have not been redacted;
-* links to third-party projects, comparisons with them or copied material without maintainer approval and a recorded license.
+* working notes or outside references. See Documentation scope.
 
 Keep private material outside the repository or in an ignored directory. Run `cmake -P tooling/public.cmake` before staging and again after. It matches patterns only, so read the full diff too. If private data is already in history, stop and tell a maintainer. Deleting the file does not remove it, and an exposed secret must be revoked.
+
+## Documentation scope
+
+Documentation describes Erydan: its behavior, contracts, limits and the requirements behind each decision. Bibliographies, working notes and comparisons with other projects stay out of the repository. Standards and tools that Erydan requires or targets may be named. Outside code or text is not accepted.
 
 ## Dependencies and licensing
 

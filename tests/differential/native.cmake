@@ -33,6 +33,16 @@ both("${root}/examples/gcd.ery" 21)
 both("${root}/examples/factorial.ery" 2432902008176640000)
 both("${root}/examples/primes.ery" 1229)
 both("${root}/examples/nested.ery" 871179)
+# Multiplication around 2^32.
+function(product a b result)
+  file(WRITE "${work}/product.ery" "fn f(a:u64,b:u64)->u64{a*b} fn main()->u64{f(${a},${b})}")
+  both("${work}/product.ery" "${result}")
+endfunction()
+product(4294967295 4294967297 18446744073709551615)
+product(4294967296 4294967295 18446744069414584320)
+product(4294967296 4294967296 "E401 24 25")
+product(2 9223372036854775807 18446744073709551614)
+product(2 9223372036854775808 "E401 24 25")
 
 # One trap of each kind, at the operator, located independently of the compiler.
 function(trap code before token after)

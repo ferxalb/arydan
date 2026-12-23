@@ -52,7 +52,7 @@ static bool number(Parser *p, uint16_t *out, unsigned depth) {
 }
 /* '[' is the current token. Emits the operands only, so the caller can still
    decide between a read and a store. */
-bool access(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
+bool subscript(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
   Bind b = p->bind[id];
   if (!b.type)
     return fail(p, 204, at, "unknown local");
@@ -111,7 +111,7 @@ static bool length(Parser *p, Value *out, unsigned depth) {
   if (p->kind == '[') {
     Access a;
     Value v;
-    if (!access(p, id, where, &a, depth) || !element(p, &a, where, &v))
+    if (!subscript(p, id, where, &a, depth) || !element(p, &a, where, &v))
       return false;
     if (v.type != VIEW)
       return fail(p, 208, where, "type mismatch");
@@ -129,7 +129,7 @@ static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     return call(p, id, at, out, depth);
   if (p->kind == '[') {
     Access a;
-    return access(p, id, at, &a, depth) && element(p, &a, at, out);
+    return subscript(p, id, at, &a, depth) && element(p, &a, at, out);
   }
   Bind b = p->bind[id];
   if (!b.type)

@@ -1,5 +1,106 @@
 # Recorded results
 
+## Core acceleration
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is the tree before the acceleration work, built from the same sources for the benchmark tools. Each figure is the median of 31 fresh processes per side, alternated, pinned to one processor, on a warm cache. "Ratio" is new over old, the median of paired ratios. Running one build against itself moved medians by up to about 6%, so treat smaller differences as noise. Only software timers were used. See [how to reproduce](README.md).
+
+### Compilation, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/compile | 31.8 / 0.8 | 0.03 | 42.9 / 0.8 | 0.02 |
+| nested/compile | 53.9 / 8.1 | 0.14 | 50.2 / 8.9 | 0.17 |
+| terms/compile | 81.4 / 49.0 | 0.60 | 103.4 / 70.9 | 0.67 |
+| literal/compile | 732.8 / 65.1 | 0.09 | 1901.5 / 106.5 | 0.06 |
+| names/compile | 1289.8 / 182.3 | 0.14 | 747.6 / 102.8 | 0.14 |
+| deep/compile | 582.3 / 133.4 | 0.23 | 483.5 / 115.7 | 0.25 |
+| cfg/compile | 706.9 / 199.8 | 0.28 | 743.1 / 186.7 | 0.25 |
+| rejected/reject | 186.6 / 121.4 | 0.66 | 161.7 / 104.2 | 0.66 |
+
+### Validation, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/validate | 23.1 / 0.1 | 0.00 | 31.3 / 0.1 | 0.01 |
+| nested/validate | 42.0 / 2.6 | 0.06 | 34.8 / 2.5 | 0.07 |
+| terms/validate | 39.4 / 17.5 | 0.45 | 58.9 / 31.8 | 0.53 |
+| literal/validate | 48.9 / 26.5 | 0.54 | 83.7 / 47.8 | 0.55 |
+| names/validate | 55.7 / 20.0 | 0.35 | 43.5 / 14.5 | 0.34 |
+| deep/validate | 472.6 / 43.6 | 0.09 | 276.0 / 31.3 | 0.11 |
+| cfg/validate | 575.5 / 59.7 | 0.10 | 406.5 / 47.0 | 0.12 |
+| hostile/validate | 113502.0 / 64.6 | 0.00 | 109577.2 / 69.9 | 0.00 |
+
+### Lexing and parsing with name resolution and lowering, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| nested/lex | 3.4 / 1.9 | 0.55 | 3.8 / 3.2 | 0.86 |
+| cfg/lex | 57.5 / 37.8 | 0.65 | 30.5 / 26.8 | 0.93 |
+| nested/parse | 9.1 / 6.3 | 0.68 | 10.0 / 8.3 | 0.83 |
+| terms/parse | 49.9 / 41.9 | 0.84 | 48.0 / 42.1 | 0.88 |
+| literal/parse | 673.4 / 41.2 | 0.06 | 1372.6 / 40.6 | 0.03 |
+| names/parse | 759.9 / 104.9 | 0.14 | 793.7 / 123.8 | 0.14 |
+| deep/parse | 100.3 / 81.7 | 0.80 | 52.9 / 52.7 | 0.93 |
+| cfg/parse | 132.1 / 86.5 | 0.77 | 101.1 / 95.2 | 0.95 |
+
+### Interpretation, milliseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| arith/eval | 8.7 / 7.4 | 0.84 | 7.1 / 6.0 | 0.85 |
+| gcd/eval | 3.2 / 2.5 | 0.80 | 3.3 / 2.4 | 0.84 |
+| primes/eval | 5.9 / 4.7 | 0.82 | 9.2 / 8.4 | 0.91 |
+| collatz/eval | 11.5 / 8.3 | 0.74 | 14.2 / 11.7 | 0.83 |
+| calls/eval | 6.9 / 5.4 | 0.78 | 8.3 / 6.2 | 0.76 |
+| scan/eval | 7.4 / 6.0 | 0.79 | 7.4 / 5.4 | 0.74 |
+| stencil/eval | 4.5 / 3.6 | 0.75 | 5.9 / 4.4 | 0.74 |
+| churn/eval | 2.5 / 2.1 | 0.85 | 2.3 / 1.9 | 0.80 |
+| copies/eval | 0.6 / 0.5 | 0.78 | 0.7 / 0.5 | 0.75 |
+
+### C emission, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| nested/emit | 28.7 / 28.4 | 1.00 | 28.8 / 28.5 | 0.99 |
+| terms/emit | 591.5 / 590.2 | 1.00 | 602.1 / 601.6 | 1.00 |
+| names/emit | 108.7 / 108.4 | 1.02 | 133.2 / 132.5 | 0.99 |
+| cfg/emit | 270.7 / 269.1 | 1.00 | 336.6 / 336.2 | 1.00 |
+
+The small interpreter program fell from about 4 microseconds to under 0.1, which is the cost of the old fixed frame and not of dispatch.
+
+* Over the nine kernels, the geometric mean of interpreter throughput rose by about 26% with GCC and 25% with Clang. Kernels dominated by division gained least.
+* Emission and the emitted C did not change: the units for all seven kernels are byte identical.
+
+### Command line, milliseconds (old / new), 41 runs
+
+| Command | GCC build | ratio | Clang build | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 1.00 / 1.01 | 1.01 | 1.03 / 1.00 | 0.98 |
+| cli/check | 1.13 / 1.08 | 0.96 | 1.17 / 1.12 | 0.94 |
+| cli/run | 1.26 / 1.18 | 0.93 | 1.29 / 1.20 | 0.92 |
+| cli/build-O0 | 58.17 / 54.74 | 0.93 | 94.47 / 85.61 | 0.92 |
+| cli/build-O2 | 96.02 / 90.77 | 0.95 | 125.56 / 116.62 | 0.96 |
+
+`check` and `run` use examples/memory/nested.ery. A native build is dominated by the C toolchain. The driver now wakes when the compiler exits instead of polling every 10 ms.
+
+### Memory and size
+
+| Measure | Old | New |
+| --- | --- | --- |
+| Peak heap of one `compile`, small program | 1,482,176 B | 175,584 B |
+| Peak heap of one `compile`, about 900 blocks | 1,482,176 B | 339,920 B |
+| Peak heap of one `evaluate`, scalar kernels | 211,256 B | under 2,000 B |
+| Peak resident memory of `erydan check`, GCC build | 1,812 KiB | 1,684 KiB |
+| Peak heap of the parse step alone | 37,544 B | 45,752 B |
+| `erydan` binary, GCC | 68,504 B | 72,904 B |
+| `erydan` binary, Clang | 64,760 B | 64,928 B |
+
+Allocation counts are unchanged: four per `compile`, one per `evaluate` plus one per non-empty region buffer. A rejected program now takes two instead of three. The parse step holds 8 KiB more for its name index.
+
+The 95th percentiles of a few cases, mostly process timings, rose in one run or another while their medians fell. Repeats with 101 runs did not reproduce any rise beyond 6%, and running the old build against itself moved a 95th percentile by up to 34%.
+
+## Earlier host
+
 Host and target: macOS 26 x86_64. Apple Clang, Release build of Erydan, warm cache. One machine, one session. Treat differences of a few percent with caution and do not generalize to other hosts.
 
 Every process timing includes a spawn floor of about 52 ms on this host, shown by `/usr/bin/true`. It is not subtracted. `erydan check` is indistinguishable from that floor. In process, parse, lowering and validation together take 0.03 to 0.10 ms, of which validating again alone takes 0.03 to 0.05 ms.

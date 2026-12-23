@@ -5,3 +5,7 @@ Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and
 CTest limits suites to 120 seconds (170 for the memory and native suites), CLI children to 35 seconds and native programs to five. `cmake --build build --target bench` runs the [benchmarks](benchmarks/README.md) on POSIX. For Windows use the CI multi-config commands with Release. Only core and CLI observation tests are configured there. The Windows artifact driver is unavailable. Configure separate build directories for different compilers. Never infer target execution from cross compilation.
 
 Fuzz compile(bytes,length,&error) with a valid byte buffer and release each returned handle. For validator fuzzing populate initialized IR records via typed fields, mutating counts, spans, opcodes and indices independently. Do not cast arbitrary byte buffers to IR. Keep reproducers in tests and compare both execution paths before accepting a fix.
+
+## Comparing two builds
+
+Before changing the compiler or interpreter, build the current tree into its own directory and keep it. `observe_tool SOURCE_CASES IR_CASES SEED.ery...` writes one line per mutated input, so two builds agree when their outputs are byte identical: `observe_tool 400000 200000 examples/*.ery examples/memory/*.ery benchmarks/kernels/*.ery`. It reaches the compiler through `compiler/ir/internal.h`, so both builds must share that interface. Performance comparisons are described with the [benchmarks](benchmarks/README.md).

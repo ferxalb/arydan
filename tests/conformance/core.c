@@ -141,11 +141,70 @@ static void oracle(void) {
     check(s, hi > UINT32_MAX ? 401 : 0, (hi << 32) | lo);
   }
 }
+/* The multiplication check around 2^32, where one factor or both are wide. */
+static void products(void) {
+  static const struct {
+    const char *a, *b;
+    unsigned code;
+    uint64_t value;
+  } cases[] = {
+      {"4294967295", "4294967297", 0, UINT64_MAX},
+      {"4294967297", "4294967295", 0, UINT64_MAX},
+      {"4294967295", "4294967295", 0, UINT64_C(18446744065119617025)},
+      {"4294967296", "4294967295", 0, UINT64_C(18446744069414584320)},
+      {"4294967296", "4294967296", 401, 0},
+      {"4294967297", "4294967297", 401, 0},
+      {"18446744073709551615", "1", 0, UINT64_MAX},
+      {"18446744073709551615", "0", 0, 0},
+      {"0", "18446744073709551615", 0, 0},
+      {"18446744073709551615", "2", 401, 0},
+      {"2", "9223372036854775807", 0, UINT64_MAX - 1},
+      {"2", "9223372036854775808", 401, 0},
+  };
+  for (unsigned n = 0; n < sizeof cases / sizeof *cases; n++) {
+    char s[128];
+    snprintf(s, sizeof s, "fn main()->u64{%s*%s}", cases[n].a, cases[n].b);
+    check(s, cases[n].code, cases[n].value);
+  }
+}
+/* Names that share one bucket of the parser's index, so that each is found by
+   probing past the others. */
+static void colliding_names(void) {
+  static char s[BYTES];
+  unsigned names[40], found = 0;
+  for (unsigned k = 0; found < 40; k++) {
+    char name[16];
+    snprintf(name, sizeof name, "n%u", k);
+    uint32_t h = UINT32_C(2166136261);
+    for (const char *c = name; *c; c++)
+      h = (h ^ (unsigned char)*c) * UINT32_C(16777619);
+    if (h % 4096 == 0)
+      names[found++] = k;
+  }
+  strcpy(s, "fn main()->u64{");
+  uint64_t sum = 0;
+  for (unsigned n = 0; n < found; n++) {
+    snprintf(s + strlen(s), sizeof s - strlen(s), "let n%u=%u ", names[n], n);
+    sum += n;
+  }
+  size_t declared = strlen(s);
+  for (unsigned n = 0; n < found; n++)
+    snprintf(s + strlen(s), sizeof s - strlen(s), "%sn%u", n ? "+" : "",
+             names[n]);
+  strcat(s, "}");
+  check(s, 0, sum);
+  snprintf(s + declared, sizeof s - declared, "let n%u=0 0}", names[39]);
+  check(s, 207, 0);
+  snprintf(s + declared, sizeof s - declared, "n%u0000}", names[39]);
+  check(s, 204, 0);
+}
 int main(void) {
   malformed();
   limits();
   invalid_ir();
   deterministic();
   oracle();
+  products();
+  colliding_names();
   return 0;
 }

@@ -190,7 +190,7 @@ int main(int argc, char **argv) {
     report("erydan build (O2)", &product[1]);
     printf("  %-22s %ld B\n", "erydan build artifact", size(built));
 
-    unsigned sides = cases[c].sides;
+    unsigned sides = cases[c].sides < SIDES ? cases[c].sides : SIDES;
     for (unsigned o = 0; o < 2; o++) {
       char *level = o ? "-O2" : "-O0";
       Samples build[SIDES] = {0}, exec[SIDES] = {0};

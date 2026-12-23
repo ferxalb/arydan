@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 expect(0 "^erydan 0.2.0\n$" --version)
 set(example "${root}/examples/answer.ery")

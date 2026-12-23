@@ -1,6 +1,6 @@
 # Value and execution rules
 
-**Implemented.** Two primitive types. `u64` holds 0 through 18446744073709551615, independent of pointer size. `bool` holds `true` or `false`. No conversion, implicit or explicit, exists between them. Decimal literals must fit `u64` at check time. Check and inspect never evaluate.
+**Implemented.** Two primitive types, plus `u64` element storage and read-only slices of it, specified in [memory](memory.md). `u64` holds 0 through 18446744073709551615, independent of pointer size. `bool` holds `true` or `false`. No conversion, implicit or explicit, exists between them. Decimal literals must fit `u64` at check time. Check and inspect never evaluate.
 
 ## Operators
 
@@ -19,7 +19,7 @@ Equality is defined on integers only. Operators of one precedence level associat
 
 ## Evaluation order and traps
 
-Operands and call arguments are evaluated left to right, completely, before the operation is applied. `a && b` evaluates `a`, and evaluates `b` only if `a` is true. `a || b` evaluates `b` only if `a` is false. A part that is not evaluated cannot trap. Every binding initializer runs in textual order even when unused.
+Operands and call arguments are evaluated left to right, completely, before the operation is applied. This includes indexes and slice bounds. An element store evaluates the index, then the value, then checks the bound. `a && b` evaluates `a`, and evaluates `b` only if `a` is true. `a || b` evaluates `b` only if `a` is false. A part that is not evaluated cannot trap. Every binding initializer runs in textual order even when unused.
 
 The first trap ends execution. It reports its code and the half-open byte span of the operator. No later work runs, including in callers. The observable behavior of a program is one `u64` result, one trap or non-termination.
 
@@ -47,7 +47,7 @@ Arguments are evaluated left to right before the callee starts with fresh parame
 
 ## Termination and interpreter budget
 
-Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it executes at most 10,000,000 EryIR instructions and terminators, then reports E003 at the span of the next one. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator and one more per element zeroed, copied or allocated, then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
 ## Compatibility with Foundation 1
 
@@ -55,6 +55,6 @@ Every accepted Foundation 1 program keeps its meaning, with one exception: `mut`
 
 **Provisional.** New named types have declaration identity. Transparent aliases expand to their referent. No implicit width changes. Signed minimum divided by minus one (including remainder), invalid conversions and shift counts outside [0,width) trap. Signed division truncates toward zero. Left shifts check representability. Right shifts sign-extend signed inputs. Wrapping requires explicit operations. No host undefined behavior or masked shift counts.
 
-Fixed arrays include element identity and length in their type. Borrowed slices carry an element count. Check index < length and slice start ≤ end ≤ length before address arithmetic, including checked byte scaling. No observation of padding or uninitialized storage.
+Further element types would give a fixed array its element type and length as identity. No observation of padding or uninitialized storage.
 
 Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, layout, unwinding and cross-thread destruction remain open.

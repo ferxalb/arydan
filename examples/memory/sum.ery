@@ -1,0 +1,27 @@
+fn checksum(xs: u64[]) -> u64 {
+    let mut sum = 0
+    let mut mix = 0
+    let mut i = 0
+    while i < len(xs) {
+        sum = sum + xs[i]
+        mix = (mix * 31 + xs[i]) % 1000000007
+        i = i + 1
+    }
+    sum * 1000000000 + mix
+}
+fn fill(seed: u64) -> u64 {
+    region {
+        let mut data = alloc(1000)
+        let mut x = seed
+        let mut i = 0
+        while i < len(data) {
+            x = (x * 48271 + 1) % 2147483647
+            data[i] = x % 1000
+            i = i + 1
+        }
+        return checksum(data[..])
+    }
+}
+fn main() -> u64 {
+    fill(7)
+}

@@ -1,6 +1,16 @@
 # Threat model
 
-Treat source bytes, agent requests, caches, dependencies and future proof files as hostile. Today the trusted base includes the C compiler and standard library, OS, Erydan stages and CLI adapter. The interpreter executes loops under a fixed instruction budget. Native executables have no budget and may run forever, so whoever runs one must enforce a deadline and resource limits. File paths come from a trusted caller. Opening a FIFO or a slow mount can block before regular-file checks. Symlinks follow host rules. Do not expose the CLI as a filesystem service. Byte, term, instruction, block, slot and nesting limits bound compiler work after input acquisition, without sandboxing the process. The validator checks types, targets, reachability and definition-before-use on every path, so EryIR that passes cannot make the interpreter or emitter read out of range.
+Treat source bytes, agent requests, caches, dependencies and future proof files as hostile. Today the trusted base includes the C compiler and standard library, OS, Erydan stages and CLI adapter. The interpreter executes loops under a fixed budget that also charges for zeroed and copied elements. Native executables have no time budget and may run forever, so whoever runs one must enforce a deadline and resource limits. File paths come from a trusted caller. Opening a FIFO or a slow mount can block before regular-file checks. Symlinks follow host rules. Do not expose the CLI as a filesystem service. Byte, term, instruction, block, slot, region, array and nesting limits bound compiler work after input acquisition, without sandboxing the process.
+
+## Memory
+
+The validator checks types, targets, reachability, definition-before-use, region balance and storage lifetime on every path, so EryIR that passes cannot use released storage or a forged handle. It does not prove index or slice bounds. Those are checked at run time by the interpreter and by the emitted C, before any address is formed.
+
+A running program holds at most 1,048,576 buffer elements (8 MiB of elements) in at most 4,096 allocations, plus at most 4,096 fixed array elements on the stack. These bound the language's own storage. They do not bound process memory, stack limits imposed by the host, or time.
+
+Memory safety of a native program rests on the emitter and on the C compiler. Sanitized tests sample it. Nothing proves it. There is no leak detector on every host: release is checked by counting in tests.
+
+## Hosts
 
 Future hosts should preopen authorized roots, prevent symlink escapes, cap open files and run untrusted compilation in an isolated process. Initial proposed worker ceilings are 256 MiB memory, 5 CPU seconds, 10 wall seconds and 1 MiB output per request. Kill the process tree on timeout. Budget solver work separately per obligation and cap aggregate requests. Fail closed on resource failure.
 

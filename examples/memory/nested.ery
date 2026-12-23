@@ -1,0 +1,39 @@
+fn smooth(input: u64[]) -> u64 {
+    region {
+        let mut work = alloc(len(input))
+        let mut i = 0
+        while i < len(input) {
+            work[i] = input[i] * 2
+            i = i + 1
+        }
+        region {
+            let mut pairs = alloc(len(work) / 2)
+            let mut j = 0
+            while j < len(pairs) {
+                pairs[j] = work[2 * j] + work[2 * j + 1]
+                j = j + 1
+            }
+            let mut total = 0
+            let mut k = 0
+            while k < len(pairs) {
+                total = total * 100 + pairs[k]
+                k = k + 1
+            }
+            return total
+        }
+    }
+}
+fn main() -> u64 {
+    let data = [1, 2, 3, 4, 5, 6]
+    let mut total = 0
+    let mut round = 0
+    while round < 100 {
+        region {
+            let mut scratch = alloc(64)
+            scratch[round % 64] = smooth(data[..])
+            total = total + scratch[round % 64]
+        }
+        round = round + 1
+    }
+    total
+}

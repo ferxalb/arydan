@@ -14,6 +14,12 @@ enum {
   TK_RETURN,
   TK_TRUE,
   TK_FALSE,
+  TK_REGION,
+  TK_ALLOC,
+  TK_ARRAY,
+  TK_LEN,
+  TK_COPY,
+  TK_DOTS,
   TK_EQ,
   TK_NE,
   TK_LE,
@@ -27,7 +33,8 @@ enum {
 typedef struct {
   unsigned char type;
   bool mut;
-  uint16_t index;
+  uint16_t index; /* register or slot */
+  uint16_t root;  /* for a VIEW, the register whose storage it reads */
 } Bind;
 /* Slots definitely initialized on the current path. */
 typedef struct {
@@ -36,7 +43,8 @@ typedef struct {
 typedef struct {
   uint16_t reg;
   unsigned char type;
-  Span at; /* first token of the expression */
+  uint16_t root; /* meaningful for a VIEW */
+  Span at;       /* first token of the expression */
 } Value;
 typedef struct {
   IR *ir;
@@ -53,7 +61,18 @@ typedef struct {
   bool pending; /* an identifier was consumed to look for '=' */
   unsigned pending_id;
   Span pending_at;
+  bool parsed; /* an element access was consumed to look for '=' */
+  Value parsed_value;
+  uint16_t open[NEST + 2]; /* regions around the current point */
+  unsigned nopen;
 } Parser;
+/* name[index] or name[low..high], with the name already consumed. */
+typedef struct {
+  uint16_t base, index, high;
+  bool slice;
+  uint16_t root;
+  Span at; /* '[' for an index, '..' for a slice */
+} Access;
 bool fail(Parser *, unsigned code, Span, const char *);
 bool utf8(Parser *);
 bool word(Parser *, const char *);
@@ -62,6 +81,8 @@ bool take(Parser *, unsigned);
 bool need(Parser *, unsigned);
 bool name(Parser *, unsigned *);
 bool type(Parser *, unsigned char *);
+bool access(Parser *, unsigned id, Span, Access *, unsigned depth);
+bool element(Parser *, const Access *, Span, Value *);
 bool push(Parser *, Inst, uint16_t *);
 bool open_block(Parser *, Span);
 void close_block(Parser *, unsigned term, unsigned value, Span);

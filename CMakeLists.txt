@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 4.5)
 project(erydan VERSION 0.2.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -45,22 +45,37 @@ if(BUILD_TESTING)
   target_include_directories(control_test PRIVATE compiler)
   add_test(NAME control COMMAND control_test)
   set_tests_properties(control PROPERTIES TIMEOUT 120)
+  add_executable(memory_test tests/conformance/memory.c)
+  target_link_libraries(memory_test PRIVATE ery)
+  target_include_directories(memory_test PRIVATE compiler)
+  add_test(NAME memory COMMAND memory_test)
+  set_tests_properties(memory PROPERTIES TIMEOUT 170)
   add_executable(generated_tool tests/differential/generated.c)
   target_link_libraries(generated_tool PRIVATE ery)
   if(NOT MSVC)
     set(strict ON)
   endif()
   if(SANITIZE AND NOT MSVC)
-    set(generated_sanitize "-fsanitize=undefined;-fno-sanitize-recover=all")
+    set(generated_sanitize "-fsanitize=address,undefined;-fno-sanitize-recover=all")
   endif()
   add_test(NAME native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Dtool=$<TARGET_FILE:generated_tool> -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
     -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/native.cmake)
   set_tests_properties(native PROPERTIES TIMEOUT 170)
+  add_executable(memory_generated tests/differential/memory.c)
+  target_link_libraries(memory_generated PRIVATE ery)
+  target_include_directories(memory_generated PRIVATE compiler)
+  add_test(NAME memory_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Dtool=$<TARGET_FILE:generated_tool> -Dgenerator=$<TARGET_FILE:memory_generated>
+    -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Dcc=${CMAKE_C_COMPILER}
+    -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/memory.cmake)
+  set_tests_properties(memory_native PROPERTIES TIMEOUT 170)
   if(native)
     add_executable(bench_runner benchmarks/bench.c)
     target_link_libraries(bench_runner PRIVATE ery)
+    target_include_directories(bench_runner PRIVATE compiler)
     add_custom_target(bench
       COMMAND bench_runner $<TARGET_FILE:erydan> $<TARGET_FILE:generated_tool>
         ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR}/benchmarks ${CMAKE_CURRENT_BINARY_DIR}/bench-work

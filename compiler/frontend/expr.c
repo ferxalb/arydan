@@ -4,6 +4,7 @@ static bool require(Parser *p, const Value *v, unsigned t, Span at) {
 }
 static bool emit(Parser *p, Inst i, Value *out) {
   out->type = i.type;
+  out->root = 0;
   return push(p, i, &out->reg);
 }
 static bool load(Parser *p, uint16_t slot, Span at, Value *out) {
@@ -41,15 +42,104 @@ static bool call(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
       return fail(p, 208, where[x], "type mismatch");
   return emit(p, i, out);
 }
-static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
-  if (take(p, '('))
-    return call(p, id, at, out, depth);
+static bool reference(unsigned t) { return t == OWN || t == VIEW; }
+static bool number(Parser *p, uint16_t *out, unsigned depth) {
+  Value v;
+  if (!expression(p, &v, depth + 1) || !require(p, &v, U64, v.at))
+    return false;
+  *out = v.reg;
+  return true;
+}
+/* '[' is the current token. Emits the operands only, so the caller can still
+   decide between a read and a store. */
+bool access(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
   Bind b = p->bind[id];
   if (!b.type)
     return fail(p, 204, at, "unknown local");
+  if (!reference(b.type))
+    return fail(p, 208, at, "type mismatch");
+  *a = (Access){.base = b.index, .at = p->tok};
+  a->root = b.type == OWN ? b.index : b.root;
+  advance(p);
+  bool low = p->kind != TK_DOTS;
+  if (low && !number(p, &a->index, depth))
+    return false;
+  if (p->kind != TK_DOTS)
+    return need(p, ']');
+  a->slice = true;
+  a->at = p->tok;
+  if (!low &&
+      !push(p, (Inst){.op = CONSTANT, .type = U64, .at = a->at}, &a->index))
+    return false;
+  advance(p);
+  if (p->kind == ']') {
+    Inst i = {.op = LEN, .type = U64, .at = a->at, .n = 1};
+    i.arg[0] = a->base;
+    if (!push(p, i, &a->high))
+      return false;
+  } else if (!number(p, &a->high, depth))
+    return false;
+  return need(p, ']');
+}
+bool element(Parser *p, const Access *a, Span at, Value *out) {
+  Inst i = {.op = INDEX, .type = U64, .at = a->at, .n = 2};
+  i.arg[0] = a->base;
+  i.arg[1] = a->index;
+  if (a->slice) {
+    i.op = SLICE;
+    i.type = VIEW;
+    i.n = 3;
+    i.arg[2] = a->high;
+  }
+  if (!emit(p, i, out))
+    return false;
+  out->root = a->root;
+  out->at = at;
+  return true;
+}
+/* len(name) or len(name[low..high]). */
+static bool length(Parser *p, Value *out, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  if (!need(p, '('))
+    return false;
+  Span where = p->tok;
+  unsigned id;
+  if (!name(p, &id))
+    return false;
+  uint16_t base = p->bind[id].index;
+  if (p->kind == '[') {
+    Access a;
+    Value v;
+    if (!access(p, id, where, &a, depth) || !element(p, &a, where, &v))
+      return false;
+    if (v.type != VIEW)
+      return fail(p, 208, where, "type mismatch");
+    base = v.reg;
+  } else if (!p->bind[id].type)
+    return fail(p, 204, where, "unknown local");
+  else if (!reference(p->bind[id].type))
+    return fail(p, 208, where, "type mismatch");
+  Inst i = {.op = LEN, .type = U64, .at = at, .n = 1};
+  i.arg[0] = base;
+  return need(p, ')') && emit(p, i, out);
+}
+static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
+  if (take(p, '('))
+    return call(p, id, at, out, depth);
+  if (p->kind == '[') {
+    Access a;
+    return access(p, id, at, &a, depth) && element(p, &a, at, out);
+  }
+  Bind b = p->bind[id];
+  if (!b.type)
+    return fail(p, 204, at, "unknown local");
+  if (b.type == OWN)
+    return fail(p, 213, at, "owning storage cannot be copied or passed");
   if (!b.mut) {
     out->reg = b.index;
     out->type = b.type;
+    out->root = b.root;
     return true;
   }
   if (!initialized(p, b.index))
@@ -57,6 +147,11 @@ static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   return load(p, b.index, at, out);
 }
 static bool primary(Parser *p, Value *out, unsigned depth) {
+  if (p->parsed) {
+    p->parsed = false;
+    *out = p->parsed_value;
+    return true;
+  }
   Span at = p->pending ? p->pending_at : p->tok;
   if (!p->pending && p->kind == '(') {
     advance(p);
@@ -88,13 +183,18 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
     advance(p);
     return emit(p, i, out);
   }
+  if (p->kind == TK_LEN)
+    return length(p, out, depth);
+  if (p->kind == TK_ALLOC || p->kind == TK_ARRAY || p->kind == TK_COPY ||
+      p->kind == '[')
+    return fail(p, 213, at, "new storage must be bound by let");
   if (p->kind != TK_ID)
     return fail(p, 104, at, "expected expression");
   unsigned id;
   return name(p, &id) && named(p, id, at, out, depth);
 }
 static bool unary(Parser *p, Value *out, unsigned depth) {
-  if (p->pending || p->kind != '!')
+  if (p->pending || p->parsed || p->kind != '!')
     return primary(p, out, depth);
   Span at = p->tok;
   if (depth >= NEST)

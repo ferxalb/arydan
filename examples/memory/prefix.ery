@@ -1,0 +1,14 @@
+fn range(xs: u64[], low: u64, high: u64) -> u64 {
+    xs[high] - xs[low]
+}
+fn main() -> u64 {
+    region {
+        let mut totals = alloc(101)
+        let mut i = 1
+        while i < len(totals) {
+            totals[i] = totals[i - 1] + i
+            i = i + 1
+        }
+        return range(totals[..], 0, 100) * 10000 + range(totals[..], 10, 20)
+    }
+}

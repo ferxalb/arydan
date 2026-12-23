@@ -1,5 +1,5 @@
 # Rejects private or environment data in files Git would publish. Run from the root.
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 4.5)
 
 set(rules
   "/(Users|home)/[A-Za-z0-9._-]+"
@@ -46,7 +46,7 @@ foreach(sample "/Us@ers/someone/x" "C:\\Us@ers\\someone" "/tm@p/tool/bin" "a.per
     message(FATAL_ERROR "publication rules missed: ${bad}")
   endif()
 endforeach()
-foreach(good "PATH=/usr/bin:/bin" "cmake -S . -B build" "CMake 3.20+" "${allowed}" "urn:erydan:run:1" "macOS 26 x86_64" "Ubuntu 24 arm64"
+foreach(good "PATH=/usr/bin:/bin" "cmake -S . -B build" "CMake 4.5+" "${allowed}" "urn:erydan:run:1" "macOS 26 x86_64" "Ubuntu 24 arm64"
     "256 MiB memory")
   scan("${good}" hit)
   if(NOT hit STREQUAL "")

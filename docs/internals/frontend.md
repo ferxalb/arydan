@@ -13,14 +13,19 @@ A streaming parser resolves, type checks, checks initialization and reachability
 | E201 / E202 / E203 | missing main, wrong result or out-of-range literal |
 | E004 | allocation failure |
 | E204–E207 | unknown local, unknown callee, arity, duplicate |
-| E208 / E209 | type mismatch, assignment to an immutable binding |
+| E208 / E209 | type mismatch, assignment or element store to an immutable binding |
 | E210 / E212 | binding possibly uninitialized, unreachable code |
 | E301 / E401 | invalid IR or expanded budget, arithmetic trap (unrepresentable result) |
 | E402 | division or remainder by zero |
+| E213 / E214 | owning storage used as a value or made outside a `let`, mutable slice binding |
+| E215 / E216 | store through a slice, store while a slice of the storage is in scope |
+| E217 | `alloc` outside a region |
+| E403 / E404 | index out of bounds, slice range out of bounds |
+| E405 / E406 | region memory budget exhausted, host allocation failure |
 | E501 / E502 | build failure, unsupported native driver |
 
 E202 also covers an unknown type name and a `main` that does not return `u64`. E104 covers a path that reaches the closing brace without a result. E211 is unassigned.
 
-E208 points at the operator for a wrong operand, and at the first token of the expression for a wrong condition, initializer, assigned value, argument or result. E209 and E210 point at the name. E212 points at the first unreachable token.
+E208 points at the operator for a wrong operand, and at the first token of the expression for a wrong condition, initializer, assigned value, argument or result. E209, E210, E213, E215 and E216 point at the name, or at the token that starts a misplaced storage initializer. E214 points at the binding name and E217 at `alloc`. E212 points at the first unreachable token.
 
 Codes identify categories. Messages may improve. Emit only the first error. Future multiple diagnostics sort by logical path, start, end, code and message.

@@ -25,6 +25,124 @@ static bool block(Parser *p, unsigned depth) {
   advance(p);
   return true;
 }
+static bool cells(Parser *p, uint64_t n, Span at) {
+  uint64_t used = 0;
+  for (unsigned j = 0; j < p->ir->count; j++) {
+    const Inst *i = &p->ir->ins[j];
+    if (i->op == ARRAY)
+      used += i->value;
+    else if (i->op == COPY)
+      for (const Inst *s = i;; s = &p->ir->ins[s->arg[0]])
+        if (s->op == ARRAY) {
+          used += s->value;
+          break;
+        }
+  }
+  return used + n <= ARRAY_CELLS || fail(p, 2, at, "array element limit");
+}
+static bool constant(Parser *p, uint64_t value, Span at, uint16_t *out) {
+  Inst i = {.op = CONSTANT, .type = U64, .at = at};
+  i.value = value;
+  return push(p, i, out);
+}
+/* [a, b, c]: the array is made first, then each element is stored in order. */
+static bool literal(Parser *p, uint16_t *out) {
+  Span at = p->tok;
+  advance(p);
+  if (!cells(p, 0, at) ||
+      !push(p, (Inst){.op = ARRAY, .type = OWN, .at = at}, out))
+    return false;
+  uint64_t n = 0;
+  if (take(p, ']'))
+    return true;
+  do {
+    Value v;
+    Inst i = {.op = SET, .at = at, .n = 3};
+    i.arg[0] = *out;
+    if (!cells(p, 1, at) || !constant(p, n, at, &i.arg[1]))
+      return false;
+    if (!expression(p, &v, 0))
+      return false;
+    if (v.type != U64)
+      return fail(p, 208, v.at, "type mismatch");
+    i.arg[2] = v.reg;
+    if (!push(p, i, NULL))
+      return false;
+    p->ir->ins[*out].value = ++n;
+  } while (take(p, ','));
+  return need(p, ']');
+}
+static bool zeroed(Parser *p, uint16_t *out) {
+  Span at = p->tok;
+  advance(p);
+  if (!need(p, '('))
+    return false;
+  Span size = p->tok;
+  if (!take(p, TK_NUM))
+    return fail(p, 104, size, "expected expression");
+  uint64_t n = 0;
+  for (unsigned j = size.start; j < size.end; j++) {
+    n = n * 10 + (unsigned)(p->src[j] - '0');
+    if (n > ARRAY_CELLS)
+      return fail(p, 2, size, "array element limit");
+  }
+  Inst i = {.op = ARRAY, .type = OWN, .at = at};
+  i.value = n;
+  return need(p, ')') && cells(p, n, size) && push(p, i, out);
+}
+static bool copied(Parser *p, uint16_t *out) {
+  Span at = p->tok;
+  advance(p);
+  if (!need(p, '('))
+    return false;
+  Span where = p->tok;
+  unsigned id;
+  if (!name(p, &id))
+    return false;
+  Bind b = p->bind[id];
+  if (!b.type)
+    return fail(p, 204, where, "unknown local");
+  const Inst *s = &p->ir->ins[b.index];
+  if (b.type != OWN || s->op == ALLOC)
+    return fail(p, 208, where, "type mismatch");
+  while (s->op == COPY)
+    s = &p->ir->ins[s->arg[0]];
+  Inst i = {.op = COPY, .type = OWN, .at = at, .n = 1};
+  i.arg[0] = b.index;
+  return need(p, ')') && cells(p, s->value, where) && push(p, i, out);
+}
+static bool allocation(Parser *p, uint16_t *out) {
+  Span at = p->tok;
+  advance(p);
+  if (!p->nopen)
+    return fail(p, 217, at, "allocation outside a region");
+  if (!need(p, '('))
+    return false;
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (v.type != U64)
+    return fail(p, 208, v.at, "type mismatch");
+  Inst i = {.op = ALLOC, .type = OWN, .at = at, .n = 1};
+  i.target = p->open[p->nopen - 1];
+  i.arg[0] = v.reg;
+  return need(p, ')') && push(p, i, out);
+}
+/* Binds new owning storage. The binding is the only name it ever has. */
+static bool owner(Parser *p, unsigned id, bool mut, unsigned char declared) {
+  Bind b = {.type = OWN, .mut = mut};
+  if (declared)
+    return fail(p, 208, p->tok, "type mismatch");
+  if (++p->ir->terms > TERMS)
+    return fail(p, 2, p->tok, "too many terms");
+  bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index)
+            : p->kind == TK_ARRAY ? zeroed(p, &b.index)
+            : p->kind == TK_COPY  ? copied(p, &b.index)
+                                  : literal(p, &b.index);
+  if (ok)
+    declare(p, id, b);
+  return ok;
+}
 static bool let(Parser *p) {
   advance(p);
   Bind b = {.mut = take(p, TK_MUT)};
@@ -39,6 +157,9 @@ static bool let(Parser *p) {
     return false;
   Value v = {0};
   bool value = take(p, '=');
+  if (value && (p->kind == TK_ALLOC || p->kind == TK_ARRAY ||
+                p->kind == TK_COPY || p->kind == '['))
+    return owner(p, id, b.mut, declared);
   if (!value && (!b.mut || !declared))
     return need(p, '=');
   if (value) {
@@ -49,6 +170,9 @@ static bool let(Parser *p) {
   }
   b.type = value ? v.type : declared;
   b.index = v.reg;
+  b.root = v.root;
+  if (b.type == VIEW && b.mut)
+    return fail(p, 214, at, "a view binding cannot be mutable");
   if (b.mut) {
     if (!new_slot(p, b.type, at, &b.index))
       return false;
@@ -66,6 +190,8 @@ static bool assignment(Parser *p, unsigned id, Span at) {
   Bind b = p->bind[id];
   if (!b.type)
     return fail(p, 204, at, "unknown local");
+  if (b.type == OWN)
+    return fail(p, 213, at, "owning storage cannot be reassigned");
   if (!b.mut)
     return fail(p, 209, at, "binding is not mutable");
   advance(p);
@@ -78,6 +204,52 @@ static bool assignment(Parser *p, unsigned id, Span at) {
     return false;
   initialize(p, b.index);
   return true;
+}
+/* name[index] = value, with '=' the current token. A view in scope freezes the
+   storage it reads until the end of its block. */
+static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
+  Bind b = p->bind[id];
+  if (b.type == VIEW)
+    return fail(p, 215, at, "cannot write through a read-only view");
+  if (!b.mut)
+    return fail(p, 209, at, "binding is not mutable");
+  if (a->slice)
+    return fail(p, 102, p->tok, "unexpected token");
+  for (unsigned s = 0; s < p->nscope; s++) {
+    Bind held = p->bind[p->scope[s]];
+    if (held.type == VIEW && held.root == b.index)
+      return fail(p, 216, at, "storage is read by a view in scope");
+  }
+  advance(p);
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (v.type != U64)
+    return fail(p, 208, v.at, "type mismatch");
+  Inst i = {.op = SET, .at = a->at, .n = 3};
+  i.arg[0] = b.index;
+  i.arg[1] = a->index;
+  i.arg[2] = v.reg;
+  return push(p, i, NULL);
+}
+static bool region_mark(Parser *p, unsigned op, unsigned id, Span at) {
+  Inst i = {.op = (unsigned char)op, .at = at, .target = (uint16_t)id};
+  return push(p, i, NULL);
+}
+static bool region(Parser *p, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  if (p->ir->nr == REGIONS || p->nopen > NEST)
+    return fail(p, 2, at, "region limit");
+  unsigned id = ++p->ir->nr;
+  if (!region_mark(p, REGION_ENTER, id, at))
+    return false;
+  p->open[p->nopen++] = (uint16_t)id;
+  if (!block(p, depth + 1))
+    return false;
+  p->nopen--;
+  /* A return inside the block has already left the region. */
+  return !p->live || region_mark(p, REGION_EXIT, id, at);
 }
 /* Ends a branch that can fall through. Returns the block to patch, or 0. */
 static unsigned leave(Parser *p, Span at) {
@@ -173,6 +345,9 @@ static bool loop(Parser *p, unsigned depth) {
 static bool result(Parser *p, const Value *v, Span at) {
   if (v->type != p->fn->returns)
     return fail(p, 208, v->at, "type mismatch");
+  for (unsigned r = p->nopen; r > 0; r--)
+    if (!region_mark(p, REGION_EXIT, p->open[r - 1], at))
+      return false;
   close_block(p, RETURN, v->reg, at);
   p->live = false;
   return true;
@@ -194,6 +369,8 @@ static bool statement(Parser *p, unsigned depth) {
     return conditional(p, depth);
   case TK_WHILE:
     return loop(p, depth);
+  case TK_REGION:
+    return region(p, depth);
   case TK_RETURN: {
     Span at = p->tok;
     advance(p);
@@ -205,6 +382,14 @@ static bool statement(Parser *p, unsigned depth) {
     unsigned id;
     if (!name(p, &id))
       return false;
+    if (p->kind == '[') {
+      Access a;
+      if (!access(p, id, at, &a, 0))
+        return false;
+      if (p->kind != '=')
+        return fail(p, 102, at, "unexpected token");
+      return element_store(p, id, at, &a);
+    }
     if (p->kind != '=')
       return fail(p, 102, at, "unexpected token");
     return assignment(p, id, at);
@@ -219,7 +404,8 @@ static bool body(Parser *p) {
     return false;
   while (p->kind != '}') {
     unsigned k = p->kind;
-    if (k == TK_LET || k == TK_IF || k == TK_WHILE || k == TK_RETURN) {
+    if (k == TK_LET || k == TK_IF || k == TK_WHILE || k == TK_REGION ||
+        k == TK_RETURN) {
       if (!statement(p, 0))
         return false;
       continue;
@@ -236,9 +422,25 @@ static bool body(Parser *p) {
           return false;
         continue;
       }
-      p->pending = true;
-      p->pending_id = id;
-      p->pending_at = at;
+      if (p->kind == '[') {
+        Access a;
+        if (!access(p, id, at, &a, 0))
+          return false;
+        if (p->kind == '=') {
+          if (!element_store(p, id, at, &a))
+            return false;
+          continue;
+        }
+        if (++p->ir->terms > TERMS)
+          return fail(p, 2, at, "too many terms");
+        if (!element(p, &a, at, &p->parsed_value))
+          return false;
+        p->parsed = true;
+      } else {
+        p->pending = true;
+        p->pending_id = id;
+        p->pending_at = at;
+      }
     }
     Value v;
     if (!expression(p, &v, 0) || !result(p, &v, v.at))
@@ -260,9 +462,21 @@ static bool parameter(Parser *p) {
     return false;
   if (p->bind[id].type)
     return fail(p, 207, at, "duplicate binding");
-  if (!need(p, ':') || !type(p, &b.type) ||
-      !push(p, (Inst){.op = PARAM, .type = b.type, .at = at}, &b.index))
+  if (!need(p, ':'))
     return false;
+  if (p->kind == TK_ID && word(p, "u64")) {
+    advance(p);
+    b.type = U64;
+    if (take(p, '[')) {
+      if (!need(p, ']'))
+        return false;
+      b.type = VIEW;
+    }
+  } else if (!type(p, &b.type))
+    return false;
+  if (!push(p, (Inst){.op = PARAM, .type = b.type, .at = at}, &b.index))
+    return false;
+  b.root = b.index;
   declare(p, id, b);
   return true;
 }
@@ -296,6 +510,7 @@ static bool file(Parser *p) {
     memset(p->bind, 0, sizeof p->bind);
     memset(&p->init, 0, sizeof p->init);
     p->nscope = 0;
+    p->nopen = 0;
     p->live = true;
     if (!open_block(p, f->name))
       return false;

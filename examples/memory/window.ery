@@ -1,0 +1,30 @@
+fn sum(xs: u64[]) -> u64 {
+    let mut total = 0
+    let mut i = 0
+    while i < len(xs) {
+        total = total + xs[i]
+        i = i + 1
+    }
+    total
+}
+fn main() -> u64 {
+    region {
+        let mut data = alloc(64)
+        let mut i = 0
+        while i < len(data) {
+            data[i] = i * i % 97
+            i = i + 1
+        }
+        let all = data[..]
+        let mut best = 0
+        let mut start = 0
+        while start + 8 <= len(all) {
+            let window = all[start..start + 8]
+            let inner = window[1..len(window) - 1]
+            let value = sum(window) * 1000 + sum(inner)
+            if value > best { best = value }
+            start = start + 1
+        }
+        return best
+    }
+}

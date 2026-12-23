@@ -1,6 +1,6 @@
 # Algorithms, traps, non-termination and generated programs. Inputs: cli, tool
 # (the generator), root, native, cc and strict (GCC or Clang).
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/native-cases")
 file(REMOVE_RECURSE "${work}")

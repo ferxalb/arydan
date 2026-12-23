@@ -7,7 +7,7 @@ Program *compile(const unsigned char *s, size_t n, Error *e) {
     return NULL;
   }
   Program *p = calloc(1, sizeof *p);
-  uint64_t *scratch = calloc((size_t)BLOCKS * FACTS, sizeof *scratch);
+  uint64_t *scratch = calloc((size_t)BLOCKS * FLOW, sizeof *scratch);
   bool ok = false;
   if (!p || !scratch)
     *e = (Error){4, {0, 0}, "allocation failed"};

@@ -13,7 +13,11 @@ enum {
   BLOCKS = 1024,
   SLOTS = 4096,
   NEST = 32,
-  FUEL = 10000000 /* interpreter only, not part of program meaning */
+  REGIONS = 64,         /* region blocks per file */
+  ARRAY_CELLS = 4096,   /* fixed array elements per file */
+  HEAP_CELLS = 1 << 20, /* live region elements, part of program meaning */
+  ALLOCS = 4096,        /* live region allocations, part of program meaning */
+  FUEL = 10000000       /* interpreter only, not part of program meaning */
 };
 typedef struct {
   unsigned start, end;

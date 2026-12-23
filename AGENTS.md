@@ -8,6 +8,15 @@ Rules for every contributor, human or automated, working on Erydan. "Must" and "
 2. Inspect `git status`. Preserve uncommitted work you did not create.
 3. Before changing a contract, read its document in docs/language, docs/internals, docs/adr and schemas.
 
+## Disposable environments
+
+A fresh Git clone is complete. Work may run in a temporary virtual machine that has nothing else.
+
+* Never depend on ignored directories, local notes, earlier sessions or any particular machine's paths.
+* The gates need only CMake 4.5+, a C17 compiler and Git. If one is missing, say so before claiming any result.
+* Some sandboxes block sanitizers or process tracing. Report the failing step and its output. Do not disable it.
+* Anything needed by the next session goes in HANDOFF.md, within the publication rules.
+
 ## Repository map
 
 | Path | Holds | Boundary |
@@ -49,6 +58,7 @@ Rules for every contributor, human or automated, working on Erydan. "Must" and "
 ## Changes and evidence
 
 * Keep each change to one purpose. No unrelated reformatting.
+* Never use Python. Not for edits, scripts, tests, generators, tooling or one-off commands. Use the editing tools, POSIX shell, CMake or C.
 * A behavior change needs positive, negative and boundary tests, plus a differential test that compares interpreter and native results with an independent expectation.
 * A bug fix starts from a reproducer that fails without the fix.
 * Every test that runs a native program or may not terminate has an enforced timeout.
@@ -67,7 +77,7 @@ An environment is described by **OS name, OS major version and architecture**, a
 | --- | --- |
 | OS and major version: `macOS 26`, `Ubuntu 24` | minor, patch, build or kernel versions |
 | Architecture: `x86_64`, `arm64` | CPU model, vendor, core count or frequency |
-| Required tool floors: `CMake 3.20+`, C17 | installed tool versions on a particular machine |
+| Required tool floors: `CMake 4.5+`, C17 | installed tool versions on a particular machine |
 | Repository-relative paths | absolute paths, temporary directories, user or host names |
 | Limits the software enforces | RAM, disk, GPU, device model, serial or network details |
 

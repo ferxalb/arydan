@@ -1,0 +1,20 @@
+fn main() -> u64 {
+    region {
+        let mut buckets = alloc(8)
+        let mut x = 1
+        let mut i = 0
+        while i < 4000 {
+            x = (x * 75 + 74) % 65537
+            let at = x % len(buckets)
+            buckets[at] = buckets[at] + 1
+            i = i + 1
+        }
+        let mut code = 0
+        let mut b = 0
+        while b < len(buckets) {
+            code = (code * 1009 + buckets[b]) % 1000000007
+            b = b + 1
+        }
+        return code
+    }
+}

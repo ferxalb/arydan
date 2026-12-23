@@ -1,0 +1,29 @@
+fn pass(xs: u64[], salt: u64) -> u64 {
+    let mut total = salt
+    let mut i = 0
+    while i < len(xs) {
+        total = (total + xs[i]) % 1000000007
+        i = i + 1
+    }
+    total
+}
+fn kernel(n: u64, seed: u64) -> u64 {
+    region {
+        let mut data = alloc(65536)
+        let mut i = 0
+        while i < len(data) {
+            data[i] = (i * seed) % 1009
+            i = i + 1
+        }
+        let mut total = 0
+        let mut round = 0
+        while round < n {
+            total = pass(data[..], total)
+            round = round + 1
+        }
+        return total
+    }
+}
+fn main() -> u64 {
+    kernel(2, 1)
+}

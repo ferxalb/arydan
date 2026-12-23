@@ -31,3 +31,34 @@ static inline uint64_t rem(uint64_t a, uint64_t b) {
     trap("E402");
   return a % b;
 }
+/* NO_BOUNDS removes only the index checks, to measure what they cost. */
+static inline uint64_t get(const uint64_t *p, uint64_t n, uint64_t i) {
+#ifndef NO_BOUNDS
+  if (i >= n)
+    trap("E403");
+#else
+  (void)n;
+#endif
+  return p[i];
+}
+static inline void put(uint64_t *p, uint64_t n, uint64_t i, uint64_t v) {
+#ifndef NO_BOUNDS
+  if (i >= n)
+    trap("E403");
+#else
+  (void)n;
+#endif
+  p[i] = v;
+}
+/* One live buffer at a time. The global keeps the allocation observable, as the
+   region bookkeeping of the emitted unit does. */
+static uint64_t *held;
+static inline uint64_t *take(uint64_t n) {
+  if (n > (UINT64_C(1) << 20))
+    trap("E405");
+  held = calloc((size_t)n, sizeof *held);
+  if (!held)
+    trap("E406");
+  return held;
+}
+static inline void give(uint64_t *p) { free(p); }

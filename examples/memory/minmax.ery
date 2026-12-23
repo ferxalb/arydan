@@ -1,0 +1,22 @@
+fn smallest(xs: u64[]) -> u64 {
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs) {
+        if xs[i] < best { best = xs[i] }
+        i = i + 1
+    }
+    best
+}
+fn largest(xs: u64[]) -> u64 {
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs) {
+        if xs[i] > best { best = xs[i] }
+        i = i + 1
+    }
+    best
+}
+fn main() -> u64 {
+    let data = [58, 3, 91, 17, 64, 29]
+    smallest(data[..]) * 1000 + largest(data[..])
+}

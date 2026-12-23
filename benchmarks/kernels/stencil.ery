@@ -1,0 +1,21 @@
+fn kernel(n: u64, seed: u64) -> u64 {
+    let mut a = array(1024)
+    let mut round = 0
+    while round < n {
+        let mut i = 0
+        while i < len(a) {
+            a[i] = (a[i] + i * seed + round) % 1000003
+            i = i + 1
+        }
+        let mut j = 1
+        while j < len(a) {
+            a[j] = (a[j] + a[j - 1]) % 1000003
+            j = j + 1
+        }
+        round = round + 1
+    }
+    a[1023]
+}
+fn main() -> u64 {
+    kernel(2, 1)
+}

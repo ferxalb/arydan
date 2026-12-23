@@ -43,9 +43,11 @@ static unsigned keyword(Parser *p) {
   static const struct {
     const char *text;
     unsigned kind;
-  } words[] = {{"fn", TK_FN},         {"let", TK_LET},   {"mut", TK_MUT},
-               {"if", TK_IF},         {"else", TK_ELSE}, {"while", TK_WHILE},
-               {"return", TK_RETURN}, {"true", TK_TRUE}, {"false", TK_FALSE}};
+  } words[] = {{"fn", TK_FN},         {"let", TK_LET},     {"mut", TK_MUT},
+               {"if", TK_IF},         {"else", TK_ELSE},   {"while", TK_WHILE},
+               {"return", TK_RETURN}, {"true", TK_TRUE},   {"false", TK_FALSE},
+               {"region", TK_REGION}, {"alloc", TK_ALLOC}, {"array", TK_ARRAY},
+               {"len", TK_LEN},       {"copy", TK_COPY}};
   for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
     if (word(p, words[i].text))
       return words[i].kind;
@@ -66,6 +68,8 @@ static unsigned pair(unsigned a, unsigned b) {
     return TK_AND;
   if (a == '|' && b == '|')
     return TK_OR;
+  if (a == '.' && b == '.')
+    return TK_DOTS;
   return 0;
 }
 void advance(Parser *p) {
@@ -90,7 +94,7 @@ void advance(Parser *p) {
   } else if (two) {
     b++;
     p->kind = two;
-  } else if (c && strchr("(){},:=+-*/%<>!", (int)c))
+  } else if (c && strchr("(){}[],:=+-*/%<>!", (int)c))
     p->kind = c;
   else {
     b = a + width(c);
@@ -136,5 +140,6 @@ bool type(Parser *p, unsigned char *out) {
   else
     return fail(p, 202, p->tok, "expected u64 or bool");
   advance(p);
-  return true;
+  /* Only a parameter may name a view type, and it is parsed separately. */
+  return p->kind != '[' || fail(p, 202, p->tok, "expected u64 or bool");
 }

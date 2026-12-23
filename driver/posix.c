@@ -10,14 +10,16 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-static bool tool(const char *dir) {
+static bool tool(const char *dir, char *level) {
   pid_t child = fork();
   if (child < 0)
     return false;
   if (!child) {
     if (setpgid(0, 0) || chdir(dir))
       _exit(126);
-    char *args[] = {HOST_CC, "-std=c17", "unit.c", "-o", "program", NULL};
+    /* These are the flags the build record reports. */
+    char *args[] = {HOST_CC, "-std=c17", level, "unit.c",
+                    "-o",    "program",  NULL};
     char *env[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", "TMPDIR=.", NULL};
     execve(HOST_CC, args, env);
     _exit(127);
@@ -37,7 +39,7 @@ static bool tool(const char *dir) {
   }
   return false;
 }
-bool native(const Program *p, const char *out) {
+bool native(const Program *p, const char *out, char *level) {
   char dir[4096], src[4120], exe[4120];
   const char *slash = strrchr(out, '/');
   size_t n = slash ? (size_t)(slash - out) + 1 : 0;
@@ -56,7 +58,7 @@ bool native(const Program *p, const char *out) {
     if (fclose(f))
       ok = false;
     if (ok)
-      ok = tool(dir) && link(exe, out) == 0;
+      ok = tool(dir, level) && link(exe, out) == 0;
   }
   unlink(src);
   unlink(exe);

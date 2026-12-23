@@ -1,18 +1,121 @@
 #include "ir/internal.h"
+#include <stdlib.h>
+#include <string.h>
+typedef struct {
+  uint64_t *cells;
+  uint64_t n;
+} Ref;
 typedef struct {
   const IR *p;
   Error *e;
-  uint64_t fuel, v[OPS], s[SLOTS];
+  Run *run;
+  uint64_t fuel, live;
+  uint64_t v[OPS], s[SLOTS];
+  Ref r[OPS];
+  uint64_t array[ARRAY_CELLS];
+  uint16_t offset[OPS]; /* first element of each fixed array */
+  uint64_t empty[1];    /* storage for every zero-length buffer */
+  struct {
+    uint64_t *cells;
+    uint64_t n;
+  } held[ALLOCS];
+  unsigned top, mark[REGIONS + 1];
 } Machine;
 static bool stop(Machine *m, unsigned code, Span at, const char *message) {
   *m->e = (Error){code, at, message};
   return false;
 }
-static bool spend(Machine *m, Span at) {
-  if (!m->fuel)
+static bool spend(Machine *m, uint64_t units, Span at) {
+  if (m->fuel < units)
     return stop(m, 3, at, "interpreter fuel budget exhausted");
-  m->fuel--;
+  m->fuel -= units;
   return true;
+}
+static void unwind(Machine *m, unsigned mark) {
+  while (m->top > mark) {
+    m->top--;
+    m->live -= m->held[m->top].n;
+    if (m->held[m->top].n) {
+      free(m->held[m->top].cells);
+      m->run->releases++;
+    }
+  }
+}
+/* The logical budget is part of the program's meaning and is checked first. A
+   host that cannot supply the memory reports a different code. */
+static bool allocate(Machine *m, uint64_t n, Span at, Ref *out) {
+  if (n > HEAP_CELLS - m->live || m->top == ALLOCS)
+    return stop(m, 405, at, "region memory budget exhausted");
+  if (!spend(m, n, at))
+    return false;
+  uint64_t *cells = m->empty;
+  if (n) {
+    if (++m->run->allocations == m->run->fail_at ||
+        n > SIZE_MAX / sizeof *cells)
+      cells = NULL;
+    else
+      cells = calloc((size_t)n, sizeof *cells);
+    if (!cells) {
+      m->run->allocations--;
+      return stop(m, 406, at, "host allocation failed");
+    }
+  }
+  m->held[m->top].cells = cells;
+  m->held[m->top].n = n;
+  m->top++;
+  m->live += n;
+  *out = (Ref){cells, n};
+  return true;
+}
+static bool memory(Machine *m, const Inst *i, unsigned j) {
+  switch (i->op) {
+  case REGION_ENTER:
+    m->mark[i->target] = m->top;
+    return true;
+  case REGION_EXIT:
+    unwind(m, m->mark[i->target]);
+    return true;
+  case ALLOC:
+    return allocate(m, m->v[i->arg[0]], i->at, &m->r[j]);
+  case ARRAY:
+  case COPY: {
+    uint64_t n = i->op == ARRAY ? i->value : m->r[i->arg[0]].n;
+    if (!spend(m, n, i->at))
+      return false;
+    uint64_t *cells = m->array + m->offset[j];
+    if (i->op == ARRAY)
+      memset(cells, 0, (size_t)n * sizeof *cells);
+    else
+      memcpy(cells, m->r[i->arg[0]].cells, (size_t)n * sizeof *cells);
+    m->r[j] = (Ref){cells, n};
+    return true;
+  }
+  case LEN:
+    m->v[j] = m->r[i->arg[0]].n;
+    return true;
+  case INDEX:
+  case SET: {
+    Ref a = m->r[i->arg[0]];
+    uint64_t x = m->v[i->arg[1]];
+    if (x >= a.n)
+      return stop(m, 403, i->at, "index out of bounds");
+    if (i->op == INDEX)
+      m->v[j] = a.cells[x];
+    else
+      a.cells[x] = m->v[i->arg[2]];
+    return true;
+  }
+  case SLICE: {
+    Ref a = m->r[i->arg[0]];
+    uint64_t low = m->v[i->arg[1]], high = m->v[i->arg[2]];
+    if (low > high || high > a.n)
+      return stop(m, 404, i->at, "slice range out of bounds");
+    m->r[j] = (Ref){a.cells + low, high - low};
+    return true;
+  }
+  default:
+    return stop(m, 301, i->at, "invalid instruction");
+  }
 }
 /* Calls form a DAG, so a function never re-enters and each owns a disjoint
    register and slot interval. */
@@ -26,7 +129,7 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
       const Inst *i = &p->ins[j];
       if (i->op == PARAM)
         continue;
-      if (!spend(m, i->at))
+      if (!spend(m, 1, i->at))
         return false;
       uint64_t x = 0, y = 0;
       if (i->op >= ADD && i->op <= GE) {
@@ -92,16 +195,20 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
       case CALL: {
         const Function *g = &p->f[i->target];
         for (unsigned a = 0; a < i->n; a++)
-          v[g->first + a] = v[i->arg[a]];
+          if (p->ins[g->first + a].type == VIEW)
+            m->r[g->first + a] = m->r[i->arg[a]];
+          else
+            v[g->first + a] = v[i->arg[a]];
         if (!call(m, i->target, &v[j]))
           return false;
         break;
       }
       default:
-        return stop(m, 301, i->at, "invalid instruction");
+        if (!memory(m, i, j))
+          return false;
       }
     }
-    if (!spend(m, b->at))
+    if (!spend(m, 1, b->at))
       return false;
     switch (b->term) {
     case JUMP:
@@ -118,13 +225,37 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
     }
   }
 }
+bool evaluate_run(const Program *program, Run *run, uint64_t *result,
+                  Error *e) {
+  Machine *m = calloc(1, sizeof *m);
+  if (!m) {
+    *e = (Error){4, {0, 0}, "allocation failed"};
+    return false;
+  }
+  m->p = &program->ir;
+  m->e = e;
+  m->run = run;
+  m->fuel = run->fuel;
+  /* Validation bounds the sum of all array extents. */
+  unsigned used = 0;
+  uint16_t extent[OPS];
+  for (unsigned j = 0; j < m->p->count; j++) {
+    const Inst *i = &m->p->ins[j];
+    if (i->op != ARRAY && i->op != COPY)
+      continue;
+    extent[j] = i->op == ARRAY ? (uint16_t)i->value : extent[i->arg[0]];
+    m->offset[j] = (uint16_t)used;
+    used += extent[j];
+  }
+  bool ok = call(m, m->p->main_id, result);
+  unwind(m, 0);
+  free(m);
+  return ok;
+}
 bool evaluate_fuel(const Program *program, uint64_t fuel, uint64_t *result,
                    Error *e) {
-  Machine m;
-  m.p = &program->ir;
-  m.e = e;
-  m.fuel = fuel;
-  return call(&m, m.p->main_id, result);
+  Run run = {.fuel = fuel};
+  return evaluate_run(program, &run, result, e);
 }
 bool evaluate(const Program *p, uint64_t *result, Error *e) {
   return evaluate_fuel(p, FUEL, result, e);

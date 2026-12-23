@@ -4,7 +4,7 @@
 #define _DARWIN_C_SOURCE
 #endif
 #define _DEFAULT_SOURCE
-#include "erydan/ery.h"
+#include "ir/internal.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { RUNS = 11, BUILDS = 5, DEADLINE = 60, REPEAT = 200 };
+enum { RUNS = 11, BUILDS = 5, DEADLINE = 60, REPEAT = 200, SIDES = 3 };
 typedef struct {
   double ms[RUNS];
   double peak; /* MiB */
@@ -50,8 +50,13 @@ static void run(char *const argv[], const char *out, Samples *s) {
   int status;
   struct rusage use;
   if (wait4(child, &status, 0, &use) != child || !WIFEXITED(status) ||
-      WEXITSTATUS(status))
-    die(argv[0][0] ? "child failed or timed out" : "no program");
+      WEXITSTATUS(status)) {
+    fprintf(stderr, "status %d:", status);
+    for (char *const *arg = argv; *arg; arg++)
+      fprintf(stderr, " %s", *arg);
+    fputc('\n', stderr);
+    die("child failed or timed out");
+  }
   clock_gettime(CLOCK_MONOTONIC, &b);
   if (!s)
     return;
@@ -88,7 +93,13 @@ static long size(const char *file) {
     die("missing artifact");
   return (long)st.st_size;
 }
-/* Front end alone, without process startup: mean of REPEAT compiles. */
+static double since(const struct timespec *a) {
+  struct timespec b;
+  clock_gettime(CLOCK_MONOTONIC, &b);
+  return (double)(b.tv_sec - a->tv_sec) * 1e3 +
+         (double)(b.tv_nsec - a->tv_nsec) / 1e6;
+}
+/* Front end and validator alone, without process startup: means of REPEAT. */
 static void in_process(const char *file) {
   static unsigned char buf[BYTES + 1];
   FILE *f = fopen(file, "rb");
@@ -97,7 +108,7 @@ static void in_process(const char *file) {
   size_t n = fread(buf, 1, sizeof buf, f);
   if (fclose(f))
     die("cannot read");
-  struct timespec a, b;
+  struct timespec a;
   clock_gettime(CLOCK_MONOTONIC, &a);
   for (unsigned k = 0; k < REPEAT; k++) {
     Error e;
@@ -106,19 +117,31 @@ static void in_process(const char *file) {
       die("rejected source");
     release(p);
   }
-  clock_gettime(CLOCK_MONOTONIC, &b);
   printf("  %-22s mean %.3f ms over %d\n", "compile, in process",
-         ((double)(b.tv_sec - a.tv_sec) * 1e3 +
-          (double)(b.tv_nsec - a.tv_nsec) / 1e6) /
-             (double)REPEAT,
-         REPEAT);
+         since(&a) / (double)REPEAT, REPEAT);
+  Error e;
+  Program *p = compile(buf, n, &e);
+  if (!p)
+    die("rejected source");
+  clock_gettime(CLOCK_MONOTONIC, &a);
+  for (unsigned k = 0; k < REPEAT; k++)
+    if (!validate(&p->ir))
+      die("rejected EryIR");
+  printf("  %-22s mean %.3f ms over %d\n", "validate, in process",
+         since(&a) / (double)REPEAT, REPEAT);
+  release(p);
 }
 static const struct {
   const char *name, *kernel, *n, *seed;
-} cases[] = {{"mix", "f0", "20000000", "12345"},
-             {"gcd", "f1", "1500000", "7919"},
-             {"primes", "f1", "2000000", "1"},
-             {"collatz", "f0", "300000", "1"}};
+  unsigned sides; /* 3 adds C without index checks */
+} cases[] = {{"mix", "f0", "20000000", "12345", 2},
+             {"gcd", "f1", "1500000", "7919", 2},
+             {"primes", "f1", "2000000", "1", 2},
+             {"collatz", "f0", "300000", "1", 2},
+             {"scan", "f1", "2000", "7", SIDES},
+             {"stencil", "f0", "50000", "7", SIDES},
+             {"churn", "f0", "3000000", "7", SIDES}};
+static const char *const side_name[SIDES] = {"erydan", "baseline", "unchecked"};
 
 int main(int argc, char **argv) {
   if (argc != 6)
@@ -136,7 +159,7 @@ int main(int argc, char **argv) {
   report("/usr/bin/true", &floor);
   for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
     char ery[4096], base[4096], unit[4096], include[4096], harness[4096],
-        kernel[64], exe[2][4096], units[2][4200], built[4096];
+        kernel[64], exe[SIDES][4096], units[2][4200], built[4096];
     path(ery, sizeof ery, source, "/kernels/", cases[c].name);
     path(base, sizeof base, ery, ".c", "");
     path(ery + strlen(ery), sizeof ery - strlen(ery), ".ery", "", "");
@@ -151,48 +174,60 @@ int main(int argc, char **argv) {
     printf("\n%s: n=%s seed=%s, source %ld B erydan, %ld B C\n", cases[c].name,
            cases[c].n, cases[c].seed, size(ery), size(base));
 
-    Samples check = {0}, product = {0};
+    Samples check = {0}, product[2] = {0};
     for (unsigned k = 0; k < BUILDS; k++) {
       run((char *[]){cli, "check", ery, "--json", NULL}, log, &check);
-      unlink(built);
-      run((char *[]){cli, "build", ery, "--backend", "c", "--out", built, NULL},
-          log, &product);
+      for (unsigned v = 0; v < 2; v++) {
+        unlink(built);
+        run((char *[]){cli, "build", ery, "--backend", "c", "--out", built,
+                       "--opt", v ? "2" : "0", NULL},
+            log, &product[v]);
+      }
     }
     in_process(ery);
     report("erydan check", &check);
-    report("erydan build (O0)", &product);
+    report("erydan build --opt 0", &product[0]);
+    report("erydan build (O2)", &product[1]);
     printf("  %-22s %ld B\n", "erydan build artifact", size(built));
 
+    unsigned sides = cases[c].sides;
     for (unsigned o = 0; o < 2; o++) {
       char *level = o ? "-O2" : "-O0";
-      Samples build[2] = {0}, exec[2] = {0};
-      for (unsigned v = 0; v < 2; v++)
-        path(exe[v], sizeof exe[v], work, "/", v ? "base" : "erydan");
+      Samples build[SIDES] = {0}, exec[SIDES] = {0};
+      for (unsigned v = 0; v < sides; v++)
+        path(exe[v], sizeof exe[v], work, "/", side_name[v]);
       for (unsigned k = 0; k < BUILDS; k++)
-        for (unsigned v = 0; v < 2; v++)
-          run((char *[]){cc, "-std=c17", level, include, units[v], kernel,
-                         harness, "-o", exe[v], NULL},
+        for (unsigned v = 0; v < sides; v++)
+          run((char *[]){cc, "-std=c17", level, include, units[v != 0], kernel,
+                         v == 2 ? "-DNO_BOUNDS" : "-DBOUNDS", harness, "-o",
+                         exe[v], NULL},
               log, &build[v]);
-      char first[2][128];
+      char first[SIDES][128];
       for (unsigned k = 0; k <= RUNS; k++)
-        for (unsigned v = 0; v < 2; v++) {
-          unsigned side = (v + k) % 2; /* alternate which runs first */
-          path(out, sizeof out, work, "/", side ? "base.out" : "erydan.out");
+        for (unsigned v = 0; v < sides; v++) {
+          unsigned side = (v + k) % sides; /* rotate which runs first */
+          path(out, sizeof out, work, "/", "run.out");
           run((char *[]){exe[side], (char *)cases[c].n, (char *)cases[c].seed,
                          NULL},
               out, k ? &exec[side] : NULL); /* the first pass warms up */
           if (!k)
             read_line(out, first[side], sizeof first[side]);
         }
-      if (strcmp(first[0], first[1]))
-        die("results differ");
+      for (unsigned v = 1; v < sides; v++)
+        if (strcmp(first[0], first[v]))
+          die("results differ");
       printf(" %s, result %s", level, first[0]);
-      report("compile erydan C", &build[0]);
-      report("compile baseline C", &build[1]);
-      report("run erydan", &exec[0]);
-      report("run baseline", &exec[1]);
-      printf("  %-22s erydan %ld B, baseline %ld B\n", "artifact", size(exe[0]),
-             size(exe[1]));
+      for (unsigned v = 0; v < sides; v++) {
+        char label[64];
+        path(label, sizeof label, "compile ", side_name[v], " C");
+        report(label, &build[v]);
+      }
+      for (unsigned v = 0; v < sides; v++) {
+        char label[64];
+        path(label, sizeof label, "run ", side_name[v], "");
+        report(label, &exec[v]);
+        printf("  %-22s %ld B\n", "artifact", size(exe[v]));
+      }
     }
   }
   /* Front-end latency against program size. */

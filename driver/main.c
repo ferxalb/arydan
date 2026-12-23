@@ -3,7 +3,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #ifdef HOST_CC
-bool native(const Program *, const char *);
+bool native(const Program *, const char *, char *level);
 #endif
 static int report(Error e) {
   printf("{\"code\":\"E%03u\",\"kind\":\"diagnostic\",\"message\":\"%s\","
@@ -12,11 +12,39 @@ static int report(Error e) {
          e.code, e.message, e.at.end, e.at.start);
   return e.code == 10 || e.code == 12 ? 2 : 1;
 }
-static int execute(const Program *p, const char *cmd, const char *out) {
-  if (out) {
+typedef struct {
+  const char *out; /* NULL unless building */
+  char *level;     /* the optimization flag given to the C compiler */
+  bool record;     /* print the build record */
+} Build;
+/* Options after `build FILE --backend c --out PATH`, each at most once. */
+static bool options(int argc, char **argv, Build *b) {
+  bool chosen = false;
+  for (int k = 7; k < argc; k++) {
+    if (!strcmp(argv[k], "--json") && !b->record)
+      b->record = true;
+    else if (!strcmp(argv[k], "--opt") && !chosen && k + 1 < argc) {
+      chosen = true;
+      ++k;
+      if (!strcmp(argv[k], "0"))
+        b->level = "-O0";
+      else if (strcmp(argv[k], "2"))
+        return false;
+    } else
+      return false;
+  }
+  return true;
+}
+static int execute(const Program *p, const char *cmd, const Build *b) {
+  if (b->out) {
 #ifdef HOST_CC
-    if (native(p, out))
+    if (native(p, b->out, b->level)) {
+      if (b->record)
+        printf("{\"backend\":\"c\",\"flags\":[\"-std=c17\",\"%s\"],\"kind\":"
+               "\"build\",\"ok\":true,\"version\":1}\n",
+               b->level);
       return 0;
+    }
     return report(
         (Error){501, {0, 0}, "native build failed or destination exists"});
 #else
@@ -47,9 +75,10 @@ int main(int argc, char **argv) {
     puts("erydan 0.2.0");
     return 0;
   }
-  bool build = argc == 7 && !strcmp(argv[1], "build") &&
+  Build how = {.level = "-O2"};
+  bool build = argc >= 7 && !strcmp(argv[1], "build") &&
                !strcmp(argv[3], "--backend") && !strcmp(argv[4], "c") &&
-               !strcmp(argv[5], "--out");
+               !strcmp(argv[5], "--out") && options(argc, argv, &how);
   if (!build && !(argc == 4 && !strcmp(argv[3], "--json") &&
                   (!strcmp(argv[1], "check") || !strcmp(argv[1], "inspect") ||
                    !strcmp(argv[1], "run"))))
@@ -76,7 +105,9 @@ int main(int argc, char **argv) {
   Program *p = compile(buf, n, &e);
   if (!p)
     return report(e);
-  int status = execute(p, argv[1], build ? argv[6] : NULL);
+  if (build)
+    how.out = argv[6];
+  int status = execute(p, argv[1], &how);
   release(p);
   return status;
 }

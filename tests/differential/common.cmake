@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 4.5)
 function(expect status pattern)
   execute_process(COMMAND "${cli}" ${ARGN} TIMEOUT 35 RESULT_VARIABLE rc
     OUTPUT_VARIABLE output ERROR_VARIABLE err)

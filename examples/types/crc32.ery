@@ -1,0 +1,30 @@
+fn crc32(data: u8[]) -> u32 {
+    let mut crc = 0xffffffffu32
+    let mut i = 0
+    while i < len(data) {
+        crc = crc ^ cast(u32, data[i])
+        let mut bit = 0
+        while bit < 8 {
+            let low = crc & 1u32
+            crc = crc >> 1
+            if low == 1u32 { crc = crc ^ 0xedb88320u32 }
+            bit = bit + 1
+        }
+        i = i + 1
+    }
+    ~crc
+}
+
+fn main() -> u64 {
+    let check = [49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8]
+    region {
+        let mut data = alloc(u8, 4096)
+        let mut i = 0
+        while i < len(data) {
+            data[i] = cast(u8, (i * 31 + 7) % 256)
+            i = i + 1
+        }
+        let known = cast(u64, crc32(check[..]))
+        return (known << 32) | cast(u64, crc32(data[..]))
+    }
+}

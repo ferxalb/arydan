@@ -58,23 +58,28 @@ static unsigned keyword(const Parser *p) {
   return TK_ID;
 }
 static unsigned pair(unsigned a, unsigned b) {
-  if (a == '-' && b == '>')
-    return TK_ARROW;
-  if (a == '=' && b == '=')
-    return TK_EQ;
-  if (a == '!' && b == '=')
-    return TK_NE;
-  if (a == '<' && b == '=')
-    return TK_LE;
-  if (a == '>' && b == '=')
-    return TK_GE;
-  if (a == '&' && b == '&')
-    return TK_AND;
-  if (a == '|' && b == '|')
-    return TK_OR;
-  if (a == '.' && b == '.')
-    return TK_DOTS;
-  return 0;
+  switch (a) {
+  case '-':
+    return b == '>' ? TK_ARROW : 0;
+  case '=':
+    return b == '=' ? TK_EQ : 0;
+  case '!':
+    return b == '=' ? TK_NE : 0;
+  case '<':
+    return b == '=' ? TK_LE : b == '<' ? TK_SHL : 0;
+  case '>':
+    return b == '=' ? TK_GE : b == '>' ? TK_SHR : 0;
+  case '&':
+    return b == '&' ? TK_AND : 0;
+  case '|':
+    return b == '|' ? TK_OR : 0;
+  case '.':
+    return b == '.' ? TK_DOTS : 0;
+  case ':':
+    return b == ':' ? TK_PATH : 0;
+  default:
+    return 0;
+  }
 }
 static bool single(unsigned c) {
   switch (c) {
@@ -95,10 +100,137 @@ static bool single(unsigned c) {
   case '<':
   case '>':
   case '!':
+  case '&':
+  case '|':
+  case '^':
+  case '~':
+  case '.':
     return true;
   default:
     return false;
   }
+}
+static bool hex(unsigned c) {
+  return digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+static const struct {
+  char text[4];
+  unsigned char length, type;
+} suffixes[] = {{"u8", 2, U8},   {"u16", 3, U16}, {"u32", 3, U32},
+                {"u64", 3, U64}, {"i8", 2, I8},   {"i16", 3, I16},
+                {"i32", 3, I32}, {"i64", 3, I64}};
+/* The suffix that ends a number at s[b], or 0. One followed by a letter or
+   digit is not a suffix, so a plain decimal still ends where it always did. */
+static unsigned suffix_at(const unsigned char *s, unsigned n, unsigned b,
+                          unsigned *length) {
+  for (unsigned i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
+    unsigned w = suffixes[i].length;
+    if (n - b >= w && !memcmp(s + b, suffixes[i].text, w) &&
+        (b + w == n || !(letter(s[b + w]) || digit(s[b + w])))) {
+      *length = w;
+      return suffixes[i].type;
+    }
+  }
+  return 0;
+}
+/* FNV-1a. A source can collide names on purpose, which costs at most a scan of
+   the SYMS names the limit allows. */
+static uint32_t hash(const unsigned char *s, unsigned n) {
+  uint32_t h = UINT32_C(2166136261);
+  for (unsigned i = 0; i < n; i++)
+    h = (h ^ s[i]) * UINT32_C(16777619);
+  return h;
+}
+/* The symbol a name was interned as, plus one, or 0. Adds nothing. */
+static unsigned interned(const Parser *p, unsigned start, unsigned n) {
+  const unsigned char *s = p->src + start;
+  unsigned at = hash(s, n) % INDEXED;
+  for (; p->index[at]; at = (at + 1) % INDEXED) {
+    Span a = p->names[p->index[at] - 1];
+    if (n == a.end - a.start && !memcmp(s, p->src + a.start, n))
+      return p->index[at];
+  }
+  return 0;
+}
+/* Whether the word at s[b] is a binding in scope, the one being initialized or
+   an earlier function. Before numbers had prefixes and suffixes, a number ended
+   at its first letter and such a word began the next statement or the tail, as
+   in `let a=5u64(3)`. No other word there could be accepted, so splitting
+   exactly these keeps every earlier program. */
+static bool separate(const Parser *p, unsigned b) {
+  unsigned end = b;
+  while (end < p->ir->bytes && (letter(p->src[end]) || digit(p->src[end])))
+    end++;
+  unsigned id = interned(p, b, end - b);
+  return id && (id == p->naming || p->bind[id - 1].type ||
+                resolve(p->ir, id - 1) >= 0);
+}
+/* External so that this rare path stays out of the token loop. The end of the
+   number at s[a], whose leading digits stop at the letter s[b].
+ */
+unsigned numeral(Parser *p, unsigned a, unsigned b) {
+  const unsigned char *s = p->src;
+  unsigned n = p->ir->bytes, w = 0;
+  bool prefixed = false;
+  if (separate(p, b))
+    return b;
+  if (s[a] == '0' && b == a + 1 && b + 1 < n &&
+      ((s[b] == 'x' && hex(s[b + 1])) ||
+       (s[b] == 'b' && (s[b + 1] == '0' || s[b + 1] == '1')))) {
+    bool binary = s[b] == 'b';
+    prefixed = true;
+    b++;
+    while (b < n && (binary ? s[b] == '0' || s[b] == '1' : hex(s[b])))
+      b++;
+  }
+  if (suffix_at(s, n, b, &w))
+    return b + w;
+  if (prefixed && b < n && (letter(s[b]) || digit(s[b])))
+    fail(p, 218, (Span){a, b + 1}, "malformed integer literal");
+  return b;
+}
+bool number_value(const Parser *p, Span at, uint64_t *out,
+                  unsigned char *suffix) {
+  const unsigned char *s = p->src;
+  unsigned i = at.start, end = at.end, base = 10, w = 0;
+  /* Plain decimal, the common form, divides by a constant only. */
+  uint64_t value = 0;
+  /* Nineteen digits cannot exceed u64, so only a longer number is checked. */
+  unsigned safe = end - i < 19 ? end : i + 19;
+  for (; i < safe && digit(s[i]); i++)
+    value = value * 10 + (s[i] - '0');
+  for (; i < end && digit(s[i]); i++) {
+    unsigned d = s[i] - '0';
+    if (value > (UINT64_MAX - d) / 10)
+      break;
+    value = value * 10 + d;
+  }
+  if (i == end) {
+    *suffix = 0;
+    *out = value;
+    return true;
+  }
+  i = at.start;
+  value = 0;
+  if (end - i > 2 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'b')) {
+    base = s[i + 1] == 'x' ? 16 : 2;
+    i += 2;
+  }
+  *suffix = 0;
+  for (unsigned j = i; j < end; j++)
+    if (s[j] == 'u' || s[j] == 'i') {
+      *suffix = (unsigned char)suffix_at(s, end, j, &w);
+      end = j;
+      break;
+    }
+  for (; i < end; i++) {
+    unsigned c = s[i], d = digit(c) ? c - '0' : (c | 32) - 'a' + 10;
+    if (value > (UINT64_MAX - d) / base)
+      return false;
+    value = value * base + d;
+  }
+  *out = value;
+  return true;
 }
 void advance(Parser *p) {
   const unsigned char *s = p->src;
@@ -110,7 +242,7 @@ void advance(Parser *p) {
   p->kind = 0;
   if (a == n)
     return;
-  unsigned c = s[a], b = a + 1, two = b < n ? pair(c, s[b]) : 0;
+  unsigned c = s[a], b = a + 1, two = 0;
   if (letter(c)) {
     while (b < n && (letter(s[b]) || digit(s[b])))
       b++;
@@ -119,8 +251,11 @@ void advance(Parser *p) {
   } else if (digit(c)) {
     while (b < n && digit(s[b]))
       b++;
+    /* Only a base prefix or a suffix puts a letter here. */
+    if (b < n && letter(s[b]))
+      b = numeral(p, a, b);
     p->kind = TK_NUM;
-  } else if (two) {
+  } else if (b < n && (two = pair(c, s[b])) != 0) {
     b++;
     p->kind = two;
   } else if (single(c))
@@ -140,14 +275,6 @@ bool take(Parser *p, unsigned k) {
 }
 bool need(Parser *p, unsigned k) {
   return take(p, k) || fail(p, 102, p->tok, "unexpected token");
-}
-/* FNV-1a. A source can collide names on purpose, which costs at most a scan of
-   the SYMS names the limit allows. */
-static uint32_t hash(const unsigned char *s, unsigned n) {
-  uint32_t h = UINT32_C(2166136261);
-  for (unsigned i = 0; i < n; i++)
-    h = (h ^ s[i]) * UINT32_C(16777619);
-  return h;
 }
 bool name(Parser *p, unsigned *id) {
   Span t = p->tok;
@@ -171,16 +298,29 @@ bool name(Parser *p, unsigned *id) {
   p->index[at] = (uint16_t)p->ns;
   return true;
 }
+unsigned type_here(Parser *p) {
+  static const struct {
+    const char *text;
+    unsigned char type;
+  } names[] = {{"u64", U64}, {"bool", BOOL}, {"u8", U8},
+               {"u16", U16}, {"u32", U32},   {"i8", I8},
+               {"i16", I16}, {"i32", I32},   {"i64", I64}};
+  if (p->kind != TK_ID)
+    return 0;
+  for (unsigned i = 0; i < sizeof names / sizeof *names; i++)
+    if (word(p, names[i].text))
+      return names[i].type;
+  /* A declared name is already interned, so this adds nothing for one. */
+  unsigned id = interned(p, p->tok.start, p->tok.end - p->tok.start);
+  return id ? p->bind[id - 1].nominal : 0;
+}
+/* A type held by value. Storage and view types are spelled separately. */
 bool type(Parser *p, unsigned char *out) {
   if (p->kind != TK_ID)
     return fail(p, 103, p->tok, "expected identifier");
-  if (word(p, "u64"))
-    *out = U64;
-  else if (word(p, "bool"))
-    *out = BOOL;
-  else
-    return fail(p, 202, p->tok, "expected u64 or bool");
+  *out = (unsigned char)type_here(p);
+  if (!*out)
+    return fail(p, 202, p->tok, "expected a type name");
   advance(p);
-  /* Only a parameter may name a view type, and it is parsed separately. */
-  return p->kind != '[' || fail(p, 202, p->tok, "expected u64 or bool");
+  return true;
 }

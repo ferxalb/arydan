@@ -11,7 +11,10 @@ foreach(mode release sanitizer)
     gate("${CMAKE_COMMAND}" -S . -B "${dir}" -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=ON)
   endif()
   gate("${CMAKE_COMMAND}" --build "${dir}" --parallel 4)
-  # The native memory suite is its own step so that each fits the step limit.
-  gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure -E "^memory_native$")
-  gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure -R "^memory_native$")
+  # The longest suites are steps of their own so that each fits the step limit.
+  gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure
+    -E "^(memory_native|typed_native|mutate)$")
+  foreach(suite memory_native typed_native mutate)
+    gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure -R "^${suite}$")
+  endforeach()
 endforeach()

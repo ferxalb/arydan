@@ -1,0 +1,42 @@
+fn checksum(x: u8[]) -> u32 {
+    let mut a = 1u32
+    let mut b = 0u32
+    let mut i = 0
+    while i < len(x) {
+        a = (a + cast(u32, x[i])) % 65521u32
+        b = (b + a) % 65521u32
+        i = i + 1
+    }
+    (b << 16) | a
+}
+
+fn main() -> u64 {
+    region {
+        let mut bytes = alloc(u8, 65536)
+        let mut state = 2463534242u32
+        let mut i = 0
+        while i < len(bytes) {
+            state = state ^ wrapping_mul(state & 0x7ffffu32, 8192u32)
+            state = state ^ (state >> 17)
+            state = state ^ wrapping_mul(state & 0x7ffffffu32, 32u32)
+            bytes[i] = cast(u8, state >> 24)
+            i = i + 1
+        }
+        let mut seen = array(u32, 256)
+        let mut j = 0
+        while j < len(bytes) {
+            let slot = cast(u64, bytes[j])
+            seen[slot] = seen[slot] + 1u32
+            j = j + 1
+        }
+        let mut distinct = 0
+        let mut most = 0u32
+        let mut k = 0
+        while k < 256 {
+            if seen[k] > 0u32 { distinct = distinct + 1 }
+            if seen[k] > most { most = seen[k] }
+            k = k + 1
+        }
+        return cast(u64, checksum(bytes[..])) * 1000000 + distinct * 1000 + cast(u64, most)
+    }
+}

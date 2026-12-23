@@ -1,0 +1,46 @@
+enum Kind: u8 { Deposit = 1, Withdrawal = 2, Fee = 3, Note = 250 }
+struct Record { kind: Kind, amount: u32 }
+struct Ledger { balance: i64, fees: u32, notes: u16 }
+
+fn parse(data: u8[], at: u64) -> Record {
+    Record {
+        kind: cast(Kind, data[at]),
+        amount: cast(u32, data[at + 1]) | (cast(u32, data[at + 2]) << 8)
+    }
+}
+
+fn apply(state: Ledger, r: Record) -> Ledger {
+    let mut next = state
+    if r.kind == Kind::Deposit {
+        next.balance = next.balance + cast(i64, r.amount)
+    } else if r.kind == Kind::Withdrawal {
+        next.balance = next.balance - cast(i64, r.amount)
+    } else if r.kind == Kind::Fee {
+        next.balance = next.balance - cast(i64, r.amount)
+        next.fees = next.fees + r.amount
+    } else {
+        next.notes = next.notes + 1u16
+    }
+    next
+}
+
+fn main() -> u64 {
+    let tags = [cast(u8, Kind::Deposit), cast(u8, Kind::Withdrawal), cast(u8, Kind::Fee), cast(u8, Kind::Note)]
+    region {
+        let mut data = alloc(u8, 3000)
+        let mut i = 0
+        while i < 1000 {
+            data[i * 3] = tags[(i * 5 + i / 7) % 4]
+            data[i * 3 + 1] = cast(u8, (i * 13) % 256)
+            data[i * 3 + 2] = cast(u8, i % 5)
+            i = i + 1
+        }
+        let mut state = Ledger { balance: 0i64, fees: 0u32, notes: 0u16 }
+        let mut at = 0
+        while at < len(data) {
+            state = apply(state, parse(data[..], at))
+            at = at + 3
+        }
+        return cast(u64, state.balance + 10000000i64) * 10000000000 + cast(u64, state.fees) * 1000 + cast(u64, state.notes)
+    }
+}

@@ -1,9 +1,21 @@
 /* Append-only construction of blocks. Exactly one block is open at a time, so
    each owns a contiguous instruction range. Forward targets are patched. */
 #include "frontend/parser.h"
+/* Struct registers and slots share one budget of scalar members. */
+static bool members(Parser *p, unsigned type, Span at) {
+  if (!is_struct(p->ir, type))
+    return true;
+  unsigned n = p->layout.type[type - TYPE_FIRST].leaves;
+  if (p->members + n > AGG_CELLS)
+    return fail(p, 2, at, "aggregate storage limit");
+  p->members += n;
+  return true;
+}
 bool push(Parser *p, Inst i, uint16_t *out) {
   if (p->ir->count == OPS)
     return fail(p, 2, i.at, "instruction limit");
+  if (i.type >= TYPE_FIRST && !members(p, i.type, i.at))
+    return false;
   if (out)
     *out = (uint16_t)p->ir->count;
   p->ir->ins[p->ir->count++] = i;
@@ -33,12 +45,18 @@ void initialize(Parser *p, unsigned s) {
 bool new_slot(Parser *p, unsigned char t, Span at, uint16_t *out) {
   if (p->ir->ns == SLOTS)
     return fail(p, 2, at, "slot limit");
+  if (!members(p, t, at))
+    return false;
   *out = (uint16_t)p->ir->ns;
   p->ir->slots[p->ir->ns++] = t;
   return true;
 }
 bool store(Parser *p, uint16_t slot, uint16_t value, Span at) {
-  Inst i = {.op = STORE, .at = at, .n = 1, .target = slot};
+  Inst i = {.op = STORE,
+            .at = at,
+            .n = 1,
+            .elem = p->ir->slots[slot],
+            .target = slot};
   i.arg[0] = value;
   return push(p, i, NULL);
 }

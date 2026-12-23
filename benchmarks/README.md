@@ -13,4 +13,17 @@ cmake --build build --target bench
 
 Wall times include process startup. Compile and validation times measured in process do not. Peak RSS is what `wait4` reports for the direct child, which for a compiler driver may omit its helpers. Latencies of a few milliseconds are dominated by process creation. Timings are not reproducible from the public record, because hardware and power details are deliberately unpublished. See [recorded results](results.md).
 
-Not measured: interpreter throughput, malformed input near EOF, edit and cache workloads.
+Not measured by `bench.c`: interpreter throughput and rejected input, which the next section covers. Not measured at all: edit and cache workloads.
+
+## Comparing two builds
+
+`core_bench` (Linux, built with the tests) measures one stage of one workload per process: lexing, parsing with name resolution and lowering, validation, the whole of `compile`, C emission or interpretation, with allocation counts, peak heap bytes of one operation and peak resident memory. The workloads are generated or derived from the kernels and cover small programs, programs near the source limits, many functions and names, deep nesting, large control-flow graphs, rejected source, a hostile EryIR block layout, region churn and array and slice copies. Lowering happens inside the parser and is not timed apart.
+
+`bench_compare` runs two builds of those, or of the CLI, on one host. Build the older tree separately, with `core_bench` and `compare.c` added if it predates them, then:
+
+```sh
+taskset -c 2 bench_compare core OLD/core_bench OLD_SOURCE NEW/core_bench NEW_SOURCE 31 40 core.csv
+taskset -c 2 bench_compare cli OLD/erydan NEW/erydan . WORK_DIR 41 cli.csv
+```
+
+Each sample is a fresh process, the two sides alternate which runs first and one pair is discarded as warm-up. It prints medians, p95, interquartile range, CPU time, the median of paired ratios with a 95% bootstrap interval, peak resident memory, allocations and peak heap, and writes every sample to the CSV. It stops if the two builds observe different behavior. Run it once with the same build on both sides to see the noise floor of the host.

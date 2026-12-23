@@ -27,7 +27,8 @@ enum {
   TK_AND,
   TK_OR,
   TK_BAD,
-  SYMS = 2048
+  SYMS = 2048,
+  INDEXED = 2 * SYMS /* a power of two, so the index is at most half full */
 };
 /* A visible name. type == 0 means unbound. index is a register, or a slot. */
 typedef struct {
@@ -50,10 +51,10 @@ typedef struct {
   IR *ir;
   const unsigned char *src;
   Error *err;
-  Span tok, names[SYMS];
+  Span tok;
   unsigned ns, kind;
-  Bind bind[SYMS];
-  unsigned scope[SYMS], nscope; /* names in declaration order */
+  unsigned nscope;
+  uint64_t cells; /* fixed array elements made so far */
   Init init;
   Function *fn;
   unsigned block;
@@ -65,6 +66,12 @@ typedef struct {
   Value parsed_value;
   uint16_t open[NEST + 2]; /* regions around the current point */
   unsigned nopen;
+  /* Large arrays last: parse clears only what precedes them. names and bind
+     are written when a name is first seen, before any read. */
+  Span names[SYMS];
+  Bind bind[SYMS];
+  unsigned scope[SYMS];    /* names in declaration order */
+  uint16_t index[INDEXED]; /* by name hash: symbol plus one, 0 empty */
 } Parser;
 /* name[index] or name[low..high], with the name already consumed. */
 typedef struct {
@@ -81,7 +88,7 @@ bool take(Parser *, unsigned);
 bool need(Parser *, unsigned);
 bool name(Parser *, unsigned *);
 bool type(Parser *, unsigned char *);
-bool access(Parser *, unsigned id, Span, Access *, unsigned depth);
+bool subscript(Parser *, unsigned id, Span, Access *, unsigned depth);
 bool element(Parser *, const Access *, Span, Value *);
 bool push(Parser *, Inst, uint16_t *);
 bool open_block(Parser *, Span);

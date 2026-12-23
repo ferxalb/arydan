@@ -1,4 +1,5 @@
 #include "frontend/parser.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 static bool statement(Parser *, unsigned);
@@ -25,20 +26,9 @@ static bool block(Parser *p, unsigned depth) {
   advance(p);
   return true;
 }
+/* p->cells is the extent of every ARRAY and COPY made so far. */
 static bool cells(Parser *p, uint64_t n, Span at) {
-  uint64_t used = 0;
-  for (unsigned j = 0; j < p->ir->count; j++) {
-    const Inst *i = &p->ir->ins[j];
-    if (i->op == ARRAY)
-      used += i->value;
-    else if (i->op == COPY)
-      for (const Inst *s = i;; s = &p->ir->ins[s->arg[0]])
-        if (s->op == ARRAY) {
-          used += s->value;
-          break;
-        }
-  }
-  return used + n <= ARRAY_CELLS || fail(p, 2, at, "array element limit");
+  return p->cells + n <= ARRAY_CELLS || fail(p, 2, at, "array element limit");
 }
 static bool constant(Parser *p, uint64_t value, Span at, uint16_t *out) {
   Inst i = {.op = CONSTANT, .type = U64, .at = at};
@@ -69,6 +59,7 @@ static bool literal(Parser *p, uint16_t *out) {
     if (!push(p, i, NULL))
       return false;
     p->ir->ins[*out].value = ++n;
+    p->cells++;
   } while (take(p, ','));
   return need(p, ']');
 }
@@ -88,7 +79,10 @@ static bool zeroed(Parser *p, uint16_t *out) {
   }
   Inst i = {.op = ARRAY, .type = OWN, .at = at};
   i.value = n;
-  return need(p, ')') && cells(p, n, size) && push(p, i, out);
+  if (!need(p, ')') || !cells(p, n, size) || !push(p, i, out))
+    return false;
+  p->cells += n;
+  return true;
 }
 static bool copied(Parser *p, uint16_t *out) {
   Span at = p->tok;
@@ -109,7 +103,10 @@ static bool copied(Parser *p, uint16_t *out) {
     s = &p->ir->ins[s->arg[0]];
   Inst i = {.op = COPY, .type = OWN, .at = at, .n = 1};
   i.arg[0] = b.index;
-  return need(p, ')') && cells(p, s->value, where) && push(p, i, out);
+  if (!need(p, ')') || !cells(p, s->value, where) || !push(p, i, out))
+    return false;
+  p->cells += s->value;
+  return true;
 }
 static bool allocation(Parser *p, uint16_t *out) {
   Span at = p->tok;
@@ -306,7 +303,8 @@ static bool conditional(Parser *p, unsigned depth) {
     p->ir->blocks[no].to = (uint16_t)p->block;
   /* Join: intersect the branches that fall through. */
   if (yes_live && no_live)
-    for (unsigned w = 0; w < SLOTS / 64; w++)
+    /* No slot past the last one made can be set in either branch. */
+    for (unsigned w = 0; w < (p->ir->ns + 63) / 64; w++)
       p->init.bits[w] &= after.bits[w];
   else if (yes_live)
     p->init = after;
@@ -384,7 +382,7 @@ static bool statement(Parser *p, unsigned depth) {
       return false;
     if (p->kind == '[') {
       Access a;
-      if (!access(p, id, at, &a, 0))
+      if (!subscript(p, id, at, &a, 0))
         return false;
       if (p->kind != '=')
         return fail(p, 102, at, "unexpected token");
@@ -424,7 +422,7 @@ static bool body(Parser *p) {
       }
       if (p->kind == '[') {
         Access a;
-        if (!access(p, id, at, &a, 0))
+        if (!subscript(p, id, at, &a, 0))
           return false;
         if (p->kind == '=') {
           if (!element_store(p, id, at, &a))
@@ -495,6 +493,7 @@ static bool file(Parser *p) {
     if (r->nf && !p->kind)
       return fail(p, 102, declaration, "incomplete declaration");
     Function *f = &r->f[r->nf];
+    *f = (Function){0};
     f->name = p->tok;
     f->first = r->count;
     f->block = r->nb;
@@ -507,9 +506,9 @@ static bool file(Parser *p) {
       return fail(p, 207, f->name, "duplicate function");
     if (!need(p, '('))
       return false;
-    memset(p->bind, 0, sizeof p->bind);
+    while (p->nscope)
+      p->bind[p->scope[--p->nscope]].type = 0;
     memset(&p->init, 0, sizeof p->init);
-    p->nscope = 0;
     p->nopen = 0;
     p->live = true;
     if (!open_block(p, f->name))
@@ -548,11 +547,14 @@ static bool file(Parser *p) {
   return main_seen || fail(p, 201, r->f[0].name, "missing main");
 }
 bool parse(IR *ir, const unsigned char *src, Error *err) {
-  Parser *p = calloc(1, sizeof *p);
+  ir->nf = ir->count = ir->nb = ir->ns = ir->nr = ir->main_id = ir->terms = 0;
+  Parser *p = malloc(sizeof *p);
   if (!p) {
     *err = (Error){4, {0, 0}, "allocation failed"};
     return false;
   }
+  memset(p, 0, offsetof(Parser, names));
+  memset(p->index, 0, sizeof p->index);
   p->ir = ir;
   p->src = src;
   p->err = err;

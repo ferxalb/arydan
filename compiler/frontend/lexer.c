@@ -39,17 +39,21 @@ bool word(Parser *p, const char *s) {
   return strlen(s) == p->tok.end - p->tok.start &&
          !memcmp(p->src + p->tok.start, s, strlen(s));
 }
-static unsigned keyword(Parser *p) {
+static unsigned keyword(const Parser *p) {
   static const struct {
-    const char *text;
-    unsigned kind;
-  } words[] = {{"fn", TK_FN},         {"let", TK_LET},     {"mut", TK_MUT},
-               {"if", TK_IF},         {"else", TK_ELSE},   {"while", TK_WHILE},
-               {"return", TK_RETURN}, {"true", TK_TRUE},   {"false", TK_FALSE},
-               {"region", TK_REGION}, {"alloc", TK_ALLOC}, {"array", TK_ARRAY},
-               {"len", TK_LEN},       {"copy", TK_COPY}};
+    char text[7];
+    unsigned char length;
+    unsigned short kind;
+  } words[] = {
+      {"fn", 2, TK_FN},         {"let", 3, TK_LET},     {"mut", 3, TK_MUT},
+      {"if", 2, TK_IF},         {"else", 4, TK_ELSE},   {"while", 5, TK_WHILE},
+      {"return", 6, TK_RETURN}, {"true", 4, TK_TRUE},   {"false", 5, TK_FALSE},
+      {"region", 6, TK_REGION}, {"alloc", 5, TK_ALLOC}, {"array", 5, TK_ARRAY},
+      {"len", 3, TK_LEN},       {"copy", 4, TK_COPY}};
+  const unsigned char *s = p->src + p->tok.start;
+  unsigned n = p->tok.end - p->tok.start;
   for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
-    if (word(p, words[i].text))
+    if (words[i].length == n && !memcmp(s, words[i].text, n))
       return words[i].kind;
   return TK_ID;
 }
@@ -72,10 +76,35 @@ static unsigned pair(unsigned a, unsigned b) {
     return TK_DOTS;
   return 0;
 }
+static bool single(unsigned c) {
+  switch (c) {
+  case '(':
+  case ')':
+  case '{':
+  case '}':
+  case '[':
+  case ']':
+  case ',':
+  case ':':
+  case '=':
+  case '+':
+  case '-':
+  case '*':
+  case '/':
+  case '%':
+  case '<':
+  case '>':
+  case '!':
+    return true;
+  default:
+    return false;
+  }
+}
 void advance(Parser *p) {
   const unsigned char *s = p->src;
   unsigned n = p->ir->bytes, a = p->tok.end;
-  while (a < n && s[a] && strchr(" \t\r\n\f", s[a]))
+  while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
+                   s[a] == '\r' || s[a] == '\f'))
     a++;
   p->tok = (Span){a, a};
   p->kind = 0;
@@ -94,7 +123,7 @@ void advance(Parser *p) {
   } else if (two) {
     b++;
     p->kind = two;
-  } else if (c && strchr("(){}[],:=+-*/%<>!", (int)c))
+  } else if (single(c))
     p->kind = c;
   else {
     b = a + width(c);
@@ -112,22 +141,34 @@ bool take(Parser *p, unsigned k) {
 bool need(Parser *p, unsigned k) {
   return take(p, k) || fail(p, 102, p->tok, "unexpected token");
 }
+/* FNV-1a. A source can collide names on purpose, which costs at most a scan of
+   the SYMS names the limit allows. */
+static uint32_t hash(const unsigned char *s, unsigned n) {
+  uint32_t h = UINT32_C(2166136261);
+  for (unsigned i = 0; i < n; i++)
+    h = (h ^ s[i]) * UINT32_C(16777619);
+  return h;
+}
 bool name(Parser *p, unsigned *id) {
   Span t = p->tok;
   if (!take(p, TK_ID))
     return fail(p, 103, t, "expected identifier");
-  for (unsigned i = 0; i < p->ns; i++) {
-    Span a = p->names[i];
-    if (t.end - t.start == a.end - a.start &&
-        !memcmp(p->src + t.start, p->src + a.start, a.end - a.start)) {
-      *id = i;
+  unsigned n = t.end - t.start;
+  unsigned at = hash(p->src + t.start, n) % INDEXED;
+  for (; p->index[at]; at = (at + 1) % INDEXED) {
+    Span a = p->names[p->index[at] - 1];
+    if (n == a.end - a.start &&
+        !memcmp(p->src + t.start, p->src + a.start, n)) {
+      *id = p->index[at] - 1u;
       return true;
     }
   }
   if (p->ns == SYMS)
     return fail(p, 2, t, "symbol limit");
   *id = p->ns;
+  p->bind[p->ns] = (Bind){0};
   p->names[p->ns++] = t;
+  p->index[at] = (uint16_t)p->ns;
   return true;
 }
 bool type(Parser *p, unsigned char *out) {

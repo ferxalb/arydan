@@ -6,20 +6,24 @@ Program *compile(const unsigned char *s, size_t n, Error *e) {
     *e = (Error){1, {0, 0}, "source too large"};
     return NULL;
   }
-  Program *p = calloc(1, sizeof *p);
-  uint64_t *scratch = calloc((size_t)BLOCKS * FLOW, sizeof *scratch);
-  bool ok = false;
-  if (!p || !scratch)
+  /* Not cleared: parse sets the counts and writes every record below them, and
+     nothing reads past a count. */
+  Program *p = malloc(sizeof *p);
+  if (!p) {
     *e = (Error){4, {0, 0}, "allocation failed"};
-  else {
-    p->ir.bytes = (unsigned)n;
-    ok = parse(&p->ir, s, e) && validate_with(&p->ir, scratch);
-    if (!ok && !e->code)
-      *e = (Error){301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
+    return NULL;
   }
-  free(scratch);
-  if (ok)
-    return p;
+  p->ir.bytes = (unsigned)n;
+  if (parse(&p->ir, s, e)) {
+    Verdict verdict = check_ir(&p->ir);
+    if (verdict == IR_VALID)
+      return p;
+    *e = verdict == IR_NO_MEMORY
+             ? (Error){4, {0, 0}, "allocation failed"}
+             : (Error){
+                   301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
+  } else if (!e->code)
+    *e = (Error){301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
   free(p);
   return NULL;
 }

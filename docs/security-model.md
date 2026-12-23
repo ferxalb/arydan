@@ -4,7 +4,7 @@ Treat source bytes, agent requests, caches, dependencies and future proof files 
 
 ## Memory
 
-The validator checks types, targets, reachability, definition-before-use, region balance and storage lifetime on every path, so EryIR that passes cannot use released storage or a forged handle. It does not prove index or slice bounds. Those are checked at run time by the interpreter and by the emitted C, before any address is formed.
+The validator checks types, targets, reachability, definition-before-use, region balance and storage lifetime on every path, so EryIR that passes cannot use released storage or a forged handle. The program arena is not cleared, so every consumer must stay below the validated counts. It does not prove index or slice bounds. Those are checked at run time by the interpreter and by the emitted C, before any address is formed.
 
 A running program holds at most 1,048,576 buffer elements (8 MiB of elements) in at most 4,096 allocations, plus at most 4,096 fixed array elements on the stack. These bound the language's own storage. They do not bound process memory, stack limits imposed by the host, or time.
 
@@ -16,4 +16,6 @@ Future hosts should preopen authorized roots, prevent symlink escapes, cap open 
 
 Run native artifacts only in disposable isolated workers with no credentials, no network, read-only inputs, private scratch space, restricted syscalls and explicit capabilities. Never load untrusted native code into the compiler. Backend, linker, loader, ABI, hardware and FFI remain trusted wherever independent validation does not cover them. Verification additionally trusts the semantics, translation to obligations and proof checker. AI output is always untrusted. No telemetry, background downloads or provider integrations.
 
-Only trusted callers may supply paths, working directories, build configuration and toolchain. The regular-file precheck can race replacement. POSIX child polling is a practical timeout, with no CPU, temporary space or output quota. Cleanup is best effort on tool failure and signals can leave private scratch directories. Run in externally limited workers. Even valid C output relies on compiler, linker, loader and runtime correctness. Untrusted FFI would require explicit contracts and authority checks. No native artifact verifier, sandbox or proof engine is included.
+Only trusted callers may supply paths, working directories, build configuration and toolchain. The regular-file precheck can race replacement. The POSIX wait for the compiler is a practical 30 second timeout, with no CPU, temporary space or output quota. A tool that leaves the process group escapes it. Cleanup is best effort on tool failure and signals can leave private scratch directories. Run in externally limited workers. Even valid C output relies on compiler, linker, loader and runtime correctness. Untrusted FFI would require explicit contracts and authority checks. No native artifact verifier, sandbox or proof engine is included.
+
+Hosted CI downloads its CMake release at run time. The workflow pins the file name and SHA-256 for each host and refuses a mismatch, unpacks outside the checkout and uses a token limited to reading the repository. The publisher and the runner image remain trusted.

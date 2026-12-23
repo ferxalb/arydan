@@ -33,14 +33,9 @@ enum {
   SLICE
 };
 enum { JUMP = 1, BRANCH, RETURN };
-/* Validator dataflow words per block: one bit per register and slot that is
-   defined on every path, then one bit per register for views that may have seen
-   a write since they were made. */
-enum {
-  FACTS = (OPS + SLOTS + 63) / 64,
-  STALE = (OPS + 63) / 64,
-  FLOW = FACTS + STALE
-};
+/* The most dataflow words the validator keeps for one block: one bit per
+   register and slot, then one bit per register for stale views. */
+enum { FLOW = (OPS + SLOTS + 63) / 64 + (OPS + 63) / 64 };
 typedef struct {
   Span at;
   unsigned char op, type, n;
@@ -73,8 +68,8 @@ typedef struct {
 struct Program {
   IR ir;
 };
-/* scratch holds BLOCKS * FLOW words. */
-bool validate_with(const IR *, uint64_t *scratch);
+typedef enum { IR_VALID, IR_INVALID, IR_NO_MEMORY } Verdict;
+Verdict check_ir(const IR *);
 bool validate(const IR *);
 bool parse(IR *, const unsigned char *, Error *);
 int resolve(const IR *, unsigned);

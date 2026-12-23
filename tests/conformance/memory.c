@@ -214,6 +214,12 @@ static void limits(void) {
   compiles(__LINE__, M "let a=array(4095) let c=[1] 0}", 0);
   compiles(__LINE__, M "let a=array(4095) let c=[1,2] 0}", 2);
   compiles(__LINE__, "fn f()->u64{let a=array(4096) 0}" M "let b=[1] 0}", 2);
+  compiles(__LINE__,
+           M "let a=[1,2] let b=copy(a) let c=copy(b) let d=array(4090) 0}", 0);
+  compiles(__LINE__,
+           M "let a=[1,2] let b=copy(a) let c=copy(b) let d=array(4091) 0}", 2);
+  compiles(__LINE__, M "let a=array(4094) let c=[1,2] 0}", 0);
+  compiles(__LINE__, M "let a=array(4094) let c=[1,2,3] 0}", 2);
   /* Region blocks per file. */
   for (unsigned extra = 0; extra < 2; extra++) {
     strcpy(s, M);

@@ -129,43 +129,75 @@ static void add(uint64_t *set, unsigned bit) {
 static void drop(uint64_t *set, unsigned bit) {
   set[bit / 64] &= ~(UINT64_C(1) << (bit % 64));
 }
-/* Where each storage register comes from, fixed by the instruction order. */
+enum { NONE = UINT16_MAX };
+/* Validator workspace. The per-register arrays have one entry per instruction
+   of the program and the per-block arrays one per block.
+
+   A function's dataflow state is `facts` words (one bit per register, then one
+   per slot, both counted from the function's first: defined and live on every
+   path) followed by `stale` words (one bit per register: a view that may have
+   seen a write since it was made). */
 typedef struct {
   const IR *p;
   const Function *f;
-  uint16_t root[OPS]; /* the owner, or the parameter, a register reads */
-  uint16_t refs[OPS]; /* every storage register of the function */
-  uint16_t home[OPS]; /* by root: its region, or 0 for the activation */
+  uint16_t *root;      /* the owner, or the parameter, a register reads */
+  uint16_t *view_head; /* by owner: its views, linked by view_next */
+  uint16_t *view_next;
+  uint16_t *region_next; /* the storage a region releases */
+  uint16_t *extent;      /* elements of an ARRAY or COPY */
+  uint16_t *open;        /* by block: the innermost region on entry */
+  uint16_t *order;       /* blocks in reverse postorder */
+  uint16_t *stack;       /* depth-first search */
+  unsigned char *mark;   /* by block: visited, then pending or reached */
+  uint16_t region_head[REGIONS + 1];
   uint16_t parent[REGIONS + 1];
-  unsigned nrefs;
-} Origins;
-static void origins(Origins *o) {
+  unsigned slots; /* bit of the function's first slot */
+  unsigned facts, stale;
+} Flow;
+/* Where each storage register comes from, fixed by the instruction order. */
+static void origins(Flow *o) {
   const IR *p = o->p;
-  o->nrefs = 0;
-  for (unsigned j = o->f->first; j < o->f->end; j++) {
+  const Function *f = o->f;
+  bool views = false;
+  for (unsigned r = 0; r <= REGIONS; r++)
+    o->region_head[r] = NONE;
+  for (unsigned j = f->first; j < f->end; j++) {
     const Inst *i = &p->ins[j];
+    o->view_head[j] = NONE;
     if (!reference(i->type))
       continue;
-    o->refs[o->nrefs++] = (uint16_t)j;
-    o->root[j] = i->op == SLICE ? o->root[i->arg[0]] : (uint16_t)j;
-    o->home[j] = i->op == ALLOC ? i->target : 0;
+    unsigned root = i->op == SLICE ? o->root[i->arg[0]] : j;
+    o->root[j] = (uint16_t)root;
+    if (i->type == VIEW) {
+      views = true;
+      o->view_next[j] = o->view_head[root];
+      o->view_head[root] = (uint16_t)j;
+    }
+    /* A root comes first, so its own home is already decided. */
+    const Inst *from = &p->ins[root];
+    if (from->op == ALLOC && region(p, from->target)) {
+      o->region_next[j] = o->region_head[from->target];
+      o->region_head[from->target] = (uint16_t)j;
+    }
   }
+  unsigned registers = f->end - f->first;
+  o->slots = registers;
+  o->facts = (registers + (f->slot_end - f->slot) + 63) / 64;
+  o->stale = views ? (registers + 63) / 64 : 0;
 }
 /* A write to an owner makes every other view of it unusable until remade. */
-static void written(const Origins *o, uint64_t *stale, unsigned owner) {
-  for (unsigned x = 0; x < o->nrefs; x++) {
-    unsigned r = o->refs[x];
-    if (o->p->ins[r].type == VIEW && o->root[r] == owner)
-      add(stale, r);
-  }
+static void written(const Flow *o, uint64_t *stale, unsigned owner) {
+  for (unsigned r = o->view_head[owner]; r != NONE; r = o->view_next[r])
+    add(stale, r - o->f->first);
 }
 /* Applies one instruction to the facts and the innermost open region. */
-static bool step(Origins *o, uint64_t *set, uint16_t *open, unsigned j) {
+static bool step(Flow *o, uint64_t *set, uint16_t *open, unsigned j) {
   const Inst *i = &o->p->ins[j];
-  uint64_t *stale = set + FACTS;
+  uint64_t *stale = set + o->facts;
+  unsigned first = o->f->first;
   switch (i->op) {
   case STORE:
-    add(set, OPS + i->target);
+    add(set, o->slots + (i->target - o->f->slot));
     return true;
   case REGION_ENTER:
     o->parent[i->target] = *open;
@@ -175,9 +207,9 @@ static bool step(Origins *o, uint64_t *set, uint16_t *open, unsigned j) {
     if (*open != i->target)
       return false;
     *open = o->parent[i->target];
-    for (unsigned x = 0; x < o->nrefs; x++)
-      if (o->home[o->root[o->refs[x]]] == i->target)
-        drop(set, o->refs[x]);
+    for (unsigned r = o->region_head[i->target]; r != NONE;
+         r = o->region_next[r])
+      drop(set, r - first);
     return true;
   case ALLOC:
     if (*open != i->target)
@@ -192,77 +224,122 @@ static bool step(Origins *o, uint64_t *set, uint16_t *open, unsigned j) {
     written(o, stale, i->arg[0]);
     break;
   case SLICE:
-    drop(stale, j);
+    drop(stale, j - first);
     break;
   default:
     break;
   }
-  add(set, j);
+  add(set, j - first);
   return true;
 }
-/* Meet the facts leaving a predecessor into a block's entry facts. */
-static bool meet(uint64_t *in, bool *reached, const uint64_t *out) {
-  bool changed = !*reached;
-  for (unsigned w = 0; w < FLOW; w++) {
-    uint64_t next = !*reached   ? out[w]
-                    : w < FACTS ? in[w] & out[w]
-                                : in[w] | out[w];
-    changed = changed || next != in[w];
-    in[w] = next;
-  }
-  *reached = true;
-  return changed;
+static unsigned successors(const Function *f, const Block *b,
+                           unsigned next[2]) {
+  unsigned edges = b->term == BRANCH ? 2 : b->term == JUMP ? 1 : 0;
+  next[0] = edges ? b->to - f->block : 0;
+  next[1] = edges == 2 ? b->other - f->block : 0;
+  return edges;
 }
-static bool usable(const Origins *o, const uint64_t *live, unsigned r) {
-  return has(live, r) && (o->p->ins[r].type != VIEW || !has(live + FACTS, r));
-}
-/* Every block is reachable, every use follows a definition on all paths into
-   storage that is still live, and each block has one region state. Structure
-   and target ranges must already be checked. */
-static bool flow(Origins *o, uint64_t *scratch) {
+/* Orders the blocks in reverse postorder, so that forward edges are followed in
+   one sweep. False unless every block is reachable from the entry. The stack
+   holds each block at most once. */
+static bool order(Flow *o) {
   const IR *p = o->p;
   const Function *f = o->f;
-  unsigned n = f->block_end - f->block;
-  bool reached[BLOCKS] = {true}, changed = true;
-  uint16_t open[BLOCKS] = {0};
-  origins(o);
-  memset(scratch, 0, (size_t)n * FLOW * sizeof *scratch);
-  while (changed) {
-    changed = false;
-    for (unsigned x = 0; x < n; x++) {
-      if (!reached[x])
+  unsigned n = f->block_end - f->block, top = 0, left = n;
+  memset(o->mark, 0, n);
+  o->mark[0] = 1;
+  o->stack[top++] = 0;
+  while (top) {
+    unsigned x = o->stack[top - 1], next[2];
+    unsigned edges = successors(f, &p->blocks[f->block + x], next), e = 0;
+    while (e < edges && o->mark[next[e]])
+      e++;
+    if (e < edges) {
+      o->mark[next[e]] = 1;
+      o->stack[top++] = (uint16_t)next[e];
+    } else {
+      o->order[--left] = (uint16_t)x;
+      top--;
+    }
+  }
+  return !left;
+}
+/* Meet the facts leaving a predecessor into a block's entry facts. */
+static bool meet(const Flow *o, uint64_t *in, const uint64_t *out) {
+  uint64_t changed = 0;
+  for (unsigned w = 0; w < o->facts; w++) {
+    uint64_t next = in[w] & out[w];
+    changed |= next ^ in[w];
+    in[w] = next;
+  }
+  for (unsigned w = o->facts; w < o->facts + o->stale; w++) {
+    uint64_t next = in[w] | out[w];
+    changed |= next ^ in[w];
+    in[w] = next;
+  }
+  return changed;
+}
+static bool usable(const Flow *o, const uint64_t *live, unsigned r) {
+  unsigned bit = r - o->f->first;
+  return has(live, bit) &&
+         (o->p->ins[r].type != VIEW || !has(live + o->facts, bit));
+}
+enum { PENDING = 1, REACHED = 2 };
+/* Every block is reachable, every use follows a definition on all paths into
+   storage that is still live, and each block has one region state. Structure
+   and target ranges must already be checked. The facts form a gen and kill
+   problem with one greatest fixed point; only blocks whose entry facts changed
+   are visited again. */
+static bool flow(Flow *o, uint64_t *scratch) {
+  const IR *p = o->p;
+  const Function *f = o->f;
+  unsigned n = f->block_end - f->block, width = o->facts + o->stale;
+  if (!order(o))
+    return false;
+  memset(o->mark, 0, n);
+  o->mark[0] = PENDING | REACHED;
+  o->open[0] = 0;
+  memset(scratch, 0, width * sizeof *scratch);
+  uint64_t out[FLOW];
+  for (bool again = true; again;) {
+    again = false;
+    for (unsigned k = 0; k < n; k++) {
+      unsigned x = o->order[k];
+      if (!(o->mark[x] & PENDING))
         continue;
+      o->mark[x] = REACHED;
       const Block *b = &p->blocks[f->block + x];
-      uint64_t out[FLOW];
-      uint16_t state = open[x];
-      memcpy(out, scratch + (size_t)x * FLOW, sizeof out);
+      uint16_t state = o->open[x];
+      memcpy(out, scratch + (size_t)x * width, width * sizeof *out);
       for (unsigned j = b->first; j < b->end; j++)
         if (!step(o, out, &state, j))
           return false;
       if (b->term == RETURN && state)
         return false;
-      unsigned next[2] = {b->to, b->other};
-      unsigned edges = b->term == BRANCH ? 2 : b->term == JUMP ? 1 : 0;
+      unsigned next[2], edges = successors(f, b, next);
       for (unsigned e = 0; e < edges; e++) {
-        unsigned y = next[e] - f->block;
-        if (reached[y] && open[y] != state)
+        unsigned y = next[e];
+        uint64_t *in = scratch + (size_t)y * width;
+        if (!(o->mark[y] & REACHED)) {
+          o->open[y] = state;
+          memcpy(in, out, width * sizeof *in);
+        } else if (o->open[y] != state)
           return false;
-        open[y] = state;
-        if (meet(scratch + (size_t)y * FLOW, &reached[y], out))
-          changed = true;
+        else if (!meet(o, in, out))
+          continue;
+        o->mark[y] = PENDING | REACHED;
+        again = true;
       }
     }
   }
   for (unsigned x = 0; x < n; x++) {
-    if (!reached[x])
-      return false;
     const Block *b = &p->blocks[f->block + x];
-    uint64_t *live = scratch + (size_t)x * FLOW;
-    uint16_t state = open[x];
+    uint64_t *live = scratch + (size_t)x * width;
+    uint16_t state = o->open[x];
     for (unsigned j = b->first; j < b->end; j++) {
       const Inst *i = &p->ins[j];
       if (i->op == LOAD) {
-        if (!has(live, OPS + i->target))
+        if (!has(live, o->slots + (i->target - f->slot)))
           return false;
       } else {
         /* n is zero wherever the union holds a value instead. */
@@ -273,27 +350,16 @@ static bool flow(Origins *o, uint64_t *scratch) {
       if (!step(o, live, &state, j))
         return false;
     }
-    if (b->term != JUMP && !has(live, b->value))
+    if (b->term != JUMP && !has(live, b->value - f->first))
       return false;
   }
   return true;
 }
-/* Elements in the fixed array an ARRAY or COPY makes. COPY operands are
-   strictly earlier, so the walk ends. */
-static uint64_t extent(const IR *p, const Inst *i) {
-  while (i->op == COPY)
-    i = &p->ins[i->arg[0]];
-  return i->value;
-}
-static bool check(const IR *p, Origins *o, uint64_t *scratch) {
+/* Everything about the program that does not depend on paths. */
+static bool structure(const IR *p, Flow *o) {
   unsigned cost[FUNCS], next = 0, block = 0, cell = 0;
   uint64_t elements = 0;
   bool entered[REGIONS + 1] = {false};
-  if (p->bytes > BYTES || p->nf > FUNCS || p->main_id >= p->nf ||
-      p->count > OPS || p->nb > BLOCKS || p->ns > SLOTS || p->nr > REGIONS ||
-      !p->terms || p->terms > TERMS || p->f[p->main_id].arity ||
-      p->f[p->main_id].returns != U64)
-    return false;
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
     if (!inside(f->name, p->bytes) || resolve(p, f->symbol) != (int)k ||
@@ -321,9 +387,12 @@ static bool check(const IR *p, Origins *o, uint64_t *scratch) {
         if (i->op == CALL)
           cost[k] += cost[i->target];
         if (i->op == ARRAY || i->op == COPY) {
-          elements += extent(p, i);
+          /* A COPY operand is an earlier ARRAY or COPY. */
+          uint64_t size = i->op == ARRAY ? i->value : o->extent[i->arg[0]];
+          elements += size;
           if (elements > ARRAY_CELLS)
             return false;
+          o->extent[next] = (uint16_t)size;
         }
         if (i->op == REGION_ENTER) {
           if (entered[i->target])
@@ -336,8 +405,7 @@ static bool check(const IR *p, Origins *o, uint64_t *scratch) {
       if (!terminator(p, f, b))
         return false;
     }
-    o->f = f;
-    if (next != f->end || !flow(o, scratch))
+    if (next != f->end)
       return false;
   }
   for (unsigned r = 1; r <= p->nr; r++)
@@ -345,18 +413,59 @@ static bool check(const IR *p, Origins *o, uint64_t *scratch) {
       return false;
   return next == p->count && block == p->nb && cell == p->ns;
 }
-bool validate_with(const IR *p, uint64_t *scratch) {
-  Origins *o = calloc(1, sizeof *o);
-  if (!o)
-    return false;
-  o->p = p;
-  bool ok = check(p, o, scratch);
-  free(o);
-  return ok;
+/* The header bounds every later loop and both workspace sizes. */
+static bool header(const IR *p) {
+  return p->bytes <= BYTES && p->nf <= FUNCS && p->main_id < p->nf &&
+         p->count <= OPS && p->nb <= BLOCKS && p->ns <= SLOTS &&
+         p->nr <= REGIONS && p->terms && p->terms <= TERMS &&
+         !p->f[p->main_id].arity && p->f[p->main_id].returns == U64;
 }
-bool validate(const IR *p) {
-  uint64_t *scratch = calloc((size_t)BLOCKS * FLOW, sizeof *scratch);
-  bool ok = scratch && validate_with(p, scratch);
+static Verdict check(const IR *p, Flow *o) {
+  if (!structure(p, o))
+    return IR_INVALID;
+  /* The facts of the widest function times its blocks, in one allocation. */
+  size_t words = 1;
+  for (unsigned k = 0; k < p->nf; k++) {
+    o->f = &p->f[k];
+    origins(o);
+    size_t need =
+        (size_t)(o->f->block_end - o->f->block) * (o->facts + o->stale);
+    if (need > words)
+      words = need;
+  }
+  uint64_t *scratch = malloc(words * sizeof *scratch);
+  if (!scratch)
+    return IR_NO_MEMORY;
+  Verdict verdict = IR_VALID;
+  for (unsigned k = 0; k < p->nf && verdict == IR_VALID; k++) {
+    o->f = &p->f[k];
+    origins(o);
+    if (!flow(o, scratch))
+      verdict = IR_INVALID;
+  }
   free(scratch);
-  return ok;
+  return verdict;
 }
+Verdict check_ir(const IR *p) {
+  if (!header(p))
+    return IR_INVALID;
+  size_t ops = p->count, blocks = p->nb;
+  Flow o = {.p = p};
+  uint16_t *space =
+      calloc(1, (5 * ops + 3 * blocks) * sizeof *space + blocks + 1);
+  if (!space)
+    return IR_NO_MEMORY;
+  o.root = space;
+  o.view_head = o.root + ops;
+  o.view_next = o.view_head + ops;
+  o.region_next = o.view_next + ops;
+  o.extent = o.region_next + ops;
+  o.open = o.extent + ops;
+  o.order = o.open + blocks;
+  o.stack = o.order + blocks;
+  o.mark = (unsigned char *)(o.stack + blocks);
+  Verdict verdict = check(p, &o);
+  free(space);
+  return verdict;
+}
+bool validate(const IR *p) { return check_ir(p) == IR_VALID; }

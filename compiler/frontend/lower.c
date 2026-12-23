@@ -13,7 +13,8 @@ bool open_block(Parser *p, Span at) {
   if (p->ir->nb == BLOCKS)
     return fail(p, 2, at, "block limit");
   p->block = p->ir->nb++;
-  p->ir->blocks[p->block].first = p->ir->count;
+  /* Every field is defined, so nothing relies on a cleared program. */
+  p->ir->blocks[p->block] = (Block){.first = p->ir->count};
   return true;
 }
 void close_block(Parser *p, unsigned term, unsigned value, Span at) {

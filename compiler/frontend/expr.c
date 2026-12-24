@@ -199,7 +199,9 @@ bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     return member_value(p, id, at, &path_, out, depth);
   }
   if (b.type == OWN || b.owner)
-    return fail(p, 213, at, "owning storage cannot be copied or passed");
+    return p->whole && (b.type == OWN || b.type == HEAP)
+               ? whole(p, id, at, NULL, out)
+               : fail(p, 213, at, "owning storage cannot be copied or passed");
   if (!b.mut) {
     *out = (Value){.reg = b.index,
                    .type = b.type,
@@ -213,6 +215,13 @@ bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     return fail(p, 210, at, "binding may be uninitialized");
   return load_slot(p, b.index, b.type, at, out);
 }
+/* A number whose type its uses decide. */
+static bool contextual_number(Parser *p, Inst i, bool negated, Value *out) {
+  uint16_t term;
+  if (!numeral_variable(&p->types, p->ir->count, negated, &term))
+    return fail(p, 2, i.at, "too many terms");
+  return emit_open(p, i, term, out);
+}
 /* A literal token, negated when it follows a unary minus. */
 static bool literal(Parser *p, Span at, bool negated, Value *out) {
   Span digits = p->tok;
@@ -220,6 +229,16 @@ static bool literal(Parser *p, Span at, bool negated, Value *out) {
   unsigned char suffix = 0;
   bool fits = number_value(p, digits, &value, &suffix);
   advance(p);
+  p->plain |= !suffix;
+  if (p->contextual && !suffix) {
+    /* What is outside every type is known now, the rest once a type is. */
+    if (!fits || (negated && value > type_sign(I64)))
+      return fail(p, 203, (Span){at.start, digits.end},
+                  negated ? "literal outside its type" : "literal outside u64");
+    Inst i = {.op = CONSTANT, .at = {at.start, digits.end}};
+    i.value = negated ? 0 - value : value;
+    return contextual_number(p, i, negated, out);
+  }
   /* The common form needs no range or sign rules. */
   if (!suffix && !negated && fits)
     return emit(
@@ -272,7 +291,7 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
   if (p->kind == TK_LEN)
     return length_of(p, out, depth);
   if (p->kind == TK_ALLOC || p->kind == TK_ARRAY || p->kind == TK_COPY ||
-      p->kind == '[')
+      p->kind == '[' || p->kind == TK_BYTES)
     return fail(p, 213, at, "new storage must be bound by let");
   if (p->kind != TK_ID)
     return fail(p, 104, at, "expected expression");
@@ -309,6 +328,12 @@ static bool unary(Parser *p, Value *out, unsigned depth) {
       if (!counted(p, i.at))
         return false;
       advance(p);
+      p->plain = true;
+      if (p->contextual) {
+        i.type = 0;
+        return contextual_number(p, i, false, out) &&
+               (p->kind != '.' || reads(p, out));
+      }
       return push(p, i, &out->reg) && (p->kind != '.' || reads(p, out));
     }
   }

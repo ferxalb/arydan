@@ -6,8 +6,9 @@
 #include <stdlib.h>
 /* Past the parameters and the body. A syntax error inside them is found when an
    instance is made. */
-static bool skip(Parser *p, unsigned *arity, unsigned *open) {
-  *arity = *open = 0;
+static bool skip(Parser *p, unsigned *arity, unsigned *open,
+                 unsigned *windows) {
+  *arity = *open = *windows = 0;
   if (!need(p, '('))
     return false;
   if (!take(p, ')')) {
@@ -18,8 +19,12 @@ static bool skip(Parser *p, unsigned *arity, unsigned *open) {
       if (!name(p, &id))
         return false;
       if (take(p, ':')) {
-        while (p->kind && p->kind != ',' && p->kind != ')')
+        bool own = word(p, "own");
+        while (p->kind && p->kind != ',' && p->kind != ')') {
+          if (p->kind == '[' && !own)
+            *windows |= 1u << *arity;
           advance(p);
+        }
       } else
         *open |= 1u << *arity;
       ++*arity;
@@ -60,13 +65,13 @@ bool generic_declaration(Parser *p, bool shared) {
     return false;
   Span at = p->tok;
   bool main_name = word(p, "main");
-  unsigned id, arity, open;
+  unsigned id, arity, open, windows;
   if (!name(p, &id))
     return false;
   if (here(p, id, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC) ||
       p->bind[id].nominal)
     return fail(p, 207, at, "duplicate function");
-  if (!skip(p, &arity, &open))
+  if (!skip(p, &arity, &open, &windows))
     return false;
   if (main_name || !open)
     return fail(p, 237, at, "generic needs a parameter without a type");
@@ -80,6 +85,7 @@ bool generic_declaration(Parser *p, bool shared) {
                                       .name = at,
                                       .arity = arity,
                                       .open = open,
+                                      .windows = open | windows,
                                       .shared = shared,
                                       .callable = callable(p)};
   p->declared++;
@@ -119,16 +125,27 @@ bool specialize(Frontend *f, const Instance *want, Span at, unsigned source) {
   /* A copy, as a nested instance may move the table. */
   const Generic g = f->generic[want->generic];
   const Instance wanted = *want;
-  Parser *p = new_parser(f, g.module);
-  if (!p)
-    return false;
-  p->limit = g.item;
-  p->as = &wanted;
-  p->preset = g.open;
+  /* Whether an instance needs its numbers from the context depends on it alone,
+     so every caller gets the same one. What it calls was made before it and
+     stays, so instances in instances are not made again. */
+  unsigned numbers = 0;
+  bool ok, again;
   f->nest++;
-  bool ok = preload(p, &g) && instance_body(p, &g) && !f->err->code;
+  do {
+    Parser *p = new_parser(f, g.module, numbers);
+    if (!p) {
+      f->nest--;
+      return false;
+    }
+    p->limit = g.item;
+    p->as = &wanted;
+    p->preset = g.open;
+    ok = preload(p, &g) && instance_body(p, &g) && !f->err->code;
+    again = !ok && read_again(p);
+    numbers = TERMS;
+    free(p);
+  } while (again);
   f->nest--;
-  free(p);
   if (!ok)
     return false;
   if (!ir_grow((void **)&f->instance, &f->cinstance, f->ninstance + 1,

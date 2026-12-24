@@ -2,7 +2,25 @@
 
 **Implemented.** Scalar types are the integers `u8 u16 u32 u64 i8 i16 i32 i64` and `bool`. A file may declare [structs and enums](#declared-types). Element storage and read-only slices are specified in [memory](memory.md).
 
-`uN` holds 0 through 2^N - 1. `iN` holds -2^(N-1) through 2^(N-1) - 1. Widths are exact and independent of pointer size and of C's promotion rules. There is no implicit conversion: the two operands of a binary operator have the same type, except that the count of a shift is always `u64`, and a value has the type of the place that receives it. So `1u8 << 1` is valid and `1u8 << 1u8` is E208. A number without a suffix is `u64`. A literal that does not fit its type is rejected at check time (E203). Check and inspect never evaluate.
+`uN` holds 0 through 2^N - 1. `iN` holds -2^(N-1) through 2^(N-1) - 1. Widths are exact and independent of pointer size and of C's promotion rules. There is no implicit conversion: the two operands of a binary operator have the same type, except that the count of a shift is always `u64`, and a value has the type of the place that receives it. So `1u8 << 1` is valid and `1u8 << 1u8` is E208. A number without a suffix takes the type that its use requires and is otherwise `u64`, see [below](#numbers-without-a-suffix). A literal that does not fit its type is rejected at check time (E203). Check and inspect never evaluate.
+
+## Numbers without a suffix
+
+`let a: u8 = 5`, `x[i] = 0`, `x < 48` with `x: u8`, `f(255)` for a parameter `u8` and `return -1` from a function `-> i32` need no suffix. A file is read in two steps, and the first one alone decides for every file that it accepts:
+
+1. Every number without a suffix is a `u64`. If the file, or an instance of a generic function, checks that way, that is its meaning.
+2. If that reading ends in E208, the same file or instance is read once more. Now each such number is an unknown of its own: any integer type, or any signed one after a `-`. Uses narrow it like any other [open type](#inference). One that no use decides is a `u64`.
+
+There is no third reading, and no other error starts a second one. A diagnostic then comes from the second reading.
+
+* **Nothing is converted.** Only a number written without a suffix can take a type. A suffix, an annotation, a parameter or an operator that has a type keeps it, and `1u8` never meets a `u16`.
+* **It must fit.** A number that its type cannot hold is E203 at the number, with its `-`. Nothing is cut and nothing is made wider.
+* **Results are not numbers.** `let a: u8 = 200 + 100` checks and traps with E401 when it runs. `cast(u8, 300)` traps with E407.
+* **A name has one type.** After `let a = 1` in a file that needs the second reading, `let b: u8 = a` makes `a` a `u8`, and a later use as `u16` is E208.
+* **A `-` needs a decision.** `let a = -5` that nothing else uses is E224 at the number, since `u64` is ruled out.
+* A shift count, an index, a slice bound and a length are `u64` as before. `main` returns `u64`, and a `bool` is no number.
+
+Two places need a type before the file ends, and a number that is still open becomes a `u64` there. An argument that decides an instance of a generic function is one: `same(9)` is the instance for `u64`, whatever becomes of its result, and `same(-5)` is E232. The declaration of a generic function is the other: it fixes the types of the earlier functions that its body may call. Write a suffix there, or put the generic function first.
 
 ## Operators
 
@@ -76,7 +94,7 @@ Each missing parameter or result type starts as the set of types it could have: 
 * returning an [owned buffer](memory.md#owned-buffers) makes the result one, and returning no value on any path makes it nothing;
 * a call makes each argument and its parameter, and the call and the callee's result, one type.
 
-A function has one signature in the whole file, shared by all its calls. `fn id(x) { x }` may serve `u8` or `bool`, not both. Uses are taken in source order and may come after the function, so a caller can decide the type of an earlier function. The first use that leaves no candidate is rejected with E208 at that use. When the file ends, a position with more than one candidate is rejected with E224 at its parameter name, or at the function name for a result. This includes a slice whose element type is open. There is no default type: `x + 1` makes `x` a `u64` because `1` is one, but `x + y` leaves every integer type. So a parameter that its function never uses gets its type from a caller, and a function that is never called needs annotations or uses that decide its types.
+A function has one signature in the whole file, shared by all its calls. `fn id(x) { x }` may serve `u8` or `bool`, not both. Uses are taken in source order and may come after the function, so a caller can decide the type of an earlier function. The first use that leaves no candidate is rejected with E208 at that use. When the file ends, a position with more than one candidate is rejected with E224 at its parameter name, or at the function name for a result. This includes a slice whose element type is open. There is no default type but that of a [number](#numbers-without-a-suffix): `x + 1` makes `x` a `u64` where nothing else decides it, but `x + y` leaves every integer type. So a parameter that its function never uses gets its type from a caller, and a function that is never called needs annotations or uses that decide its types.
 
 A field is read from a known struct. If `x` in `x.field` is still undecided, the read decides it when exactly one struct declared so far has that field. With several the read is rejected with E224 at the `.`, even if a later use would have decided `x`. With none it is E219 at the field name.
 
@@ -111,6 +129,8 @@ Arguments are evaluated left to right before the callee starts with fresh parame
 Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, moved, passed or returned. A buffer in a struct counts as one member there. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
 ## Compatibility
+
+Numbers that take their type from their use, byte literals and storage lent by its name came with version 0.7.1. Every program accepted before it keeps its types, result, traps, interpreter cost and emitted C, because it is read as before and no second reading follows. The additions only accept sources that were rejected, with E208 for a number, E213 for a name of storage and E101 for the quote of a byte literal. A source that is still rejected may report another place or another code, since the second reading goes on where the first one stopped. No name became reserved.
 
 Modules, `pub` and `generic` came with the Native Generic and Module Core. Every program of one file accepted before it keeps its meaning, result, traps, interpreter cost and emitted C. No name became reserved. The limits on atoms, instructions, blocks, slots and field values became limits of each function where they were limits of the file, and the bound on expanded calls rose from 100,000 to 4,194,304, so some sources rejected with E002 or E301 are now valid. A rejected source that writes `::` after a name that is neither a type nor an imported module now reports E234.
 

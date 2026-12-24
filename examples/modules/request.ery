@@ -1,0 +1,25 @@
+import text
+
+fn method(request: u8[]) -> u8 {
+    if text::starts_with(request, b"GET ") { return 1 }
+    if text::starts_with(request, b"HEAD ") { return 2 }
+    if text::starts_with(request, b"POST ") { return 3 }
+    0
+}
+fn lines(request: u8[]) -> u64 {
+    let mut count = 0
+    let mut i = 0
+    while i < len(request) {
+        if text::starts_with(request[i..], b"\r\n") { count = count + 1 }
+        i = i + 1
+    }
+    count
+}
+fn main() -> u64 {
+    let get = b"GET /index HTTP/1.1\r\nHost: a\r\n\r\n"
+    let post = b"POST /form HTTP/1.1\r\n\r\n"
+    let known = cast(u64, method(get)) * 100 + cast(u64, method(post)) * 10
+    let unknown = method(b"GETS / HTTP/1.1\r\n") + method(b"GET") + method(b"")
+    if unknown != 0 { return 0 }
+    known + lines(get)
+}

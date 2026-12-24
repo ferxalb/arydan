@@ -535,14 +535,16 @@ static void terminator(Selection *s, unsigned b) {
     jump(s, ALWAYS, to);
 }
 /* The registers of the caller, then room for the frame, a page at a time with
-   a write to each, then the arguments into their places. */
+   a write to each, then the arguments into their places. What is left without a
+   write is less than a page by the word that a call puts below it, so that word
+   is at most a page below the last one written. */
 static void start(Selection *s) {
-  enum { PAGE = 4096 };
+  enum { PAGE = 4096, REST = PAGE - 8 };
   const Work *w = s->w;
   for (unsigned k = 0; k < w->saved; k++)
     one(s, M_PUSH, reg(w->pushed[k]));
   uint32_t bytes = 8 * (w->frame - w->saved);
-  while (bytes > PAGE) {
+  while (bytes > REST) {
     two(s, M_SUB, reg(RSP), number(PAGE));
     two(s, M_MOV, (Operand){STACK, {.offset = 0}}, reg(RAX));
     bytes -= PAGE;

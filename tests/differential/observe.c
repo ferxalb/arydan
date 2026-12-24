@@ -1,7 +1,8 @@
 /* Prints what one build of the compiler observes over deterministic hostile
    inputs, one line per case, so that two builds can be compared byte for byte.
    A line holds the diagnostic or verdict, the interpreter result or trap with
-   its span, and a digest of the emitted C.
+   its span, where a smaller budget ends, a digest of the EryIR with every
+   resolved type and span, and one of the emitted C.
 
    observe SOURCE_CASES IR_CASES SEED_FILE...
 
@@ -24,13 +25,55 @@ static void die(const char *what) {
   exit(1);
 }
 static FILE *sink;
+#define PRIME UINT64_C(1099511628211)
+static uint64_t mix(uint64_t h, uint64_t v) {
+  return (h ^ v ^ v >> 29) * PRIME;
+}
+static uint64_t digest(const IR *r) {
+  uint64_t h = UINT64_C(1469598103934665603);
+  for (unsigned k = 0; k < r->nf; k++) {
+    const Function *f = &r->f[k];
+    h = mix(h, (uint64_t)f->name.start << 32 | f->name.end);
+    h = mix(h, (uint64_t)f->end << 32 | f->block_end);
+    h = mix(h, (uint64_t)f->slot_end << 32 | f->arity);
+    h = mix(h,
+            (uint64_t)f->inferred << 16 | (unsigned)f->returns << 8 | f->elem);
+  }
+  for (unsigned k = 0; k < r->count; k++) {
+    const Inst *i = &r->ins[k];
+    h = mix(h, (uint64_t)i->at.start << 32 | i->at.end);
+    h = mix(h, (uint64_t)i->target << 32 | (uint32_t)i->op << 24 |
+                   (uint32_t)i->type << 16 | (uint32_t)i->n << 8 | i->elem);
+    if (!i->n)
+      h = mix(h, i->value);
+    for (unsigned a = 0; a < i->n && a < ARGS; a++)
+      h = mix(h, i->arg[a]);
+  }
+  for (unsigned k = 0; k < r->nb; k++) {
+    const Block *b = &r->blocks[k];
+    h = mix(h, (uint64_t)b->at.start << 32 | b->at.end);
+    h = mix(h, (uint64_t)b->end << 32 | b->term);
+    h = mix(h, b->value);
+    h = mix(h, (uint64_t)b->to << 32 | b->other);
+  }
+  for (unsigned k = 0; k < r->ns; k++)
+    h = mix(h, r->slots[k]);
+  return h;
+}
 static void behavior(const Program *p) {
   Error e = {0};
   uint64_t value = 0;
-  if (evaluate_fuel(p, FUELS, &value, &e))
+  Run run = {.fuel = FUELS};
+  if (evaluate_run(p, &run, &value, &e))
     printf(" =%" PRIu64, value);
   else
     printf(" E%u %u %u", e.code, e.at.start, e.at.end);
+  /* Where a smaller budget runs out shows what each step costs. */
+  run = (Run){.fuel = 1 + digest(&p->ir) % 2000};
+  e = (Error){0};
+  evaluate_run(p, &run, &value, &e);
+  printf(" F%u %u %u %016" PRIx64, e.code, e.at.start, e.at.end,
+         digest(&p->ir));
   rewind(sink);
   if (!emit_c(p, sink) || fflush(sink))
     die("emit");

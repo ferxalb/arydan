@@ -144,7 +144,7 @@ static void diagnostics(void) {
   AT(213, M "let a=[1] let b=", "a", " 0}");
   AT(213, M "let mut a=[1] ", "a", "=2 0}");
   AT(213, M "let a=[1] return ", "a", "}");
-  AT(213, "fn f(x:u64[])->u64{0}" M "let a=[1] f(", "a", ")}");
+  AT(213, "fn f(x:u64)->u64{0}" M "let a=[1] f(", "a", ")}");
   AT(213, M "region{let b=alloc(1) let c=", "b", "} 0}");
   AT(103, M "region{return len(", "alloc", "(1))}}");
   AT(213, M "region{return ", "alloc", "(1)}}");

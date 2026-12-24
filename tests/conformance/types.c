@@ -126,7 +126,7 @@ static void legacy_numbers(void) {
   VALUE("struct xff{u8:u64}" M "let s=xff{u8:0xff} s.u8+cast(u64,1u8)}", 256);
   VALUE(M "let u8=7 let x=1u16 u8+cast(u64,x)}", 8);
   /* A name in scope wins, so mixing the two readings is never silent. */
-  AT(208, M "let u8=2 let x:u8=", "1", "u8 0}");
+  AT(105, M "let u8=2 let x:u8=1u8 ", "0", "}");
   AT(105, M "let u8=1u8 ", "let", " x=0 x}");
 }
 static void diagnostics(void) {
@@ -142,14 +142,14 @@ static void diagnostics(void) {
   AT(218, M "let x=", "0b12", " 0}");
   AT(218, M "let x=", "0x1u", "9 0}");
   AT(208, M "let x=", "-", "1u8 0}");
-  AT(208, M "let x=", "-", "5 0}");
+  AT(224, M "let x=", "-5", " 0}");
   AT(208, M "let x=1u8 let y=", "-", "x 0}");
   AT(208, M "let x=", "~", "true 0}");
   AT(208, M "let x=", "!", "1u8 0}");
   /* No implicit conversion anywhere. */
   AT(208, M "let x=1u8", "+", "1u16 0}");
-  AT(208, M "let x=1u8", "+", "1 0}");
-  AT(208, M "let x=1", "==", "1u32 0}");
+  AT(208, M "let x=1u8", "+", "1u64 0}");
+  AT(208, M "let x=1u64", "==", "1u32 0}");
   AT(208, M "let x=1i8", "<", "1u8 0}");
   AT(208, M "let x=1u8", "&", "1i8 0}");
   AT(208, M "let x=true", "|", "true 0}");
@@ -177,7 +177,7 @@ static void diagnostics_types(void) {
   AT(220, T M "let p=", "P", "{x:1u8} 0}");
   AT(207, T M "let p=P{x:1u8,", "x", ":1u8,y:1i32} 0}");
   AT(219, T M "let p=P{", "z", ":1u8} 0}");
-  AT(208, T M "let p=P{x:", "1", ",y:1i32} 0}");
+  AT(208, T M "let p=P{x:", "1u64", ",y:1i32} 0}");
   AT(208, T M "let p=", "C", "{x:1u8} 0}");
   AT(208, T M "let p=", "P", "::x 0}");
   AT(219, T M "let p=C::", "B", " 0}");
@@ -187,7 +187,7 @@ static void diagnostics_types(void) {
   AT(209, T M "let p=P{x:1u8,y:1i32} ", "p", ".x=1u8 0}");
   AT(210, T M "let mut p:P ", "p", ".x=1u8 0}");
   AT(210, T M "let mut p:P let y=", "p", ".x 0}");
-  AT(208, T M "let mut p=P{x:1u8,y:1i32} p.x=", "1", " 0}");
+  AT(208, T M "let mut p=P{x:1u8,y:1i32} p.x=", "1u64", " 0}");
   AT(208, T M "let p=P{x:1u8,y:1i32} let q=p", "==", "p 0}");
   AT(208, T M "let p=P{x:1u8,y:1i32} let mut q=1 q=", "p", " 0}");
   AT(208, T "fn f(p:P)->u64{0}" M "f(", "1", ")}");
@@ -225,12 +225,12 @@ static void diagnostics_types(void) {
   AT(221, T M "region{let a=alloc(", "C", ",1)} 0}");
   AT(221, T "fn f(x:", "P", "[])->u64{0}" M "0}");
   AT(208, M "let a=[1u8,", "1u16", "] 0}");
-  AT(208, M "let mut a=[1u8] a[0]=", "1", " 0}");
+  AT(208, M "let mut a=[1u8] a[0]=", "1u64", " 0}");
   AT(208, M "let a=array(u8,", "2u8", ") 0}");
   AT(208, "fn f(x:u16[])->u64{0}" M "let a=[1u8] f(", "a", "[..])}");
   AT(208, "fn f(x:u64[])->u64{0}" M "let a=[1u8] f(", "a", "[..])}");
   AT(208, M "region{let a=alloc(u8,", "1u8", ")} 0}");
-  AT(208, "fn f()->u8{", "0", "}" M "0}");
+  AT(208, "fn f()->u8{", "0u64", "}" M "0}");
   AT(201, "fn ", "f", "()->u8{0u8}");
 }
 static void semantics(void) {

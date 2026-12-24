@@ -1,6 +1,7 @@
 # Plants one defect at a time in a copy of the sources and requires a suite to
 # notice it. Each one breaks in one place a rule about owning structs, separate
-# loans, modules, generic instances or native code and its witness. A defect
+# loans, modules, generic instances, numbers without a suffix, byte literals,
+# storage lent whole, or native code and its witness. A defect
 # whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
@@ -25,9 +26,9 @@ function(step)
   execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct compose hostile separate flow modules)
-set(code forged witness native_code oom direct driver mutants)
-set(targets compose_test hostile_test separate_test flow_test modules_test
+set(direct context whole compose hostile separate flow modules)
+set(code forged guard witness native_code oom direct driver mutants)
+set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test erydan)
 file(MAKE_DIRECTORY "${work}/cases")
@@ -196,6 +197,55 @@ plant(${f} "if (declared(r, t) && hidden(p->front, t, (unsigned)g->module))" "if
 set(f compiler/frontend/statement.c)
 plant(${f} "variable(&p->types, p->ordinal, RESULT, OWNED)" "variable(&p->types, p->ir->nf, RESULT, OWNED)")
 plant(${f} "variable(&p->types, p->ordinal, RESULT_ELEMENT, PRIMITIVE)" "variable(&p->types, p->ir->nf, RESULT_ELEMENT, PRIMITIVE)")
+# Numbers whose uses decide their type.
+set(f compiler/semantic/infer.c)
+plant(${f} "next & CANDIDATES ? next | (was & PREFERS) : next" "next + (was & 0)")
+plant(${f} "t->cell[first - OPEN] | t->cell[second - OPEN]" "t->cell[first - OPEN]")
+plant(${f} "negative ? (uint32_t)SIGNED : PREFERS | INTEGER" "PREFERS | INTEGER")
+plant(${f} "? canonical(term, i->value)" "? true")
+plant(${f} "i->value <= type_mask(term) - type_sign(term)" "i->value <= type_mask(term)")
+plant(${f} "i->type = preferred(t, term_of(k, x));" "i->type = decided(t, term_of(k, x));")
+plant(${f} "(f->returns = preferred(t, term_of(k, RESULT)))" "(f->returns = decided(t, term_of(k, RESULT)))")
+set(f compiler/frontend/parser.c)
+plant(${f} "        rewind_to(f, m, &start);" "        (void)start;")
+plant(${f} "  f->ninstance = m->ninstance;" "")
+plant(${f} "  f->cells = m->cells;" "")
+set(f compiler/frontend/function.c)
+plant(${f} "if (!complete && p->mismatch)" "if (false)")
+set(f compiler/frontend/call.c)
+plant(${f} "preferred(&p->types, args[x].type)" "fixed(p, args[x].type)")
+# Storage lent whole by its name.
+plant(${f} "t == VIEW || t == LOAN" "t == VIEW || t == LOAN || t == HEAP")
+plant(${f} "&& names_whole(p)" "")
+plant(${f} "    return false;
+  p->whole = false;" "    return false;")
+set(f compiler/frontend/generic.c)
+plant(${f} "p->kind == '[' && !own" "p->kind == '[' || own")
+set(f compiler/frontend/access.c)
+plant(${f} "a.lend = b->type == OWN ? b->mut : b->mut || b->lend;" "a.lend = true;")
+plant(${f} "a.root = origin_of(b->index, part);" "a.root = b->index;")
+plant(${f} "  if (moved_away(p, &b, at))
+    return false;
+  Access a = reach" "  Access a = reach")
+# Byte literals.
+set(f compiler/frontend/storage.c)
+plant(${f} "a.root = a.base;" "a.root = a.base;
+  a.lend = true;")
+plant(${f} "w = literal_byte(p, s, &value);
+    if (!cells(p, 1, at) ||" "w = literal_byte(p, s, &value);
+    if (")
+plant(${f} "    p->front->cells++;
+  }
+  advance(p);" "  }
+  advance(p);")
+set(f compiler/frontend/statement.c)
+plant(${f} "value && b.mut && p->kind == TK_BYTES" "false")
+set(f compiler/frontend/lexer.c)
+plant(${f} "c >= ' ' && c <= '~'" "c >= ' '")
+plant(${f} "i < n && s[i] != '\\n' && s[i] != '\\r'; i = next" "i < n && s[i] != '\\n'; i = next")
+plant(${f} "    if (*next == n)
+      return 239;
+    c = s[*next];" "    c = s[*next];")
 # The loader's confinement.
 set(f driver/modules.c)
 plant(${f} "O_RDONLY | O_NOFOLLOW |" "O_RDONLY |")
@@ -241,7 +291,9 @@ plant(${f} "return d->op == D_PUSH || d->op == D_POP || d->op == D_RET ||
          (d->a.at == AT_REG && d->a.reg == R_SP);" "return d->op == D_POP || d->op == D_RET;")
 plant(${f} "is_kept(d.a.reg) && !saves(w, d.a.reg)" "!saves(w, d.a.reg)")
 plant(${f} "is_kept(d.a.reg) && !saves(w, d.a.reg)" "is_kept(d.a.reg)")
-plant(${f} "d.b.value % 8 == 0 && touched" "d.b.value % 8 == 0")
+plant(${f} "d.b.value % WORD == 0 && !gap" "d.b.value % WORD == 0")
+plant(${f} "if (gap > PAGE - WORD)" "if (gap > PAGE)")
+plant(${f} "gap = d.b.value;" "gap = WORD;")
 plant(${f} "d.b.value && d.b.value <= PAGE" "d.b.value")
 plant(${f} "if (w->depth % 2 == 0)" "if (false)")
 plant(${f} "d.b.value != 8 * (uint64_t)(w->depth - w->saved)" "false")
@@ -340,6 +392,10 @@ plant(${f} "changed |= more != 0;" "(void)0;")
 set(f compiler/backend/native/allocate.c)
 plant(${f} "w->calls[high] != w->calls[low]" "false")
 plant(${f} "w->frame += w->frame % 2 == 0;" "(void)0;")
+set(f compiler/backend/native/x64/select.c)
+plant(${f} "    two(s, M_MOV, (Operand){STACK, {.offset = 0}}, reg(RAX));
+" "")
+plant(${f} "while (bytes > REST)" "while (bytes > 2 * REST)")
 set(f compiler/backend/native/x64/encode.c)
 plant(${f} "&& round < ROUNDS" "&& round > 0")
 plant(${f} "near ? 1 : 4);

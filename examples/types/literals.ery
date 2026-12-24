@@ -1,0 +1,39 @@
+struct Entry { tag: u8, delta: i16, body: own u8[] }
+generic fn total(items) {
+    let mut sum = 0
+    let mut i = 0
+    while i < len(items) { sum = sum + cast(u64, items[i])  i = i + 1 }
+    sum
+}
+fn fill(to: mut u8[], from: u8[]) {
+    let mut i = 0
+    while i < len(from) {
+        to[i] = from[i] ^ 0x20
+        i = i + 1
+    }
+}
+fn digits(text: u8[]) -> u32 {
+    let mut value: u32 = 0
+    let mut i = 0
+    while i < len(text) {
+        if text[i] < 48 || text[i] > 57 { return value }
+        value = value * 10 + cast(u32, text[i] - 48)
+        i = i + 1
+    }
+    value
+}
+fn entry(tag: u8, text: u8[]) -> Entry {
+    let mut e = Entry { tag: tag, delta: -300, body: own(u8, len(text)) }
+    fill(e.body, text)
+    e.delta = e.delta + 7
+    move(e)
+}
+fn main() -> u64 {
+    let e = entry(200, b"Erydan\x00\"\\")
+    let low: i8 = -128
+    let mut flags = array(u8, 3)
+    flags[1] = 255
+    fill(flags, b"\t\n")
+    if e.delta != -293 || low > -1 { return 0 }
+    cast(u64, digits(b"4096,")) * 10000 + total(e.body) + total(flags) + cast(u64, e.tag)
+}

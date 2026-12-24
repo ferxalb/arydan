@@ -123,7 +123,13 @@ static const char *const pieces[] = {" ",
                                      "len",
                                      "copy",
                                      "v1",
-                                     "18446744073709551615"};
+                                     "18446744073709551615",
+                                     "-128",
+                                     "b\"",
+                                     "\"",
+                                     "\\x",
+                                     "b\"\\x00A\"",
+                                     "b\"\""};
 /* The IR field edits, over every table the validator reads. */
 static unsigned small(unsigned limit) {
   return pick(8) ? pick(limit + 2) : pick(70000);

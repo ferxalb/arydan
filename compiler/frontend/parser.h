@@ -30,7 +30,8 @@ enum {
   TK_OR,
   TK_SHL,
   TK_SHR,
-  TK_PATH, /* :: */
+  TK_PATH,  /* :: */
+  TK_BYTES, /* b"..." */
   TK_BAD,
   SYMS = 2048,
   INDEXED = 2 * SYMS, /* a power of two, so the index is at most half full */
@@ -74,14 +75,22 @@ typedef struct {
   const unsigned char *src;
   unsigned length; /* of src */
   unsigned module;
-  unsigned limit; /* items of the module in reach */
+  unsigned limit;    /* items of the module in reach */
   unsigned declared; /* functions and generics of the module so far */
-  unsigned ordinal; /* of the current function, which numbers its variables */
-  uint32_t functions[FUNCS]; /* by ordinal */
+  unsigned ordinal;  /* of the current function, which numbers its variables */
+  uint32_t functions[FUNCS];          /* by ordinal */
   unsigned terms_base, operands_base; /* where the current function began */
-  const Instance *as; /* the instance being read, or NULL */
-  unsigned preset;    /* parameters whose types it gives, by bit */
-  bool wanted;        /* the reading stopped for an instance to be made */
+  const Instance *as;                 /* the instance being read, or NULL */
+  unsigned preset; /* parameters whose types it gives, by bit */
+  /* A source is read as before contextual numbers existed: one without a suffix
+     is a u64. If that ends in a type mismatch and there was such a number, the
+     source is read once more, and each takes its type from its uses. */
+  bool contextual; /* this is the second reading */
+  bool plain;      /* there was a number without a suffix */
+  bool mismatch;   /* the first reading ended as said */
+  bool whole; /* the argument being read is a name or path and nothing else, and
+                 its parameter can be a slice */
+  bool wanted; /* the reading stopped for an instance to be made */
   Instance want;
   Span want_at;
   Error *err;
@@ -127,6 +136,7 @@ typedef struct {
   Layout layout;
   uint32_t owner[OWNERS]; /* the register of each visible owner */
   uint16_t moved[OWNERS]; /* where the last "move" of it starts */
+  uint32_t cells[];       /* of `types`: see new_parser */
 } Parser;
 /* name[index] or name[low..high], with the name already consumed. */
 typedef struct {
@@ -163,6 +173,7 @@ bool utf8(Parser *);
 bool word(Parser *, const char *);
 void advance(Parser *);
 unsigned numeral(Parser *, unsigned start, unsigned letter);
+void byte_token(Parser *, unsigned start);
 bool take(Parser *, unsigned);
 bool need(Parser *, unsigned);
 bool name(Parser *, unsigned *);
@@ -172,16 +183,27 @@ bool type(Parser *, unsigned char *);
 /* Value of the current TK_NUM token. suffix is 0 without one. False when the
    magnitude exceeds 64 bits. */
 bool number_value(const Parser *, Span, uint64_t *, unsigned char *suffix);
+/* The byte that starts at `at` in a byte literal, and the bytes of source it
+   takes. The literal is well formed, as its token has been read. */
+unsigned literal_byte(const Parser *, unsigned at, unsigned char *value);
+/* After the current identifier, whether only fields follow, then the end of an
+   argument. Lexes nothing. */
+bool names_whole(const Parser *);
 /* The storage is the binding's own, or the member that a path names. */
 bool subscript(Parser *, unsigned id, Span, const Path *, Access *,
                unsigned depth);
 bool element(Parser *, const Access *, Span, Value *);
+/* A slice of all the storage that an access without bounds names. */
+bool all_of(Parser *, Access *, Span, Value *);
 bool path(Parser *, unsigned id, Span, Path *);
 bool path_value(Parser *, unsigned id, Span, const Path *, Value *);
 /* What a consumed path stands for: a member, or with '[' the current token an
    element or a slice of one. */
 bool member_value(Parser *, unsigned id, Span, const Path *, Value *,
                   unsigned depth);
+/* All of the storage that a name or a path stands for, as [..] would write it.
+ */
+bool whole(Parser *, unsigned id, Span, const Path *, Value *);
 /* A path to a buffer, with '[' the current token. */
 bool path_opens(const Parser *, const Path *);
 /* The first leaf and the first buffer of the member that a path names. */
@@ -301,6 +323,9 @@ bool elements(Parser *, unsigned char *elem);
 bool declaration(Parser *, bool shared);
 /* storage.c: binds what a fixed array or region buffer initializer makes. */
 bool new_storage(Parser *, unsigned id, bool mut, unsigned char declared_);
+/* A byte literal as an argument: an array that no name holds, and a read-only
+   slice of all of it. */
+bool byte_argument(Parser *, Value *);
 /* statement.c */
 void declare(Parser *, unsigned id, Bind);
 bool body(Parser *);
@@ -311,7 +336,15 @@ bool instance_body(Parser *, const Generic *);
 bool generic_declaration(Parser *, bool shared);
 bool specialize(Frontend *, const Instance *, Span at, unsigned source);
 /* parser.c */
-Parser *new_parser(Frontend *, unsigned module);
+/* `numbers` is how many numbers without a suffix a contextual reading may meet,
+   and 0 for a first reading. */
+Parser *new_parser(Frontend *, unsigned module, unsigned numbers);
+/* Whether the reading that has just failed is to be followed by a contextual
+   one. Clears the error if so. */
+bool read_again(const Parser *);
+/* Writes every type that was open into the first `n` functions of the module.
+ */
+bool elaborated(Parser *, unsigned n);
 /* scope.c: names as this point of the module sees them. */
 const Item *here(const Parser *, unsigned id, unsigned kinds);
 bool declare_item(Parser *, Item, unsigned id);

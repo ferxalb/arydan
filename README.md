@@ -1,4 +1,4 @@
-# Erydan · Native Execution Core
+# Erydan · Pure Syntax & Safety Core
 
 Experimental systems language with a C17 compiler, validated EryIR 8, reference interpreter, a complete C backend and, for scalar programs on Linux x86_64, a [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
@@ -48,6 +48,24 @@ fn main() {
     cast(u64, h.length) * 1000 + cast(u64, h.kind) + n
 }
 ```
+
+A number takes its type from its use, a name lends all of its storage where a slice is wanted, and `b"..."` spells bytes ([numbers](docs/language/semantics.md#numbers-without-a-suffix), [byte literals](docs/language/memory.md#byte-literals)):
+
+```erydan
+import text
+
+fn method(request: u8[]) -> u8 {
+    if text::starts_with(request, b"GET ") { return 1 }
+    if text::starts_with(request, b"HEAD ") { return 2 }
+    0
+}
+fn main() -> u64 {
+    let request = b"HEAD / HTTP/1.1\r\n"
+    cast(u64, method(request))
+}
+```
+
+[`starts_with`](examples/modules/text.ery) is written in Erydan. Nothing is converted and nothing widened: `let x: u8 = 256` is an error, and `x + 1` still traps where it does not fit.
 
 A function builds a buffer for its caller with `own` and hands it over with `move`. Afterwards the name is dead, and every buffer is released exactly once at a place known at check time ([owned buffers](docs/language/memory.md#owned-buffers)). A function without a result returns nothing and is called as a statement:
 
@@ -105,7 +123,7 @@ fn main() {
 
 `inspect FILE --json --schema 5` reports every module in dependency order with its imports and SHA-256 revision, module-qualified symbols and types, visibility (`public`), specialization flags, access modes and inferred marks, in [inspect v5](schemas/inspect.v5.json). `--schema 2`, `--schema 3` and `--schema 4` print [v2](schemas/inspect.v2.json), [v3](schemas/inspect.v3.json) and [v4](schemas/inspect.v4.json) where those can state the program. Without the option the output is still v1. Diagnostics from imported modules use [diagnostic v2](schemas/diagnostic.v2.json) with a `module` field; single-file and root diagnostics remain v1.
 
-[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer. [Composition examples](examples/composition/) cover frames whose buffer is replaced by a shorter one, work on two halves of one array and a table whose columns own their cells.
+[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer. [Composition examples](examples/composition/) cover frames whose buffer is replaced by a shorter one, work on two halves of one array and a table whose columns own their cells. A [module example](examples/modules/) matches the first bytes of requests.
 
 Windows is not supported: CI does not build or test it, and there is no native driver.
 

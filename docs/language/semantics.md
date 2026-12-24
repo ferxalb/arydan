@@ -43,9 +43,9 @@ No other conversion exists, including from or to `bool`.
 
 ## Declared types
 
-`struct Name { field: T, ... }` declares fields of integer, `bool`, enum or earlier struct types. `enum Name: uN { A = 1, ... }` declares named values of an unsigned backing type, each with its own discriminant. Both have nominal identity: two declarations with the same shape are different types. A declaration is visible after its closing brace.
+`struct Name { field: T, ... }` declares fields of integer, `bool`, enum or earlier struct types and [owned buffers](memory.md#structs-that-own-buffers), written `own T[]`. `enum Name: uN { A = 1, ... }` declares named values of an unsigned backing type, each with its own discriminant. Both have nominal identity: two declarations with the same shape are different types. A declaration is visible after its closing brace.
 
-A struct is constructed by `Name { field: value, ... }`, which names every field exactly once, in any order. The values are evaluated in the order written. `v.field` reads a field and may be chained. A struct is a value: binding, assignment, argument and result make independent copies. `v.a.b = e` replaces one field of a `let mut` binding that is already initialized on every path. Structs have no equality. Their padding cannot be observed.
+A struct is constructed by `Name { field: value, ... }`, which names every field exactly once, in any order. The values are evaluated in the order written. `v.field` reads a field and may be chained. A struct without an owned buffer in it is a value: binding, assignment, argument and result make independent copies. One that has any is an owner and changes hands with `move`. `v.a.b = e` replaces one field of a `let mut` binding that is already initialized on every path. Structs have no equality. Their padding cannot be observed.
 
 `Name::Variant` is a value of an enum. Every value of an enum type is one of its variants.
 
@@ -71,7 +71,8 @@ Each missing parameter or result type starts as the set of types it could have: 
 * `x[..]`, `x[i]`, `len(x)` and `x[i] = v` require a slice, whose element type is decided separately in the same way;
 * `x.field` requires a struct, and `cast(T, x)` a type that converts to `T`;
 * a `let mut` initializer and a result cannot be a slice;
-* `move(x)` makes a parameter without a type an owner, whose element type is decided like that of a slice;
+* `move(x)` makes a parameter without a type an owner, whose element type is decided like that of a slice, unless a field read or a type written elsewhere shows that it is an owning struct;
+* a parameter whose type is found to be an owning struct takes ownership, whatever its body does with it;
 * returning an [owned buffer](memory.md#owned-buffers) makes the result one, and returning no value on any path makes it nothing;
 * a call makes each argument and its parameter, and the call and the callee's result, one type.
 
@@ -79,7 +80,7 @@ A function has one signature in the whole file, shared by all its calls. `fn id(
 
 A field is read from a known struct. If `x` in `x.field` is still undecided, the read decides it when exactly one struct declared so far has that field. With several the read is rejected with E224 at the `.`, even if a later use would have decided `x`. With none it is E219 at the field name.
 
-An inferred slice parameter also has an inferred access: exclusive if the function stores through it or passes it to an exclusive parameter, otherwise shared. See [memory](memory.md#exclusive-loans). A parameter that takes ownership moves its argument, which is seen from the body alone and never from a caller. `erydan inspect FILE --json --schema 3` prints every signature as decided.
+An inferred slice parameter also has an inferred access: exclusive if the function stores through it or passes it to an exclusive parameter, otherwise shared. See [memory](memory.md#exclusive-loans). A parameter that takes ownership moves its argument, which is seen from the body alone and never from a caller. `erydan inspect FILE --json --schema 4` prints every signature as decided. Version 3 cannot state that a parameter or result is a struct that owns buffers and answers E013 for a file that has one.
 
 ## Definite initialization
 
@@ -103,14 +104,14 @@ A call of such a function is a statement and only that: it has no value, so it c
 
 ## Arguments and calls
 
-Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings. It can change the elements of storage lent to it exclusively, and only until it returns. An owned buffer given to it is its own from then on.
+Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings. It can change the elements of storage lent to it exclusively, and only until it returns. An owner given to it, a buffer or a struct that has some, is its own from then on. Ranges of one storage may be lent to one call where they are [shown to be disjoint](memory.md#disjoint-ranges). The proof takes place at check time and changes neither the order nor the value of any argument.
 
 ## Termination and interpreter budget
 
-Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, passed or returned. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, moved, passed or returned. A buffer in a struct counts as one member there. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
 ## Compatibility
 
-Every program accepted by an earlier version keeps its meaning, result, traps, interpreter cost and emitted C. Functions that return nothing, statement calls and owned buffers only accept sources that were rejected before, some of which now report a later error than the missing result. `own` and `move` are not reserved: a function of that name hides the builtin, and bindings and types may use them. Header types became optional, so a source that lacks one may be valid, or be rejected at a later point or with a different code than before. The other changes came with the Type & Data Core. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
+Every program accepted by an earlier version keeps its meaning, result, traps, interpreter cost and emitted C. Structs that own buffers and loans of disjoint ranges only accept sources that were rejected before, with E202 for the field and E223 for the loan. The same holds for functions that return nothing, statement calls and owned buffers, some of which now report a later error than the missing result. `own` and `move` are not reserved: a function of that name hides the builtin, and bindings and types may use them. Header types became optional, so a source that lacks one may be valid, or be rejected at a later point or with a different code than before. The other changes came with the Type & Data Core. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
 
 **Provisional.** Transparent aliases expand to their referent. Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, unwinding and cross-thread destruction remain open.

@@ -1,4 +1,4 @@
-# Erydan · Resource Core
+# Erydan · Resource Composition Core
 
 Experimental systems language with a C17 compiler, validated EryIR, reference interpreter and C-mediated native compilation. A hosted C17 toolchain and CMake 4.5+ suffice. Native builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
@@ -26,7 +26,7 @@ fn main() {
 
 Types in a function header are optional. The compiler infers them within one source file, exactly, and rejects a program whose types conflict or stay undecided ([inference](docs/language/semantics.md#inference)).
 
-The language has the integers `u8` to `u64` and `i8` to `i64`, `bool`, structs and enums, checked and wrapping arithmetic, bitwise operators and shifts, checked conversions, comparisons, short-circuit logic, `let mut`, `if`, `while`, `return`, typed fixed arrays, region-owned typed buffers, independently owned buffers that move between functions, read-only slices and exclusive loans that let a function write its caller's storage for one call ([semantics](docs/language/semantics.md), [memory](docs/language/memory.md)):
+The language has the integers `u8` to `u64` and `i8` to `i64`, `bool`, structs and enums, checked and wrapping arithmetic, bitwise operators and shifts, checked conversions, comparisons, short-circuit logic, `let mut`, `if`, `while`, `return`, typed fixed arrays, region-owned typed buffers, independently owned buffers that move between functions, structs that own such buffers, read-only slices and exclusive loans that let a function write its caller's storage, or disjoint ranges of it, for one call ([semantics](docs/language/semantics.md), [memory](docs/language/memory.md)):
 
 ```erydan
 struct Header { kind: u8, length: u16 }
@@ -75,9 +75,37 @@ fn main() {
 }
 ```
 
-`inspect FILE --json --schema 3` reports every type as decided, whether it was inferred, and whether each parameter is copied, shared, lent exclusively or moved, in [inspect v3](schemas/inspect.v3.json). `--schema 2` prints [v2](schemas/inspect.v2.json) where that can state the signatures. Without the option the output is still v1.
+A struct can own buffers. It is made whole, moved whole and released once, and its fields can be lent, written and replaced ([structs that own buffers](docs/language/memory.md#structs-that-own-buffers)). One call may be lent several ranges of one storage when their bounds show that they cannot overlap ([disjoint ranges](docs/language/memory.md#disjoint-ranges)):
 
-[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer.
+```erydan
+struct Frame { kind: u8, body: own u8[], check: own u8[] }
+fn seal(body, check) {
+    let half = len(body) / 2
+    check[0] = body[0] ^ body[half]
+}
+fn swap(a, b) {
+    let t = a[0]
+    a[0] = b[0]
+    b[0] = t
+}
+fn frame(kind, n) {
+    let mut f = Frame { kind: kind, body: own(u8, n), check: own(u8, 1) }
+    f.body[0] = 7u8
+    let half = n / 2
+    swap(f.body[..half], f.body[half..])
+    move(f)
+}
+fn main() {
+    let mut f = frame(1u8, 4)
+    seal(f.body[..], f.check[..])
+    f.body = own(u8, 8)
+    cast(u64, f.check[0]) + len(f.body)
+}
+```
+
+`inspect FILE --json --schema 4` reports every type as decided, whether it was inferred, whether each parameter is copied, shared, lent exclusively or moved, and whether the result is owned, in [inspect v4](schemas/inspect.v4.json). `--schema 2` and `--schema 3` print [v2](schemas/inspect.v2.json) and [v3](schemas/inspect.v3.json) where those can state the signatures. Without the option the output is still v1.
+
+[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer. [Composition examples](examples/composition/) cover frames whose buffer is replaced by a shorter one, work on two halves of one array and a table whose columns own their cells.
 
 Windows is not supported: CI does not build or test it, and there is no native driver.
 

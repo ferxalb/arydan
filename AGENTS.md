@@ -29,7 +29,25 @@ A fresh Git clone is complete. Work may run in a temporary virtual machine that 
 | driver | paths, JSON output, processes | the only place for host access |
 | schemas | versioned JSON contracts | a published version never changes meaning |
 | tests, examples | evidence | expectations independent of the code under test |
+| tests/defects.cmake | defects to plant by hand | every rule it breaks must be noticed by a suite |
 | benchmarks | measurements against equivalent C | matched semantics and flags, inputs opaque to the compiler |
+
+## Subsystem ownership
+
+[docs/architecture.md](docs/architecture.md#subsystems) lists for each subsystem what it owns, who may change it, how long it lives and which header is its interface. These rules bind every change:
+
+* **One owner.** Every fact has one authoritative representation in one subsystem. Others read it or recompute it. They never keep a second copy that must be kept in step.
+* **Mutation.** Only the owner of a structure writes it. The frontend writes the program arena until `compile` returns. After that it is read-only for everyone, tests with their own copy excepted.
+* **Lifetime.** A structure lives as long as its owner says in the architecture document. No pointer to source, parser or validator state survives `compile`, and no engine keeps state between runs.
+* **Interfaces.** include/erydan/ery.h is the only public header. compiler/ir/internal.h is shared by all stages. parser.h, validator.h, emitter.h and machine.h belong to their own directory and nothing outside it includes them. A helper that one file uses is `static` in it.
+* **Direction.** driver uses the public header. compile.c uses the stages. frontend uses semantic and ir. The interpreter and the backend use ir. ir uses nothing else of the compiler. No dependency points the other way and none is circular.
+* **Independence.** The validator never uses a conclusion, helper or comment of the frontend, nor a field that only the frontend could vouch for. Where both decide the same question, as for ownership or separate loans, there are two implementations. Layout is the one shared computation, and it reads only the type table.
+
+## File size
+
+* Review a C or header file for a second responsibility when it passes 700 physical lines, and say in the change what was found.
+* A new or modified file must not exceed 1,000 lines without a decomposition by responsibility or a maintainer's approval that HANDOFF.md records.
+* Split where a part has its own data, its own rules or its own callers, and give it a header or a comment that states its responsibility. Never split by line count, compress formatting to pass a limit, add a layer that only forwards, or refactor what the change does not need.
 
 ## Invariants
 
@@ -37,7 +55,7 @@ A fresh Git clone is complete. Work may run in a temporary virtual machine that 
 * Portable C17. Errors are explicit values. Arithmetic on sizes and offsets is checked.
 * Memory is bounded. The limits in include/erydan/ery.h change only with boundary tests on both sides and updated documents.
 * Execute or emit only EryIR that passed `validate`.
-* The parser and the validator each prove definite initialization. Keep both.
+* The parser and the validator each prove definite initialization, ownership and the separation of loans. Keep both.
 * Interpreter fuel limits the tool and never changes program meaning. Native code has no budget.
 * Generated C uses `goto` for control flow, never iteration statements, and performs every check before the operation.
 * Evaluate in written order. The first trap wins and keeps its half-open byte span.
@@ -64,6 +82,7 @@ A fresh Git clone is complete. Work may run in a temporary virtual machine that 
 * Every test that runs a native program or may not terminate has an enforced timeout.
 * A language or IR change updates the grammar or semantics, the relevant ADR and the schemas it touches.
 * Run `cmake -P tooling/gates.cmake` on a POSIX host as described in DEVELOPMENT.md. If it cannot run, say so.
+* A change to a rule of the validator, to ownership or to loans plants a defect in that rule and shows which suite notices it. Add it to tests/defects.cmake.
 * Never disable, skip or weaken a test, warning, sanitizer or check to make a change pass.
 * State what was run and what was not. Report host and target separately. Tests are not proofs. Cross compilation is not target execution.
 

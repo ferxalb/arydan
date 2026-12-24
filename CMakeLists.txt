@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.4.0 LANGUAGES C)
+project(erydan VERSION 0.5.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -21,9 +21,15 @@ else()
   endif()
 endif()
 add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/frontend/lower.c
-  compiler/frontend/expr.c compiler/frontend/owner.c compiler/frontend/parser.c
-  compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c compiler/ir/layout.c
-  interpreter/eval.c compiler/backend/c/emit.c)
+  compiler/frontend/expr.c compiler/frontend/access.c compiler/frontend/call.c
+  compiler/frontend/apart.c
+  compiler/frontend/owner.c compiler/frontend/storage.c
+  compiler/frontend/types.c compiler/frontend/statement.c compiler/frontend/function.c
+  compiler/frontend/parser.c
+  compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
+  compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c
+  interpreter/eval.c interpreter/owning.c compiler/backend/c/emit.c
+  compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 add_executable(erydan driver/main.c)
 target_link_libraries(erydan PRIVATE ery)
@@ -56,6 +62,21 @@ if(BUILD_TESTING)
   target_include_directories(resource_test PRIVATE compiler)
   add_test(NAME resource COMMAND resource_test)
   set_tests_properties(resource PROPERTIES TIMEOUT 120)
+  add_executable(compose_test tests/conformance/compose.c)
+  target_link_libraries(compose_test PRIVATE ery)
+  target_include_directories(compose_test PRIVATE compiler)
+  add_test(NAME compose COMMAND compose_test)
+  set_tests_properties(compose PROPERTIES TIMEOUT 120)
+  add_executable(hostile_test tests/conformance/hostile.c)
+  target_link_libraries(hostile_test PRIVATE ery)
+  target_include_directories(hostile_test PRIVATE compiler)
+  add_test(NAME hostile COMMAND hostile_test)
+  set_tests_properties(hostile PROPERTIES TIMEOUT 120)
+  add_executable(separate_test tests/conformance/separate.c)
+  target_link_libraries(separate_test PRIVATE ery)
+  target_include_directories(separate_test PRIVATE compiler)
+  add_test(NAME separate COMMAND separate_test 100000)
+  set_tests_properties(separate PROPERTIES TIMEOUT 120)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(oom_test tests/conformance/oom.c)
     target_link_libraries(oom_test PRIVATE ery
@@ -85,6 +106,9 @@ if(BUILD_TESTING)
   endforeach()
   foreach(name batches merge pipeline sieve stack)
     list(APPEND typed_seeds ${PROJECT_SOURCE_DIR}/examples/resources/${name}.ery)
+  endforeach()
+  foreach(name frames halves table)
+    list(APPEND typed_seeds ${PROJECT_SOURCE_DIR}/examples/composition/${name}.ery)
   endforeach()
   add_test(NAME mutate COMMAND mutate_test 160000 160000 ${typed_seeds})
   set_tests_properties(mutate PROPERTIES TIMEOUT 170)
@@ -136,6 +160,15 @@ if(BUILD_TESTING)
     -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/resource.cmake)
   set_tests_properties(resource_native PROPERTIES TIMEOUT 170)
+  add_executable(compose_generated tests/differential/compose.c tests/differential/composed.c)
+  target_link_libraries(compose_generated PRIVATE ery)
+  target_include_directories(compose_generated PRIVATE compiler)
+  add_test(NAME compose_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Dtool=$<TARGET_FILE:generated_tool> -Dgenerator=$<TARGET_FILE:compose_generated>
+    -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Dcc=${CMAKE_C_COMPILER}
+    -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/compose.cmake)
+  set_tests_properties(compose_native PROPERTIES TIMEOUT 170)
   add_executable(typed_generated tests/differential/typed.c)
   target_link_libraries(typed_generated PRIVATE ery)
   add_executable(typed_reference tests/differential/reference.c)

@@ -1,0 +1,32 @@
+fn exchange(left, right) {
+    let mut k = 0
+    while k < len(left) {
+        let held = left[k]
+        left[k] = right[k]
+        right[k] = held
+        k = k + 1
+    }
+}
+fn rotate(items) {
+    let half = len(items) / 2
+    exchange(items[..half], items[half..half + half])
+}
+fn copy_down(to, from) {
+    let mut k = 0
+    while k < len(to) {
+        to[k] = from[k]
+        k = k + 1
+    }
+}
+fn main() {
+    let mut a = [1, 2, 3, 4, 5, 6, 7]
+    rotate(a[..])
+    copy_down(a[..2], a[2..4])
+    let mut value = 0
+    let mut k = 0
+    while k < len(a) {
+        value = value * 10 + a[k]
+        k = k + 1
+    }
+    value
+}

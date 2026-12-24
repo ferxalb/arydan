@@ -1,0 +1,33 @@
+struct Parcel { id: u64, hops: u64, load: own u64[], seal: own u64[] }
+fn fresh(i) {
+    let mut p = Parcel { id: i, hops: 0, load: own(64), seal: own(8) }
+    p.load[i % 64] = i
+    move(p)
+}
+fn stamp(p: Parcel, at, value) {
+    let mut q = move(p)
+    q.hops = q.hops + 1
+    q.load[at] = q.load[at] + value
+    move(q)
+}
+fn kernel(n, seed) {
+    let mut total = 0
+    let mut held = fresh(seed)
+    let mut i = 0
+    while i < n {
+        let at = (i * seed) % 64
+        held = stamp(move(held), at, i)
+        if i % 4 == 0 {
+            total = (total + held.load[at] + held.hops + held.seal[i % 8]) % 1000000007
+            if i % 8 == 0 { held = fresh(i) } else {
+                held.seal = own(8)
+                held.seal[i % 8] = i
+            }
+        }
+        i = i + 1
+    }
+    total + held.load[0] + held.id
+}
+fn main() {
+    kernel(9, 1)
+}

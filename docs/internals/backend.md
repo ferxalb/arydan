@@ -10,6 +10,8 @@ All arithmetic is unsigned uint64_t arithmetic, which C defines for every value,
 
 A struct is a `typedef struct` named by declaration number, with fields named by position, so no user spelling appears. Eight-byte members carry `_Alignas(8)`, which gives every host the alignment of [layout](../language/memory.md#layout), and `_Static_assert` checks size, alignment and every offset against it. Signed members and elements are held in unsigned C types of the same width, so no conversion depends on the implementation. Structs are assigned, passed and returned by value. Elements have their own width in fixed arrays and buffers.
 
+An owned buffer in a struct is an `ery_own`: an address and a `uint64_t` length, each aligned to 8 bytes, so it takes 16 bytes on every host. The address has type `void *` and is converted to a pointer to the element type at each access. It is only ever an address of storage that was allocated for that element type.
+
 A program that uses none of the types added after `u64` and `bool` produces the same C as it did before them. A function that returns nothing is a C `void` function and its call an expression statement.
 
 ## Storage
@@ -22,7 +24,9 @@ A program with a region also carries a small runtime: a stack of at most 4,096 l
 
 A program with a `HEAP` register carries the element budget and three functions of its own, `ery_new`, `ery_drop` and `ery_unwind`, and one array of pointers, `ery_root`. A program without one carries none of them and its C is unchanged. The region functions are present only if a region is. Both kinds then share one element count and their records are added for the allocation limit.
 
-Every register that can own a buffer has a fixed place in `ery_root`, and place 0 holds a buffer on its way from a RETURN to the caller. A place holds the address while the register owns the buffer and is null otherwise. A move copies the pointer and the count and hands the place on. The first owner's count becomes 0, so an access through it could only trap. Functions cannot re-enter, so one place for each register is enough.
+Every register that can own has one place in `ery_root` for each buffer it can own, in declaration order. The first places hold what is on its way from a RETURN to the caller, as many as the largest owner that a function returns has buffers. A place holds the address while the register owns the buffer and is null otherwise. A move copies the pointer and the count and hands the place on. The first owner's count becomes 0, so an access through it could only trap. A struct is copied by value and set to zero where it came from, and all its places are handed on. Functions cannot re-enter, so one place for each buffer of a register is enough.
+
+EXTRACT and REPLACE become one assignment to a member. A REPLACE of something that owns releases the old buffers first, the last one first, and then hands on the places of the new ones. No struct is copied for either.
 
 `ery_root` exists for traps. A trap must release what any pending function owns, and C has no other way to find it. Normal paths do not consult it to decide anything: DROP is emitted where EryIR has it and releases without a test for a moved buffer. `ery_unwind` walks the places once with `goto`, after releasing the regions, and only a trap calls it. An owned buffer without elements shares the static object of empty region buffers and has no place, and is counted all the same.
 

@@ -1,5 +1,155 @@
 # Recorded results
 
+## Resource composition core
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit 7bd6448, version 0.4. Each figure is the median of 21 fresh processes per side, alternated and pinned to one processor, and "ratio" is new over old, the median of paired ratios. One build measured against itself gave 0.997 (0.992 to 1.003). Compare within a row only. See [how to reproduce](README.md).
+
+### End to end, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/compile | 0.5 / 0.5 | 1.00 | 0.5 / 0.5 | 1.00 |
+| small/eval | 0.06 / 0.06 | 1.06 | 0.04 / 0.04 | 1.02 |
+| nested/compile | 6.1 / 5.9 | 0.98 | 5.8 / 5.5 | 0.95 |
+| nested/eval | 54.0 / 54.0 | 1.00 | 48.7 / 48.3 | 0.99 |
+| terms/compile | 43.8 / 43.5 | 1.00 | 46.4 / 42.9 | 0.92 |
+| literal/compile | 82.2 / 79.5 | 0.98 | 57.7 / 51.6 | 0.90 |
+| literal/eval | 11.4 / 11.3 | 0.99 | 6.6 / 6.8 | 1.02 |
+| names/compile | 116.9 / 129.3 | 1.00 | 100.4 / 98.5 | 0.98 |
+| deep/compile | 90.9 / 82.9 | 0.96 | 69.3 / 65.1 | 0.94 |
+| cfg/compile | 132.5 / 125.0 | 0.95 | 115.5 / 112.6 | 0.96 |
+| open/compile | 99.7 / 98.7 | 1.00 | 99.4 / 97.1 | 0.98 |
+| loans/compile | 154.0 / 122.8 | 0.81 | 166.2 / 117.4 | 0.71 |
+| loans/eval | 5.8 / 6.0 | 1.04 | 5.8 / 5.9 | 1.02 |
+| owners/compile | 82.1 / 81.5 | 0.99 | 49.8 / 49.0 | 0.98 |
+| owners/eval | 6.7 / 7.0 | 1.04 | 4.4 / 4.4 | 0.99 |
+| rejected/reject | 61.8 / 60.6 | 0.98 | 51.9 / 51.6 | 0.99 |
+| arith/eval | 5220.6 / 5531.1 | 1.08 | 6077.0 / 5992.3 | 0.99 |
+| gcd/eval | 1926.0 / 1919.6 | 1.01 | 2349.0 / 2302.4 | 0.98 |
+| primes/eval | 4253.5 / 4380.6 | 1.03 | 7486.1 / 7314.2 | 0.98 |
+| collatz/eval | 7856.8 / 7911.7 | 1.01 | 9794.4 / 9590.7 | 0.98 |
+| calls/eval | 3774.3 / 3647.9 | 0.97 | 4058.0 / 3888.9 | 0.96 |
+| scan/eval | 4586.8 / 4817.4 | 1.05 | 4778.2 / 4643.1 | 0.97 |
+| stencil/eval | 3209.0 / 3123.8 | 0.97 | 2969.8 / 2903.9 | 0.98 |
+| churn/eval | 1478.3 / 1519.7 | 1.03 | 1377.1 / 1405.4 | 1.02 |
+| copies/eval | 362.5 / 379.9 | 1.06 | 352.8 / 348.0 | 0.99 |
+| lend/eval | 1571.4 / 1521.9 | 0.97 | 1284.5 / 1251.8 | 0.98 |
+| relay/eval | 1393.9 / 1451.6 | 1.00 | 1523.2 / 1496.7 | 0.98 |
+
+No compilation is slower than before by more than 0.2%. Files with loans and long literals compile up to 29% faster, because the validator now checks every use while it follows the paths, in one pass instead of two.
+
+Four interpreter ratios with GCC are 1.05 or more. Three of them, `arith`, `scan` and `copies`, execute the same number of instructions as before to within 0.2%. With functions and loops aligned to 64 bytes in both builds their ratios are 0.99, 0.99 and 0.99, so the difference is where the compiler placed the code. Clang shows none. The fourth is `small/eval`, 1.06 also when aligned: preparing a run takes 50 more instructions, about 3 nanoseconds, for the places of owning structs and the record of the order of releases. It does not grow with the program that runs.
+
+### Command line, milliseconds (old / new), 21 runs
+
+| Command | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 0.75 / 0.77 | 1.00 | 0.74 / 0.73 | 1.00 |
+| cli/check | 0.81 / 0.81 | 0.99 | 0.81 / 0.81 | 1.00 |
+| cli/run | 0.88 / 0.87 | 0.99 | 0.85 / 0.85 | 1.01 |
+| cli/build-O0 | 32.11 / 31.76 | 1.00 | 45.44 / 44.87 | 0.99 |
+| cli/build-O2 | 60.70 / 61.09 | 1.00 | 68.87 / 69.34 | 1.00 |
+
+### Stages, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/lex | 0.09 / 0.09 | 1.03 | 0.10 / 0.10 | 1.00 |
+| small/parse | 2.6 / 2.6 | 1.00 | 2.6 / 2.6 | 1.00 |
+| small/validate | 0.1 / 0.1 | 0.94 | 0.09 / 0.08 | 0.95 |
+| small/emit | 0.9 / 0.9 | 1.00 | 0.9 / 0.9 | 1.01 |
+| nested/lex | 1.3 / 1.3 | 1.01 | 1.6 / 1.6 | 1.00 |
+| nested/parse | 6.3 / 6.4 | 1.00 | 6.1 / 6.2 | 1.01 |
+| nested/validate | 1.8 / 1.6 | 0.90 | 1.5 / 1.2 | 0.81 |
+| nested/emit | 19.8 / 20.6 | 1.00 | 19.4 / 19.2 | 0.99 |
+| terms/lex | 7.4 / 7.1 | 1.01 | 5.5 / 6.0 | 1.07 |
+| terms/parse | 31.1 / 31.2 | 1.02 | 31.3 / 31.3 | 1.00 |
+| terms/validate | 18.8 / 16.7 | 0.93 | 16.9 / 13.6 | 0.80 |
+| terms/emit | 497.2 / 521.8 | 0.99 | 374.9 / 372.8 | 0.99 |
+| literal/parse | 44.9 / 45.5 | 1.02 | 33.8 / 34.0 | 1.01 |
+| literal/validate | 37.2 / 35.5 | 0.97 | 25.4 / 19.2 | 0.75 |
+| literal/emit | 614.1 / 626.1 | 1.00 | 423.4 / 422.3 | 1.00 |
+| names/lex | 44.7 / 43.8 | 1.00 | 36.8 / 32.3 | 0.88 |
+| names/parse | 135.8 / 134.3 | 0.99 | 91.1 / 90.7 | 1.00 |
+| names/validate | 15.3 / 13.3 | 0.88 | 11.2 / 10.0 | 0.90 |
+| names/emit | 115.0 / 112.6 | 1.00 | 100.5 / 100.8 | 1.00 |
+| deep/lex | 14.7 / 14.7 | 1.01 | 10.5 / 10.4 | 0.99 |
+| deep/parse | 50.1 / 51.5 | 1.00 | 40.8 / 41.2 | 1.01 |
+| deep/validate | 32.1 / 30.2 | 0.94 | 30.2 / 25.4 | 0.84 |
+| deep/emit | 212.2 / 215.9 | 0.98 | 204.1 / 203.5 | 1.00 |
+| cfg/lex | 14.6 / 14.6 | 1.00 | 17.0 / 16.4 | 0.97 |
+| cfg/parse | 72.6 / 65.4 | 1.01 | 53.8 / 53.4 | 1.00 |
+| cfg/validate | 44.1 / 37.6 | 0.89 | 41.3 / 35.9 | 0.86 |
+| cfg/emit | 222.3 / 220.6 | 0.99 | 219.0 / 216.7 | 0.99 |
+| open/parse | 89.8 / 90.6 | 0.99 | 89.5 / 88.1 | 0.99 |
+| open/validate | 11.4 / 9.9 | 0.89 | 11.1 / 9.9 | 0.90 |
+| open/emit | 101.5 / 103.2 | 1.02 | 100.5 / 100.7 | 1.00 |
+| loans/parse | 61.9 / 64.2 | 1.04 | 58.2 / 57.7 | 0.99 |
+| loans/validate | 93.8 / 60.6 | 0.65 | 104.9 / 60.1 | 0.57 |
+| loans/emit | 441.2 / 446.5 | 1.01 | 277.1 / 279.2 | 1.01 |
+| owners/parse | 50.1 / 50.9 | 1.03 | 35.7 / 36.8 | 1.03 |
+| owners/validate | 17.3 / 17.3 | 0.92 | 15.3 / 13.3 | 0.87 |
+| owners/emit | 296.3 / 298.5 | 1.00 | 176.9 / 177.9 | 1.00 |
+| hostile/validate | 45.1 / 39.4 | 0.86 | 44.9 / 39.1 | 0.87 |
+
+`terms/lex` with Clang is 1.07, 0.3 microseconds. The lexer is unchanged and GCC shows 1.01.
+
+An earlier state of this change was slower and was corrected. Dividing the validator into files had put a call between the loop over instructions and the rules for one of them, which made validation with GCC up to 1.5 times as long. The rules now check a block at a time. The interpreter had a case for owning structs in its dispatch loop, which cost GCC 4% to 12%. It now takes the path of all rarer instructions. The proof that ranges are separate was repeated for each pair of arguments and is now made once for each call, 10 times as fast for calls with seven ranges.
+
+### New workloads, microseconds
+
+`parts` makes structs with two buffers, moves them through a call and replaces a member, on one side of each of 60 branches. `ranges` has 24 calls that are each lent seven neighbouring ranges of one array. `parcel` and `split` interpret the kernels of those names.
+
+| Workload | GCC | Clang |
+| --- | --- | --- |
+| parts/parse | 35.6 | 35.6 |
+| parts/validate | 13.2 | 13.1 |
+| parts/compile | 47.7 | 47.9 |
+| parts/emit | 177.5 | 176.2 |
+| parts/eval | 6.0 | 5.8 |
+| ranges/parse | 65.7 | 49.6 |
+| ranges/validate | 76.9 | 47.0 |
+| ranges/compile | 142.0 | 94.2 |
+| ranges/emit | 149.3 | 144.9 |
+| ranges/eval | 2.5 | 2.4 |
+| parcel/eval | 2656.3 | 2939.8 |
+| split/eval | 372.7 | 344.4 |
+
+A call with seven ranges costs the validator about 3 microseconds, for the 42 comparisons of one bound with another.
+
+### Memory and size
+
+| Measure | Old | New |
+| --- | --- | --- |
+| Allocations of any stage of an existing workload | unchanged | unchanged |
+| Peak heap of one `compile`, small program | 197,656 B | 200,360 B |
+| Peak heap of one `compile`, about 900 blocks | 349,336 B | 349,336 B |
+| Peak heap of the parse step alone | 58,408 B | 61,112 B |
+| Peak heap of one `evaluate`, `scan` | 595,992 B | 596,024 B |
+| Peak heap of one `evaluate`, `lend` | 18,872 B | 18,888 B |
+| `erydan` binary, stripped, GCC | 125,144 B | 153,816 B |
+| `erydan` binary, stripped, Clang | 113,224 B | 145,992 B |
+| Code section, GCC | 116,710 B | 145,032 B |
+| Code section, Clang | 104,160 B | 131,046 B |
+
+### Native execution, milliseconds
+
+The emitted C is byte identical to that of 7bd6448 for all 40 earlier examples and kernels, so their native execution did not change and was not measured again, except for `relay` as a reference. Medians of 11 runs at `-O2`, Erydan / C / C without index checks:
+
+| Kernel | GCC | Clang |
+| --- | --- | --- |
+| relay | 75.4 / 63.1 / 63.0 | 73.4 / 63.5 / 63.3 |
+| parcel | 88.8 / 67.7 / 67.8 | 80.5 / 69.8 / 69.8 |
+| split | 48.3 / 45.8 / 47.8 | 45.5 / 45.6 / 41.3 |
+
+`parcel` moves a struct with two buffers into a function and back on every iteration, makes a new one on every eighth and replaces one buffer on another eighth. It takes 1.31 (GCC) and 1.15 (Clang) times as long as C that passes the same struct and records no owner, about 2.6 and 1.3 nanoseconds for each iteration. The cost is that of `relay`, once for each buffer: the entry through which a trap finds it moves along, and the budget counts it. No element is copied and nothing is allocated that the source does not ask for. `split` lends two ranges and costs what the checks of their bounds cost.
+
+### Remaining deviations
+
+* `small/eval` with GCC, 1.06, for the reason above.
+* `parcel` and `relay` against C, for the reason above.
+* The binary grew by about a quarter: owning structs in every stage, a second implementation of the separation rule in the validator and versions of the element accesses for buffers in structs.
+
 ## Resource core
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit 0dfe707, version 0.3. Each figure is the median of 31 fresh processes per side, alternated and pinned to one processor, and "ratio" is new over old, the median of paired ratios. One build measured against itself gave 0.998 to 1.004. The speed of the machine changes between workloads, so compare within a row only. See [how to reproduce](README.md).

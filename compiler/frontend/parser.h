@@ -42,11 +42,12 @@ enum {
 typedef struct {
   uint16_t type, elem;
   uint16_t index; /* register or slot */
-  uint16_t root;  /* for a slice, the register whose storage it reads. For an
-                     owned buffer, its position among the owners */
+  uint16_t root;  /* for a slice, the origin it reads. For an owner, its
+                     position among the owners */
   unsigned char nominal;
   bool mut : 1;
-  bool lend : 1; /* a parameter that may be lent exclusively or written */
+  bool lend : 1;  /* a parameter that may be lent exclusively or written */
+  bool owner : 1; /* an owned buffer, or a struct that has some */
 } Bind;
 /* Owned buffers that still hold their storage on the current path, by position.
  */
@@ -61,8 +62,9 @@ typedef struct {
   uint16_t reg;
   uint16_t type, elem;
   uint16_t root;    /* meaningful for a slice */
-  bool lend, fresh; /* for a slice: of writable storage, made here. For an owned
-                       buffer: no binding held it */
+  bool lend, fresh; /* for a slice: of writable storage, made here. For an
+                       owner: no binding held it */
+  bool owner;       /* whoever receives it has to keep or release it */
   Span at;          /* first token of the expression */
 } Value;
 typedef struct {
@@ -82,6 +84,7 @@ typedef struct {
   unsigned pending_id;
   unsigned naming; /* symbol plus one of the let whose initializer is read */
   Span pending_at;
+  bool owning; /* a struct declared so far has buffers of its own */
   bool parsed; /* an access was consumed to look for '=' */
   Value parsed_value;
   uint16_t open[NEST + 2]; /* regions around the current point */
@@ -89,8 +92,9 @@ typedef struct {
   unsigned nheld;
   uint16_t held[(NEST + 1) * ARGS];
   unsigned exclusive; /* parameters this function writes or lends, by bit */
-  /* Parameters without a type that the body moves, by bit. The body is read
-     again once one is found. */
+  unsigned takes;     /* parameters that are owners, by bit */
+  /* Parameters without a type that turned out to be owners, by bit. The body is
+     read again once one is found. */
   unsigned owned;
   bool again;
   unsigned nowners;
@@ -116,8 +120,9 @@ typedef struct {
   uint16_t base, index, high;
   bool slice, lend; /* lend: the storage is writable */
   uint16_t elem;
-  uint16_t root;
-  Span at; /* '[' for an index, '..' for a slice */
+  uint16_t part; /* which buffer of an owning struct, otherwise 0 */
+  uint16_t root; /* the origin */
+  Span at;       /* '[' for an index, '..' for a slice */
 } Access;
 /* name.field.field, with the name already consumed. */
 typedef struct {
@@ -125,6 +130,19 @@ typedef struct {
   uint16_t member[TYPE_NEST];
   unsigned char type[TYPE_NEST + 1]; /* of the name, then of each field */
 } Path;
+/* An origin names the storage a slice reads: the register of an array, buffer
+   or parameter, or of an owning struct with the index of one of its buffers.
+   Two origins never share an element. */
+enum { ORIGIN_SHIFT = 12 };
+static inline uint16_t origin_of(unsigned reg, unsigned part) {
+  return (uint16_t)(reg | part << ORIGIN_SHIFT);
+}
+static inline unsigned origin_reg(unsigned origin) {
+  return origin & ((1u << ORIGIN_SHIFT) - 1);
+}
+static inline unsigned origin_part(unsigned origin) {
+  return origin >> ORIGIN_SHIFT;
+}
 bool fail(Parser *, unsigned code, Span, const char *);
 bool utf8(Parser *);
 bool word(Parser *, const char *);
@@ -139,11 +157,20 @@ bool type(Parser *, unsigned char *);
 /* Value of the current TK_NUM token. suffix is 0 without one. False when the
    magnitude exceeds 64 bits. */
 bool number_value(const Parser *, Span, uint64_t *, unsigned char *suffix);
-bool subscript(Parser *, unsigned id, Span, Access *, unsigned depth);
+/* The storage is the binding's own, or the member that a path names. */
+bool subscript(Parser *, unsigned id, Span, const Path *, Access *,
+               unsigned depth);
 bool element(Parser *, const Access *, Span, Value *);
 bool path(Parser *, unsigned id, Span, Path *);
-bool path_value(Parser *, unsigned id, Span, const Path *, unsigned steps,
-                Value *);
+bool path_value(Parser *, unsigned id, Span, const Path *, Value *);
+/* What a consumed path stands for: a member, or with '[' the current token an
+   element or a slice of one. */
+bool member_value(Parser *, unsigned id, Span, const Path *, Value *,
+                  unsigned depth);
+/* A path to a buffer, with '[' the current token. */
+bool path_opens(const Parser *, const Path *);
+/* The first leaf and the first buffer of the member that a path names. */
+void locate(const Parser *, const Path *, unsigned *leaf, unsigned *part);
 bool push(Parser *, Inst, uint16_t *);
 bool open_block(Parser *, Span);
 void close_block(Parser *, unsigned term, unsigned value, Span);
@@ -190,6 +217,7 @@ static inline bool keeps_more(const Parser *p, const Kept *other) {
 uint16_t enroll(Parser *, uint16_t reg);
 bool take_owner(Parser *, const Value *, uint16_t *reg);
 bool refill(Parser *, const Bind *, Span, const Value *);
+bool replace(Parser *, const Bind *, Span, const Path *, const Value *);
 bool drop_owners(Parser *, unsigned from, Span);
 void forget_owners(Parser *, unsigned from);
 bool drop_except(Parser *, const Kept *, Span);
@@ -197,7 +225,64 @@ bool transfer(Parser *, Span at, Value *);
 bool moved_away(Parser *, const Bind *, Span);
 bool element_type(Parser *, uint16_t *);
 bool unit_call(Parser *, unsigned id, Span);
-void written(Parser *, unsigned root);
-bool viewed(Parser *, unsigned root);
+void written(Parser *, unsigned origin);
+bool viewed(Parser *, unsigned origin);
+/* The same for `n` buffers of an owner from `first` on. */
+bool viewed_parts(Parser *, unsigned reg, unsigned first, unsigned n);
+/* Adds the constraint that a value becomes a member of this type. */
+bool receives(Parser *, const Value *, unsigned member_type);
+/* Two element types agree where the type of their owner, or slice, has any. */
+bool same_elements(Parser *, uint16_t type, uint16_t, uint16_t);
+/* apart.c: which slices made for one call end before which others begin, by
+   bit, and whether two of them then never share an element. */
+void order_slices(Parser *, const Value *args, unsigned n,
+                  unsigned char next[ARGS]);
+bool apart(const unsigned char next[ARGS], unsigned a, unsigned b);
 bool expression(Parser *, Value *, unsigned depth);
+static inline bool require(Parser *p, const Value *v, unsigned t, Span at) {
+  return is(p, v, (uint16_t)t) || fail(p, 208, at, "type mismatch");
+}
+/* A new register's value: nothing lent, nothing it was made from. */
+static inline void made(Value *out, uint16_t type, unsigned char elem) {
+  *out = (Value){.type = type, .elem = elem, .at = out->at};
+}
+static inline bool emit(Parser *p, Inst i, Value *out) {
+  made(out, i.type, i.type == VIEW ? i.elem : 0);
+  return push(p, i, &out->reg);
+}
+/* A result of a type that may still be open. */
+static inline bool emit_open(Parser *p, Inst i, uint16_t term, Value *out) {
+  i.type = fixed(p, term);
+  made(out, term, 0);
+  return push(p, i, &out->reg);
+}
+static inline bool load_slot(Parser *p, uint16_t slot, uint16_t term, Span at,
+                             Value *out) {
+  return emit_open(p, (Inst){.op = LOAD, .at = at, .target = slot}, term, out);
+}
+/* One more atom or member access. */
+static inline bool counted(Parser *p, Span at) {
+  return ++p->ir->terms <= TERMS || fail(p, 2, at, "too many terms");
+}
+/* expr.c: what a name stands for, with the name already consumed. */
+bool named(Parser *, unsigned id, Span, Value *, unsigned depth);
+/* access.c */
+int member(const Parser *, const Type *, unsigned id);
+bool length_of(Parser *, Value *, unsigned depth);
+bool reads(Parser *, Value *);
+/* call.c */
+bool new_owner(Parser *, Inst, uint16_t type, uint16_t elem, Value *);
+bool call_function(Parser *, int callee, Span, Value *, unsigned depth);
+/* types.c */
+bool annotation(Parser *, unsigned char *);
+bool own_word(Parser *);
+bool elements(Parser *, unsigned char *elem);
+bool declaration(Parser *);
+/* storage.c: binds what a fixed array or region buffer initializer makes. */
+bool new_storage(Parser *, unsigned id, bool mut, unsigned char declared_);
+/* statement.c */
+void declare(Parser *, unsigned id, Bind);
+bool body(Parser *);
+/* function.c */
+bool function(Parser *, bool *main_seen);
 #endif

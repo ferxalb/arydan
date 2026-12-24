@@ -11,7 +11,9 @@
    needs no storage of its own. A variable stands for a set of candidate types
    that constraints only narrow. VIEW stands for element storage passed by loan.
    Whether the loan is shared or exclusive is an access mode, decided by use and
-   not by unification. So is ownership: HEAP is never a candidate. */
+   not by unification. Ownership is decided by both. Once a function has been
+   read, the candidates of each of its variables are all owners or none, so its
+   callers know which without knowing the type. */
 enum {
   OPEN = 256, /* above every type */
   RESULT = ARGS,
@@ -35,15 +37,19 @@ enum {
   ENUM_U32 = 1 << 14,
   ENUMS = ENUM_U64 | ENUM_U8 | ENUM_U16 | ENUM_U32,
   VALUES = PRIMITIVE | RECORD | ENUMS,
-  ANY = VALUES | WINDOW
+  ANY = VALUES | WINDOW,
+  OWNING = 1 << 15,   /* structs that own buffers */
+  BUFFERED = 1 << 16, /* an owned buffer */
+  OWNED = OWNING | BUFFERED
 };
 typedef struct {
   const IR *ir; /* for the declared types */
+  const Layout *layout;
   bool used;
   /* A representative holds its candidates above CANDIDATES. Any other cell is a
      term: the type it was decided to be, or a variable nearer to its
      representative. */
-  uint16_t cell[VARIABLES];
+  uint32_t cell[VARIABLES];
 } Types;
 /* Opens a variable for a position: a parameter, RESULT, ELEMENT + parameter or
    RESULT_ELEMENT. */
@@ -51,7 +57,7 @@ uint16_t variable(Types *, unsigned function, unsigned position,
                   unsigned candidates);
 uint16_t term_of(unsigned function, unsigned position);
 /* The set a type belongs to. */
-unsigned set_of(const IR *, unsigned type);
+unsigned set_of(const Types *, unsigned type);
 /* The enums a value of this integer type converts to and from. */
 unsigned backed_by(unsigned type);
 /* The type if it is decided, otherwise a representative variable. */
@@ -59,6 +65,8 @@ uint16_t settle(Types *, uint16_t term);
 /* The type if it is decided, otherwise 0. */
 unsigned char decided(Types *, uint16_t term);
 bool possible(Types *, uint16_t term, unsigned candidates);
+/* Whether every candidate is an owner. */
+bool owns(Types *, uint16_t term);
 /* Each adds one constraint and is false if no candidate would remain. */
 bool constrain(Types *, uint16_t term, unsigned candidates);
 bool unify(Types *, uint16_t, uint16_t);

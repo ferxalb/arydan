@@ -1,5 +1,6 @@
-/* Owned buffers. A buffer has one owner, a binding or a temporary, and moves
-   only where the source says so. The parser knows on every path which bindings
+/* Owned buffers, and structs that have some, which are owned as a whole. Each
+   has one owner, a binding or a temporary, and moves only where the source says
+   so. The parser knows on every path which bindings
    still own one: joins keep what every branch kept, and a branch that kept more
    releases the rest at its end. So no flag exists at run time. */
 #include "frontend/parser.h"
@@ -9,7 +10,7 @@ static void gain(Parser *p, unsigned k) {
 static void lose(Parser *p, unsigned k) {
   p->kept.bits[k / 64] &= ~(UINT64_C(1) << (k % 64));
 }
-/* Makes a register the buffer of a new visible owner. The atom limit bounds how
+/* Makes a register the home of a new visible owner. The atom limit bounds how
    many there can be. */
 uint16_t enroll(Parser *p, uint16_t reg) {
   unsigned k = p->nowners++;
@@ -22,23 +23,45 @@ static bool drop(Parser *p, unsigned k, Span at) {
   i.arg[0] = p->owner[k];
   return push(p, i, NULL);
 }
-/* A register of its own for the buffer of a new binding. A temporary already
-   has one. */
+/* A register of its own for what a new binding owns. A temporary already has
+   one. */
 bool take_owner(Parser *p, const Value *v, uint16_t *reg) {
   *reg = v->reg;
   if (v->fresh)
     return true;
-  Inst i = {
-      .op = MOVE, .type = HEAP, .elem = fixed(p, v->elem), .at = v->at, .n = 1};
+  Inst i = {.op = MOVE, .type = fixed(p, v->type), .at = v->at, .n = 1};
+  i.elem = i.type == HEAP ? fixed(p, v->elem) : 0;
   i.arg[0] = v->reg;
   return push(p, i, reg);
+}
+bool receives(Parser *p, const Value *v, unsigned member_type) {
+  if (member_type < BUFFER)
+    return is(p, v, (uint16_t)member_type);
+  return is(p, v, HEAP) &&
+         unify(&p->types, v->elem, (uint16_t)(member_type - BUFFER));
+}
+/* name.member = value, for a member of an owner. A buffer or an owning struct
+   that is replaced is released once the value has been computed. */
+bool replace(Parser *p, const Bind *b, Span at, const Path *path_,
+             const Value *v) {
+  unsigned leaf, part;
+  unsigned char type_ = path_->type[path_->n];
+  locate(p, path_, &leaf, &part);
+  unsigned n = shape_of(p->ir, &p->layout, type_).buffers;
+  if (n && viewed_parts(p, b->index, part, n))
+    return fail(p, 228, at, "buffer is in use");
+  Inst i = {
+      .op = REPLACE, .elem = type_, .at = at, .n = 2, .target = (uint16_t)leaf};
+  i.arg[0] = b->index;
+  i.arg[1] = v->reg;
+  return push(p, i, NULL);
 }
 /* name = value, for an owner. What it still holds is released after the value
    has been computed. */
 bool refill(Parser *p, const Bind *b, Span at, const Value *v) {
   unsigned k = b->root;
   if (keeps(p, k)) {
-    if (viewed(p, b->index))
+    if (viewed_parts(p, b->index, 0, HANDLES))
       return fail(p, 228, at, "buffer is in use");
     if (!drop(p, k, at))
       return false;
@@ -46,7 +69,9 @@ bool refill(Parser *p, const Bind *b, Span at, const Value *v) {
   gain(p, k);
   if (v->reg == b->index) /* x = move(x) */
     return true;
-  Inst i = {.op = REFILL, .elem = fixed(p, b->elem), .at = at, .n = 2};
+  Inst i = {.op = REFILL, .at = at, .n = 2};
+  if (fixed(p, b->type) == HEAP)
+    i.elem = fixed(p, b->elem);
   i.arg[0] = b->index;
   i.arg[1] = v->reg;
   return push(p, i, NULL);
@@ -75,8 +100,7 @@ bool drop_except(Parser *p, const Kept *other, Span at) {
   return true;
 }
 bool moved_away(Parser *p, const Bind *b, Span at) {
-  return b->type == HEAP && !keeps(p, b->root) &&
-         !fail(p, 226, at, "use after move");
+  return b->owner && !keeps(p, b->root) && !fail(p, 226, at, "use after move");
 }
 /* move(name), with the '(' consumed. A parameter without a type that is moved
    is an owner. Its earlier uses were read as uses of a slice, so the function
@@ -89,12 +113,21 @@ bool transfer(Parser *p, Span at, Value *out) {
   Bind b = p->bind[id];
   if (!b.type)
     return fail(p, 204, where, "unknown local");
-  if (b.type != HEAP) {
+  if (p->owning && p->kind == '.' && b.type != HEAP) {
+    Path path_;
+    if (!path(p, id, where, &path_))
+      return false;
+    unsigned char type_ = path_.type[path_.n];
+    return type_ >= BUFFER || owns(&p->types, type_)
+               ? fail(p, 229, where, "part of an owner cannot be moved")
+               : fail(p, 208, where, "type mismatch");
+  }
+  if (!b.owner) {
     uint16_t t = settle(&p->types, b.type);
     unsigned x = b.index - p->fn->first;
     /* Only parameters are marked lend, so index is one of their registers. */
     if (b.lend && p->fn->inferred >> x & 1) {
-      if (!constrain(&p->types, t, WINDOW))
+      if (!constrain(&p->types, t, WINDOW | OWNED))
         return fail(p, 208, where, "type mismatch");
       p->owned |= 1u << x;
       p->again = true;
@@ -106,15 +139,16 @@ bool transfer(Parser *p, Span at, Value *out) {
   }
   if (moved_away(p, &b, where))
     return false;
-  bool used = viewed(p, b.index);
+  bool used = viewed_parts(p, b.index, 0, HANDLES);
   for (unsigned h = 0; h < p->nheld && !used; h++)
-    used = p->held[h] == b.index;
+    used = origin_reg(p->held[h]) == b.index;
   if (used)
     return fail(p, 228, where, "buffer is in use");
   lose(p, b.root);
   p->moved[b.root] = (uint16_t)at.start;
   *out = (Value){.reg = b.index,
-                 .type = HEAP,
+                 .type = b.type,
+                 .owner = true,
                  .elem = b.elem,
                  .root = b.index,
                  .at = out->at};

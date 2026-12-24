@@ -1,7 +1,7 @@
 /* Monomorphic inference by unification over a fixed set of variables. A
    constraint costs one or two finds, and elaborate one pass over the IR. */
 #include "semantic/infer.h"
-enum { CANDIDATES = 0x8000 };
+#define CANDIDATES UINT32_C(0x80000000)
 uint16_t term_of(unsigned function, unsigned position) {
   return (uint16_t)(OPEN + function * POSITIONS + position);
 }
@@ -12,37 +12,42 @@ unsigned backed_by(unsigned type) {
          : type == U32 ? ENUM_U32
                        : 0;
 }
-unsigned set_of(const IR *p, unsigned type) {
+unsigned set_of(const Types *t, unsigned type) {
   if (type == VIEW || is_primitive(type))
     return 1u << type;
-  const Type *d = declared(p, type);
-  return !d ? 0 : d->kind == STRUCT ? RECORD : backed_by(d->backing);
+  if (type == HEAP)
+    return BUFFERED;
+  const Type *d = declared(t->ir, type);
+  return !d                                   ? 0
+         : d->kind == ENUM                    ? backed_by(d->backing)
+         : buffers_in(t->ir, t->layout, type) ? OWNING
+                                              : RECORD;
 }
 /* What a representative with these candidates holds: a type if just one is
    left. A class of declared types is not one candidate, even if the file has
    declared only one of them. */
-static uint16_t narrowed(unsigned set) {
+static uint32_t narrowed(unsigned set) {
   if (!(set & (set - 1)) && set & (PRIMITIVE | WINDOW))
     for (unsigned t = U64; t < PRIMITIVES; t++)
       if (set == 1u << t)
-        return (uint16_t)t;
-  return (uint16_t)(CANDIDATES | set);
+        return t;
+  return set == BUFFERED ? HEAP : CANDIDATES | set;
 }
 uint16_t variable(Types *t, unsigned function, unsigned position,
                   unsigned candidates) {
   uint16_t term = term_of(function, position);
-  t->cell[term - OPEN] = (uint16_t)(CANDIDATES | candidates);
+  t->cell[term - OPEN] = CANDIDATES | candidates;
   t->used = true;
   return term;
 }
 uint16_t settle(Types *t, uint16_t term) {
   while (term >= OPEN) {
-    uint16_t *cell = &t->cell[term - OPEN];
+    uint32_t *cell = &t->cell[term - OPEN];
     if (*cell & CANDIDATES)
       break;
     if (*cell >= OPEN && !(t->cell[*cell - OPEN] & CANDIDATES))
       *cell = t->cell[*cell - OPEN];
-    term = *cell;
+    term = (uint16_t)*cell;
   }
   return term;
 }
@@ -51,11 +56,15 @@ unsigned char decided(Types *t, uint16_t term) {
   return term < OPEN ? (unsigned char)term : 0;
 }
 static unsigned candidates_of(const Types *t, uint16_t settled) {
-  return settled < OPEN ? set_of(t->ir, settled)
-                        : t->cell[settled - OPEN] & ~(unsigned)CANDIDATES;
+  return settled < OPEN ? set_of(t, settled)
+                        : t->cell[settled - OPEN] & ~CANDIDATES;
 }
 bool possible(Types *t, uint16_t term, unsigned candidates) {
   return candidates_of(t, settle(t, term)) & candidates;
+}
+bool owns(Types *t, uint16_t term) {
+  unsigned set = candidates_of(t, settle(t, term));
+  return set && !(set & ~(unsigned)OWNED);
 }
 bool constrain(Types *t, uint16_t term, unsigned candidates) {
   term = settle(t, term);
@@ -92,6 +101,10 @@ static void complete(IR *p, Inst *i) {
   if (!i->n || i->op == CALL || i->op == MAKE)
     return;
   Inst *from = &p->ins[i->arg[0]];
+  /* A buffer in a struct names its element type itself. */
+  if (from->type >= TYPE_FIRST &&
+      (i->op == INDEX || i->op == SET || i->op == SLICE || i->op == BORROW))
+    return;
   switch (i->op) {
   case ADD:
   case SUB:
@@ -125,8 +138,11 @@ static void complete(IR *p, Inst *i) {
   case SLICE:
   case BORROW:
   case COPY:
-  case MOVE:
   case REFILL:
+    i->elem = from->elem;
+    break;
+  case MOVE:
+    i->type = from->type;
     i->elem = from->elem;
     break;
   case SET:

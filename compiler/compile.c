@@ -44,25 +44,30 @@ static TypeName spelling(const IR *p, unsigned type) {
 }
 Signature signature(const Program *p, unsigned k) {
   const Function *f = &p->ir.f[k];
+  Layout layout;
+  layout_all(&p->ir, &layout);
   Signature s = {.name = f->name,
                  .arity = f->arity,
                  .returns = spelling(&p->ir, f->elem ? f->elem : f->returns),
                  .returns_inferred = f->inferred >> ARGS & 1};
   s.returns.slice = f->elem;
+  s.returns.owned = is_owner(&p->ir, &layout, f->returns);
   if (f->returns == UNIT)
     s.returns.builtin = "()";
   for (unsigned x = 0; x < f->arity; x++) {
     const Inst *i = &p->ir.ins[f->first + x];
     bool slice = i->type == VIEW || i->type == LOAN || i->type == HEAP;
+    bool owned = is_owner(&p->ir, &layout, i->type);
     Parameter *a = &s.parameters[x];
     *a = (Parameter){.name = i->at,
                      .type = spelling(&p->ir, slice ? i->elem : i->type),
                      .access = i->type == LOAN   ? ACCESS_EXCLUSIVE
                                : i->type == VIEW ? ACCESS_SHARED
-                               : i->type == HEAP ? ACCESS_MOVE
+                               : owned           ? ACCESS_MOVE
                                                  : ACCESS_COPY,
                      .inferred = f->inferred >> x & 1};
     a->type.slice = slice;
+    a->type.owned = owned;
   }
   return s;
 }

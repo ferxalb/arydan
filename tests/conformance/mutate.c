@@ -52,6 +52,20 @@ static const char *const pieces[] = {" ",
                                      "move(",
                                      "own(2)",
                                      "own u8[]",
+                                     "own u32[]",
+                                     "own(u8, 2)",
+                                     ".body",
+                                     ".head",
+                                     ".cells",
+                                     ".keys",
+                                     "[..k]",
+                                     "[k..]",
+                                     "[k + 1..]",
+                                     "move(f)",
+                                     "move(t)",
+                                     "f",
+                                     "t",
+                                     "k",
                                      "return }",
                                      "wrapping_add",
                                      "::",
@@ -128,7 +142,8 @@ static void edit(IR *r, const IR *was) {
     i->type = (unsigned char)small(TYPE_FIRST + r->nt);
     break;
   case 2:
-    i->elem = (unsigned char)small(TYPE_FIRST + r->nt);
+    i->elem = (unsigned char)(pick(4) ? small(TYPE_FIRST + r->nt)
+                                      : BUFFER + pick(PRIMITIVES + 2));
     break;
   case 3:
     i->n = (unsigned char)small(MEMBERS);
@@ -204,7 +219,8 @@ static void edit(IR *r, const IR *was) {
   case 26:
     if (was->nfields)
       r->field_type[pick(was->nfields)] =
-          (unsigned char)small(TYPE_FIRST + r->nt);
+          (unsigned char)(pick(3) ? small(TYPE_FIRST + r->nt)
+                                  : BUFFER + pick(PRIMITIVES + 2));
     break;
   case 27:
     if (was->nfields)

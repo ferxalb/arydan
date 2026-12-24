@@ -1,8 +1,8 @@
 # Ownership beyond the implementation
 
-[Memory](memory.md) states what is implemented: arrays and region buffers whose owner never changes, [owned buffers](memory.md#owned-buffers) that move as a whole and are released at fixed places, scoped read-only slices and exclusive loans that last for one call. The decisions are in [ADR 013](../adr/013-memory.md), [ADR 015](../adr/015-inference.md) and [ADR 016](../adr/016-resources.md). The rest of this document is not implemented.
+[Memory](memory.md) states what is implemented: arrays and region buffers whose owner never changes, [owned buffers](memory.md#owned-buffers) and [structs that own them](memory.md#structs-that-own-buffers), which move as a whole and are released at fixed places, scoped read-only slices and exclusive loans that last for one call, also of [disjoint ranges](memory.md#disjoint-ranges) of one storage. The decisions are in [ADR 013](../adr/013-memory.md), [ADR 015](../adr/015-inference.md), [ADR 016](../adr/016-resources.md) and [ADR 017](../adr/017-composition.md). The rest of this document is not implemented.
 
-Moving part of a resource, or an owner that lives in a struct field or an element, needs a record of initialization for each place. For each place include overlapping projections, treating unknown indexes as overlapping. Reject such moves until that record exists in the validator too.
+Moving part of a resource, whether a field of a struct or an owner that lives in an element, needs a record of initialization for each place. For each place include overlapping projections, treating unknown indexes as overlapping. Reject such moves until that record exists in the validator too.
 
 Named exclusive slices need a loan that can outlast a call. Allow many read loans or one exclusive loan. Freeze an owner against incompatible writes, moves and release until all conflicting loans end. Reject unresolved lifetime relationships.
 

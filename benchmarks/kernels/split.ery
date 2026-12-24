@@ -1,0 +1,25 @@
+fn blend(left, right, salt) {
+    let mut i = 0
+    while i < len(left) {
+        let x = left[i]
+        left[i] = (x * 3 + right[i] + salt) % 1000003
+        right[i] = x
+        i = i + 1
+    }
+    left[0]
+}
+fn kernel(n, seed) {
+    let mut a = array(1024)
+    let mut total = seed
+    let mut round = 0
+    while round < n {
+        let cut = 256 + round % 256
+        total = (total + blend(a[..cut], a[cut..cut + cut], round)) % 1000003
+        total = (total + blend(a[cut..cut + cut], a[..cut], total)) % 1000003
+        round = round + 1
+    }
+    total
+}
+fn main() {
+    kernel(2, 1)
+}

@@ -41,8 +41,8 @@ void release(Program *);
 Span entry(const Program *);
 unsigned terms(const Program *);
 /* How a call uses an argument. Scalars are copied. A slice is a loan of the
-   caller's elements for the length of the call. An owned buffer is given to the
-   callee for good. */
+   caller's elements for the length of the call. An owned buffer, or a struct
+   that has some, is given to the callee for good. */
 typedef enum {
   ACCESS_COPY,
   ACCESS_SHARED,
@@ -56,6 +56,7 @@ typedef struct {
   const char *builtin; /* NULL for a declared type */
   Span declared;
   bool slice; /* elements of this type: a window, or an owned buffer */
+  bool owned; /* an owned buffer, or a struct that has some */
 } TypeName;
 typedef struct {
   Span name;

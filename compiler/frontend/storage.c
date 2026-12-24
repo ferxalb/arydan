@@ -1,0 +1,154 @@
+/* The initializers that make new fixed arrays and region buffers. Each makes
+   its storage where the source has it and binds it to one name. */
+#include "frontend/parser.h"
+/* p->cells is the extent of every ARRAY and COPY made so far. */
+static bool cells(Parser *p, uint64_t n, Span at) {
+  return p->cells + n <= ARRAY_CELLS || fail(p, 2, at, "array element limit");
+}
+static bool constant(Parser *p, uint64_t value, Span at, uint16_t *out) {
+  Inst i = {.op = CONSTANT, .type = U64, .at = at};
+  i.value = value;
+  return push(p, i, out);
+}
+/* [a, b, c]: the array is made first, then each element is stored in order. The
+   first element names the element type. */
+static bool literal(Parser *p, uint16_t *out, uint16_t *elem) {
+  Span at = p->tok;
+  advance(p);
+  *elem = U64;
+  if (!cells(p, 0, at) ||
+      !push(p, (Inst){.op = ARRAY, .type = OWN, .elem = U64, .at = at}, out))
+    return false;
+  uint64_t n = 0;
+  if (take(p, ']'))
+    return true;
+  do {
+    Value v;
+    Inst i = {.op = SET, .at = at, .n = 3};
+    i.arg[0] = *out;
+    if (!cells(p, 1, at) || !constant(p, n, at, &i.arg[1]))
+      return false;
+    if (!expression(p, &v, 0))
+      return false;
+    if (!n) {
+      if (declared(p->ir, settle(&p->types, v.type)))
+        return fail(p, 221, v.at, "unsupported element type");
+      if (!within(p, &v, PRIMITIVE))
+        return fail(p, 208, v.at, "type mismatch");
+      *elem = v.type;
+      p->ir->ins[*out].elem = fixed(p, v.type);
+    } else if (!is(p, &v, *elem))
+      return fail(p, 208, v.at, "type mismatch");
+    i.elem = fixed(p, *elem);
+    i.arg[2] = v.reg;
+    if (!push(p, i, NULL))
+      return false;
+    p->ir->ins[*out].value = ++n;
+    p->cells++;
+  } while (take(p, ','));
+  return need(p, ']');
+}
+/* The optional `T,` of array(T, n) and alloc(T, n). A name that spells a type
+   is an element type only when a comma follows, so alloc(n) keeps its meaning.
+ */
+bool element_type(Parser *p, uint16_t *out) {
+  unsigned t = type_here(p);
+  *out = U64;
+  if (!t)
+    return true;
+  Span at = p->tok;
+  unsigned kind = p->kind;
+  advance(p);
+  if (p->kind != ',') {
+    p->tok = at;
+    p->kind = kind;
+    return true;
+  }
+  advance(p);
+  if (!is_primitive(t))
+    return fail(p, 221, at, "unsupported element type");
+  *out = (uint16_t)t;
+  return true;
+}
+static bool zeroed(Parser *p, uint16_t *out, uint16_t *elem) {
+  Span at = p->tok;
+  advance(p);
+  if (!need(p, '(') || !element_type(p, elem))
+    return false;
+  Span size = p->tok;
+  if (p->kind != TK_NUM)
+    return fail(p, 104, size, "expected expression");
+  uint64_t n = 0;
+  unsigned char suffix = 0;
+  bool fits = number_value(p, size, &n, &suffix);
+  advance(p);
+  if (suffix && suffix != U64)
+    return fail(p, 208, size, "type mismatch");
+  if (!fits || n > ARRAY_CELLS)
+    return fail(p, 2, size, "array element limit");
+  Inst i = {.op = ARRAY, .type = OWN, .elem = (unsigned char)*elem, .at = at};
+  i.value = n;
+  if (!need(p, ')') || !cells(p, n, size) || !push(p, i, out))
+    return false;
+  p->cells += n;
+  return true;
+}
+static bool copied(Parser *p, uint16_t *out, uint16_t *elem) {
+  Span at = p->tok;
+  advance(p);
+  if (!need(p, '('))
+    return false;
+  Span where = p->tok;
+  unsigned id;
+  if (!name(p, &id))
+    return false;
+  Bind b = p->bind[id];
+  if (!b.type)
+    return fail(p, 204, where, "unknown local");
+  const Inst *s = &p->ir->ins[b.index];
+  if (b.type != OWN || s->op == ALLOC)
+    return fail(p, 208, where, "type mismatch");
+  while (s->op == COPY)
+    s = &p->ir->ins[s->arg[0]];
+  *elem = b.elem;
+  Inst i = {
+      .op = COPY, .type = OWN, .elem = fixed(p, b.elem), .at = at, .n = 1};
+  i.arg[0] = b.index;
+  if (!need(p, ')') || !cells(p, s->value, where) || !push(p, i, out))
+    return false;
+  p->cells += s->value;
+  return true;
+}
+static bool allocation(Parser *p, uint16_t *out, uint16_t *elem) {
+  Span at = p->tok;
+  advance(p);
+  if (!p->nopen)
+    return fail(p, 217, at, "allocation outside a region");
+  if (!need(p, '(') || !element_type(p, elem))
+    return false;
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (!is(p, &v, U64))
+    return fail(p, 208, v.at, "type mismatch");
+  Inst i = {
+      .op = ALLOC, .type = OWN, .elem = (unsigned char)*elem, .at = at, .n = 1};
+  i.target = p->open[p->nopen - 1];
+  i.arg[0] = v.reg;
+  return need(p, ')') && push(p, i, out);
+}
+/* Binds new owning storage. The binding is the only name it ever has. */
+bool new_storage(Parser *p, unsigned id, bool mut, unsigned char declared_) {
+  Bind b = {.type = OWN, .mut = mut};
+  if (declared_)
+    return fail(p, 208, p->tok, "type mismatch");
+  if (++p->ir->terms > TERMS)
+    return fail(p, 2, p->tok, "too many terms");
+  bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index, &b.elem)
+            : p->kind == TK_ARRAY ? zeroed(p, &b.index, &b.elem)
+            : p->kind == TK_COPY  ? copied(p, &b.index, &b.elem)
+                                  : literal(p, &b.index, &b.elem);
+  if (ok)
+    declare(p, id, b);
+  return ok;
+}

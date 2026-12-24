@@ -20,6 +20,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | validator, in compiler/ir | dataflow states and origins (`Flow`) | validator | one call of `validate` | validator.h, `validate` in internal.h |
 | interpreter | registers, slots, buffers and fuel of a run (`Machine`) | interpreter | one run | machine.h, `evaluate` |
 | compiler/backend/c | nothing beyond its position in the output (`Unit`) | backend | one call of `emit_c` | emitter.h, `emit_c` |
+| compiler/backend/x64.c | register selection for a leaf | backend | one call of `emit_x64_body` | `emit_x64_body` |
 
 ### Authoritative representations
 
@@ -48,10 +49,10 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 
 ### Dependencies
 
-```
+```text
 driver -> include/erydan/ery.h
 compile.c -> frontend -> semantic -> ir
-compile.c -> interpreter, backend/c -> ir
+compile.c -> interpreter, backend/c, backend/x64 -> ir
 ```
 
 An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backend and the validator do not know each other or the frontend. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.

@@ -29,7 +29,8 @@ add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/fro
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c
   interpreter/eval.c interpreter/owning.c compiler/backend/c/emit.c
-  compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c)
+  compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
+  compiler/backend/x64.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 add_executable(erydan driver/main.c)
 target_link_libraries(erydan PRIVATE ery)
@@ -194,5 +195,19 @@ if(BUILD_TESTING)
       target_include_directories(core_bench PRIVATE compiler)
     endif()
     add_executable(bench_compare benchmarks/compare.c)
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(x64_test tests/conformance/x64.c)
+  target_link_libraries(x64_test PRIVATE ery)
+  add_test(NAME x64_selection COMMAND x64_test)
+  set_tests_properties(x64_selection PROPERTIES TIMEOUT 5)
+  if(native AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND
+     CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+    add_test(NAME x64_native COMMAND ${CMAKE_COMMAND}
+      -Dgenerator=$<TARGET_FILE:x64_test> -Dcc=${CMAKE_C_COMPILER}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/x64.cmake)
+    set_tests_properties(x64_native PROPERTIES TIMEOUT 50)
   endif()
 endif()

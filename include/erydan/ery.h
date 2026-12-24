@@ -75,4 +75,6 @@ unsigned functions(const Program *);
 Signature signature(const Program *, unsigned function); /* in source order */
 bool evaluate(const Program *, uint64_t *, Error *);
 bool emit_c(const Program *, FILE *);
+/* Experimental System V AMD64 assembly body for a validated main. */
+bool emit_x64_body(const Program *, FILE *);
 #endif

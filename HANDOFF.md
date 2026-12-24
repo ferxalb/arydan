@@ -83,3 +83,12 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 5. Retain declaration spellings and expose a revision-bound read-only symbol and direct-dependency query using the existing schemas. Leave writes disabled.
 6. Add bounded evidence replay before removing any check.
 7. Use the snapshot service for lossless body edits, atomic conflict checks and crash recovery.
+
+## Experimental AMD64 lowering
+
+See [backend limits](docs/internals/backend.md#experimental-amd64-leaf).
+Run `build-release/x64_test` to inspect fixture assembly. The x64_selection
+suite checks acceptance and reference values. On native x86_64 macOS and
+Linux, x64_native assembles the fixtures and checks the full return words.
+Next define a trap result convention preserving codes and spans before
+adding checked operations. Register reuse and matched timing remain open.

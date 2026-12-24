@@ -33,3 +33,9 @@ Run native artifacts only in disposable isolated workers with no credentials, no
 Only trusted callers may supply paths, working directories, build configuration and toolchain. The regular-file precheck can race replacement. The POSIX wait for the compiler is a practical 30 second timeout, with no CPU, temporary space or output quota. A tool that leaves the process group escapes it. Cleanup is best effort on tool failure and signals can leave private scratch directories. Run in externally limited workers. Even valid C output relies on compiler, linker, loader and runtime correctness. Untrusted FFI would require explicit contracts and authority checks. No native artifact verifier, sandbox or proof engine is included.
 
 Hosted CI downloads its CMake release at run time. The workflow pins the file name and SHA-256 for each host and refuses a mismatch, unpacks outside the checkout and uses a token limited to reading the repository. The publisher and the runner image remain trusted.
+
+The experimental AMD64 emitter selects instructions from fixed templates
+and registers from a bounded table. Only numeric immediate values depend
+on literal data. Its native test assembles fixed compiler fixtures and links
+a trusted test caller using the configured toolchain. The emitter, assembler,
+linker and calling convention are trusted. No machine verifier is provided.

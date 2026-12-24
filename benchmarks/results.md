@@ -1,5 +1,63 @@
 # Recorded results
 
+## Native execution core
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture and no emulation. GCC and Clang, Release builds, one machine, one session. "Old" is commit 937d612, version 0.6. Compare within a row only. See [how to reproduce](README.md).
+
+### Existing paths against the old build
+
+The sources of the frontend, the validator, the interpreter and the C emitter are unchanged. Medians of 21 fresh processes per side, alternated, each compiler pinned to one processor, "ratio" new over old with its 95% interval.
+
+| Command | GCC, ms (old / new) | ratio | Clang, ms (old / new) | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 0.93 / 0.93 | 1.027 (0.995 to 1.052) | 0.92 / 0.92 | 1.012 (0.989 to 1.036) |
+| cli/check | 0.98 / 1.01 | 1.035 (1.025 to 1.059) | 1.00 / 0.98 | 0.981 (0.968 to 0.991) |
+| cli/run | 1.05 / 1.05 | 1.000 (0.979 to 1.020) | 1.06 / 1.05 | 1.011 (0.963 to 1.020) |
+| cli/build-O0 | 40.95 / 40.67 | 0.998 (0.990 to 1.003) | 66.98 / 67.58 | 1.007 (0.993 to 1.023) |
+| cli/build-O2 | 73.12 / 73.06 | 1.004 (0.999 to 1.011) | 95.59 / 94.31 | 0.999 (0.976 to 1.015) |
+
+No median differs by 5%. `check` built with GCC is about 3% slower, 0.03 ms for each start: 1.035 (1.025 to 1.059) with 21 samples and 1.031 (1.017 to 1.037) with 41 on the audited sources. A run with 51 samples between them gave 1.005 (0.984 to 1.016). The cause was not found. The stages of `core_bench` do not show it, and Clang builds do not either. On the audited sources the other commands lay between 0.982 and 1.024. Of the 76 in-process stages of `core_bench`, lexing to interpretation, the ratios lie between 0.989 and 1.005 with GCC and between 0.989 and 1.007 with Clang.
+
+The size of `erydan`, not stripped, grew from 198,328 to 275,832 bytes with GCC (39%) and from 182,384 to 263,936 with Clang (45%). That is the native backend with its witness.
+
+### Native builds of scaling programs
+
+`bench_scale LINES DIR 21 native`, medians in milliseconds. The linker is the median of 5 runs and the complete build of 7. Execution and peak memory are from one run. "Front" is `compile_modules`, which every backend needs. The clock of the stages costs a little itself. The object is the same with both compilers, byte for byte.
+
+| | 970 lines | 9,597 lines | 95,881 lines |
+| --- | --- | --- | --- |
+| front, GCC / Clang | 0.46 / 0.39 | 7.19 / 6.67 | 76.6 / 73.0 |
+| `emit_native`, GCC / Clang | 1.22 / 0.86 | 12.85 / 10.08 | 124.0 / 110.3 |
+| of it, GCC: profile and liveness | 0.12 | 1.42 | 16.1 |
+| allocation | 0.06 | 0.65 | 6.2 |
+| selection | 0.19 | 2.11 | 20.4 |
+| encoding | 0.19 | 2.01 | 19.8 |
+| witness | 0.58 | 6.41 | 55.6 |
+| object | 0.01 | 0.10 | 1.5 |
+| for comparison: `emit_c`, GCC, old / new, measured in a later run | 0.98 / 0.97 | 14.99 / 11.63 | 151.3 / 151.2 |
+| linker alone, GNU / LLVM | 2.8 / 17.4 | 3.6 / 20.7 | 10.5 / 21.4 |
+| **complete `erydan build`**, GCC build | 9.7 | 28.8 | 237 |
+| execution of the program, with process start | 0.4 | 0.7 | 1.7 |
+| object, bytes | 48,480 | 469,952 | 4,690,416 |
+| executable, bytes | 46,056 | 411,944 | 4,076,280 |
+| peak memory of `erydan`, KiB | 4,484 | 8,104 | 60,320 |
+| peak memory of the GNU linker, KiB | 4,552 | 4,968 | 9,924 |
+
+The largest program builds in a quarter of a second, the independent check included, and took 0.23 s in one run after the file cache of the system was emptied. The goal was 5 s. Through the C backend the same program did not build within the deadline of 30 s, see [below](#native-builds-of-scaling-programs-before-the-fast-path-edits-same-emitted-c). Time grows in proportion to the program. The witness takes 45% to 50% of the time of `emit_native`, and that is part of every figure here.
+
+### Speed of native code
+
+`bench_native`, medians of 9 runs in one process, in milliseconds. In parentheses the time of native code divided by that of the column.
+
+| Kernel | native | emitted C, GCC `-O2` | emitted C, Clang `-O2` | handwritten C, GCC `-O2` | handwritten C, Clang `-O2` | emitted C, GCC `-O0` | emitted C, Clang `-O0` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mix | 105.1 | 70.4 (1.49) | 71.6 (1.47) | 68.9 (1.53) | 71.8 (1.46) | 177.4 (0.59) | 201.2 (0.52) |
+| gcd | 47.7 | 46.5 (1.03) | 37.1 (1.28) | 46.6 (1.02) | 36.9 (1.29) | 70.5 (0.68) | 73.5 (0.65) |
+| primes | 187.2 | 94.1 (1.99) | 113.9 (1.64) | 94.0 (1.99) | 114.2 (1.64) | 220.7 (0.85) | 217.1 (0.86) |
+| collatz | 40.0 | 29.1 (1.37) | 35.6 (1.12) | 31.5 (1.27) | 36.9 (1.08) | 151.9 (0.26) | 163.3 (0.24) |
+
+**Native code is slower than optimized C** on all four, by 2% to 99%, and faster than unoptimized C on all four. In `primes` the C compilers take `n / d` and `n % d` from one division, where native code divides twice. No operation of EryIR is merged, moved or removed. The complete executables take 5,136 to 5,328 bytes, against 16,048 for those of the C backend.
+
 ## Native generic and module core
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit 79a3535, version 0.5. Each figure is the median of 21 fresh processes per side, alternated, and "ratio" is new over old, the median of paired ratios. Compare within a row only. See [how to reproduce](README.md).

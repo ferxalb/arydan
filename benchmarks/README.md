@@ -32,4 +32,19 @@ Each sample is a fresh process, the two sides alternate which runs first and one
 
 ## Scaling workloads
 
-`bench_scale LINES DIRECTORY [SAMPLES]` generates reproducible multi-module programs of about 1,000, 10,000 and 100,000 lines (970, 9,597 and 95,881 lines across 4, 15 and 127 modules), including cross-module calls and generic specializations. It writes the modules to a fresh `DIRECTORY`, compiles and emits C `SAMPLES` times in process, prints median compile/emit times, function and specialization counts, emitted C bytes, peak RSS and the evaluated result. Run one size per process.
+`bench_scale LINES DIRECTORY [SAMPLES [native]]` generates reproducible multi-module programs of about 1,000, 10,000 and 100,000 lines (970, 9,597 and 95,881 lines across 4, 15 and 127 modules), including cross-module calls and generic specializations. It writes the modules to a fresh `DIRECTORY`, compiles and emits C `SAMPLES` times in process, prints median compile/emit times, function and specialization counts, emitted C bytes, peak RSS and the evaluated result. Run one size per process.
+
+With `native` it makes machine code in place of C and also prints the median time of each stage: liveness and profile, allocation, selection, encoding, the witness and the object. The clock is read several times for each function, so the stages add up to a little more than the whole. DIRECTORY keeps the modules, so the same program can go through a complete build of the driver, which adds reading the files, the linker and the check of the linked file:
+
+```sh
+bench_scale 100000 DIR 11 native
+time erydan build DIR/main.ery --backend native --target x86_64-linux --out PROGRAM
+```
+
+## Speed of native code
+
+`bench_native EMITTER SOURCE_DIR WORK_DIR ROUNDS CC [CC]` (Linux x86_64) runs the four scalar kernels as functions in one process: the native code, the emitted C and the handwritten C, the last two from each compiler at `-O0` and `-O2` as shared objects. All sides have the same checks in the same order, take the same arguments through a pointer and must return the same value. They take turns to go first, after one round to warm up. EMITTER is `generated_tool`.
+
+```sh
+taskset -c 2 bench_native BUILD/generated_tool benchmarks WORK_DIR 11 /usr/bin/cc
+```

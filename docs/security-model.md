@@ -1,6 +1,6 @@
 # Threat model
 
-Treat source bytes, agent requests, caches, dependencies and future proof files as hostile. Today the trusted base includes the C compiler and standard library, OS, Erydan stages and CLI adapter. The interpreter executes loops under a fixed budget that also charges for zeroed and copied elements and for copied struct members. Native executables have no time budget and may run forever, so whoever runs one must enforce a deadline and resource limits. The root's path comes from a trusted caller. [Modules](#modules) are named by the source. Opening a FIFO or a slow mount can block before regular-file checks. Symlinks follow host rules. Do not expose the CLI as a filesystem service. Byte, term, instruction, block, slot, region, array, nesting, module, function and instance limits bound compiler work after input acquisition, without sandboxing the process.
+Treat source bytes, agent requests, caches, dependencies and future proof files as hostile. Today the trusted base includes the C compiler and standard library, OS, Erydan stages and CLI adapter. For the [native backend](internals/native.md) it includes neither the C compiler nor the generator of machine code, see [below](#native-code). The interpreter executes loops under a fixed budget that also charges for zeroed and copied elements and for copied struct members. Native executables have no time budget and may run forever, so whoever runs one must enforce a deadline and resource limits. The root's path comes from a trusted caller. [Modules](#modules) are named by the source. Opening a FIFO or a slow mount can block before regular-file checks. Symlinks follow host rules. Do not expose the CLI as a filesystem service. Byte, term, instruction, block, slot, region, array, nesting, module, function and instance limits bound compiler work after input acquisition, without sandboxing the process.
 
 ## Modules
 
@@ -26,7 +26,7 @@ Ownership is decided twice. The parser follows moves in the source and emits eve
 
 Releasing a buffer does not clear it. The next allocation is zeroed by its maker, so a program never reads old elements, but they may remain in process memory until then. Do not rely on release to erase secrets.
 
-Memory safety of a native program rests on the emitter and on the C compiler. Sanitized tests sample it. Nothing proves it. There is no leak detector on every host: release is checked by counting in tests.
+Memory safety of a program built with the C backend rests on the emitter and on the C compiler. Sanitized tests sample it. Nothing proves it. There is no leak detector on every host: release is checked by counting in tests.
 
 ## Inference
 
@@ -38,12 +38,20 @@ Future hosts should preopen authorized roots, prevent symlink escapes, cap open 
 
 Run native artifacts only in disposable isolated workers with no credentials, no network, read-only inputs, private scratch space, restricted syscalls and explicit capabilities. Never load untrusted native code into the compiler. Backend, linker, loader, ABI, hardware and FFI remain trusted wherever independent validation does not cover them. Verification additionally trusts the semantics, translation to obligations and proof checker. AI output is always untrusted. No telemetry, background downloads or provider integrations.
 
-Only trusted callers may supply paths, working directories, build configuration and toolchain. The regular-file precheck can race replacement. The POSIX wait for the compiler is a practical 30 second timeout, with no CPU, temporary space or output quota. A tool that leaves the process group escapes it. Cleanup is best effort on tool failure and signals can leave private scratch directories. Run in externally limited workers. Even valid C output relies on compiler, linker, loader and runtime correctness. Untrusted FFI would require explicit contracts and authority checks. No native artifact verifier, sandbox or proof engine is included.
+Only trusted callers may supply paths, working directories, build configuration and toolchain. The regular-file precheck can race replacement. The POSIX wait for the compiler is a practical 30 second timeout, with no CPU, temporary space or output quota. A tool that leaves the process group escapes it. Cleanup is best effort on tool failure and signals can leave private scratch directories. Run in externally limited workers. Even valid C output relies on compiler, linker, loader and runtime correctness. Untrusted FFI would require explicit contracts and authority checks. The output of the C compiler is not verified. No sandbox or proof engine is included.
 
 Hosted CI downloads its CMake release at run time. The workflow pins the file name and SHA-256 for each host and refuses a mismatch, unpacks outside the checkout and uses a token limited to reading the repository. The publisher and the runner image remain trusted.
 
-The experimental AMD64 emitter selects instructions from fixed templates
-and registers from a bounded table. Only numeric immediate values depend
-on literal data. Its native test assembles fixed compiler fixtures and links
-a trusted test caller using the configured toolchain. The emitter, assembler,
-linker and calling convention are trusted. No machine verifier is provided.
+## Native code
+
+The generator, the encoder, the object writer and the system linker are not trusted. Each may be wrong, and the build then fails with E505 or E501 and leaves nothing. What stands between them and a published file is the witness ([rules](internals/native.md#witness)): it decodes the final bytes of each function, follows them beside the validated EryIR, and compares the object and the linked file with the text that it accepted. The driver publishes a copy of the bytes that passed. It never publishes the linker's file, which something else could still change.
+
+An accepted program has one executable segment that is not writable, no writable segment, a stack that is not executable, no interpreter, no dynamic linking and no relocation left. Its functions reach no memory but their own frame and their arguments, take a frame in steps that touch each page, and use no indirect jump or call. It asks the kernel for `write` and `exit_group` and nothing else.
+
+Trusted instead: the validator, the witness with its account of x86-64 and of EryIR, the 223 bytes of the runtime, the C compiler that built Erydan, the kernel and the processor. The witness is a program of about 1,900 lines that tests attack with changed code, claims, objects and images. It is not verified, and its acceptance is not a proof of equivalence.
+
+A claim, an object and an image are read as hostile input: every index and length is checked, and the work is bounded by the size of the code and by a fixed number of terms for each instruction. The witness is not meant to judge code from elsewhere. It accepts only programs made from the EryIR at hand.
+
+The configured linker runs like the C compiler: a fixed path, an argument vector, a minimal environment, a private directory and the 30 second deadline. A program outside the profile and a target without a backend are refused before the linker starts and before any file exists.
+
+A native program has no time budget. Isolate it as described under [hosts](#hosts).

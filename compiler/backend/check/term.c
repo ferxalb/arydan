@@ -1,0 +1,182 @@
+/* One node for each term, found by hashing. */
+#include "backend/check/term.h"
+#include <stddef.h>
+void terms_clear(Terms *t) {
+  for (uint32_t k = 1; k <= t->count; k++)
+    t->bucket[t->used[k]] = 0;
+  t->count = 0;
+}
+static Term intern(Terms *t, uint32_t kind, Term a, Term b, uint64_t value) {
+  uint64_t h = (kind * UINT64_C(0x9e3779b97f4a7c15)) ^
+               ((uint64_t)a << 32 | b) * UINT64_C(0xbf58476d1ce4e5b9) ^
+               value * UINT64_C(0x94d049bb133111eb);
+  uint32_t at = (uint32_t)(h >> 32 ^ h) & t->mask;
+  for (Term x = t->bucket[at]; x; x = t->node[x].next) {
+    const Node *n = &t->node[x];
+    if (n->kind == kind && n->a == a && n->b == b && n->value == value)
+      return x;
+  }
+  if (t->count == t->room) {
+    t->full = true;
+    return 0;
+  }
+  Term x = ++t->count;
+  t->node[x] = (Node){kind, a, b, t->bucket[at], value, false};
+  t->bucket[at] = x;
+  t->used[x] = at;
+  return x;
+}
+Term t_name(Terms *t, unsigned kind, uint32_t number) {
+  return intern(t, T_NAME, 0, 0, (uint64_t)kind << 32 | number);
+}
+Term t_constant(Terms *t, uint64_t v) { return intern(t, T_CONSTANT, 0, 0, v); }
+static bool holds(const Terms *t, Term x, uint64_t v) {
+  return is_constant(t, x) && t->node[x].value == v;
+}
+/* The exponent of a power of two above 1, or 0. */
+static unsigned power(const Terms *t, Term x) {
+  uint64_t v = is_constant(t, x) ? t->node[x].value : 0;
+  unsigned k = 0;
+  if (v < 2 || v & (v - 1))
+    return 0;
+  while (v >> k != 1)
+    k++;
+  return k;
+}
+/* x * m >> 64 >> s is x / d for every x if m * d = 2^(64+s) + e with e at most
+   2^s: the error of the quotient is then below 1/d. The d is found from m, and
+   the product is worked out here in full. */
+static uint64_t divisor(uint64_t m, uint64_t s) {
+  if (!s || s > 63 || !(m >> 63))
+    return 0;
+  /* m has its top bit set, so d is about 2^(s+1) at most and at least 2^s. */
+  uint64_t rest = 0, d = 0;
+  for (unsigned k = 64 + (unsigned)s + 1; k-- > 0;) {
+    /* Long division of 2^(64+s) + 2^s by m, bit by bit. */
+    uint64_t top = rest >> 63, bit = k == 64 + (unsigned)s || k == (unsigned)s;
+    rest = rest << 1 | bit;
+    if (d >> 63)
+      return 0;
+    d <<= 1;
+    if (top || rest >= m) {
+      rest -= m;
+      d |= 1;
+    }
+  }
+  /* m * d = 2^(64+s) + 2^s - rest, so the excess is 2^s - rest. */
+  return rest <= UINT64_C(1) << s ? d : 0;
+}
+static uint64_t upper(uint64_t x, uint64_t y) {
+  uint64_t low = UINT32_MAX, a = x >> 32, b = x & low, c = y >> 32, d = y & low,
+           middle = a * d + (b * d >> 32), other = b * c + (middle & low);
+  return a * c + (middle >> 32) + (other >> 32);
+}
+/* What two constants make, for the operations by which one quotient may be
+   reached in two ways: with both known the magic number below could be taken
+   for the dividend. */
+static bool folds(const Terms *t, TermKind kind, Term a, Term b, uint64_t *v) {
+  if (!is_constant(t, a) || !is_constant(t, b))
+    return false;
+  uint64_t x = t->node[a].value, y = t->node[b].value;
+  if (kind == T_HIGH)
+    *v = upper(x, y);
+  else if (kind == T_SHR && y < 64)
+    *v = x >> y;
+  else if (kind == T_UDIV && y)
+    *v = x / y;
+  else
+    return false;
+  return true;
+}
+Term t_make(Terms *t, TermKind kind, Term a, Term b) {
+  if (!a)
+    return 0;
+  if (!b && kind != T_NOT && kind != T_NEG && kind != T_SIGN && kind != T_BYTE)
+    return 0;
+  uint64_t v;
+  if (folds(t, kind, a, b, &v)) {
+    Term x = t_constant(t, v);
+    if (x)
+      t->node[x].divides = true; /* unsigned, and not by 0 */
+    return x;
+  }
+  switch (kind) {
+  case T_XOR:
+    if (is_condition(t, a) && holds(t, b, 1))
+      return t_not(t, a);
+    if (is_condition(t, b) && holds(t, a, 1))
+      return t_not(t, b);
+    /* fallthrough */
+  case T_ADD:
+  case T_MUL:
+  case T_HIGH:
+  case T_AND:
+  case T_OR:
+    if (a > b) {
+      Term swap = a;
+      a = b;
+      b = swap;
+    }
+    break;
+  case T_UDIV:
+    if (power(t, b))
+      return t_make(t, T_SHR, a, t_constant(t, power(t, b)));
+    break;
+  case T_UREM:
+    if (power(t, b))
+      return t_make(t, T_AND, a, t_constant(t, t->node[b].value - 1));
+    if (is_constant(t, b) && t->node[b].value > 1)
+      return t_make(t, T_SUB, a, t_make(t, T_MUL, t_make(t, T_UDIV, a, b), b));
+    break;
+  case T_SHR:
+    if (t->node[a].kind == T_HIGH && is_constant(t, b)) {
+      Term x = t->node[a].a, m = t->node[a].b;
+      if (!is_constant(t, m)) {
+        Term swap = x;
+        x = m;
+        m = swap;
+      }
+      uint64_t d =
+          is_constant(t, m) ? divisor(t->node[m].value, t->node[b].value) : 0;
+      if (d)
+        return t_make(t, T_UDIV, x, t_constant(t, d));
+    }
+    break;
+  default:
+    break;
+  }
+  return intern(t, kind, a, b, 0);
+}
+Term t_extend(Terms *t, Term x, unsigned bytes, bool sign) {
+  if (!x)
+    return 0;
+  if (bytes == 1 && !sign && t->node[x].kind == T_BYTE)
+    return t->node[x].a;
+  return intern(t, (sign ? T_EXTEND : T_ZERO) + bytes, x, 0, 0);
+}
+Term t_not(Terms *t, Term c) {
+  if (!is_condition(t, c))
+    return 0;
+  const Node *n = &t->node[c];
+  return intern(t, T_IS + ((n->kind - T_IS) ^ 1), n->a, n->b, 0);
+}
+Term t_is(Terms *t, Condition c, Term a, Term b) {
+  if (!a || !b)
+    return 0;
+  if (c == IS_EQUAL) {
+    if (is_condition(t, a) && holds(t, b, 0))
+      return t_not(t, a);
+    if (is_condition(t, b) && holds(t, a, 0))
+      return t_not(t, b);
+  }
+  if (a > b && c != IS_BELOW && c != IS_LESS && c != IS_SUB_OVER) {
+    Term swap = a;
+    a = b;
+    b = swap;
+  }
+  return intern(t, T_IS + (uint32_t)c, a, b, 0);
+}
+Term t_truth(Terms *t, Term x) {
+  return is_condition(t, x) ? x
+                            : t_not(t, t_is(t, IS_EQUAL, x, t_constant(t, 0)));
+}

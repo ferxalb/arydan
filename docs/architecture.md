@@ -6,7 +6,7 @@ For one call of `parse` the frontend keeps what spans modules (`Frontend`: name 
 
 compiler/frontend scans UTF-8 bytes, interns names by spelling and performs type inference, scope, ownership, definite-initialization and reachability checks while lowering in declaration order. compiler/semantic resolves declared functions and holds the [type solver](internals/frontend.md#inference). Local scope maps interned names to a register or a slot. Source types are the fixed-width integers, `bool`, declared structs and enums, structs that own buffers, owning storage, independently owned buffers, read-only slices and exclusive slices. compiler/ir/layout.c is the one source of sizes and offsets. Direct lowering avoids materializing a tree. A function is read once, or again when its body shows that a parameter without a type [takes ownership](internals/frontend.md#owners-and-functions-that-return-nothing). Exactly one block is open at a time and forward branch targets are patched. Names are interned through an open-addressing index keyed by FNV-1a, at most half full: one for each file, of at most 2,048 names, and one for the program, of at most 65,536, which gives equal names one identity across modules. A lossless syntax tree becomes relevant for round-trip edits.
 
-[Validated EryIR](internals/ir.md) feeds independent interpreter and [C emitter](internals/backend.md). Neither requires parser state. The POSIX adapter selects the configured C compiler and delegates ABI and linking. Region and owned buffers are the only run-time allocations: the interpreter manages its own, and emitted programs carry a few static functions for it. No Erydan optimizer, external IR reader, runtime library, verification engine or persistent query service exists. compile also allocates the validator workspace, sized to the program, and frees it before returning. The interpreter allocates one frame sized to the program and keeps a return stack of 64 entries, the depth that validation allows. New passes must revalidate outputs and preserve ordered traces. Add modules when concrete dependencies arise.
+[Validated EryIR](internals/ir.md) feeds an independent interpreter, the [C emitter](internals/backend.md) and the [native backend](internals/native.md), which makes machine code for scalar programs. None requires parser state. The POSIX adapter runs the configured C compiler, or for native code the configured linker. Region and owned buffers are the only run-time allocations: the interpreter manages its own, and emitted programs carry a few static functions for it. No Erydan optimizer over EryIR, external IR reader, runtime library, verification engine or persistent query service exists. compile also allocates the validator workspace, sized to the program, and frees it before returning. The interpreter allocates one frame sized to the program and keeps a return stack of 64 entries, the depth that validation allows. New passes must revalidate outputs and preserve ordered traces. Add modules when concrete dependencies arise.
 
 ## Subsystems
 
@@ -23,6 +23,9 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | interpreter | registers, slots, buffers and fuel of a run (`Machine`) | interpreter | one run | machine.h, `evaluate` |
 | compiler/backend/c | nothing beyond its position in the output (`Unit`) | backend | one call of `emit_c` | emitter.h, `emit_c` |
 | compiler/backend/x64.c | register selection for a leaf | backend | one call of `emit_x64_body` | `emit_x64_body` |
+| compiler/backend/native | the targets; places, frames and machine instructions of one function (`Work`, `Selection`); text, links and object of a program (`Code`, `Object`) | native backend. The object is the caller's once it is returned | one function, one call of `emit_native`; the object until `free_object` | native.h, `emit_native`, `find_target` |
+| compiler/backend/native/x64 | encodings and the runtime of x86-64 | its files | as above | x64.h, and the functions that native.h declares for it |
+| compiler/backend/check | terms, machine state and the verdict on code, object and image (`Witness`) | witness | one call of `emit_native` or `matches_object` | check.h |
 
 ### Authoritative representations
 
@@ -37,6 +40,9 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | whether a struct owns something | the fields of its declaration | asked through `is_owner` |
 | who owns a buffer at a point | the instructions that make, move and drop it | the parser tracks it to place them, the validator proves it, the engines carry it out |
 | that two loans are separate | the instructions that compute their bounds | proven twice, recorded nowhere |
+| which value lies in which register | the allocator's table while a function is made | the witness takes it as a claim and checks each use of it against the bytes |
+| the machine code of a function | the bytes of the text | the witness decodes them. It never sees the instructions they came from |
+| what a target is | one entry of native/target.c | asked through `find_target`, never derived from the host |
 | the signature of a function | its PARAM instructions and result type | inspection reads them |
 
 ### Inside the larger subsystems
@@ -50,9 +56,14 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | frontend/owner.c, apart.c | moves, replacement and release, which slices of a call are separate |
 | ir/validate.c, rules.c | tables, order and limits, each instruction by itself |
 | ir/graph.c, arena.c | imports and identities, where the tables live |
-| driver/main.c, modules.c, inspect.c, sha256.c, posix.c | commands, module files, observations, revisions, the C compiler |
+| driver/main.c, modules.c, inspect.c, sha256.c, posix.c | commands, module files, observations, revisions, the C compiler and the linker |
 | ir/flow.c, separate.c | what depends on paths, what one call may reach twice |
 | interpreter/eval.c, owning.c | the frame and dispatch loop, instructions on structs that own buffers |
+| backend/native/native.c, target.c, profile.c, elf.c | the order of the stages and their workspace, targets, what is refused, the object file |
+| backend/native/live.c, allocate.c | what needs a place and for how long, which place |
+| backend/native/x64/select.c, encode.c, runtime.c | instructions for each operation, their bytes, the entry and the trap routine |
+| backend/check/witness.c, decode.c, machine.c | blocks and edges, bytes to instructions, what each instruction does |
+| backend/check/meaning.c, term.c, object.c | what each operation of EryIR means, which terms are equal, the object and the linked file |
 | backend/c/emit.c, scalar.c, storage.c, runtime.c | types and control flow, arithmetic, storage and calls, the functions a program carries |
 
 ### Dependencies
@@ -60,9 +71,12 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 ```text
 driver -> include/erydan/ery.h
 compile.c -> frontend -> semantic -> ir
-compile.c -> interpreter, backend/c, backend/x64 -> ir
+compile.c -> interpreter -> ir
+driver -> backend/c, backend/native (through ery.h) -> ir
+backend/x64.c -> ir
+backend/native -> backend/check -> ir
 ```
 
-An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backend and the validator do not know each other or the frontend. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.
+An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backends and the validator do not know each other or the frontend. backend/check knows nothing of backend/native: it takes bytes and a claim and gives a verdict. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.
 
-See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).
+See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).

@@ -1,6 +1,6 @@
-/* Fails each host allocation of the compiler and the interpreter in turn. Every
-   failure must be reported as such and release what was already taken. Needs a
-   linker with --wrap. */
+/* Fails each host allocation of the compiler, the interpreter and the native
+   backend in turn. Every failure must be reported as such and release what was
+   already taken. Needs a linker with --wrap. */
 #include "ir/internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +13,11 @@
   } while (0)
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
+void *__real_realloc(void *, size_t);
 void __real_free(void *);
 void *__wrap_malloc(size_t);
 void *__wrap_calloc(size_t, size_t);
+void *__wrap_realloc(void *, size_t);
 void __wrap_free(void *);
 static unsigned countdown, made;
 static int outstanding;
@@ -36,6 +38,13 @@ void *__wrap_calloc(size_t n, size_t m) {
   if (n * m > largest)
     largest = n * m;
   return fails() ? NULL : count(__real_calloc(n, m));
+}
+void *__wrap_realloc(void *p, size_t n) {
+  if (fails())
+    return NULL;
+  void *grown = __real_realloc(p, n);
+  outstanding += !p && grown;
+  return grown;
 }
 void __wrap_free(void *p) {
   outstanding -= p != NULL;
@@ -171,10 +180,55 @@ static void composed(void) {
   release(p);
   REQUIRE(!outstanding);
 }
+/* The native backend: every allocation fails once, those that grow the text
+   among them, and no object is left. The interpreter is not run here. */
+static void direct(void) {
+  static char s[60000];
+  size_t n = 0;
+  /* Enough code for the text and the list of calls to grow more than once. */
+  for (unsigned k = 0; k < 60; k++)
+    n += (size_t)snprintf(s + n, sizeof s - n,
+                          "fn f%u(a:u64,b:u8)->u64{let c=a+3 let d=c*a "
+                          "let e=b/7u8 d-a+cast(u64,e)+(a<<2)+(d%%9)}\n",
+                          k);
+  n += (size_t)snprintf(s + n, sizeof s - n, "fn main()->u64{let mut t=0 ");
+  for (unsigned k = 0; k < 60; k++)
+    n += (size_t)snprintf(s + n, sizeof s - n,
+                          "t=f%u(1,2u8) t=f%u(t%%5,9u8) "
+                          "t=f%u(2,2u8) t=f%u(t%%7,9u8) ",
+                          k, k, k, k);
+  n += (size_t)snprintf(s + n, sizeof s - n, "t}");
+  REQUIRE(n < sizeof s);
+  Error e;
+  countdown = 0;
+  Program *p = compile((const unsigned char *)s, n, &e);
+  REQUIRE(p);
+  int before = outstanding;
+  unsigned failures = 0;
+  for (unsigned k = 1;; k++) {
+    Object o;
+    countdown = k;
+    bool ok = emit_native(p, find_target("x86_64-linux"), &o, &e);
+    REQUIRE(k < 64);
+    if (ok) {
+      REQUIRE(outstanding == before + 1);
+      free_object(&o);
+      break;
+    }
+    REQUIRE(e.code == 4 && !o.bytes && !o.size && outstanding == before);
+    failures++;
+  }
+  /* Four workspaces, the object, and at least two steps of each list. */
+  REQUIRE(failures >= 9);
+  countdown = 0;
+  release(p);
+  REQUIRE(!outstanding);
+}
 int main(void) {
   typed();
   owned();
   composed();
+  direct();
   const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
                   "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";

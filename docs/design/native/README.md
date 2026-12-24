@@ -1,6 +1,6 @@
 # Native platform design
 
-**Proposed. Nothing in this directory is implemented.** It describes how Erydan could drive the GPU, the display and windows on Linux and macOS from Erydan code, and how it could produce machine code without a C compiler. Current behavior is in [architecture](../../architecture.md) and [memory](../../language/memory.md). Where the two disagree, those documents describe the compiler.
+**Proposed.** Of what this directory describes, only the first part of [the native backend](backend.md#what-exists) is implemented. It describes how Erydan could drive the GPU, the display and windows on Linux and macOS from Erydan code, and how it could produce machine code without a C compiler. Current behavior is in [architecture](../../architecture.md) and [memory](../../language/memory.md). Where the two disagree, those documents describe the compiler.
 
 | Document | Subject |
 | --- | --- |

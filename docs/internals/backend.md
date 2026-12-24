@@ -40,18 +40,16 @@ A program of several files names the module in the trap line when it is not the 
 
 The generated hosted main invokes the entry, prints the full result with PRIu64 and a newline, then returns 0 on successful printing. No public Erydan ABI or external runtime library.
 
-Future backend contracts take validated EryIR, an explicit target descriptor and output sink. Object emission and artifact validation are separate gates. Compare candidate backends on matched trap cases and cold builds before adoption. No native encoder exists.
+A backend takes validated EryIR, an explicit target and an output. Compare candidates on matched trap cases and cold builds before adoption.
 
 ## Experimental AMD64 leaf
 
-`emit_x64_body` takes a validated Program and a caller-owned stream. It
-writes AT&T assembly for a single parameterless main with one return block.
-The caller supplies the text section and symbol. The result is in RAX under
-the System V AMD64 calling convention. Each definition gets a distinct
-caller-saved register, up to nine. There are no calls or stack slots.
+`emit_x64_body` takes a validated Program and a caller-owned stream. It writes AT&T assembly for a single parameterless main with one return block. The caller supplies the text section and symbol. The result is in RAX under the System V AMD64 calling convention. Each definition gets a distinct caller-saved register, up to nine. There are no calls or stack slots.
 
-Only u64 literals, wrapping addition, subtraction and multiplication, and
-binary AND, OR and XOR qualify. The low 64 bits of a product are independent
-of signed interpretation. Unsupported programs return false before output.
-Discard output on a false return or a stream flush or close error.
-The CLI still builds with C. The pilot has no executable writer.
+Only u64 literals, wrapping addition, subtraction and multiplication, and binary AND, OR and XOR qualify. Unsupported programs return false before output. Discard output on a false return or a stream flush or close error.
+
+It stays because include/erydan/ery.h has declared it since version 0.5. No command uses it, no witness checks its text and the native backend shares nothing with it. New code should call `emit_native`. Only a maintainer may withdraw it.
+
+## The other backend
+
+[Native backend](native.md) describes the emitter of machine code for scalar programs. It shares nothing with this one but EryIR.

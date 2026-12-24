@@ -115,4 +115,39 @@ bool evaluate(const Program *, uint64_t *, Error *);
 bool emit_c(const Program *, FILE *);
 /* Experimental System V AMD64 assembly body for a validated main. */
 bool emit_x64_body(const Program *, FILE *);
+/* A machine that native code can be made for. Every part is stated, and nothing
+   is taken from the host. */
+typedef enum { ISA_X86_64 = 1, ISA_AARCH64 } Isa;
+typedef enum { ABI_SYSV_AMD64 = 1, ABI_AAPCS64, ABI_AAPCS64_DARWIN } Abi;
+typedef enum { OS_LINUX = 1, OS_MACOS } System;
+typedef enum { OBJECT_ELF64 = 1, OBJECT_MACHO64 } ObjectFormat;
+/* Instructions beyond the first version of an architecture need a feature. */
+enum { FEATURE_X86_64_BASELINE = 1 };
+typedef enum {
+  RUNTIME_NONE,
+  RUNTIME_LINUX_PROCESS /* a static process that uses the kernel alone */
+} Runtime;
+typedef struct {
+  const char *name;
+  Isa isa;
+  Abi abi;
+  System system;
+  ObjectFormat object;
+  uint64_t features;
+  Runtime runtime;
+  bool supported; /* there is a backend for it */
+} Target;
+const Target *find_target(const char *name); /* NULL if it has no name here */
+typedef struct {
+  unsigned char *bytes;
+  size_t size;
+} Object;
+/* Machine code for a program of the scalar profile, as a relocatable object
+   that an independent check has accepted. False with a diagnostic and no object
+   for every other program or target. Nothing is ever emitted in part. */
+bool emit_native(const Program *, const Target *, Object *, Error *);
+/* Whether an executable file holds exactly the code of that object, linked at
+   its entry, and no other code, writable memory or loader. */
+bool matches_object(const Object *, const unsigned char *image, size_t);
+void free_object(Object *);
 #endif

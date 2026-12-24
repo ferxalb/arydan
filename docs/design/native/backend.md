@@ -1,6 +1,6 @@
 # Native backend
 
-**Proposed.** Part of the [native platform design](README.md). It reopens the choice of generated C in [ADR 011](../../adr/011-foundation.md) for a stated reason: foreign conventions, device code and independence from a C toolchain.
+**Partly built**, see [what exists](#what-exists). The rest is proposed. Part of the [native platform design](README.md). It reopens the choice of generated C in [ADR 011](../../adr/011-foundation.md) for a stated reason: foreign conventions, device code and independence from a C toolchain.
 
 ## Pipeline
 
@@ -57,4 +57,4 @@ Output keeps the existing publication rule: a private scratch directory and a ha
 
 ## What exists
 
-The experimental [AMD64 leaf](../../internals/backend.md#experimental-amd64-leaf) emits assembly text for straight line `u64` expressions with one register for each definition. It is a probe, not the start of this structure: it has no machine form, convention, spill, check or object writer. It stays until `lower` and `x64` cover its cases, then goes.
+The [native backend](../../internals/native.md) for scalar programs on Linux x86_64. It departs from this proposal in three points, for reasons that [ADR 019](../../adr/019-native-backend.md) gives: there is no machine form shared between architectures and so no separate legalization, the verifier reads the final bytes instead of that form, and the object is written beside the other native files. Storage, foreign conventions, libraries, arm64, Mach-O and an image writer of its own remain proposals.

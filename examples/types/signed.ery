@@ -1,0 +1,30 @@
+fn divide(a: i32, b: i32) -> i32 { a / b }
+
+fn remainder(a: i32, b: i32) -> i32 { a % b }
+
+fn offset(x: i32) -> u64 {
+    cast(u64, cast(i64, x) + 2147483648i64)
+}
+
+fn main() -> u64 {
+    let mut series = 0i64
+    let mut term = 1i64
+    while term <= 1000i64 {
+        if term % 2i64 == 0i64 {
+            series = series - term * term
+        } else {
+            series = series + term * term
+        }
+        term = term + 1i64
+    }
+    let mut h = offset(divide(-7i32, 2i32))
+    h = wrapping_add(wrapping_mul(h, 31), offset(remainder(-7i32, 2i32)))
+    h = wrapping_add(wrapping_mul(h, 31), offset(divide(7i32, -2i32)))
+    h = wrapping_add(wrapping_mul(h, 31), offset(remainder(7i32, -2i32)))
+    h = wrapping_add(wrapping_mul(h, 31), offset(-2147483647i32 - 1i32))
+    h = wrapping_add(wrapping_mul(h, 31), offset(cast(i32, -128i8 >> 3)))
+    h = wrapping_add(wrapping_mul(h, 31), offset(cast(i32, 127i8 + -127i8)))
+    h = wrapping_add(wrapping_mul(h, 31), offset(cast(i32, -32768i16 / 3i16)))
+    h = wrapping_add(wrapping_mul(h, 31), cast(u64, -series))
+    h
+}

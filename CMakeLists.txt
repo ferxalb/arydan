@@ -21,8 +21,8 @@ else()
   endif()
 endif()
 add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/frontend/lower.c
-  compiler/frontend/expr.c compiler/frontend/parser.c compiler/semantic/names.c compiler/semantic/infer.c
-  compiler/ir/validate.c interpreter/eval.c compiler/backend/c/emit.c)
+  compiler/frontend/expr.c compiler/frontend/parser.c compiler/semantic/names.c
+  compiler/semantic/infer.c compiler/ir/validate.c compiler/ir/layout.c interpreter/eval.c compiler/backend/c/emit.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 add_executable(erydan driver/main.c)
 target_link_libraries(erydan PRIVATE ery)
@@ -62,9 +62,23 @@ if(BUILD_TESTING)
   target_link_libraries(infer_test PRIVATE ery)
   target_include_directories(infer_test PRIVATE compiler)
   # Sources whose header annotations must not matter.
-  file(GLOB annotated CONFIGURE_DEPENDS examples/*.ery examples/memory/*.ery benchmarks/kernels/*.ery)
+  file(GLOB annotated CONFIGURE_DEPENDS examples/*.ery examples/*/*.ery benchmarks/kernels/*.ery)
   add_test(NAME infer COMMAND infer_test ${annotated})
   set_tests_properties(infer PROPERTIES TIMEOUT 120)
+  add_executable(types_test tests/conformance/types.c)
+  target_link_libraries(types_test PRIVATE ery)
+  target_include_directories(types_test PRIVATE compiler)
+  add_test(NAME types COMMAND types_test)
+  set_tests_properties(types PROPERTIES TIMEOUT 120)
+  add_executable(mutate_test tests/conformance/mutate.c)
+  target_link_libraries(mutate_test PRIVATE ery)
+  target_include_directories(mutate_test PRIVATE compiler)
+  set(typed_seeds)
+  foreach(name buffers bytes convert crc32 header loans records signed structs)
+    list(APPEND typed_seeds ${PROJECT_SOURCE_DIR}/examples/types/${name}.ery)
+  endforeach()
+  add_test(NAME mutate COMMAND mutate_test 100000 100000 ${typed_seeds})
+  set_tests_properties(mutate PROPERTIES TIMEOUT 170)
   add_executable(flow_test tests/conformance/flow.c)
   target_link_libraries(flow_test PRIVATE ery)
   target_include_directories(flow_test PRIVATE compiler)
@@ -104,6 +118,16 @@ if(BUILD_TESTING)
     -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/memory.cmake)
   set_tests_properties(memory_native PROPERTIES TIMEOUT 170)
+  add_executable(typed_generated tests/differential/typed.c)
+  target_link_libraries(typed_generated PRIVATE ery)
+  add_executable(typed_reference tests/differential/reference.c)
+  add_test(NAME typed_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Dtool=$<TARGET_FILE:typed_generated> -Demit=$<TARGET_FILE:generated_tool>
+    -Dreference=$<TARGET_FILE:typed_reference> -Droot=${PROJECT_SOURCE_DIR}
+    -Dnative=${native} -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict}
+    "-Dsanitize=${generated_sanitize}"
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/typed.cmake)
+  set_tests_properties(typed_native PROPERTIES TIMEOUT 170)
   if(native)
     add_executable(bench_runner benchmarks/bench.c)
     target_link_libraries(bench_runner PRIVATE ery)

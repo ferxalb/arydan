@@ -1,0 +1,45 @@
+struct Header {
+    magic: u32,
+    version: u16,
+    flags: u8,
+    kind: u8,
+    length: u32,
+    sequence: u64
+}
+
+fn be32(b: u8[]) -> u32 {
+    (cast(u32, b[0]) << 24) | (cast(u32, b[1]) << 16) | (cast(u32, b[2]) << 8) | cast(u32, b[3])
+}
+
+fn le16(b: u8[]) -> u16 {
+    cast(u16, b[0]) | (cast(u16, b[1]) << 8)
+}
+
+fn le32(b: u8[]) -> u32 {
+    cast(u32, le16(b[0..2])) | (cast(u32, le16(b[2..4])) << 16)
+}
+
+fn be64(b: u8[]) -> u64 {
+    (cast(u64, be32(b[0..4])) << 32) | cast(u64, be32(b[4..8]))
+}
+
+fn decode(packet: u8[]) -> Header {
+    Header {
+        magic: be32(packet[0..4]),
+        version: le16(packet[4..6]),
+        flags: packet[6],
+        kind: packet[7],
+        length: le32(packet[8..12]),
+        sequence: be64(packet[12..20])
+    }
+}
+
+fn main() -> u64 {
+    let packet = [0x45u8, 0x52u8, 0x59u8, 0x44u8, 2u8, 1u8, 0x81u8, 7u8,
+        0x10u8, 0x27u8, 0u8, 0u8,
+        0u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8]
+    let h = decode(packet[..])
+    if h.magic != 0x45525944u32 { return 1 }
+    let fixed = cast(u64, h.version) * 1000000 + cast(u64, h.flags) * 1000 + cast(u64, h.kind)
+    fixed ^ (cast(u64, h.length) << 32) ^ h.sequence
+}

@@ -403,7 +403,7 @@ int main(int argc, char **argv) {
     return emit(argv[2], argv[3]);
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            written = (unsigned)strtoul(argv[3], NULL, 10);
-  unsigned traps[3] = {0};
+  unsigned traps[3] = {0}, undecided = 0;
   FILE *sinks[2] = {tmpfile(), tmpfile()};
   if (!sinks[0] || !sinks[1])
     fatal("cannot open sink");
@@ -418,12 +418,15 @@ int main(int argc, char **argv) {
       fprintf(stderr, "case %u: E%03u %u\n%s", n, e.code, e.at.start, text);
       return 1;
     }
-    /* The same program without a type in any function header. */
+    /* The same program without a type in any function header. A helper that
+       nothing calls may leave its integer type open. */
     static char bare[sizeof text];
     memcpy(bare, text, length + 1);
     erase(bare);
     Program *q = compile((const unsigned char *)bare, length, &e);
-    if (!q || !same_c(p, q, sinks[0], sinks[1])) {
+    bool open = !q && e.code == 224;
+    undecided += open;
+    if (!open && (!q || !same_c(p, q, sinks[0], sinks[1]))) {
       fprintf(stderr, "case %u: inference differs\n%s", n, bare);
       return 1;
     }
@@ -439,14 +442,15 @@ int main(int argc, char **argv) {
       return 1;
     }
     if (n < written) {
-      save(argv[1], n, "ery", n % 2 ? bare : text);
+      save(argv[1], n, "ery", n % 2 && !open ? bare : text);
       save(argv[1], n, "expected", expected);
     }
   }
   if (fclose(sinks[0]) || fclose(sinks[1]))
     fatal("cannot close sink");
-  printf("checked %u: %u values, %u E401, %u E402\n", checked, traps[0],
-         traps[1], traps[2]);
+  printf(
+      "checked %u: %u values, %u E401, %u E402, %u undecided without types\n",
+      checked, traps[0], traps[1], traps[2], undecided);
   /* A generator that stops reaching an outcome no longer tests it. */
   return traps[0] && traps[1] && traps[2] ? 0 : 1;
 }

@@ -205,8 +205,8 @@ static void generate(IR *p) {
   p->nf = 3;
   p->main_id = 2;
   /* The callee. */
-  p->ins[0] = (Inst){.op = PARAM, .type = LOAN, .at = at};
-  p->ins[1] = (Inst){.op = PARAM, .type = VIEW, .at = at};
+  p->ins[0] = (Inst){.op = PARAM, .type = LOAN, .elem = U64, .at = at};
+  p->ins[1] = (Inst){.op = PARAM, .type = VIEW, .elem = U64, .at = at};
   p->ins[2] = (Inst){.op = CONSTANT, .type = U64, .at = at};
   p->count = FIRST;
   p->blocks[0] = (Block){.at = at, .end = FIRST, .term = RETURN, .value = 2};
@@ -223,8 +223,8 @@ static void generate(IR *p) {
     p->slots[s] = U64;
   unsigned regions = pick(3), entered = 0, open = 0, wanted[DEPTH];
   for (unsigned x = 0; x < arity; x++)
-    p->ins[p->count++] =
-        (Inst){.op = PARAM, .type = pick(3) ? LOAN : VIEW, .at = at};
+    p->ins[p->count++] = (Inst){
+        .op = PARAM, .type = pick(3) ? LOAN : VIEW, .elem = U64, .at = at};
   /* Two constants open the entry block, so that operands usually exist. */
   unsigned truth = p->count + 1;
   p->ins[p->count++] =
@@ -251,8 +251,11 @@ static void generate(IR *p) {
       case 2:
         if (!p->ns)
           continue;
-        i = (Inst){
-            .op = STORE, .at = at, .n = 1, .target = (uint16_t)pick(p->ns)};
+        i = (Inst){.op = STORE,
+                   .elem = U64,
+                   .at = at,
+                   .n = 1,
+                   .target = (uint16_t)pick(p->ns)};
         /* The operand may be a later register; it is chosen below. */
         break;
       case 3:
@@ -278,6 +281,7 @@ static void generate(IR *p) {
         if (!entered)
           continue;
         i = (Inst){.op = ALLOC,
+                   .elem = U64,
                    .type = OWN,
                    .at = at,
                    .n = 1,
@@ -285,13 +289,13 @@ static void generate(IR *p) {
                                                         : 1 + pick(entered))};
         break;
       case 7:
-        i = (Inst){.op = ARRAY, .type = OWN, .at = at, .value = 2};
+        i = (Inst){.op = ARRAY, .type = OWN, .elem = U64, .at = at, .value = 2};
         break;
       case 8:
         r = one_of(p, j, OWN, ARRAY);
         if (r == MAXI)
           continue;
-        i = (Inst){.op = COPY, .type = OWN, .at = at, .n = 1};
+        i = (Inst){.op = COPY, .type = OWN, .elem = U64, .at = at, .n = 1};
         i.arg[0] = (uint16_t)r;
         break;
       case 9:
@@ -307,7 +311,7 @@ static void generate(IR *p) {
         r = readable(p, j);
         if (r == MAXI)
           continue;
-        i = (Inst){.op = SLICE, .type = VIEW, .at = at, .n = 3};
+        i = (Inst){.op = SLICE, .type = VIEW, .elem = U64, .at = at, .n = 3};
         i.arg[0] = (uint16_t)r;
         break;
       case 13:
@@ -315,7 +319,7 @@ static void generate(IR *p) {
         r = writable(p, j);
         if (r == MAXI)
           continue;
-        i = (Inst){.op = BORROW, .type = LOAN, .at = at, .n = 3};
+        i = (Inst){.op = BORROW, .type = LOAN, .elem = U64, .at = at, .n = 3};
         i.arg[0] = (uint16_t)r;
         break;
       case 15:
@@ -332,7 +336,7 @@ static void generate(IR *p) {
         q = writable(p, j);
         if (q == MAXI)
           continue;
-        i = (Inst){.op = SET, .at = at, .n = 3};
+        i = (Inst){.op = SET, .elem = U64, .at = at, .n = 3};
         i.arg[0] = (uint16_t)q;
         break;
       }
@@ -418,7 +422,7 @@ static void reversed(IR *p, bool defined) {
                  .first = p->count,
                  .term = b == 1 ? RETURN : JUMP,
                  .to = (uint16_t)(b - 1)};
-    Inst i = {.op = EQ, .type = BOOL, .at = at, .n = 2};
+    Inst i = {.op = EQ, .type = BOOL, .elem = U64, .at = at, .n = 2};
     p->ins[p->count++] = i;
     k->end = p->count;
   }

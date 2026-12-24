@@ -19,6 +19,8 @@ void *__wrap_calloc(size_t, size_t);
 void __wrap_free(void *);
 static unsigned countdown, made;
 static int outstanding;
+/* The bytes of the largest calloc since it was last cleared. */
+static size_t largest;
 static void *count(void *p) {
   outstanding += p != NULL;
   return p;
@@ -31,6 +33,8 @@ void *__wrap_malloc(size_t n) {
   return fails() ? NULL : count(__real_malloc(n));
 }
 void *__wrap_calloc(size_t n, size_t m) {
+  if (n * m > largest)
+    largest = n * m;
   return fails() ? NULL : count(__real_calloc(n, m));
 }
 void __wrap_free(void *p) {
@@ -38,7 +42,66 @@ void __wrap_free(void *p) {
   __real_free(p);
 }
 
+/* Typed storage and aggregates: the compiler's and the interpreter's host
+   failures, then the bytes one buffer of each width asks for. */
+static void typed(void) {
+  const char *s = "enum E:u8{A=1,B=2}struct P{x:u8,e:E}struct Q{p:P,n:u32}"
+                  "fn f(x:u8[],q:Q)->Q{let mut r=q r.p.x=x[0] r}"
+                  "fn w(x,v){x[4]=v 0}"
+                  "fn main()->u64{let mut a=array(u8,3) a[0]=7u8 let b=copy(a) "
+                  "region{let mut c=alloc(u16,5) let n=w(c[..],1u16) "
+                  "let q=f(a[..],Q{p:P{x:b[0],e:E::B},n:9u32}) "
+                  "return cast(u64,q.p.x)+cast(u64,c[4])+cast(u64,q.n)}}";
+  Error e;
+  Program *p = NULL;
+  for (unsigned k = 1; !p; k++) {
+    countdown = k;
+    made = 0;
+    p = compile((const unsigned char *)s, strlen(s), &e);
+    if (!p)
+      REQUIRE(made >= k && e.code == 4 && !outstanding);
+    REQUIRE(k < 64);
+  }
+  unsigned region = 0;
+  for (unsigned k = 1;; k++) {
+    countdown = k;
+    uint64_t value = 0;
+    bool ok = evaluate(p, &value, &e);
+    REQUIRE(outstanding == 1 && k < 64);
+    if (ok) {
+      REQUIRE(value == 17);
+      break;
+    }
+    REQUIRE(e.code == 4 || e.code == 406);
+    region += e.code == 406;
+  }
+  REQUIRE(region == 1);
+  countdown = 0;
+  release(p);
+  REQUIRE(!outstanding);
+  static const struct {
+    const char *type;
+    size_t bytes;
+  } widths[] = {{"u8", 1}, {"bool", 1}, {"i16", 2}, {"u32", 4}, {"u64", 8}};
+  for (unsigned i = 0; i < sizeof widths / sizeof *widths; i++) {
+    char source[128];
+    snprintf(source, sizeof source,
+             "fn main()->u64{region{let a=alloc(%s,1048576) return len(a)}}",
+             widths[i].type);
+    p = compile((const unsigned char *)source, strlen(source), &e);
+    REQUIRE(p);
+    largest = 0;
+    uint64_t value = 0;
+    REQUIRE(evaluate(p, &value, &e) && value == 1048576);
+    /* Elements are stored at their own width, so the buffer is the largest
+       request and exceeds the element bytes by less than one word. */
+    REQUIRE(largest >= value * widths[i].bytes);
+    REQUIRE(largest < value * widths[i].bytes + 8);
+    release(p);
+  }
+}
 int main(void) {
+  typed();
   const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
                   "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";

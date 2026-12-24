@@ -10,6 +10,7 @@ static bool condition(Parser *p, Value *v) {
 }
 static void declare(Parser *p, unsigned id, Bind b) {
   p->bind[id] = b;
+  p->naming = 0;
   p->scope[p->nscope++] = (uint16_t)id;
 }
 static bool block(Parser *p, unsigned depth) {
@@ -35,12 +36,14 @@ static bool constant(Parser *p, uint64_t value, Span at, uint16_t *out) {
   i.value = value;
   return push(p, i, out);
 }
-/* [a, b, c]: the array is made first, then each element is stored in order. */
-static bool literal(Parser *p, uint16_t *out) {
+/* [a, b, c]: the array is made first, then each element is stored in order. The
+   first element names the element type. */
+static bool literal(Parser *p, uint16_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
+  *elem = U64;
   if (!cells(p, 0, at) ||
-      !push(p, (Inst){.op = ARRAY, .type = OWN, .at = at}, out))
+      !push(p, (Inst){.op = ARRAY, .type = OWN, .elem = U64, .at = at}, out))
     return false;
   uint64_t n = 0;
   if (take(p, ']'))
@@ -53,8 +56,16 @@ static bool literal(Parser *p, uint16_t *out) {
       return false;
     if (!expression(p, &v, 0))
       return false;
-    if (!is(p, &v, U64))
+    if (!n) {
+      if (declared(p->ir, settle(&p->types, v.type)))
+        return fail(p, 221, v.at, "unsupported element type");
+      if (!within(p, &v, PRIMITIVE))
+        return fail(p, 208, v.at, "type mismatch");
+      *elem = v.type;
+      p->ir->ins[*out].elem = fixed(p, v.type);
+    } else if (!is(p, &v, *elem))
       return fail(p, 208, v.at, "type mismatch");
+    i.elem = fixed(p, *elem);
     i.arg[2] = v.reg;
     if (!push(p, i, NULL))
       return false;
@@ -63,28 +74,52 @@ static bool literal(Parser *p, uint16_t *out) {
   } while (take(p, ','));
   return need(p, ']');
 }
-static bool zeroed(Parser *p, uint16_t *out) {
+/* The optional `T,` of array(T, n) and alloc(T, n). A name that spells a type
+   is an element type only when a comma follows, so alloc(n) keeps its meaning.
+ */
+static bool element_type(Parser *p, uint16_t *out) {
+  unsigned t = type_here(p);
+  *out = U64;
+  if (!t)
+    return true;
+  Span at = p->tok;
+  unsigned kind = p->kind;
+  advance(p);
+  if (p->kind != ',') {
+    p->tok = at;
+    p->kind = kind;
+    return true;
+  }
+  advance(p);
+  if (!is_primitive(t))
+    return fail(p, 221, at, "unsupported element type");
+  *out = (uint16_t)t;
+  return true;
+}
+static bool zeroed(Parser *p, uint16_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
-  if (!need(p, '('))
+  if (!need(p, '(') || !element_type(p, elem))
     return false;
   Span size = p->tok;
-  if (!take(p, TK_NUM))
+  if (p->kind != TK_NUM)
     return fail(p, 104, size, "expected expression");
   uint64_t n = 0;
-  for (unsigned j = size.start; j < size.end; j++) {
-    n = n * 10 + (unsigned)(p->src[j] - '0');
-    if (n > ARRAY_CELLS)
-      return fail(p, 2, size, "array element limit");
-  }
-  Inst i = {.op = ARRAY, .type = OWN, .at = at};
+  unsigned char suffix = 0;
+  bool fits = number_value(p, size, &n, &suffix);
+  advance(p);
+  if (suffix && suffix != U64)
+    return fail(p, 208, size, "type mismatch");
+  if (!fits || n > ARRAY_CELLS)
+    return fail(p, 2, size, "array element limit");
+  Inst i = {.op = ARRAY, .type = OWN, .elem = (unsigned char)*elem, .at = at};
   i.value = n;
   if (!need(p, ')') || !cells(p, n, size) || !push(p, i, out))
     return false;
   p->cells += n;
   return true;
 }
-static bool copied(Parser *p, uint16_t *out) {
+static bool copied(Parser *p, uint16_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   if (!need(p, '('))
@@ -101,77 +136,87 @@ static bool copied(Parser *p, uint16_t *out) {
     return fail(p, 208, where, "type mismatch");
   while (s->op == COPY)
     s = &p->ir->ins[s->arg[0]];
-  Inst i = {.op = COPY, .type = OWN, .at = at, .n = 1};
+  *elem = b.elem;
+  Inst i = {
+      .op = COPY, .type = OWN, .elem = fixed(p, b.elem), .at = at, .n = 1};
   i.arg[0] = b.index;
   if (!need(p, ')') || !cells(p, s->value, where) || !push(p, i, out))
     return false;
   p->cells += s->value;
   return true;
 }
-static bool allocation(Parser *p, uint16_t *out) {
+static bool allocation(Parser *p, uint16_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   if (!p->nopen)
     return fail(p, 217, at, "allocation outside a region");
-  if (!need(p, '('))
+  if (!need(p, '(') || !element_type(p, elem))
     return false;
   Value v;
   if (!expression(p, &v, 0))
     return false;
   if (!is(p, &v, U64))
     return fail(p, 208, v.at, "type mismatch");
-  Inst i = {.op = ALLOC, .type = OWN, .at = at, .n = 1};
+  Inst i = {
+      .op = ALLOC, .type = OWN, .elem = (unsigned char)*elem, .at = at, .n = 1};
   i.target = p->open[p->nopen - 1];
   i.arg[0] = v.reg;
   return need(p, ')') && push(p, i, out);
 }
 /* Binds new owning storage. The binding is the only name it ever has. */
-static bool owner(Parser *p, unsigned id, bool mut, unsigned char declared) {
+static bool owner(Parser *p, unsigned id, bool mut, unsigned char declared_) {
   Bind b = {.type = OWN, .mut = mut};
-  if (declared)
+  if (declared_)
     return fail(p, 208, p->tok, "type mismatch");
   if (++p->ir->terms > TERMS)
     return fail(p, 2, p->tok, "too many terms");
-  bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index)
-            : p->kind == TK_ARRAY ? zeroed(p, &b.index)
-            : p->kind == TK_COPY  ? copied(p, &b.index)
-                                  : literal(p, &b.index);
+  bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index, &b.elem)
+            : p->kind == TK_ARRAY ? zeroed(p, &b.index, &b.elem)
+            : p->kind == TK_COPY  ? copied(p, &b.index, &b.elem)
+                                  : literal(p, &b.index, &b.elem);
   if (ok)
     declare(p, id, b);
   return ok;
+}
+/* A value type annotation is never followed by a bracket. */
+static bool annotation(Parser *p, unsigned char *out) {
+  return type(p, out) &&
+         (p->kind != '[' || fail(p, 202, p->tok, "expected a type name"));
 }
 static bool let(Parser *p) {
   advance(p);
   Bind b = {.mut = take(p, TK_MUT)};
   Span at = p->tok;
   unsigned id;
-  unsigned char declared = 0;
+  unsigned char declared_ = 0;
   if (!name(p, &id))
     return false;
-  if (p->bind[id].type)
+  if (p->bind[id].type || p->bind[id].nominal)
     return fail(p, 207, at, "duplicate binding");
-  if (take(p, ':') && !type(p, &declared))
+  p->naming = id + 1;
+  if (take(p, ':') && !annotation(p, &declared_))
     return false;
   Value v = {0};
   bool value = take(p, '=');
   if (value && (p->kind == TK_ALLOC || p->kind == TK_ARRAY ||
                 p->kind == TK_COPY || p->kind == '['))
-    return owner(p, id, b.mut, declared);
-  if (!value && (!b.mut || !declared))
+    return owner(p, id, b.mut, declared_);
+  if (!value && (!b.mut || !declared_))
     return need(p, '=');
   if (value) {
     if (!expression(p, &v, 0))
       return false;
-    if (declared && !is(p, &v, declared))
+    if (declared_ && !is(p, &v, declared_))
       return fail(p, 208, v.at, "type mismatch");
   }
-  b.type = declared ? declared : v.type;
+  b.type = declared_ ? declared_ : v.type;
+  b.elem = v.elem;
   b.index = v.reg;
   b.root = v.root;
-  if (b.mut && !constrain(&p->types, b.type, SCALAR))
+  if (b.mut && !constrain(&p->types, b.type, VALUES))
     return fail(p, 214, at, "a view binding cannot be mutable");
   if (b.mut) {
-    if (!new_slot(p, decided(&p->types, b.type), at, &b.index))
+    if (!new_slot(p, fixed(p, b.type), at, &b.index))
       return false;
     if (value) {
       if (!store(p, b.index, v.reg, at))
@@ -202,14 +247,55 @@ static bool assignment(Parser *p, unsigned id, Span at) {
   initialize(p, b.index);
   return true;
 }
+/* name.a.b = value: the value, then the struct is read, rebuilt from the inside
+   out and stored whole. */
+static bool field_store(Parser *p, unsigned id, Span at, const Path *path_) {
+  Bind b = p->bind[id];
+  if (!b.mut)
+    return fail(p, 209, at, "binding is not mutable");
+  if (!initialized(p, b.index))
+    return fail(p, 210, at, "binding may be uninitialized");
+  advance(p);
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (!is(p, &v, path_->type[path_->n]))
+    return fail(p, 208, v.at, "type mismatch");
+  uint16_t holder[TYPE_NEST], value = v.reg;
+  Inst load = {.op = LOAD, .type = path_->type[0], .at = at, .target = b.index};
+  if (!push(p, load, &holder[0]))
+    return false;
+  for (unsigned k = 1; k < path_->n; k++) {
+    Inst i = {.op = FIELD,
+              .type = path_->type[k],
+              .at = at,
+              .n = 1,
+              .target = path_->member[k - 1]};
+    i.arg[0] = holder[k - 1];
+    if (!push(p, i, &holder[k]))
+      return false;
+  }
+  for (unsigned k = path_->n; k > 0; k--) {
+    Inst i = {.op = INSERT,
+              .type = path_->type[k - 1],
+              .at = at,
+              .n = 2,
+              .target = path_->member[k - 1]};
+    i.arg[0] = holder[k - 1];
+    i.arg[1] = value;
+    if (!push(p, i, &value))
+      return false;
+  }
+  return store(p, b.index, value, at);
+}
 /* name[index] = value, with '=' the current token. A view in scope freezes the
    storage it reads until the end of its block. */
 static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
   Bind b = p->bind[id];
-  bool owner = b.type == OWN;
-  if (!owner && !b.lend)
+  bool owner_ = b.type == OWN;
+  if (!owner_ && !b.lend)
     return fail(p, 215, at, "cannot write through a read-only view");
-  if (owner && !b.mut)
+  if (owner_ && !b.mut)
     return fail(p, 209, at, "binding is not mutable");
   if (a->slice)
     return fail(p, 102, p->tok, "unexpected token");
@@ -220,9 +306,9 @@ static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
   Value v;
   if (!expression(p, &v, 0))
     return false;
-  if (!is(p, &v, U64))
+  if (!is(p, &v, b.elem))
     return fail(p, 208, v.at, "type mismatch");
-  Inst i = {.op = SET, .at = a->at, .n = 3};
+  Inst i = {.op = SET, .at = a->at, .elem = fixed(p, b.elem), .n = 3};
   i.arg[0] = b.index;
   i.arg[1] = a->index;
   i.arg[2] = v.reg;
@@ -387,6 +473,14 @@ static bool statement(Parser *p, unsigned depth) {
         return fail(p, 102, at, "unexpected token");
       return element_store(p, id, at, &a);
     }
+    if (p->kind == '.') {
+      Path path_;
+      if (!path(p, id, at, &path_))
+        return false;
+      if (p->kind != '=')
+        return fail(p, 102, at, "unexpected token");
+      return field_store(p, id, at, &path_);
+    }
     if (p->kind != '=')
       return fail(p, 102, at, "unexpected token");
     return assignment(p, id, at);
@@ -433,6 +527,21 @@ static bool body(Parser *p) {
         if (!element(p, &a, at, &p->parsed_value))
           return false;
         p->parsed = true;
+      } else if (p->kind == '.') {
+        Path path_;
+        if (!path(p, id, at, &path_))
+          return false;
+        if (p->kind == '=') {
+          if (!field_store(p, id, at, &path_))
+            return false;
+          continue;
+        }
+        p->ir->terms += 1 + path_.n;
+        if (p->ir->terms > TERMS)
+          return fail(p, 2, at, "too many terms");
+        if (!path_value(p, id, at, &path_, path_.n, &p->parsed_value))
+          return false;
+        p->parsed = true;
       } else {
         p->pending = true;
         p->pending_id = id;
@@ -451,8 +560,8 @@ static bool body(Parser *p) {
   advance(p);
   return true;
 }
-/* name, name: type, name: u64[] or name: mut u64[]. Without a type the uses of
-   the parameter and its callers decide both type and access. */
+/* name, name: type, name: T[] or name: mut T[]. Without a type the uses of the
+   parameter and its callers decide both type and access. */
 static bool parameter(Parser *p) {
   Span at = p->tok;
   unsigned id, position = p->fn->arity;
@@ -460,30 +569,30 @@ static bool parameter(Parser *p) {
   Bind b = {0};
   if (!name(p, &id))
     return false;
-  if (p->bind[id].type)
+  if (p->bind[id].type || p->bind[id].nominal)
     return fail(p, 207, at, "duplicate binding");
   if (p->kind == ',' || p->kind == ')') {
     b.type = variable(&p->types, p->ir->nf, position, ANY);
+    b.elem = variable(&p->types, p->ir->nf, ELEMENT + position, PRIMITIVE);
     b.lend = true;
     p->fn->inferred |= (uint16_t)(1u << position);
   } else {
     if (!need(p, ':'))
       return false;
     b.lend = take(p, TK_MUT);
-    if (p->kind == TK_ID && word(p, "u64")) {
-      advance(p);
-      i.type = U64;
-      if (b.lend && p->kind != '[')
-        return need(p, '[');
-      if (take(p, '[')) {
-        if (!need(p, ']'))
-          return false;
-        i.type = b.lend ? LOAN : VIEW;
-      }
-    } else if (b.lend)
-      return fail(p, p->kind == TK_ID ? 202 : 103, p->tok, "expected u64[]");
-    else if (!type(p, &i.type))
+    Span where = p->tok;
+    if (!type(p, &i.type))
       return false;
+    if (b.lend && p->kind != '[')
+      return need(p, '[');
+    if (take(p, '[')) {
+      if (!need(p, ']'))
+        return false;
+      if (!is_primitive(i.type))
+        return fail(p, 221, where, "unsupported element type");
+      b.elem = i.elem = i.type;
+      i.type = b.lend ? LOAN : VIEW;
+    }
     b.type = i.type == LOAN ? VIEW : i.type;
   }
   if (!push(p, i, &b.index))
@@ -498,6 +607,215 @@ static void access_modes(Parser *p) {
     if (p->exclusive >> x & 1)
       p->ir->ins[p->fn->first + x].type = LOAN;
 }
+/* Struct values whose type was open when they were made could not be counted
+   then, so a program with open types is counted again as a whole. */
+static bool members_fit(Parser *p) {
+  const IR *r = p->ir;
+  if (!p->types.used || !r->nt)
+    return true;
+  unsigned members = 0;
+  for (unsigned s = 0; s < r->ns; s++)
+    if (is_struct(r, r->slots[s]))
+      members += p->layout.type[r->slots[s] - TYPE_FIRST].leaves;
+  if (members > AGG_CELLS)
+    return fail(p, 2, r->f[r->nf - 1].name, "aggregate storage limit");
+  for (unsigned j = 0; j < r->count; j++) {
+    const Inst *i = &r->ins[j];
+    if (is_struct(r, i->type))
+      members += p->layout.type[i->type - TYPE_FIRST].leaves;
+    if (members > AGG_CELLS)
+      return fail(p, 2, i->at, "aggregate storage limit");
+  }
+  return true;
+}
+static bool same_text(const Parser *p, Span a, Span b) {
+  return a.end - a.start == b.end - b.start &&
+         !memcmp(p->src + a.start, p->src + b.start, a.end - a.start);
+}
+/* name: type, ... } of a struct. */
+static bool fields(Parser *p, Type *t) {
+  IR *r = p->ir;
+  t->first = (uint16_t)r->nfields;
+  while (p->kind != '}') {
+    Span where = p->tok;
+    unsigned id;
+    if (!name(p, &id))
+      return false;
+    for (unsigned j = t->first; j < r->nfields; j++)
+      if (r->field_name[j] == id)
+        return fail(p, 207, where, "duplicate field");
+    if (!need(p, ':'))
+      return false;
+    if (p->kind == TK_ID && same_text(p, p->tok, t->name))
+      return fail(p, 221, p->tok, "recursive type");
+    unsigned char ft;
+    if (!type(p, &ft))
+      return false;
+    if (p->kind == '[')
+      return fail(p, 221, p->tok, "unsupported field type");
+    if (t->count == MEMBERS || r->nfields == FIELDS)
+      return fail(p, 2, where, "field limit");
+    r->field_type[r->nfields] = ft;
+    r->field_name[r->nfields++] = (uint16_t)id;
+    t->count++;
+    if (!take(p, ','))
+      break;
+  }
+  return need(p, '}');
+}
+/* Variant = discriminant, ... } of an enum. */
+static bool variants(Parser *p, Type *t) {
+  IR *r = p->ir;
+  t->first = (uint16_t)r->nvariants;
+  while (p->kind != '}') {
+    Span where = p->tok;
+    unsigned id;
+    if (!name(p, &id))
+      return false;
+    for (unsigned j = t->first; j < r->nvariants; j++)
+      if (r->variant_name[j] == id)
+        return fail(p, 207, where, "duplicate variant");
+    if (!need(p, '='))
+      return false;
+    Span digits = p->tok;
+    if (p->kind != TK_NUM)
+      return fail(p, 104, digits, "expected expression");
+    uint64_t value = 0;
+    unsigned char suffix = 0;
+    bool fits = number_value(p, digits, &value, &suffix);
+    advance(p);
+    if (suffix && suffix != t->backing)
+      return fail(p, 208, digits, "type mismatch");
+    if (!fits || value > type_mask(t->backing))
+      return fail(p, 203, digits, "literal outside its type");
+    for (unsigned j = t->first; j < r->nvariants; j++)
+      if (r->variant_value[j] == value)
+        return fail(p, 222, digits, "duplicate discriminant");
+    if (r->nvariants == VARIANTS)
+      return fail(p, 2, where, "variant limit");
+    r->variant_name[r->nvariants] = (uint16_t)id;
+    r->variant_value[r->nvariants++] = value;
+    t->count++;
+    if (!take(p, ','))
+      break;
+  }
+  return need(p, '}');
+}
+/* struct Name { ... } or enum Name: backing { ... } */
+static bool declaration(Parser *p) {
+  IR *r = p->ir;
+  bool record = word(p, "struct");
+  advance(p);
+  Span where = p->tok;
+  unsigned spelled = type_here(p), id;
+  if (!name(p, &id))
+    return false;
+  if (spelled || p->bind[id].nominal || resolve(r, id) >= 0)
+    return fail(p, 207, where, "duplicate type name");
+  if (r->nt == TYPES)
+    return fail(p, 2, where, "type limit");
+  unsigned k = r->nt;
+  Type *t = &r->types[k];
+  *t = (Type){
+      .name = where, .symbol = (uint16_t)id, .kind = record ? STRUCT : ENUM};
+  if (!record) {
+    if (!need(p, ':'))
+      return false;
+    Span at = p->tok;
+    if (!type(p, &t->backing))
+      return false;
+    if (!is_integer(t->backing) || is_signed(t->backing))
+      return fail(p, 221, at, "enum backing type must be unsigned");
+  }
+  if (!need(p, '{') || !(record ? fields(p, t) : variants(p, t)))
+    return false;
+  if (!t->count)
+    return fail(p, 221, where, "empty type");
+  r->nt = k + 1;
+  switch (layout_type(r, k, &p->layout)) {
+  case LAYOUT_OK:
+    break;
+  case LAYOUT_SIZE:
+    return fail(p, 2, where, "aggregate size limit");
+  case LAYOUT_DEPTH:
+    return fail(p, 2, where, "type nesting limit");
+  default:
+    return fail(p, 221, where, "unsupported field type");
+  }
+  p->bind[id].nominal = (unsigned char)(TYPE_FIRST + k);
+  return true;
+}
+static bool function(Parser *p, bool *main_seen) {
+  IR *r = p->ir;
+  if (r->nf == FUNCS)
+    return fail(p, 2, p->tok, "function limit");
+  Span start = p->tok;
+  if (!need(p, TK_FN))
+    return false;
+  if (r->nf && !p->kind)
+    return fail(p, 102, start, "incomplete declaration");
+  Function *f = &r->f[r->nf];
+  *f = (Function){0};
+  f->name = p->tok;
+  f->first = r->count;
+  f->block = r->nb;
+  f->slot = r->ns;
+  p->fn = f;
+  bool main_name = word(p, "main");
+  if (!name(p, &f->symbol))
+    return false;
+  if (resolve(r, f->symbol) >= 0 || p->bind[f->symbol].nominal)
+    return fail(p, 207, f->name, "duplicate function");
+  if (!need(p, '('))
+    return false;
+  while (p->nscope)
+    p->bind[p->scope[--p->nscope]].type = 0;
+  memset(&p->init, 0, sizeof p->init);
+  p->nopen = 0;
+  p->live = true;
+  if (!open_block(p, f->name))
+    return false;
+  if (!take(p, ')')) {
+    do {
+      if (f->arity == ARGS)
+        return fail(p, 206, p->tok, "parameter limit");
+      if (!parameter(p))
+        return false;
+      f->arity++;
+    } while (take(p, ','));
+    if (!need(p, ')'))
+      return false;
+  }
+  if (main_name) {
+    if (f->arity)
+      return fail(p, 206, f->name, "main takes no arguments");
+    *main_seen = true;
+    r->main_id = r->nf;
+  }
+  if (take(p, TK_ARROW)) {
+    Span returns = p->tok;
+    if (!annotation(p, &f->returns))
+      return false;
+    if (main_name && f->returns != U64)
+      return fail(p, 202, returns, "expected u64");
+    p->returns = f->returns;
+  } else {
+    f->inferred |= 1u << RESULT;
+    if (main_name)
+      p->returns = f->returns = U64;
+    else
+      p->returns = variable(&p->types, r->nf, RESULT, VALUES);
+  }
+  p->exclusive = 0;
+  if (!body(p))
+    return false;
+  access_modes(p);
+  f->end = r->count;
+  f->block_end = r->nb;
+  f->slot_end = r->ns;
+  r->nf++;
+  return true;
+}
 static bool file(Parser *p) {
   IR *r = p->ir;
   bool main_seen = false;
@@ -505,82 +823,22 @@ static bool file(Parser *p) {
     return false;
   advance(p);
   do {
-    if (r->nf == FUNCS)
-      return fail(p, 2, p->tok, "function limit");
-    Span declaration = p->tok;
-    if (!need(p, TK_FN))
+    /* struct and enum are words only here, so they remain ordinary names. */
+    bool types = p->kind == TK_ID && (word(p, "struct") || word(p, "enum"));
+    if (!(types ? declaration(p) : function(p, &main_seen)))
       return false;
-    if (r->nf && !p->kind)
-      return fail(p, 102, declaration, "incomplete declaration");
-    Function *f = &r->f[r->nf];
-    *f = (Function){0};
-    f->name = p->tok;
-    f->first = r->count;
-    f->block = r->nb;
-    f->slot = r->ns;
-    p->fn = f;
-    bool main_name = word(p, "main");
-    if (!name(p, &f->symbol))
-      return false;
-    if (resolve(r, f->symbol) >= 0)
-      return fail(p, 207, f->name, "duplicate function");
-    if (!need(p, '('))
-      return false;
-    while (p->nscope)
-      p->bind[p->scope[--p->nscope]].type = 0;
-    memset(&p->init, 0, sizeof p->init);
-    p->nopen = 0;
-    p->live = true;
-    if (!open_block(p, f->name))
-      return false;
-    if (!take(p, ')')) {
-      do {
-        if (f->arity == ARGS)
-          return fail(p, 206, p->tok, "parameter limit");
-        if (!parameter(p))
-          return false;
-        f->arity++;
-      } while (take(p, ','));
-      if (!need(p, ')'))
-        return false;
-    }
-    if (main_name) {
-      if (f->arity)
-        return fail(p, 206, f->name, "main takes no arguments");
-      main_seen = true;
-      r->main_id = r->nf;
-    }
-    if (take(p, TK_ARROW)) {
-      Span returns = p->tok;
-      if (!type(p, &f->returns))
-        return false;
-      if (main_name && f->returns != U64)
-        return fail(p, 202, returns, "expected u64");
-      p->returns = f->returns;
-    } else {
-      f->inferred |= 1u << RESULT;
-      if (main_name)
-        p->returns = f->returns = U64;
-      else
-        p->returns = variable(&p->types, r->nf, RESULT, SCALAR);
-    }
-    p->exclusive = 0;
-    if (!body(p))
-      return false;
-    access_modes(p);
-    f->end = r->count;
-    f->block_end = r->nb;
-    f->slot_end = r->ns;
-    r->nf++;
   } while (p->kind);
   if (!main_seen)
-    return fail(p, 201, r->f[0].name, "missing main");
+    return fail(p, 201, r->nf ? r->f[0].name : r->types[0].name,
+                "missing main");
   Span open;
-  return elaborate(&p->types, r, &open) ||
-         fail(p, 219, open, "type cannot be inferred");
+  if (!elaborate(&p->types, r, &open))
+    return fail(p, 224, open, "type cannot be inferred");
+  return members_fit(p);
 }
 bool parse(IR *ir, const unsigned char *src, Error *err) {
   ir->nf = ir->count = ir->nb = ir->ns = ir->nr = ir->main_id = ir->terms = 0;
+  ir->nt = ir->nfields = ir->nvariants = ir->noperands = 0;
   Parser *p = malloc(sizeof *p);
   if (!p) {
     *err = (Error){4, {0, 0}, "allocation failed"};
@@ -589,7 +847,7 @@ bool parse(IR *ir, const unsigned char *src, Error *err) {
   memset(p, 0, offsetof(Parser, names));
   memset(p->index, 0, sizeof p->index);
   p->types.used = false;
-  p->ir = ir;
+  p->types.ir = p->ir = ir;
   p->src = src;
   p->err = err;
   bool ok = file(p) && !err->code;

@@ -60,8 +60,8 @@ static void value(int line, const char *s, uint64_t want) {
 /* A signature in one line: a letter for each parameter, then the result. Lower
    case is written in the source, upper case inferred. u and b are scalars, s a
    shared and x an exclusive slice. */
-static void shape_of(int line, const char *s, const char *const *want,
-                     unsigned n) {
+static void signatures_are(int line, const char *s, const char *const *want,
+                           unsigned n) {
   Error e;
   Program *p = build(s, &e);
   if (!p) {
@@ -76,9 +76,10 @@ static void shape_of(int line, const char *s, const char *const *want,
     for (unsigned x = 0; x <= f.arity; x++) {
       const Parameter *a = &f.parameters[x];
       bool result = x == f.arity;
-      const char *type = result ? f.returns : a->type;
-      char c = type[0];
-      if (!strcmp(type, "u64[]"))
+      TypeName type = result ? f.returns : a->type;
+      REQUIRE(type.builtin && !(result && type.slice));
+      char c = type.builtin[0];
+      if (type.slice)
         c = a->access == ACCESS_EXCLUSIVE ? 'x' : 's';
       else
         REQUIRE(result || a->access == ACCESS_COPY);
@@ -94,9 +95,40 @@ static void shape_of(int line, const char *s, const char *const *want,
   }
   release(p);
 }
+/* The signature of the first function spelled out: (T,T[],mut T[])->T. */
+static void typed(int line, const char *s, const char *want) {
+  Error e;
+  Program *p = build(s, &e);
+  if (!p) {
+    fprintf(stderr, "line %d: E%03u %u %u\n%s\n", line, e.code, e.at.start,
+            e.at.end, s);
+    exit(1);
+  }
+  Signature f = signature(p, 0);
+  char got[256] = "(";
+  for (unsigned x = 0; x <= f.arity; x++) {
+    TypeName t = x < f.arity ? f.parameters[x].type : f.returns;
+    size_t n = strlen(got);
+    snprintf(got + n, sizeof got - n, "%s%s%.*s%s",
+             x == f.arity ? ")->"
+             : x          ? ","
+                          : "",
+             x < f.arity && f.parameters[x].access == ACCESS_EXCLUSIVE ? "mut "
+                                                                       : "",
+             t.builtin ? (int)strlen(t.builtin)
+                       : (int)(t.declared.end - t.declared.start),
+             t.builtin ? t.builtin : s + t.declared.start, t.slice ? "[]" : "");
+  }
+  if (strcmp(got, want)) {
+    fprintf(stderr, "line %d: %s, want %s\n%s\n", line, got, want, s);
+    exit(1);
+  }
+  release(p);
+}
+#define TYPED(s, want) typed(__LINE__, s, want)
 #define SHAPE(s, ...)                                                          \
-  shape_of(__LINE__, s, (const char *const[]){__VA_ARGS__},                    \
-           sizeof((const char *const[]){__VA_ARGS__}) / sizeof(char *))
+  signatures_are(__LINE__, s, (const char *const[]){__VA_ARGS__},              \
+                 sizeof((const char *const[]){__VA_ARGS__}) / sizeof(char *))
 
 static void inference(void) {
   VALUE("fn add(a, b) {\n    a + b\n}\nfn main() {\n    add(10, 20)\n}\n", 30);
@@ -142,6 +174,176 @@ static void inference(void) {
   AT(401, "fn f(x,y){x", "+", "y}" M "f(18446744073709551615,1)}");
   AT(401, "fn f(x,y){x", "-", "y}" M "f(1,2)}");
 }
+#define D                                                                      \
+  "enum C:u8{A=1,B=2}enum K:u16{Z=0}"                                          \
+  "struct P{x:i32,c:C}struct Q{p:P,n:u8}struct R{n:u16}"
+/* Every declared and built-in type takes part, at its exact width. */
+static void types(void) {
+  static const char *const widths[] = {"u8", "u16", "u32", "u64",
+                                       "i8", "i16", "i32", "i64"};
+  for (unsigned k = 0; k < sizeof widths / sizeof *widths; k++) {
+    const char *w = widths[k];
+    char s[512], want[64];
+    /* From a literal, from an annotation, from a caller and from storage. */
+    snprintf(want, sizeof want, "(%s)->%s", w, w);
+    snprintf(s, sizeof s, "fn f(a){a+1%s}" M "cast(u64,f(2%s))}", w, w);
+    TYPED(s, want);
+    VALUE(s, 3);
+    snprintf(s, sizeof s, "fn f(a){let b:%s=a b}" M "0}", w);
+    TYPED(s, want);
+    snprintf(s, sizeof s, "fn f(a){a}" M "cast(u64,f(7%s))}", w);
+    TYPED(s, want);
+    VALUE(s, 7);
+    snprintf(s, sizeof s, "fn f(a)->%s{a}" M "0}", w);
+    TYPED(s, want);
+    snprintf(want, sizeof want, "(mut %s[],%s)->%s", w, w, w);
+    snprintf(s, sizeof s,
+             "fn f(a,v){a[0]=v a[1]}" M
+             "let mut x=[1%s,5%s,9%s] let r=f(x[1..],3%s) "
+             "cast(u64,x[1])*10+cast(u64,r)}",
+             w, w, w, w);
+    TYPED(s, want);
+    VALUE(s, 39);
+    snprintf(want, sizeof want, "(%s[])->u64", w);
+    snprintf(s, sizeof s, "fn f(a){len(a)}" M "let x=array(%s,4) f(x[1..])}",
+             w);
+    TYPED(s, want);
+    VALUE(s, 3);
+  }
+  /* Operators narrow to the types they accept, and callers decide the rest. */
+  TYPED("fn f(a){-a}" M "let x=f(1i16) 0}", "(i16)->i16");
+  TYPED("fn f(a){~a}" M "let x=f(1u32) 0}", "(u32)->u32");
+  TYPED("fn f(a,n){a<<n}" M "let x=f(1u8,2) 0}", "(u8,u64)->u8");
+  TYPED("fn f(a,b){wrapping_mul(a,b)}" M "let x=f(1i8,2i8) 0}", "(i8,i8)->i8");
+  TYPED("fn f(a,b){a&b|b^a}" M "let x=f(1u16,2u16) 0}", "(u16,u16)->u16");
+  TYPED("fn f(a,b){a<=b}" M "let x=f(1i64,2i64) 0}", "(i64,i64)->bool");
+  TYPED("fn f(a){cast(u8,a)}" M "let x=f(1i64) 0}", "(i64)->u8");
+  TYPED("fn f(a,b){let mut m=a m=b m}" M "let x=f(true,false) 0}",
+        "(bool,bool)->bool");
+  VALUE("fn f(a,b){a/b}" M "if f(-7i32,2i32)==-3i32{return 1} 0}", 1);
+  AT(401, "fn f(a,b){a", "+", "b}" M "cast(u64,f(200u8,100u8))}");
+  AT(401, "fn f(a){", "-", "a}" M "let x=f(-128i8) 0}");
+  AT(408, "fn f(a,n){a", ">>", "n}" M "cast(u64,f(1u8,8))}");
+  AT(407, "fn f(a){", "cast", "(u8,a)}" M "cast(u64,f(256u16))}");
+  /* Enums. */
+  TYPED(D "fn f(a){a==C::A}" M "0}", "(C)->bool");
+  TYPED(D "fn f(a,b){a!=b}" M "let x=f(K::Z,K::Z) 0}", "(K,K)->bool");
+  TYPED(D "fn f(a){cast(u8,a)}" M "let x=f(C::B) 0}", "(C)->u8");
+  TYPED(D "fn f(a){cast(C,a)}" M "0}", "(u8)->C");
+  TYPED(D "fn f(){C::B}" M "0}", "()->C");
+  AT(409, D "fn f(a){", "cast", "(C,a)}" M "let x=f(3u8) 0}");
+  AT(208, D "fn f(a){cast(u8,a)}" M "let x=f(", "K", "::Z) 0}");
+  AT(208, D "fn f(a){cast(u8,a)}" M "let x=f(", "true", ") 0}");
+  AT(208, D "fn f(a,b){a<b}" M "let x=f(", "C", "::A,C::B) 0}");
+}
+/* Structs are values, and a field read decides an open type if one struct has
+   that field. */
+static void records(void) {
+  TYPED(D "fn f(a){a.x}" M "0}", "(P)->i32");
+  TYPED(D "fn f(a){a.p.c}" M "0}", "(Q)->C");
+  TYPED(D "fn f(a){a.p}" M "0}", "(Q)->P");
+  TYPED(D "fn f(a){let q=a q.c}" M "0}", "(P)->C");
+  TYPED(D "fn f(a,b){P{x:a,c:b}}" M "0}", "(i32,C)->P");
+  TYPED(D "fn f(a){a}" M "let r=f(R{n:1u16}) 0}", "(R)->R");
+  TYPED(D "fn f(a,v){let mut m=a m.x=v m}" M "0}", "(P,i32)->P");
+  TYPED(D "fn f(a,v){let mut m=a m=R{n:v} m.n}" M "0}", "(R,u16)->u16");
+  TYPED(D "fn f(a){let t:R=a a.n}" M "0}", "(R)->u16");
+  VALUE(D "fn swap(q,v){let mut m=q m.p.x=v m} fn get(q){q.p.x}" M
+          "let q=Q{p:P{x:1i32,c:C::A},n:2u8} "
+          "cast(u64,get(swap(q,40i32))+get(q))}",
+        41);
+  /* n is a field of Q and of R, so reading it decides nothing. */
+  AT(224, D "fn f(a){a", ".", "n}" M "let x=f(R{n:1u16}) 0}");
+  AT(219, D "fn f(a){a.", "z", "}" M "0}");
+  AT(219, D "fn f(a){let y=a.p a.", "x", "}" M "0}");
+  AT(208, D "fn f(a){let y=a+1 a", ".", "x}" M "0}");
+  AT(208, "fn f(a){let y=a+1 a", ".", "x}" M "0}");
+  AT(219, "fn f(a){a.", "x", "}" M "0}");
+  AT(208, D "fn f(a){let n=len(a) a", ".", "x}" M "0}");
+  AT(208, D "fn f(a){let y=a.x ", "a", "[0]}" M "0}");
+  AT(208, D "fn f(a){let y=a.x a", "==", "a}" M "0}");
+  AT(208, D "fn f(a){a.x}" M "let y=f(", "R", "{n:1u16}) 0}");
+  AT(209, D "fn f(a){", "a", ".x=1i32 0}" M "0}");
+  /* A struct declared later cannot be what an earlier use meant. */
+  AT(208, D "fn f(a){a.x} struct L{x:u8}" M "let y=f(", "L", "{x:1u8}) 0}");
+}
+/* Element types are inferred on their own and never mix. */
+static void elements(void) {
+  TYPED("fn f(a){a[0]+1u8}" M "0}", "(u8[])->u8");
+  TYPED("fn f(a){let s=a[1..] !s[0]}" M "0}", "(bool[])->bool");
+  TYPED("fn f(a,b){a[0]=b[0] 0}" M
+        "let mut x=[1i8] let y=[2i8] f(x[..],y[..])}",
+        "(mut i8[],i8[])->u64");
+  TYPED("fn f(a,v){let x=[v,a[0]] x[0]}" M "let y=[2u32] let r=f(y[..],1u32) "
+        "0}",
+        "(u32[],u32)->u32");
+  TYPED("fn f(v){let mut x=[v] let y=copy(x) x[0]=y[0] let s=x[..] s[0]}" M
+        "let r=f(-1i32) 0}",
+        "(i32)->i32");
+  TYPED("fn f(n){region{let mut b=alloc(u8,n) b[0]=1u8 return b[0]}}" M "0}",
+        "(u64)->u8");
+  TYPED("fn f(a:mut u8[],v){a[0]=v 0}" M "0}", "(mut u8[],u8)->u64");
+  /* Elements decided by a second function's use of the same loan. */
+  TYPED("fn f(a){len(a)} fn g(b){let n=f(b) b[0]+1i16}" M "0}", "(i16[])->u64");
+  TYPED("fn f(a){len(a)} fn g(b){let n=b[0]+1i16 f(b)}" M "0}", "(i16[])->u64");
+  /* A slice may be known long before its elements. */
+  VALUE("fn n(a){len(a)} fn m(b){n(b)+n(b[1..])}" M
+        "let x=[true,false] m(x[..])}",
+        3);
+  VALUE("fn f(a){a[0]=a[0]+100u8 0}" M
+        "let mut x=[1u8,2u8] let n=f(x[1..]) cast(u64,x[1])*1000+"
+        "cast(u64,x[0])}",
+        102001);
+  AT(401, "fn f(a){a[0]=a[0]", "+", "200u8 0}" M "let mut x=[100u8] f(x[..])}");
+  AT(224, "fn f(", "a", "){len(a)}" M "0}");
+  AT(224, "fn f(x:u8[],", "a", "){let s=a[..] len(s)}" M "0}");
+  AT(208, "fn f(a){let x=a[0]+1u8 a[0]", "+", "1}" M "0}");
+  AT(208, "fn f(a){a[0]=1u8 a[0]=", "1", " 0}" M "0}");
+  AT(208, "fn f(a){len(a)}" M "let x=[1u8] let y=[1] f(x[..])+f(", "y",
+     "[..])}");
+  AT(208, "fn f(a:u8[]){len(a)} fn g(b){let n=f(b) f(b)}" M "let y=[1i8] g(",
+     "y", "[..])}");
+  AT(208, "fn f(a:mut u8[]){len(a)}" M "let mut y=[1i8] f(", "y", "[..])}");
+  AT(221, D "fn f(v){let y=v.x let a=[", "v", "] 0}" M "0}");
+  AT(208, D "fn f(v){let a=[v] let y=v", ".", "x 0}" M "0}");
+  AT(208, D "fn f(v){let a=[v] 0}" M "f(", "C", "::A)}");
+  AT(208, "fn f(a){let n=len(a) let x=[", "a", "] 0}" M "0}");
+  AT(221, D "fn f(a:mut ", "P", "[]){0}" M "0}");
+  /* Loans keep their rules whatever the element type. */
+  AT(223, "fn w(a,b){a[0]=b[0] 0}" M "let mut x=[1u8] w(", "x", "[..],x[..])}");
+  AT(225, "fn w(a){a[0]=1u8 0}" M "let x=[1u8] w(", "x", "[..])}");
+}
+/* Scalar members of structs whose type was open are still counted. */
+static void members(void) {
+  static char s[BYTES + 1];
+  /* The limit must fall at the same program with and without the types. */
+  unsigned most[2] = {0};
+  for (unsigned open = 0; open < 2; open++)
+    for (unsigned loads = 1; loads < 80; loads++) {
+      size_t n = 0;
+#define SAY(...) n += (size_t)snprintf(s + n, sizeof s - n, __VA_ARGS__)
+      SAY("struct A{");
+      for (unsigned k = 0; k < MEMBERS; k++)
+        SAY("a%u:u8,", k);
+      SAY("}struct B{");
+      for (unsigned k = 0; k < 8; k++)
+        SAY("b%u:A,", k);
+      SAY("}fn f(x%s)->B{let mut m=x ", open ? "" : ":B");
+      for (unsigned k = 0; k < loads; k++)
+        SAY("m=m ");
+      SAY("m} fn main()->u64{0}");
+#undef SAY
+      Error e;
+      Program *p = build(s, &e);
+      if (p)
+        most[open] = loads;
+      else
+        REQUIRE(e.code == 2);
+      release(p);
+    }
+  /* The parameter, the slot, the last load and one per assignment. */
+  REQUIRE(most[0] == AGG_CELLS / 256 - 3 && most[1] == most[0]);
+}
 static void conflicts(void) {
   /* One signature per function: the use that disagrees is the one refused. */
   AT(208, "fn id(x){x}" M "if id(true){return id(", "1", ")} 0}");
@@ -166,13 +368,13 @@ static void conflicts(void) {
   AT(205, M, "g", "(1)} fn g(x){x}");
 }
 static void unresolved(void) {
-  AT(219, "fn f(", "x", "){0}" M "0}");
-  AT(219, "fn f(a,", "x", "){a+1}" M "0}");
-  AT(219, "fn id(", "x", "){x}" M "0}");
-  AT(219, "fn a(", "x", "){x} fn b(y){a(y)}" M "0}");
-  AT(219, "fn f(", "x", ",y){let mut r=x r=y r}" M "0}");
+  AT(224, "fn f(", "x", "){0}" M "0}");
+  AT(224, "fn f(a,", "x", "){a+1}" M "0}");
+  AT(224, "fn id(", "x", "){x}" M "0}");
+  AT(224, "fn a(", "x", "){x} fn b(y){a(y)}" M "0}");
+  AT(224, "fn f(", "x", ",y){let mut r=x r=y r}" M "0}");
   /* Every parameter comes before its function's result, in source order. */
-  AT(219, "fn f(x:u64,", "y", "){y} fn g(z){z}" M "0}");
+  AT(224, "fn f(x:u64,", "y", "){y} fn g(z){z}" M "0}");
   /* A result alone cannot stay open: something was returned. */
   VALUE("fn f(){1} fn g(){f()}" M "0}", 0);
   /* Missing main is reported first. */
@@ -182,7 +384,8 @@ static void syntax(void) {
   AT(102, "fn f(x ", "u64", "){0}" M "0}");
   AT(102, "fn f(x:mut u64", ",", "y){0}" M "0}");
   AT(102, "fn f(x:mut u64", ")", "{0}" M "0}");
-  AT(202, "fn f(x:mut ", "bool", "){0}" M "0}");
+  AT(102, "fn f(x:mut bool", ")", "{0}" M "0}");
+  AT(202, "fn f(x:mut ", "wat", "[]){0}" M "0}");
   AT(103, "fn f(x:mut ", "[", "]){0}" M "0}");
   AT(103, "fn f(", "mut", " x){0}" M "0}");
   AT(103, "fn f(x,", ")", "{0}" M "0}");
@@ -253,38 +456,38 @@ static void ownership(void) {
 #define W2 "fn w(a,b){a[0]=b[0] 0} "
 #define R "fn r(a){a[0]} "
 static void rejected(void) {
-  /* E218: something else can reach the storage during the call. */
-  AT(218, W2 M "let mut x=[1] w(", "x", "[..],x[..])}");
-  AT(218, W2 M "let mut x=[1,2] w(", "x", "[..1],x[1..])}"); /* disjoint */
-  AT(218, "fn w(b,a){a[0]=b[0] 0}" M "let mut x=[1] w(x[..],", "x", "[..])}");
-  AT(218, "fn w(a,b){a[0]=1 b[0]=1 0}" M "let mut x=[1] w(", "x",
+  /* E223: something else can reach the storage during the call. */
+  AT(223, W2 M "let mut x=[1] w(", "x", "[..],x[..])}");
+  AT(223, W2 M "let mut x=[1,2] w(", "x", "[..1],x[1..])}"); /* disjoint */
+  AT(223, "fn w(b,a){a[0]=b[0] 0}" M "let mut x=[1] w(x[..],", "x", "[..])}");
+  AT(223, "fn w(a,b){a[0]=1 b[0]=1 0}" M "let mut x=[1] w(", "x",
      "[..],x[..])}");
-  AT(218, W M "let mut x=[1] let s=x[..] let n=w(", "x", "[..]) s[0]}");
-  AT(218, W M "let mut x=[1] let s=x[..] w(", "x", "[..])}"); /* lexical */
-  AT(218, W M "let mut x=[1] let s=x[..] let t=s[..] if true{let n=w(", "x",
+  AT(223, W M "let mut x=[1] let s=x[..] let n=w(", "x", "[..]) s[0]}");
+  AT(223, W M "let mut x=[1] let s=x[..] w(", "x", "[..])}"); /* lexical */
+  AT(223, W M "let mut x=[1] let s=x[..] let t=s[..] if true{let n=w(", "x",
      "[..])} 0}");
-  AT(218, W "fn f(a){let s=a w(", "a", ")}" M "let mut x=[1] f(x[..])}");
-  AT(218, W "fn f(a){let s=a[..] w(", "a", "[..])}" M "0}");
-  AT(218, W2 "fn f(a){w(", "a", ",a)}" M "0}");
+  AT(223, W "fn f(a){let s=a w(", "a", ")}" M "let mut x=[1] f(x[..])}");
+  AT(223, W "fn f(a){let s=a[..] w(", "a", "[..])}" M "0}");
+  AT(223, W2 "fn f(a){w(", "a", ",a)}" M "0}");
   /* A shared slice held by an enclosing call that has yet to start. */
-  AT(218, W "fn g(a,n){a[0]+n}" M "let mut x=[1] g(x[..],w(", "x", "[..]))}");
-  AT(218, W "fn g(a,n){a[0]=n 0}" M "let mut x=[1] g(x[..],w(", "x", "[..]))}");
-  AT(218,
+  AT(223, W "fn g(a,n){a[0]+n}" M "let mut x=[1] g(x[..],w(", "x", "[..]))}");
+  AT(223, W "fn g(a,n){a[0]=n 0}" M "let mut x=[1] g(x[..],w(", "x", "[..]))}");
+  AT(223,
      W "fn g(a,n){a[0]+n} fn h(n,m){n+m}" M "let mut x=[1] g(x[..],h(1,h(2,w(",
      "x", "[..]))))}");
   /* A finished inner call holds nothing. */
-  VALUE(R W "fn g(n,a){a[0]+n}" M "let mut x=[7] g(w(x[..]),x[..])}", 1);
+  VALUE(W "fn g(n,a){a[0]+n}" M "let mut x=[7] g(w(x[..]),x[..])}", 1);
   VALUE(R W "fn h(n,m){n+m}" M
             "let mut x=[7] h(r(x[..]),h(w(x[..]),r(x[..])))}",
         8);
-  /* E220: the storage cannot be written by the caller either. */
-  AT(220, W M "let x=[1] w(", "x", "[..])}");
-  AT(220, W M "let mut x=[1] let s=x[..] w(", "s", ")}");
-  AT(220, W M "let mut x=[1] let s=x[..] w(", "s", "[..])}");
-  AT(220, W "fn f(a:u64[]){w(", "a", ")}" M "0}");
-  AT(220, W "fn f(a:u64[]){w(", "a", "[..])}" M "0}");
-  AT(220, W "fn f(a){let s=a w(", "s", ")}" M "0}");
-  AT(220, W M "region{let b=alloc(1) return w(", "b", "[..])}}");
+  /* E225: the storage cannot be written by the caller either. */
+  AT(225, W M "let x=[1] w(", "x", "[..])}");
+  AT(225, W M "let mut x=[1] let s=x[..] w(", "s", ")}");
+  AT(225, W M "let mut x=[1] let s=x[..] w(", "s", "[..])}");
+  AT(225, W "fn f(a:u64[]){w(", "a", ")}" M "0}");
+  AT(225, W "fn f(a:u64[]){w(", "a", "[..])}" M "0}");
+  AT(225, W "fn f(a){let s=a w(", "s", ")}" M "0}");
+  AT(225, W M "region{let b=alloc(1) return w(", "b", "[..])}}");
   /* Stores keep their own rules through a parameter. */
   AT(215, "fn f(a:u64[]){", "a", "[0]=1 0}" M "0}");
   AT(215, "fn f(a){let s=a ", "s", "[0]=1 0}" M "0}");
@@ -331,7 +534,7 @@ static void limits(void) {
   REQUIRE(!build(s, &e) && e.code == 208);
   n = head;
   SAY(M "0}");
-  REQUIRE(!build(s, &e) && e.code == 219 && e.at.start == 6);
+  REQUIRE(!build(s, &e) && e.code == 224 && e.at.start == 6);
 #undef SAY
 }
 static void same_as_annotated(const char *source, FILE *x, FILE *y) {
@@ -355,14 +558,22 @@ static void same_as_annotated(const char *source, FILE *x, FILE *y) {
 }
 
 /* Hostile EryIR. */
-static const char *const shape =
+static const char *const shapes[] = {
     "fn read(a,i){a[i]} "
     "fn put(a,b,n){a[0]=b[0]+n read(a,0)} "
     "fn both(a,b){let n=put(a,b[..],1) let m=put(b[..],a,2) n*10+m} " M
     "let mut x=[1,2] let mut t=0 let mut i=0 let y=[3] "
     "while i<2{region{let mut b=alloc(2) t=t+put(b[i..],x[..],i) "
     "t=t+both(x[..],b[..])%7+put(b[..],y[..],t)} i=i+1} "
-    "let s=x[..] t+read(s,0)}";
+    "let s=x[..] t+read(s,0)}",
+    "enum C:u8{A=1}struct P{n:i16,c:C}"
+    "fn read(a,i){a[i]} "
+    "fn put(a,b,n){a[0]=b[0]+n read(a,0)} "
+    "fn both(a,b){let n=put(a,b[..],1i16) let m=put(b[..],a,2i16) n*10i16+m} " M
+    "let mut x=[1i16,2i16] let mut t=0i16 let mut i=0 let y=[3i16] "
+    "while i<2{region{let mut b=alloc(i16,2) t=t+put(b[i..],x[..],0i16) "
+    "t=t+both(x[..],b[..])%7i16+put(b[..],y[..],t)} i=i+1} let s=x[..] "
+    "let p=P{n:t+read(s,0),c:C::A} cast(u64,p.n)}"};
 static unsigned find(const IR *r, unsigned op, unsigned nth) {
   for (unsigned j = 0; j < r->count; j++)
     if (r->ins[j].op == op && !nth--)
@@ -379,7 +590,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
       exit(1);                                                                 \
     }                                                                          \
   } while (0)
-static void malformed_ir(void) {
+static void malformed_ir(const char *shape) {
   Error e;
   Program *p = build(shape, &e);
   REQUIRE(p);
@@ -411,6 +622,16 @@ static void malformed_ir(void) {
   BAD(ins[borrow].arg[0], (uint16_t)number);
   BAD(ins[borrow].arg[1], (uint16_t)owner);
   BAD(ins[borrow].arg[2], OPS);
+  /* The element type is one for the storage, its windows and the callee. */
+  for (unsigned t = 0; t <= LOAN; t++) {
+    if (t == good->ins[a].elem)
+      continue;
+    BAD(ins[a].elem, (unsigned char)t);
+    BAD(ins[shared].elem, (unsigned char)t);
+    BAD(ins[borrow].elem, (unsigned char)t);
+    BAD(ins[owner].elem, (unsigned char)t);
+    BAD(ins[set].elem, (unsigned char)t);
+  }
   /* Escapes: a loan is an argument and nothing else. */
   BAD(f[2].returns, LOAN);
   BAD(slots[good->f[3].slot], LOAN);
@@ -430,6 +651,38 @@ static void malformed_ir(void) {
   BAD(f[3].inferred, 1);
   REQUIRE(good->ins[x].op == ARRAY);
   free(bad);
+  release(p);
+}
+/* Each element type rule alone, with everything around it consistent. */
+static void element_ir(void) {
+  Error e;
+  Program *p = build("fn w(a:mut i16[],v:i16){a[0]=v 0} fn n(a:u8[]){0}" M
+                     "let mut x=[1i16] w(x[..],2i16)}",
+                     &e);
+  REQUIRE(p && validate(&p->ir));
+  IR *r = &p->ir;
+  unsigned set = find(r, SET, 0), index = r->ins[set].arg[1],
+           unused = r->f[1].first;
+  /* A store of the wrong width, whose value has that width. */
+  Inst was = r->ins[set];
+  REQUIRE(r->ins[index].type == U64);
+  r->ins[set].arg[2] = (uint16_t)index;
+  REQUIRE(!validate(r));
+  r->ins[set].elem = U64;
+  REQUIRE(!validate(r));
+  r->ins[set] = was;
+  /* A parameter nothing reads still needs an element type that can be one. */
+  static const unsigned char wrong[] = {0, OWN, VIEW, LOAN, TYPE_FIRST, 255};
+  for (unsigned mode = VIEW; mode; mode = mode == VIEW ? LOAN : 0)
+    for (unsigned k = 0; k < sizeof wrong; k++) {
+      r->ins[unused].type = (unsigned char)mode;
+      r->ins[unused].elem = wrong[k];
+      REQUIRE(!validate(r));
+      r->ins[unused].elem = I64;
+      REQUIRE(validate(r));
+    }
+  r->ins[unused].type = U8; /* a scalar has none */
+  REQUIRE(!validate(r));
   release(p);
 }
 /* A window made before a call that writes its storage is stale after it. */
@@ -502,11 +755,12 @@ static unsigned pick(unsigned n) {
   return (unsigned)(seed >> 33) % n;
 }
 static bool expected(unsigned code) {
-  return code == 3 || (code >= 401 && code <= 405);
+  return code == 3 || (code >= 401 && code <= 405) ||
+         (code >= 407 && code <= 409);
 }
 /* Whatever the validator accepts must run and emit without memory errors,
    which the sanitizer build observes. */
-static void random_ir(void) {
+static void random_ir(const char *shape) {
   Error e;
   Program *p = build(shape, &e);
   Program *q = malloc(sizeof *q);
@@ -520,14 +774,17 @@ static void random_ir(void) {
       Inst *i = &r->ins[pick(r->count)];
       Block *b = &r->blocks[pick(r->nb)];
       unsigned x = pick(4) ? pick(r->count + 4) : pick(70000);
-      switch (pick(10)) {
+      switch (pick(11)) {
+      case 9:
+        i->elem = (unsigned char)pick(TYPE_FIRST + 2);
+        break;
       case 0:
         i->op = (unsigned char)(pick(2)   ? pick(BORROW + 3)
                                 : pick(2) ? BORROW
                                           : SLICE);
         break;
       case 1:
-        i->type = (unsigned char)pick(LOAN + 2);
+        i->type = (unsigned char)pick(TYPE_FIRST + 2);
         break;
       case 2:
         i->n = (unsigned char)pick(5);
@@ -600,6 +857,13 @@ static void random_source(void) {
                                        "a[0]=1 ",
                                        "x[0]=1 ",
                                        ":u64",
+                                       ":i16",
+                                       ":mut i16[]",
+                                       "1i16",
+                                       "p.n",
+                                       "p",
+                                       "cast(i16,",
+                                       "~",
                                        ":bool",
                                        ":u64[]",
                                        ":mut u64[]",
@@ -617,7 +881,8 @@ static void random_source(void) {
   for (unsigned n = 0; n < 60000; n++) {
     char s[1024];
     /* An open function that some edits happen to decide. */
-    snprintf(s, sizeof s, "%s%s", n % 4 ? "" : "fn g(z){z} ", shape);
+    snprintf(s, sizeof s, "%s%s", n % 4 ? "" : "fn g(z){z} ",
+             shapes[n % 3 == 0]);
     for (unsigned edits = 1 + pick(2); edits; edits--) {
       size_t length = strlen(s), from = pick((unsigned)length + 1),
              gone = pick(2) ? 0 : pick(6),
@@ -643,14 +908,18 @@ static void random_source(void) {
         fprintf(stderr, "E%03u %u %u\n%s\n", e.code, e.at.start, e.at.end, s);
         exit(1);
       }
-      unresolved_ += e.code == 219;
-      overlaps += e.code == 218;
+      unresolved_ += e.code == 224;
+      overlaps += e.code == 223;
     }
   }
   REQUIRE(accepted > 100 && unresolved_ && overlaps);
 }
 int main(int argc, char **argv) {
   inference();
+  types();
+  records();
+  elements();
+  members();
   conflicts();
   unresolved();
   syntax();
@@ -662,9 +931,12 @@ int main(int argc, char **argv) {
   for (int a = 1; a < argc; a++)
     same_as_annotated(argv[a], x, y);
   REQUIRE(!fclose(x) && !fclose(y));
-  malformed_ir();
+  for (unsigned k = 0; k < 2; k++) {
+    malformed_ir(shapes[k]);
+    random_ir(shapes[k]);
+  }
+  element_ir();
   stale_ir();
-  random_ir();
   random_source();
   return 0;
 }

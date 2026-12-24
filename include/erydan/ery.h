@@ -17,7 +17,15 @@ enum {
   ARRAY_CELLS = 4096,   /* fixed array elements per file */
   HEAP_CELLS = 1 << 20, /* live region elements, part of program meaning */
   ALLOCS = 4096,        /* live region allocations, part of program meaning */
-  FUEL = 10000000       /* interpreter only, not part of program meaning */
+  FUEL = 10000000,      /* interpreter only, not part of program meaning */
+  TYPES = 64,           /* struct and enum declarations per file */
+  FIELDS = 256,         /* struct fields per file */
+  MEMBERS = 32,         /* fields per struct */
+  VARIANTS = 256,       /* enum variants per file */
+  TYPE_NEST = 8,        /* structs within structs */
+  AGG_BYTES = 256,      /* bytes of one struct */
+  AGG_CELLS = 16384,    /* scalar members of all struct registers and slots */
+  OPERANDS = TERMS      /* struct construction operands per file */
 };
 typedef struct {
   unsigned start, end;
@@ -35,9 +43,16 @@ unsigned terms(const Program *);
 /* How a call uses an argument. Scalars are copied. A slice is a loan of the
    caller's elements for the length of the call. */
 typedef enum { ACCESS_COPY, ACCESS_SHARED, ACCESS_EXCLUSIVE } AccessMode;
+/* A type as the source spells it: a built-in name, or the span of the name of
+   a declared type. */
+typedef struct {
+  const char *builtin; /* NULL for a declared type */
+  Span declared;
+  bool slice; /* of elements of this type */
+} TypeName;
 typedef struct {
   Span name;
-  const char *type; /* "u64", "bool" or "u64[]" */
+  TypeName type;
   AccessMode access;
   bool inferred; /* not written in the source */
 } Parameter;
@@ -45,7 +60,7 @@ typedef struct {
   Span name;
   unsigned arity;
   Parameter parameters[ARGS];
-  const char *returns;
+  TypeName returns;
   bool returns_inferred;
 } Signature;
 unsigned functions(const Program *);

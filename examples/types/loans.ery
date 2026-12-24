@@ -1,0 +1,63 @@
+enum Move: u8 { Left = 1, Right = 2 }
+struct Edge { low: i16, high: i16 }
+
+fn scale(samples, gain) {
+    let mut i = 0
+    while i < len(samples) {
+        samples[i] = samples[i] * gain
+        i = i + 1
+    }
+    i
+}
+
+fn swap(items, a, b) {
+    let kept = items[a]
+    items[a] = items[b]
+    items[b] = kept
+    1
+}
+
+fn settle(items, count) {
+    let mut end = count
+    let mut swaps = 0
+    while end > 1 {
+        let mut i = 1
+        while i < end {
+            if items[i - 1] > items[i] { swaps = swaps + swap(items, i - 1, i) }
+            i = i + 1
+        }
+        end = end - 1
+    }
+    swaps
+}
+
+fn edges(items) {
+    Edge { low: items[0], high: items[len(items) - 1] }
+}
+
+fn width(edge) {
+    edge.high - edge.low
+}
+
+fn shift(bytes: mut u8[], move) {
+    let mut i = 0
+    while i < len(bytes) {
+        if move == Move::Left { bytes[i] = bytes[i] << 1 } else { bytes[i] = bytes[i] >> 1 }
+        i = i + 1
+    }
+    i
+}
+
+fn main() {
+    let mut samples = [5i16, -3i16, 12i16, 0i16, -9i16, 7i16]
+    let scaled = scale(samples[1..5], 3i16)
+    let swaps = settle(samples[..], len(samples))
+    let span = width(edges(samples[..]))
+    region {
+        let mut bytes = alloc(u8, 4)
+        bytes[0] = 3u8
+        bytes[3] = 80u8
+        let moved = shift(bytes[..2], Move::Left) + shift(bytes[2..], Move::Right)
+        return cast(u64, span) * 1000000 + (scaled * 100 + swaps) * 1000 + cast(u64, bytes[0]) + cast(u64, bytes[3]) + moved
+    }
+}

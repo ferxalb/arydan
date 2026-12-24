@@ -19,6 +19,14 @@ static void span(Span s) {
 static void spell(const unsigned char *source, Span s) {
   fwrite(source + s.start, 1, s.end - s.start, stdout);
 }
+static void type(const unsigned char *source, TypeName t) {
+  printf("\"type\":\"");
+  if (t.builtin)
+    fputs(t.builtin, stdout);
+  else
+    spell(source, t.declared);
+  fputs(t.slice ? "[]\"" : "\"", stdout);
+}
 static const char *truth(bool b) { return b ? "true" : "false"; }
 /* Inspection version 2: every signature as resolved, in source order. */
 static void signatures(const Program *p, const unsigned char *source) {
@@ -36,10 +44,13 @@ static void signatures(const Program *p, const unsigned char *source) {
       spell(source, a->name);
       printf("\",");
       span(a->name);
-      printf(",\"type\":\"%s\"}", a->type);
+      putchar(',');
+      type(source, a->type);
+      putchar('}');
     }
-    printf("],\"returns\":{\"inferred\":%s,\"type\":\"%s\"},",
-           truth(f.returns_inferred), f.returns);
+    printf("],\"returns\":{\"inferred\":%s,", truth(f.returns_inferred));
+    type(source, f.returns);
+    printf("},");
     span(f.name);
     printf(",\"symbol\":\"root::");
     spell(source, f.name);

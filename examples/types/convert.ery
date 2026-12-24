@@ -1,0 +1,18 @@
+fn main() -> u64 {
+    let mut h = 1469598103934665603
+    h = wrapping_mul(h ^ cast(u64, cast(u8, 255)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(i8, 127)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(u16, 65535)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(i16, 32767u16)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(u32, 4294967295)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(i32, 2147483647u32)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(i64, 9223372036854775807)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(i64, -9223372036854775808i64) + 9223372036854775807i64 + 1i64), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, wrapping_add(250u8, 10u8)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, wrapping_sub(0u16, 1u16)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, wrapping_mul(100000u32, 100000u32)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, cast(u8, wrapping_add(127i8, 1i8) + 127i8 + 1i8)), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, ~0u32), 1099511628211)
+    h = wrapping_mul(h ^ cast(u64, -(wrapping_sub(-32768i16, -1i16))), 1099511628211)
+    h
+}

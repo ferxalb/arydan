@@ -23,10 +23,23 @@
       ],
       "additionalProperties": false
     },
-    "scalar": {
+    "value": {
+      "$comment": "a built-in type or the name of a declared struct or enum",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "maxLength": 65536
+    },
+    "slice": {
       "enum": [
-        "u64",
-        "bool"
+        "u8[]",
+        "u16[]",
+        "u32[]",
+        "u64[]",
+        "i8[]",
+        "i16[]",
+        "i32[]",
+        "i64[]",
+        "bool[]"
       ]
     },
     "parameter": {
@@ -41,10 +54,13 @@
           "$ref": "#/$defs/span"
         },
         "type": {
-          "enum": [
-            "u64",
-            "bool",
-            "u64[]"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/value"
+            },
+            {
+              "$ref": "#/$defs/slice"
+            }
           ]
         },
         "access": {
@@ -68,7 +84,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "u64[]"
+            "$ref": "#/$defs/slice"
           }
         }
       },
@@ -113,7 +129,7 @@
           "type": "object",
           "properties": {
             "type": {
-              "$ref": "#/$defs/scalar"
+              "$ref": "#/$defs/value"
             },
             "inferred": {
               "type": "boolean"

@@ -1,0 +1,38 @@
+struct Vec2 { x: i32, y: i32 }
+struct Body { position: Vec2, velocity: Vec2, mass: u16, alive: bool }
+
+fn add(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+fn step(b: Body) -> Body {
+    let mut next = b
+    next.position = add(next.position, next.velocity)
+    if next.position.x > 100i32 || next.position.x < -100i32 {
+        next.velocity.x = -next.velocity.x
+    }
+    if next.position.y > 50i32 || next.position.y < -50i32 {
+        next.velocity.y = -next.velocity.y
+    }
+    next
+}
+
+fn main() -> u64 {
+    let start = Body {
+        position: Vec2 { x: 0i32, y: 0i32 },
+        velocity: Vec2 { x: 7i32, y: -3i32 },
+        mass: 12u16,
+        alive: true
+    }
+    let mut body = start
+    let mut i = 0
+    let mut path = 0
+    while i < 1000 {
+        body = step(body)
+        path = (path * 31 + cast(u64, body.position.x + 200i32) * 1000 + cast(u64, body.position.y + 200i32)) % 1000000007
+        i = i + 1
+    }
+    let untouched = start.position.x == 0i32 && start.velocity.y == -3i32 && body.alive
+    if !untouched { return 0 }
+    path * 100 + cast(u64, body.mass) + sizeof(Body) * 1000000000000 + alignof(Body) * 10000000000000000
+}

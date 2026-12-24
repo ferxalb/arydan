@@ -5,12 +5,14 @@
 #define ERASE_H
 #include "erydan/ery.h"
 #include <string.h>
-static inline void erase(char *s) {
+/* The bits of keep, repeated, say which annotations stay. */
+static inline void erase_some(char *s, unsigned long long keep) {
+  unsigned n = 0;
   for (char *f = strstr(s, "fn "); f; f = strstr(f, "fn ")) {
     bool dropping = false;
     for (; *f && *f != '{'; f++) {
       if (*f == ':' || (*f == '-' && f[1] == '>'))
-        dropping = true;
+        dropping = !(keep >> (n++ % 64) & 1);
       else if (*f == ',' || *f == ')')
         dropping = false;
       if (dropping && *f != '\n')
@@ -18,6 +20,7 @@ static inline void erase(char *s) {
     }
   }
 }
+static inline void erase(char *s) { erase_some(s, 0); }
 /* Do two valid programs emit the same C? */
 static inline bool same_c(const Program *a, const Program *b, FILE *x,
                           FILE *y) {

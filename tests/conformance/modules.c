@@ -3,6 +3,7 @@
    only writes the C of the shared program, which modules.cmake compiles and
    runs. */
 #include "../ir_tables.h"
+#include "semantic/names.h"
 #include <stdio.h>
 #define REQUIRE(x)                                                             \
   do {                                                                         \
@@ -118,6 +119,34 @@ static void language(void) {
        {"a", "import c pub fn f(p:c::P)->u64{p.x+1}"},
        {"b", "import c pub fn g()->c::P{c::P{x:1}}"},
        {"c", "pub struct P{x:u64}"});
+  /* Open owned return values in a module after another module's functions. */
+  RUNS(11, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+                "fn main()->u64{let a=Box{b:own(u8,4)} let c=mk(move(a)) "
+                "m::f0()+len(c.b)}"),
+       {"m", "pub fn f0()->u64{7}"});
+  RUNS(11, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+                "fn main()->u64{let a=own(u8,4) let c=mk(move(a)) "
+                "m::f0()+len(c)}"),
+       {"m", "pub fn f0()->u64{7}"});
+  static char sixty_four[2048];
+  size_t pos = 0;
+  for (unsigned k = 0; k < FUNCS; k++)
+    pos += (size_t)snprintf(sixty_four + pos, sizeof sixty_four - pos,
+                            "pub fn f%u()->u64{%u} ", k, k);
+  RUNS(4, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+               "fn main()->u64{let a=Box{b:own(u8,4)} let c=mk(move(a)) "
+               "m::f0()+len(c.b)}"),
+       {"m", sixty_four});
+  RUNS(4, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+               "fn main()->u64{let a=own(u8,4) let c=mk(move(a)) "
+               "m::f0()+len(c)}"),
+       {"m", sixty_four});
+  /* Generic returning an owning struct and disjoint loans across modules. */
+  RUNS(9, ROOT("import m fn main()->u64{let a=m::Box{b:own(u8,4)} "
+               "let c=m::id(move(a)) let mut d=[1,2] m::swap(d[..1],d[1..]) "
+               "len(c.b)+d[0]+d[1]+2}"),
+       {"m", "pub struct Box{b:own u8[]} pub generic fn id(x){move(x)} "
+             "pub generic fn swap(a,b){let t=a[0] a[0]=b[0] b[0]=t}"});
 }
 static void visibility(void) {
   REFUSED(231, 0, "hid()", ROOT("import m fn main()->u64{m::hid()}"),
@@ -164,6 +193,9 @@ static void graph(void) {
           {"../m", "pub fn f()->u64{1}"});
   REFUSED(207, 0, "m{x", ROOT("import m struct m{x:u64} fn main()->u64{0}"),
           {"m", "pub fn f()->u64{1}"});
+  /* source[0].name is ignored even when other sources are supplied. */
+  REFUSED(234, 0, "m fn", {"m", "import m fn main()->u64{0}"},
+          {"other", "pub fn f()->u64{1}"});
 }
 static void generics(void) {
   Error e;
@@ -199,6 +231,9 @@ static void generics(void) {
                "let a=own(u8,1) let d=keep(move(a)) len(a)}"));
   REFUSED(232, 0, "a) a}", ROOT("generic fn id(a){a} fn f(a){id(a) a} "
                              "fn main()->u64{f(1)}"));
+  REFUSED(232, 0, "helper(a)}",
+          ROOT("fn helper(x){x} generic fn wrap(a){helper(a)} "
+               "fn main()->u64{wrap(1)}"));
   REFUSED(237, 0, "f(a:u64)", ROOT("generic fn f(a:u64){a} fn main()->u64{0}"));
   REFUSED(237, 0, "main", ROOT("generic fn main(a){a}"));
   REFUSED(206, 0, NULL, ROOT("generic fn id(a){a} fn main()->u64{id(1,2)}"));
@@ -278,7 +313,7 @@ static void chain(unsigned n, unsigned want) {
 }
 /* A root that imports `n - 1` modules. */
 static void many(unsigned n, unsigned want) {
-  static char names[MODULES + 1][8], texts[MODULES + 1][64], root[8192];
+  static char names[MODULES + 1][16], texts[MODULES + 1][64], root[8192];
   static File f[MODULES + 1];
   size_t at = 0;
   for (unsigned k = 1; k < n; k++) {
@@ -295,7 +330,198 @@ static void many(unsigned n, unsigned want) {
   } else
     runs(__LINE__, f, n, n - 1);
 }
+/* `GENERICS` and `GENERICS + 1` declarations across modules. */
+static void generic_limit(void) {
+  static char names[17][16], body[2048], root[512];
+  static File f[17];
+  size_t pos = 0;
+  for (unsigned k = 0; k < FUNCS; k++)
+    pos += (size_t)snprintf(body + pos, sizeof body - pos,
+                            "generic fn g%u(a){a} ", k);
+  size_t at = 0;
+  for (unsigned k = 1; k <= 16; k++) {
+    snprintf(names[k], sizeof names[k], "m%u", k);
+    f[k] = (File){names[k], body};
+    at += (size_t)snprintf(root + at, sizeof root - at, "import m%u ", k);
+  }
+  snprintf(root + at, sizeof root - at, "fn main()->u64{0}");
+  f[0] = (File)ROOT(root);
+  Error e;
+  Program *p = build(f, 17, &e);
+  REQUIRE(p);
+  release(p);
+  snprintf(root + at, sizeof root - at,
+           "generic fn extra(a){a} fn main()->u64{0}");
+  f[0] = (File)ROOT(root);
+  REQUIRE(!build(f, 17, &e) && e.code == 2);
+}
+/* `PROGRAM_FUNCS` and `PROGRAM_FUNCS + 1` via 127 modules + specializations. */
+static void program_func_limit(void) {
+  static char names[MODULES][16], body[1600], root[4096];
+  static File f[MODULES];
+  size_t pos = 0;
+  for (unsigned k = 0; k < FUNCS; k++)
+    pos += (size_t)snprintf(body + pos, sizeof body - pos,
+                            "pub fn f%u()->u64{0} ", k);
+  size_t at = 0;
+  for (unsigned k = 1; k < MODULES; k++) {
+    snprintf(names[k], sizeof names[k], "m%u", k);
+    f[k] = (File){names[k], body};
+    at += (size_t)snprintf(root + at, sizeof root - at, "import m%u ", k);
+  }
+  at += (size_t)snprintf(root + at, sizeof root - at, "generic fn g(a){a} ");
+  for (unsigned k = 0; k < FUNCS - 2; k++)
+    at += (size_t)snprintf(root + at, sizeof root - at, "fn r%u()->u64{0} ", k);
+  snprintf(root + at, sizeof root - at, "fn main()->u64{g(1)}");
+  f[0] = (File)ROOT(root);
+  Error e;
+  Program *p = build(f, MODULES, &e);
+  REQUIRE(p && functions(p) == PROGRAM_FUNCS);
+  release(p);
+  snprintf(root + at, sizeof root - at,
+           "fn main()->u64{g(1)+cast(u64,g(1u8))}");
+  f[0] = (File)ROOT(root);
+  REQUIRE(!build(f, MODULES, &e) && e.code == 2);
+}
+/* Both sides of `NAMES` (16-bit symbol identity table). */
+static void name_limit(void) {
+  static unsigned char spell[NAMES + 1][8];
+  Names table = {0};
+  unsigned id = 0;
+  bool full = false;
+  for (unsigned k = 0; k < NAMES; k++) {
+    int n = snprintf((char *)spell[k], sizeof spell[k], "n%u", k);
+    REQUIRE(intern(&table, spell[k], (unsigned)n, &id, &full) && id == k &&
+            !full);
+  }
+  REQUIRE(intern(&table, spell[0], 2, &id, &full) && id == 0 && !full);
+  int n = snprintf((char *)spell[NAMES], sizeof spell[NAMES], "n%u", NAMES);
+  REQUIRE(!intern(&table, spell[NAMES], (unsigned)n, &id, &full) && full);
+  forget_names(&table);
+}
+/* Both sides of validator program totals: OPS, BLOCKS and SLOTS. */
+static void program_totals(void) {
+  IR r = {0};
+  /* PROGRAM_OPS = 512 * 2048 */
+  unsigned fns = PROGRAM_OPS / 2048;
+  ir_blank(&r, PROGRAM_OPS, fns, fns, 0, 0);
+  r.nf = fns;
+  r.count = PROGRAM_OPS;
+  r.nb = fns;
+  r.bytes = 16;
+  r.terms = 1;
+  r.main_id = fns - 1;
+  for (unsigned k = 0; k < fns; k++) {
+    unsigned first = k * 2048;
+    r.f[k] = (Function){.name = {0, 1},
+                        .first = first,
+                        .end = first + 2048,
+                        .block = k,
+                        .block_end = k + 1,
+                        .symbol = (uint16_t)(k + 1),
+                        .returns = U64};
+    r.blocks[k] = (Block){.at = {0, 1},
+                          .first = first,
+                          .end = first + 2048,
+                          .term = RETURN,
+                          .value = first};
+    for (unsigned j = 0; j < 2048; j++)
+      r.ins[first + j] = (Inst){.at = {0, 1}, .op = CONSTANT, .type = U64};
+  }
+  REQUIRE(validate(&r));
+  r.count = PROGRAM_OPS + 1;
+  REQUIRE(!validate(&r));
+  /* PROGRAM_BLOCKS = 512 * 1024 */
+  fns = PROGRAM_BLOCKS / BLOCKS;
+  ir_blank(&r, fns, fns, PROGRAM_BLOCKS, 0, 0);
+  r.nf = fns;
+  r.count = fns;
+  r.nb = PROGRAM_BLOCKS;
+  r.bytes = 16;
+  r.terms = 1;
+  r.main_id = fns - 1;
+  for (unsigned k = 0; k < fns; k++) {
+    unsigned bf = k * BLOCKS;
+    r.f[k] = (Function){.name = {0, 1},
+                        .first = k,
+                        .end = k + 1,
+                        .block = bf,
+                        .block_end = bf + BLOCKS,
+                        .symbol = (uint16_t)(k + 1),
+                        .returns = U64};
+    r.ins[k] = (Inst){.at = {0, 1}, .op = CONSTANT, .type = U64};
+    r.blocks[bf] = (Block){
+        .at = {0, 1}, .first = k, .end = k + 1, .term = JUMP, .to = bf + 1};
+    for (unsigned j = 1; j < BLOCKS - 1; j++)
+      r.blocks[bf + j] = (Block){.at = {0, 1},
+                                 .first = k + 1,
+                                 .end = k + 1,
+                                 .term = JUMP,
+                                 .to = bf + j + 1};
+    r.blocks[bf + BLOCKS - 1] = (Block){.at = {0, 1},
+                                        .first = k + 1,
+                                        .end = k + 1,
+                                        .term = RETURN,
+                                        .value = k};
+  }
+  REQUIRE(validate(&r));
+  r.nb = PROGRAM_BLOCKS + 1;
+  REQUIRE(!validate(&r));
+  /* PROGRAM_SLOTS = 64 * 4096 */
+  fns = PROGRAM_SLOTS / SLOTS;
+  ir_blank(&r, fns, fns, fns, PROGRAM_SLOTS, 0);
+  r.nf = fns;
+  r.count = fns;
+  r.nb = fns;
+  r.ns = PROGRAM_SLOTS;
+  r.bytes = 16;
+  r.terms = 1;
+  r.main_id = fns - 1;
+  memset(r.slots, U64, PROGRAM_SLOTS);
+  for (unsigned k = 0; k < fns; k++) {
+    r.f[k] = (Function){.name = {0, 1},
+                        .first = k,
+                        .end = k + 1,
+                        .block = k,
+                        .block_end = k + 1,
+                        .slot = k * SLOTS,
+                        .slot_end = (k + 1) * SLOTS,
+                        .symbol = (uint16_t)(k + 1),
+                        .returns = U64};
+    r.ins[k] = (Inst){.at = {0, 1}, .op = CONSTANT, .type = U64};
+    r.blocks[k] = (Block){.at = {0, 1},
+                          .first = k,
+                          .end = k + 1,
+                          .term = RETURN,
+                          .value = k};
+  }
+  REQUIRE(validate(&r));
+  r.ns = PROGRAM_SLOTS + 1;
+  REQUIRE(!validate(&r));
+  /* SPECIALIZATIONS and SPECIALIZATIONS + 1 enforced by validator directly. */
+  fns = SPECIALIZATIONS + 2;
+  ir_blank(&r, fns, fns, fns, 0, 0);
+  r.nf = r.count = r.nb = fns;
+  r.bytes = 16;
+  r.terms = 1;
+  r.main_id = fns - 1;
+  for (unsigned k = 0; k < fns; k++) {
+    r.f[k] = (Function){.name = {0, 1}, .first = k, .end = k + 1,
+                        .block = k, .block_end = k + 1,
+                        .symbol = (uint16_t)(k + 1), .returns = U64,
+                        .specialized = k < SPECIALIZATIONS};
+    r.ins[k] = (Inst){.at = {0, 1}, .op = CONSTANT, .type = U64};
+    r.blocks[k] = (Block){.at = {0, 1}, .first = k, .end = k + 1,
+                          .term = RETURN, .value = k};
+  }
+  REQUIRE(validate(&r));
+  r.f[SPECIALIZATIONS].specialized = true;
+  REQUIRE(!validate(&r));
+  ir_discard(&r);
+}
 static void limits(void) {
+  Error e;
+  REQUIRE(!compile_modules(NULL, 0, &e) && e.code == 2);
   instances(SPECIALIZATIONS, 0);
   instances(SPECIALIZATIONS + 1, 2);
   nested(NEST, 0);
@@ -304,6 +530,10 @@ static void limits(void) {
   chain(CALL_DEPTH + 1, 301);
   many(MODULES, 0);
   many(MODULES + 1, 2);
+  generic_limit();
+  program_func_limit();
+  name_limit();
+  program_totals();
 }
 static void write_c(const Program *p, FILE *out) {
   rewind(out);
@@ -409,11 +639,27 @@ static void malformed_ir(void) {
   BAD(main_id, 0);
   /* One name, one thing: instances differ in type and are all instances. */
   BAD(f[one].specialized, false);
+  BAD(f[other].specialized, false);
   BAD(f[other].shared, !good->f[other].shared);
   BAD(f[hid].symbol, good->f[hid + 1].symbol);
   ir_copy(&bad, good);
+  unsigned from_t = bad.ins[bad.f[other].first].type,
+           to_t = bad.ins[bad.f[one].first].type;
   bad.f[other].symbol = bad.f[one].symbol;
-  bad.ins[bad.f[other].first].type = bad.ins[bad.f[one].first].type;
+  bad.ins[bad.f[other].first].type = (unsigned char)to_t;
+  bad.f[other].returns = (unsigned char)to_t;
+  for (unsigned j = 0; j < bad.count; j++)
+    if (bad.ins[j].op == CALL && bad.ins[j].target == other) {
+      bad.ins[j].type = (unsigned char)to_t;
+      for (unsigned a = 0; a < bad.ins[j].n; a++) {
+        unsigned r = bad.ins[j].arg[a];
+        if (bad.ins[r].op == CONSTANT && bad.ins[r].type == from_t)
+          bad.ins[r].type = (unsigned char)to_t;
+      }
+      for (unsigned u = j + 1; u < bad.count; u++)
+        if (bad.ins[u].op == CAST && bad.ins[u].arg[0] == j)
+          bad.ins[u].elem = (unsigned char)to_t;
+    }
   REQUIRE(!validate(&bad));
   /* Counts past the room of their tables. */
   BAD(nf, good->cap.f + 1);
@@ -421,8 +667,14 @@ static void malformed_ir(void) {
   BAD(nb, good->cap.blocks + 1);
   BAD(ns, good->cap.slots + 1);
   BAD(noperands, good->cap.operands + 1);
+  BAD(cap.f, good->nf - 1);
+  BAD(cap.ins, good->count - 1);
+  BAD(cap.blocks, good->nb - 1);
   BAD(count, PROGRAM_OPS + 1);
   BAD(nf, PROGRAM_FUNCS + 1);
+  BAD(nb, PROGRAM_BLOCKS + 1);
+  BAD(ns, PROGRAM_SLOTS + 1);
+  BAD(noperands, PROGRAM_OPERANDS + 1);
   BAD(ins[find(good, CALL, 0)].target, good->nf);
   BAD(ins[find(good, CALL, 0)].target, UINT32_MAX);
   BAD(blocks[0].value, UINT32_MAX);

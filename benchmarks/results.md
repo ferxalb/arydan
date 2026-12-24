@@ -1,5 +1,68 @@
 # Recorded results
 
+## Native generic and module core
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit 79a3535, version 0.5. Each figure is the median of 21 fresh processes per side, alternated, and "ratio" is new over old, the median of paired ratios. Compare within a row only. See [how to reproduce](README.md).
+
+### Command line, milliseconds (old / new), 21 runs
+
+| Command | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 2.271 / 2.225 | 0.965 | 2.372 / 2.364 | 1.023 |
+| cli/check | 2.443 / 2.403 | 0.987 | 2.501 / 2.420 | 0.979 |
+| cli/run | 2.661 / 2.583 | 0.963 | 2.663 / 2.717 | 1.009 |
+| cli/build-O0 | 91.546 / 92.035 | 1.010 | 153.086 / 163.380 | 0.995 |
+| cli/build-O2 | 154.211 / 153.312 | 0.991 | 202.347 / 198.772 | 0.988 |
+
+All five end-to-end CLI commands stay within 5% of 79a3535 with both compilers.
+
+### In-process stages, GCC, microseconds (old / new)
+
+| Workload | lex (ratio) | parse (ratio) | validate (ratio) | compile (ratio) | emit (ratio) |
+| --- | --- | --- | --- | --- | --- |
+| small | 0.21 / 0.21 (0.98) | 5.69 / 1.43 (0.25) | 0.26 / 0.29 (1.13) | 1.23 / 2.29 (1.88) | 3.71 / 3.68 (0.99) |
+| nested | 2.98 / 2.98 (1.02) | 14.61 / 12.29 (0.84) | 3.50 / 3.78 (1.07) | 13.48 / 17.82 (1.31) | 49.56 / 50.99 (1.04) |
+| terms | 17.28 / 17.33 (1.00) | 59.57 / 129.58 (2.09) | 39.77 / 36.70 (0.91) | 97.50 / 230.40 (2.38) | 949.14 / 960.19 (1.01) |
+| literal | – | 74.22 / 247.39 (3.36) | 61.38 / 60.97 (0.99) | 131.35 / 238.53 (1.80) | 1011.39 / 1023.54 (1.03) |
+| names | 70.15 / 68.11 (0.96) | 217.72 / 339.72 (1.56) | 22.83 / 22.79 (1.01) | 236.79 / 368.22 (1.53) | 245.81 / 243.36 (0.99) |
+| deep | 23.43 / 25.56 (1.08) | 103.40 / 184.03 (1.79) | 58.18 / 58.98 (1.01) | 158.31 / 201.00 (1.25) | 493.59 / 498.67 (1.01) |
+| cfg | 35.72 / 37.14 (1.04) | 155.77 / 249.20 (1.61) | 76.22 / 79.26 (1.04) | 371.57 / 507.08 (1.37) | 557.24 / 554.62 (0.99) |
+| open | – | 223.62 / 348.74 (1.55) | 22.67 / 22.97 (1.00) | 242.31 / 364.48 (1.50) | 246.43 / 249.01 (1.02) |
+| loans | – | 157.53 / 233.36 (1.48) | 106.27 / 116.42 (1.11) | 260.88 / 394.77 (1.49) | 702.24 / 708.37 (1.01) |
+| rejected | – | – | – | 154.47 / 251.78 (1.62) | – |
+| hostile | – | – | 88.61 / 93.99 (1.04) | – | – |
+
+`imports()` was changed to scan leading `import` lines without allocating a `Parser` (80,416 bytes), `link_modules()` takes a single-file fast path without allocating `Links`, `valid_identities()` skips hashing when at most one function or type exists, and `emit_c()` allocates `root[]` only when a program has owners. That cut `small/parse` to 0.25x, `small/compile` from 5.72 to 2.29 us, `small/validate` from 3 to 2 allocations and all `*/emit` stages from 1 to 0 allocations. Peak heap of `small/compile` fell from 200,360 to 95,952 bytes.
+
+The remaining in-process `parse`/`compile` ratios (1.25x to 2.38x on large single files) reflect dynamic table growth (`ir_grow`, doubling from 16), the `ir_compact` copy and the program-wide `Names` intern table required to scale to 128 modules and 1,048,576 instructions without a fixed multi-megabyte allocation per compile. An initial `p->length / 2` instruction-capacity hint was tried and reverted because it over-allocated on `cfg`, `deep`, `loans` and `names`.
+
+### Scaling workloads (`bench_scale`), GCC Release, 21 samples
+
+| Lines | Modules | Source B | Functions | Instances | Compile ms | Emit ms | C B | Peak RSS KiB | Value |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 970 | 4 | 19,876 | 61 | 7 | 1.03 | 2.34 | 249,895 | 4,028 | 11671 |
+| 9,597 | 15 | 196,556 | 544 | 29 | 13.82 | 24.06 | 2,676,615 | 9,404 | 75076 |
+| 95,881 | 127 | 1,963,777 | 5,380 | 253 | 134.67 | 246.70 | 28,756,991 | 79,324 | 46986 |
+
+### Native builds of scaling programs (before the fast-path edits; same emitted C)
+
+| Lines | GCC `-O0` ms / B | GCC `-O2` ms / B | Clang `-O0` ms / B | Clang `-O2` ms / B | Result |
+| --- | --- | --- | --- | --- | --- |
+| 970 | 634 / 226,640 | 593 / 24,184 | 478 / 234,896 | 501 / 16,008 | 11671 |
+| 9,597 | 5,662 / 2,120,672 | 7,040 / 184,360 | 2,630 / 2,190,368 | 4,940 / 16,008 | 75076 |
+| 95,881 | timeout (30 s) | timeout (30 s) | 25,573 / 21,922,064 | timeout (30 s) | 46986 (Clang `-O0`) |
+
+All built binaries matched the interpreter. Compiling a single 28.8 MB emitted C translation unit hits the POSIX driver's 30 second compiler deadline under GCC and under Clang `-O2`.
+
+### Binary size (stripped)
+
+| Measure | Old (79a3535) | New (0.6.0) |
+| --- | --- | --- |
+| `erydan`, stripped, GCC | 153,816 B | 178,392 B |
+| `erydan`, stripped, Clang | 145,992 B | 170,624 B |
+| Code section, GCC | 145,032 B | 170,715 B |
+| Code section, Clang | 131,046 B | 157,135 B |
+
 ## Resource composition core
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit 7bd6448, version 0.4. Each figure is the median of 21 fresh processes per side, alternated and pinned to one processor, and "ratio" is new over old, the median of paired ratios. One build measured against itself gave 0.997 (0.992 to 1.003). Compare within a row only. See [how to reproduce](README.md).

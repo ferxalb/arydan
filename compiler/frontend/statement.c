@@ -372,7 +372,7 @@ static bool owned_result(Parser *p, const Value *v) {
            same_elements(p, p->returns, v->elem, p->returns_elem);
   p->returns = f->returns = fixed(p, v->type);
   if (!f->returns) {
-    p->returns = variable(&p->types, p->ir->nf, RESULT, OWNED);
+    p->returns = variable(&p->types, p->ordinal, RESULT, OWNED);
     if (!is(p, v, p->returns))
       return false;
   } else if (f->returns != HEAP)
@@ -381,7 +381,7 @@ static bool owned_result(Parser *p, const Value *v) {
   f->elem = f->returns ? fixed(p, v->elem) : 0;
   if (f->elem)
     return true;
-  p->returns_elem = variable(&p->types, p->ir->nf, RESULT_ELEMENT, PRIMITIVE);
+  p->returns_elem = variable(&p->types, p->ordinal, RESULT_ELEMENT, PRIMITIVE);
   return unify(&p->types, v->elem, p->returns_elem);
 }
 static bool result(Parser *p, const Value *v, Span at) {

@@ -49,7 +49,7 @@ static bool read_links(Frontend *f, Links *links, unsigned n) {
   for (unsigned i = 0; i < n; i++)
     for (unsigned k = 0; k < links[i].count; k++) {
       Span at = links[i].at[k];
-      unsigned j = 0;
+      unsigned j = 1;
       while (j < n && !named_by(&f->source[j], &f->source[i], at))
         j++;
       if (j == n)
@@ -122,6 +122,28 @@ static bool scopes(Frontend *f, const Links *links, unsigned n,
 bool link_modules(Frontend *f, unsigned n) {
   if (!n || n > MODULES)
     return reject(f, 2, (Span){0, 0}, 0, "module limit");
+  if (n == 1) {
+    const Source *s = &f->source[0];
+    if (s->bytes > BYTES)
+      return reject(f, 1, (Span){0, 0}, 0, "source too large");
+    Span at[MODULES];
+    unsigned count = 0;
+    if (!imports(s->text, s->bytes, at, &count, f->err)) {
+      f->err->source = 0;
+      return false;
+    }
+    if (count)
+      return reject(f, 234, at[0], 0, "unknown module");
+    f->scope = malloc(sizeof *f->scope);
+    if (!f->scope)
+      return reject(f, 4, (Span){0, 0}, 0, "allocation failed");
+    f->scope[0].source = 0;
+    f->scope[0].count = 0;
+    f->ir->nm = 1;
+    f->ir->bytes = (unsigned)s->bytes;
+    f->ir->mod[0] = (Module){.bytes = (unsigned)s->bytes, .source = 0};
+    return true;
+  }
   Links *links = malloc(n * sizeof *links);
   f->scope = malloc(n * sizeof *f->scope);
   unsigned number[MODULES];

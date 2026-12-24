@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:inspect:5",
+  "type": "object",
+  "$defs": {
+    "span": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "value": {
+      "$comment": "a built-in type or a module-qualified declared struct or enum",
+      "type": "string",
+      "pattern": "^([A-Za-z_][A-Za-z0-9_]*::)?[A-Za-z_][A-Za-z0-9_]*$",
+      "maxLength": 65788
+    },
+    "nothing": {
+      "$comment": "the result of a function that returns nothing",
+      "const": "()"
+    },
+    "slice": {
+      "$comment": "elements: borrowed when access is shared or exclusive, otherwise an owned buffer",
+      "enum": [
+        "u8[]",
+        "u16[]",
+        "u32[]",
+        "u64[]",
+        "i8[]",
+        "i16[]",
+        "i32[]",
+        "i64[]",
+        "bool[]"
+      ]
+    },
+    "module": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 250
+        },
+        "imports": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 126
+          },
+          "maxItems": 127
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "imports",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "parameter": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 65536
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/value"
+            },
+            {
+              "$ref": "#/$defs/slice"
+            }
+          ]
+        },
+        "access": {
+          "enum": [
+            "copy",
+            "shared",
+            "exclusive",
+            "move"
+          ]
+        },
+        "inferred": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "span",
+        "type",
+        "access",
+        "inferred"
+      ],
+      "if": {
+        "properties": {
+          "type": {
+            "$ref": "#/$defs/slice"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "access": {
+            "enum": [
+              "shared",
+              "exclusive",
+              "move"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "access": {
+            "$comment": "move for a struct that owns buffers",
+            "enum": [
+              "copy",
+              "move"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "function": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 65536
+        },
+        "public": {
+          "type": "boolean"
+        },
+        "specialized": {
+          "type": "boolean"
+        },
+        "symbol": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$",
+          "maxLength": 65788
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          },
+          "maxItems": 8
+        },
+        "returns": {
+          "type": "object",
+          "properties": {
+            "owned": {
+              "$comment": "the caller releases the result: an owned buffer, or a struct that owns some",
+              "type": "boolean"
+            },
+            "type": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/value"
+                },
+                {
+                  "$ref": "#/$defs/slice"
+                },
+                {
+                  "$ref": "#/$defs/nothing"
+                }
+              ]
+            },
+            "inferred": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "owned",
+            "inferred"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "$ref": "#/$defs/slice"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "owned": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "type": {
+                    "$ref": "#/$defs/nothing"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "owned": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "module",
+        "name",
+        "public",
+        "specialized",
+        "symbol",
+        "span",
+        "parameters",
+        "returns"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "version": {
+      "const": 5
+    },
+    "kind": {
+      "const": "inspect"
+    },
+    "ok": {
+      "const": true
+    },
+    "entry": {
+      "const": "root::main"
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/module"
+      },
+      "minItems": 1,
+      "maxItems": 128
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/function"
+      },
+      "minItems": 1,
+      "maxItems": 8192
+    },
+    "terms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8388608
+    },
+    "effects": {
+      "const": []
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "entry",
+    "modules",
+    "functions",
+    "terms",
+    "effects"
+  ],
+  "additionalProperties": false
+}

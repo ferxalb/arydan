@@ -1,6 +1,6 @@
-# Erydan · Resource Composition Core
+# Erydan · Native Generic & Module Core
 
-Experimental systems language with a C17 compiler, validated EryIR, reference interpreter and C-mediated native compilation. A hosted C17 toolchain and CMake 4.5+ suffice. Native builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
+Experimental systems language with a C17 compiler, validated EryIR 8, reference interpreter and C-mediated native compilation. A hosted C17 toolchain and CMake 4.5+ suffice. Native builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -24,7 +24,7 @@ fn main() {
 }
 ```
 
-Types in a function header are optional. The compiler infers them within one source file, exactly, and rejects a program whose types conflict or stay undecided ([inference](docs/language/semantics.md#inference)).
+Types in a function header are optional. Ordinary functions infer them within their own module, exactly, and reject conflicting or undecided types ([inference](docs/language/semantics.md#inference)). Programs can split across local modules (`import`, `pub`, `module::item`) and opt into bounded static monomorphization with `generic fn` ([modules and generic functions](docs/language/modules.md)).
 
 The language has the integers `u8` to `u64` and `i8` to `i64`, `bool`, structs and enums, checked and wrapping arithmetic, bitwise operators and shifts, checked conversions, comparisons, short-circuit logic, `let mut`, `if`, `while`, `return`, typed fixed arrays, region-owned typed buffers, independently owned buffers that move between functions, structs that own such buffers, read-only slices and exclusive loans that let a function write its caller's storage, or disjoint ranges of it, for one call ([semantics](docs/language/semantics.md), [memory](docs/language/memory.md)):
 
@@ -103,7 +103,7 @@ fn main() {
 }
 ```
 
-`inspect FILE --json --schema 4` reports every type as decided, whether it was inferred, whether each parameter is copied, shared, lent exclusively or moved, and whether the result is owned, in [inspect v4](schemas/inspect.v4.json). `--schema 2` and `--schema 3` print [v2](schemas/inspect.v2.json) and [v3](schemas/inspect.v3.json) where those can state the signatures. Without the option the output is still v1.
+`inspect FILE --json --schema 5` reports every module in dependency order with its imports and SHA-256 revision, module-qualified symbols and types, visibility (`public`), specialization flags, access modes and inferred marks, in [inspect v5](schemas/inspect.v5.json). `--schema 2`, `--schema 3` and `--schema 4` print [v2](schemas/inspect.v2.json), [v3](schemas/inspect.v3.json) and [v4](schemas/inspect.v4.json) where those can state the program. Without the option the output is still v1. Diagnostics from imported modules use [diagnostic v2](schemas/diagnostic.v2.json) with a `module` field; single-file and root diagnostics remain v1.
 
 [Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer. [Composition examples](examples/composition/) cover frames whose buffer is replaced by a shorter one, work on two halves of one array and a table whose columns own their cells.
 

@@ -5,9 +5,13 @@
    declaration order. OWN is owning element storage, VIEW a read-only window
    onto it and LOAN an exclusive writable window that lasts for one call. HEAP
    is an independently owned buffer, which a function may also return. The
-   element type of each is kept beside it. None can be held in a slot or a
-   field. UNIT is the result of a function that returns nothing, and no register
-   holds it. */
+   element type of each is kept beside it. None can be held in a slot. UNIT is
+   the result of a function that returns nothing, and no register holds it.
+   BUFFER + T is a field that is an owned buffer of T. It occurs only in the
+   field table and in REPLACE.
+
+   A struct with such a field, or with a field that is such a struct, is owning:
+   its registers own all of its buffers or none. */
 enum {
   U64 = 1,
   BOOL,
@@ -24,7 +28,8 @@ enum {
   LOAN = PRIMITIVES,
   HEAP,
   UNIT,
-  TYPE_FIRST = 16
+  TYPE_FIRST = 16,
+  BUFFER = 128 /* above every declared type */
 };
 enum { STRUCT = 1, ENUM };
 enum {
@@ -72,24 +77,32 @@ enum {
   INSERT,   /* copy of a struct with member target replaced */
   BORROW,   /* a LOAN, only ever an argument of a call */
   NEW,      /* zeroed buffer that its register owns */
-  MOVE,     /* the buffer of another register, which gives it up */
-  REFILL,   /* puts the buffer of arg[1] into arg[0], which owns none */
-  DROP,     /* releases a buffer */
+  MOVE,     /* what another register owns, which gives it up */
+  REFILL,   /* puts what arg[1] owns into arg[0], which owns nothing */
+  DROP,     /* releases a buffer, or all of a struct, last member first */
+  EXTRACT,  /* a copy of the member of an owning struct at leaf target */
+  REPLACE,  /* arg[1] becomes that member, and what it owned is released */
   OPCODES
 };
 enum { JUMP = 1, BRANCH, RETURN };
+/* The most names and numbers a bound may be a sum of, for two ranges to be
+   shown apart by it. */
+enum { BOUND_TERMS = 16 };
 /* The most dataflow words the validator keeps for one block: one bit per
    register and slot, then one bit per register for stale windows. */
 enum { FLOW = (OPS + SLOTS + 63) / 64 + (OPS + 63) / 64 };
 typedef struct {
   Span at;
   /* elem: the element type of a storage result, a SET or a REFILL, the operand
-     type of a comparison, the source type of a CAST and the slot type of a
-     STORE. Zero everywhere else. */
+     type of a comparison, the source type of a CAST, the slot type of a STORE
+     and the member type of a REPLACE. Zero everywhere else. */
   unsigned char op, type, n, elem;
   /* callee for CALL, slot for LOAD and STORE, region for ALLOC and
      REGION_ENTER and REGION_EXIT, type for SIZE_OF and ALIGN_OF, member for
-     FIELD and INSERT */
+     FIELD and INSERT, first leaf of the member for EXTRACT and REPLACE. For
+     LEN, INDEX, SET, SLICE and BORROW on an owning struct, which of its buffers
+     is meant.
+   */
   uint16_t target;
   union {
     uint64_t value;
@@ -173,21 +186,37 @@ static inline bool is_enum(const IR *p, unsigned t) {
   const Type *d = declared(p, t);
   return d && d->kind == ENUM;
 }
+/* A register of this type names element storage. */
+static inline bool reference(unsigned t) {
+  return t - OWN <= VIEW - OWN || t - LOAN <= HEAP - LOAN;
+}
 /* A type that a register, slot, parameter or result can hold by value. */
 static inline bool is_value(const IR *p, unsigned t) {
   return is_primitive(t) || declared(p, t);
 }
 
+/* A loop over instructions keeps its few values in registers only while the
+   larger and rarer paths stay out of it. Only speed depends on the hint. */
+#if defined(__GNUC__)
+#define OUTLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define OUTLINE __declspec(noinline)
+#else
+#define OUTLINE
+#endif
+
 /* Layout, computed from the type table alone. */
 typedef struct {
   uint16_t size;   /* bytes, padding included */
-  uint16_t leaves; /* scalar members, nested ones expanded */
+  uint16_t leaves; /* scalars and buffers, nested ones expanded */
   unsigned char align, depth;
+  unsigned char buffers; /* how many of the leaves own a buffer */
 } Shape;
 typedef struct {
   Shape type[TYPES];
-  uint16_t offset[FIELDS]; /* byte offset of a field in its struct */
-  uint16_t leaf[FIELDS];   /* leaf index of its first scalar */
+  uint16_t offset[FIELDS];      /* byte offset of a field in its struct */
+  uint16_t leaf[FIELDS];        /* index of its first leaf */
+  unsigned char buffer[FIELDS]; /* index of its first buffer, if it has any */
 } Layout;
 typedef enum {
   LAYOUT_OK,
@@ -200,6 +229,30 @@ LayoutFault layout_type(const IR *, unsigned k, Layout *);
 /* Every declaration in order. The type table must already be validated. */
 void layout_all(const IR *, Layout *);
 Shape shape_of(const IR *, const Layout *, unsigned type);
+/* An owned buffer in a struct is an address and a length of eight bytes each on
+   every host, so a struct holds at most this many. */
+enum { HANDLE_BYTES = 16, HANDLES = AGG_BYTES / HANDLE_BYTES };
+/* The buffers in a value of this type, which has none unless it is owning. */
+static inline unsigned buffers_in(const IR *p, const Layout *l, unsigned t) {
+  return is_struct(p, t) ? l->type[t - TYPE_FIRST].buffers : 0;
+}
+/* A register of this type owns something, or has given it up. */
+static inline bool is_owner(const IR *p, const Layout *l, unsigned t) {
+  return t == HEAP || (t >= TYPE_FIRST && buffers_in(p, l, t));
+}
+/* Where a member lies in a struct that may be nested: the field to take at each
+   level, its type and the index of its first buffer. */
+typedef struct {
+  unsigned n, type, buffer;
+  unsigned char member[TYPE_NEST];
+} Place;
+/* The member of this type whose first leaf is this one. A leaf and a type name
+   one member, since no struct contains itself. */
+bool find_member(const IR *, const Layout *, unsigned type, unsigned leaf,
+                 unsigned member_type, Place *);
+/* A buffer by its index in declaration order, nested ones expanded. */
+bool find_buffer(const IR *, const Layout *, unsigned type, unsigned index,
+                 Place *);
 
 typedef enum { IR_VALID, IR_INVALID, IR_NO_MEMORY } Verdict;
 Verdict check_ir(const IR *);
@@ -213,6 +266,7 @@ typedef struct {
   unsigned fail_at; /* 1-based allocation that reports host failure, 0 never */
   unsigned allocations, releases;
   unsigned abandoned; /* buffers still owned when the program returned */
+  uint64_t order; /* a digest of the lengths released, in order of release */
 } Run;
 bool evaluate_run(const Program *, Run *, uint64_t *, Error *);
 #endif

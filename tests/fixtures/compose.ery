@@ -1,0 +1,12 @@
+struct Part { n: u64, bytes: own u8[] }
+struct Whole { part: Part, extra: own u16[] }
+fn keep(w, on) {
+    let mut out = move(w)
+    if on { out.part.n = len(out.extra) }
+    move(out)
+}
+fn pack(part: Part) { Whole { part: move(part), extra: own(u16, 5) } }
+fn main() {
+    let w = keep(pack(Part { n: 1, bytes: own(u8, 3) }), true)
+    w.part.n * 10 + len(w.part.bytes)
+}

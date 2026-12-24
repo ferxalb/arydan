@@ -4,7 +4,7 @@
 file      = item, { item }, EOF ;
 item      = struct | enum | function ;
 struct    = "struct", id, "{", field, { ",", field }, [ "," ], "}" ;
-field     = id, ":", type ;
+field     = id, ":", ( type | owned ) ;
 enum      = "enum", id, ":", unsigned, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant   = id, "=", number ;
 function  = "fn", id, "(", [ param, { ",", param } ], ")", [ "->", ( type | owned ) ], body ;
@@ -28,10 +28,12 @@ storage   = "[", [ expr, { ",", expr } ], "]"
           | "array", "(", [ primitive, "," ], number, ")"
           | "copy", "(", id, ")"
           | "alloc", "(", [ primitive, "," ], expr, ")" ;
-buffer    = "own", "(", [ primitive, "," ], expr, ")" | "move", "(", id, ")" | call ;
+buffer    = "own", "(", [ primitive, "," ], expr, ")" | "move", "(", id, ")" | call | make ;
+make      = id, "{", id, ":", arg, { ",", id, ":", arg }, [ "," ], "}" ;
 assign    = id, "=", ( expr | buffer ) ;
-store     = id, "[", expr, "]", "=", expr ;
-member    = id, ".", id, { ".", id }, "=", expr ;
+store     = place, "[", expr, "]", "=", expr ;
+member    = id, ".", id, { ".", id }, "=", ( expr | buffer ) ;
+place     = id, { ".", id } ;
 if        = "if", expr, block, [ "else", ( if | block ) ] ;
 while     = "while", expr, block ;
 return    = "return", [ expr | buffer ] ;
@@ -47,13 +49,13 @@ product   = unary, { ( "*" | "/" | "%" ), unary } ;
 unary     = ( "!" | "~" | "-" ), unary | "-", number | postfix ;
 postfix   = primary, { ".", id } ;
 primary   = number | "true" | "false" | "(", expr, ")"
-          | "len", "(", id, [ access ], ")"
+          | "len", "(", place, [ access ], ")"
           | id, "{", [ id, ":", expr, { ",", id, ":", expr }, [ "," ] ], "}"
           | id, "::", id
           | "cast", "(", type, ",", expr, ")"
           | ( "sizeof" | "alignof" ), "(", type, ")"
           | ( "wrapping_add" | "wrapping_sub" | "wrapping_mul" ), "(", expr, ",", expr, ")"
-          | call | id, [ access ] ;
+          | call | place, [ access ] ;
 access    = "[", expr, "]"
           | "[", [ expr ], "..", [ expr ], "]" ;
 number    = ( digit, { digit } | "0x", hex, { hex } | "0b", bit, { bit } ), [ integer ] ;
@@ -67,7 +69,7 @@ Maximal ASCII tokens in UTF-8. Reserved words: `fn let mut if else while return 
 * `struct` and `enum` begin a declaration only where an item may start.
 * The primitive type names are types only where a type is expected. In `array(T, n)`, `alloc(T, n)` and `own(T, n)` a type name is an element type only when a comma follows it.
 * `cast`, `sizeof`, `alignof`, `own`, `move` and the `wrapping_` names are builtins only when no earlier function has that name.
-* In a parameter or result type `own` is part of the type only when another word follows it. A type may still be named `own`.
+* In a parameter, result or field type `own` is part of the type only when another word follows it. A type may still be named `own`.
 * A declared type name cannot also name a function, parameter or binding.
 
 ## Numbers
@@ -82,7 +84,7 @@ A `-` written before a number is part of the literal, so `-128i8` is valid. It r
 
 A statement ends where its expression cannot continue. A `call` statement ends at its `)`. An identifier followed by `(` is always a call and one followed by `[` is always an access. `-` after an expression is subtraction. So a tail expression that starts with `(` or `-` must not follow an expression it could continue. An identifier followed by `=` starts an assignment. A tail expression is allowed only as the last item of a function body, never in a `block`. Comparisons do not associate: `a < b < c` is rejected.
 
-`storage` appears only as a `let` initializer. A `buffer` is an [owned buffer](memory.md#owned-buffers) and appears only where the rules above name it: a call is one when its function returns one. A `call` is a statement when its function returns nothing, and only then. A `return` without an expression stands directly before the `}` that ends its block, in a function that returns nothing.
+`storage` appears only as a `let` initializer. A `buffer` is an [owned buffer](memory.md#owned-buffers) or a [struct that owns some](memory.md#structs-that-own-buffers) and appears only where the rules above name it: a call is one when its function returns one, and a construction when its struct has such a field. A `place` with a dot that is followed by an access, or stands in `len`, names a buffer in a struct. A `call` is a statement when its function returns nothing, and only then. A `return` without an expression stands directly before the `}` that ends its block, in a function that returns nothing.
 
 `len` applies to a name or to an access that is a slice.
 
@@ -94,6 +96,6 @@ Require exactly one nullary `main` returning `u64`. Functions are unique and cal
 
 Per file: 65,536 bytes, 64 functions, 2,048 distinct names, 1,024 atoms (literals, names, calls, `len`, field reads and storage initializers, including nested ones), 3,072 EryIR instructions, 1,024 blocks, 4,096 slots, 64 `region` blocks and 4,096 fixed array elements summed over every array and copy. A slot holds one `let mut` binding or one `&&`/`||` result. Allow eight arguments per call and eight parameters per function. At most 32 nested levels of expressions (arguments, parentheses, indexes, unary operators) and, separately, 32 nested levels of blocks (`else if` and `region` add one). The IR validator also bounds the loop-free expansion of calls.
 
-Types per file: 64 declarations, 256 struct fields and 256 enum variants. A struct has 1 to 32 fields, at most 256 bytes and at most 8 levels of structs, counting itself. All struct constructions together take at most 1,024 field values. The scalar members of every struct-valued instruction and slot in the file sum to at most 16,384.
+Types per file: 64 declarations, 256 struct fields and 256 enum variants. A struct has 1 to 32 fields, at most 256 bytes and at most 8 levels of structs, counting itself. A buffer in it takes 16 bytes, so it has at most 16 of them. All struct constructions together take at most 1,024 field values. The scalar members and buffers of every struct-valued instruction and slot in the file sum to at most 16,384.
 
 Exceeding a limit rejects the file.

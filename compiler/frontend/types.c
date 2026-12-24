@@ -1,0 +1,150 @@
+/* Types as the source writes them: annotations, and the declarations of structs
+   and enums, each checked and laid out where it is read. */
+#include "frontend/parser.h"
+/* A value type annotation is never followed by a bracket. */
+bool annotation(Parser *p, unsigned char *out) {
+  return type(p, out) &&
+         (p->kind != '[' || fail(p, 202, p->tok, "expected a type name"));
+}
+/* The word `own` before a type. It is an ordinary name anywhere else, also
+   where a declared type has it. */
+bool own_word(Parser *p) {
+  if (p->kind != TK_ID || !word(p, "own"))
+    return false;
+  Span at = p->tok;
+  advance(p);
+  if (p->kind == TK_ID)
+    return true;
+  p->tok = at;
+  p->kind = TK_ID;
+  return false;
+}
+/* T[] after `mut` or `own`. */
+bool elements(Parser *p, unsigned char *elem) {
+  Span where = p->tok;
+  if (!type(p, elem) || !need(p, '[') || !need(p, ']'))
+    return false;
+  return is_primitive(*elem) || fail(p, 221, where, "unsupported element type");
+}
+static bool same_text(const Parser *p, Span a, Span b) {
+  return a.end - a.start == b.end - b.start &&
+         !memcmp(p->src + a.start, p->src + b.start, a.end - a.start);
+}
+/* name: type, ... } of a struct. */
+static bool fields(Parser *p, Type *t) {
+  IR *r = p->ir;
+  t->first = (uint16_t)r->nfields;
+  while (p->kind != '}') {
+    Span where = p->tok;
+    unsigned id;
+    if (!name(p, &id))
+      return false;
+    for (unsigned j = t->first; j < r->nfields; j++)
+      if (r->field_name[j] == id)
+        return fail(p, 207, where, "duplicate field");
+    if (!need(p, ':'))
+      return false;
+    if (p->kind == TK_ID && same_text(p, p->tok, t->name))
+      return fail(p, 221, p->tok, "recursive type");
+    unsigned char ft;
+    if (own_word(p)) {
+      if (!elements(p, &ft))
+        return false;
+      ft = (unsigned char)(BUFFER + ft);
+    } else if (!type(p, &ft))
+      return false;
+    if (p->kind == '[')
+      return fail(p, 221, p->tok, "unsupported field type");
+    if (t->count == MEMBERS || r->nfields == FIELDS)
+      return fail(p, 2, where, "field limit");
+    r->field_type[r->nfields] = ft;
+    r->field_name[r->nfields++] = (uint16_t)id;
+    t->count++;
+    if (!take(p, ','))
+      break;
+  }
+  return need(p, '}');
+}
+/* Variant = discriminant, ... } of an enum. */
+static bool variants(Parser *p, Type *t) {
+  IR *r = p->ir;
+  t->first = (uint16_t)r->nvariants;
+  while (p->kind != '}') {
+    Span where = p->tok;
+    unsigned id;
+    if (!name(p, &id))
+      return false;
+    for (unsigned j = t->first; j < r->nvariants; j++)
+      if (r->variant_name[j] == id)
+        return fail(p, 207, where, "duplicate variant");
+    if (!need(p, '='))
+      return false;
+    Span digits = p->tok;
+    if (p->kind != TK_NUM)
+      return fail(p, 104, digits, "expected expression");
+    uint64_t value = 0;
+    unsigned char suffix = 0;
+    bool fits = number_value(p, digits, &value, &suffix);
+    advance(p);
+    if (suffix && suffix != t->backing)
+      return fail(p, 208, digits, "type mismatch");
+    if (!fits || value > type_mask(t->backing))
+      return fail(p, 203, digits, "literal outside its type");
+    for (unsigned j = t->first; j < r->nvariants; j++)
+      if (r->variant_value[j] == value)
+        return fail(p, 222, digits, "duplicate discriminant");
+    if (r->nvariants == VARIANTS)
+      return fail(p, 2, where, "variant limit");
+    r->variant_name[r->nvariants] = (uint16_t)id;
+    r->variant_value[r->nvariants++] = value;
+    t->count++;
+    if (!take(p, ','))
+      break;
+  }
+  return need(p, '}');
+}
+/* struct Name { ... } or enum Name: backing { ... } */
+bool declaration(Parser *p) {
+  IR *r = p->ir;
+  bool record = word(p, "struct");
+  advance(p);
+  Span where = p->tok;
+  unsigned spelled = type_here(p), id;
+  if (!name(p, &id))
+    return false;
+  if (spelled || p->bind[id].nominal || resolve(r, id) >= 0)
+    return fail(p, 207, where, "duplicate type name");
+  if (r->nt == TYPES)
+    return fail(p, 2, where, "type limit");
+  unsigned k = r->nt;
+  Type *t = &r->types[k];
+  *t = (Type){
+      .name = where, .symbol = (uint16_t)id, .kind = record ? STRUCT : ENUM};
+  if (!record) {
+    if (!need(p, ':'))
+      return false;
+    Span at = p->tok;
+    if (!type(p, &t->backing))
+      return false;
+    if (!is_integer(t->backing) || is_signed(t->backing))
+      return fail(p, 221, at, "enum backing type must be unsigned");
+  }
+  if (!need(p, '{') || !(record ? fields(p, t) : variants(p, t)))
+    return false;
+  if (!t->count)
+    return fail(p, 221, where, "empty type");
+  r->nt = k + 1;
+  switch (layout_type(r, k, &p->layout)) {
+  case LAYOUT_OK:
+    break;
+  case LAYOUT_SIZE:
+    return fail(p, 2, where, "aggregate size limit");
+  case LAYOUT_DEPTH:
+    return fail(p, 2, where, "type nesting limit");
+  default:
+    return fail(p, 221, where, "unsupported field type");
+  }
+  p->owning |= p->layout.type[k].buffers != 0;
+  p->bind[id].nominal = (unsigned char)(TYPE_FIRST + k);
+  return true;
+}

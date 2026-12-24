@@ -28,27 +28,36 @@ static void type(const unsigned char *source, TypeName t) {
   fputs(t.slice ? "[]\"" : "\"", stdout);
 }
 static const char *truth(bool b) { return b ? "true" : "false"; }
-/* Whether inspection version 2 can state a signature. It has no owned buffer
-   and no function without a result. */
-static bool stated(const Signature *f) {
-  bool ok = !f->returns.slice &&
-            !(f->returns.builtin && f->returns.builtin[0] == '(');
-  for (unsigned x = 0; x < f->arity; x++)
-    ok &= f->parameters[x].access != ACCESS_MOVE;
-  return ok;
+/* The first inspection version after 1 that can state a signature. Version 2
+   has no owned buffer and no function without a result, and version 3 no struct
+   that owns something. */
+static unsigned needed(const Signature *f) {
+  bool buffer = f->returns.slice,
+       nothing = f->returns.builtin && f->returns.builtin[0] == '(',
+       record = f->returns.owned && !f->returns.slice;
+  for (unsigned x = 0; x < f->arity; x++) {
+    const TypeName *t = &f->parameters[x].type;
+    buffer |= t->owned && t->slice;
+    record |= t->owned && !t->slice;
+  }
+  return record ? 4 : buffer || nothing ? 3 : 2;
 }
-/* Inspection versions 2 and 3: every signature as resolved, in source order. */
+/* Inspection versions from 2 on: every signature as resolved, in source order.
+ */
 static int signatures(const Program *p, const unsigned char *source,
                       unsigned version) {
   static const char *const access[] = {[ACCESS_COPY] = "copy",
                                        [ACCESS_SHARED] = "shared",
                                        [ACCESS_EXCLUSIVE] = "exclusive",
                                        [ACCESS_MOVE] = "move"};
-  for (unsigned k = 0; version == 2 && k < functions(p); k++) {
+  for (unsigned k = 0; version < 4 && k < functions(p); k++) {
     Signature f = signature(p, k);
-    if (!stated(&f))
-      return report(
-          (Error){13, f.name, "signature needs inspection version 3"});
+    unsigned least = needed(&f);
+    if (least > version)
+      return report((Error){13, f.name,
+                            least == 3
+                                ? "signature needs inspection version 3"
+                                : "signature needs inspection version 4"});
   }
   printf("{\"effects\":[],\"entry\":\"root::main\",\"functions\":[");
   for (unsigned k = 0; k < functions(p); k++) {
@@ -66,6 +75,8 @@ static int signatures(const Program *p, const unsigned char *source,
       putchar('}');
     }
     printf("],\"returns\":{\"inferred\":%s,", truth(f.returns_inferred));
+    if (version > 3)
+      printf("\"owned\":%s,", truth(f.returns.owned));
     type(source, f.returns);
     printf("},");
     span(f.name);
@@ -140,7 +151,7 @@ static int execute(const Program *p, const char *cmd, const Build *b,
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.4.0");
+    puts("erydan 0.5.0");
     return 0;
   }
   Build how = {.level = "-O2"};
@@ -150,7 +161,7 @@ int main(int argc, char **argv) {
   /* Inspection stays at version 1 unless a caller asks for a later one. */
   bool detailed = argc == 6 && !strcmp(argv[1], "inspect") &&
                   !strcmp(argv[3], "--json") && !strcmp(argv[4], "--schema") &&
-                  (!strcmp(argv[5], "2") || !strcmp(argv[5], "3"));
+                  strlen(argv[5]) == 1 && strchr("234", argv[5][0]);
   if (!build && !detailed &&
       !(argc == 4 && !strcmp(argv[3], "--json") &&
         (!strcmp(argv[1], "check") || !strcmp(argv[1], "inspect") ||

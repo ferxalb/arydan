@@ -1,0 +1,37 @@
+struct Head { kind: u8, count: u32 }
+struct Frame { head: Head, body: own u8[] }
+fn frame(kind, size) {
+    let mut f = Frame { head: Head { kind: kind, count: 0u32 }, body: own(u8, size) }
+    let mut k = 0
+    while k < size {
+        f.body[k] = cast(u8, k % 7) + kind
+        k = k + 1
+    }
+    f.head.count = cast(u32, size)
+    move(f)
+}
+fn checksum(bytes) {
+    let mut sum = 0
+    let mut k = 0
+    while k < len(bytes) {
+        sum = (sum * 31 + cast(u64, bytes[k])) % 65521
+        k = k + 1
+    }
+    sum
+}
+fn trimmed(f: Frame, size) {
+    let mut out = Frame { head: f.head, body: own(u8, size) }
+    let mut k = 0
+    while k < size {
+        out.body[k] = f.body[k]
+        k = k + 1
+    }
+    out.head.count = cast(u32, size)
+    move(out)
+}
+fn main() {
+    let mut f = frame(3u8, 40)
+    let before = checksum(f.body[..])
+    f = trimmed(move(f), 9)
+    before * 100000 + checksum(f.body[..8]) + cast(u64, f.head.count) + len(f.body)
+}

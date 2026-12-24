@@ -1,0 +1,548 @@
+/* Statements and the control flow they make. A path ends in one place, finish,
+   which releases what the function still owns and closes its regions. */
+#include "frontend/parser.h"
+static bool statement(Parser *, unsigned);
+static bool condition(Parser *p, Value *v) {
+  if (!expression(p, v, 0))
+    return false;
+  return is(p, v, BOOL) || fail(p, 208, v->at, "type mismatch");
+}
+void declare(Parser *p, unsigned id, Bind b) {
+  p->bind[id] = b;
+  p->naming = 0;
+  p->scope[p->nscope++] = (uint16_t)id;
+}
+static bool block(Parser *p, unsigned depth) {
+  if (depth > NEST)
+    return fail(p, 2, p->tok, "nesting limit");
+  if (!need(p, '{'))
+    return false;
+  unsigned mark = p->nscope, owners = p->nowners;
+  while (p->kind != '}')
+    if (!statement(p, depth))
+      return false;
+  if (p->nowners > owners) {
+    if (p->live && !drop_owners(p, owners, p->tok))
+      return false;
+    forget_owners(p, owners);
+  }
+  while (p->nscope > mark)
+    p->bind[p->scope[--p->nscope]].type = 0;
+  advance(p);
+  return true;
+}
+/* Binds what the value owns. */
+static bool adopt(Parser *p, unsigned id, bool mut, const Value *v) {
+  Bind b = {.type = v->type, .elem = v->elem, .mut = mut, .owner = true};
+  if (!take_owner(p, v, &b.index))
+    return false;
+  b.root = enroll(p, b.index);
+  declare(p, id, b);
+  return true;
+}
+static bool let(Parser *p) {
+  advance(p);
+  Bind b = {.mut = take(p, TK_MUT)};
+  Span at = p->tok;
+  unsigned id;
+  unsigned char declared_ = 0;
+  if (!name(p, &id))
+    return false;
+  if (p->bind[id].type || p->bind[id].nominal)
+    return fail(p, 207, at, "duplicate binding");
+  p->naming = id + 1;
+  if (take(p, ':') && !annotation(p, &declared_))
+    return false;
+  Value v = {0};
+  bool value = take(p, '=');
+  if (value && (p->kind == TK_ALLOC || p->kind == TK_ARRAY ||
+                p->kind == TK_COPY || p->kind == '['))
+    return new_storage(p, id, b.mut, declared_);
+  if (!value && (!b.mut || !declared_))
+    return need(p, '=');
+  if (!value && owns(&p->types, declared_))
+    return fail(p, 221, at, "an owner needs an initial value");
+  if (value) {
+    if (!expression(p, &v, 0))
+      return false;
+    if (declared_ && !is(p, &v, declared_))
+      return fail(p, 208, v.at, "type mismatch");
+  }
+  if (v.type == UNIT)
+    return fail(p, 208, v.at, "type mismatch");
+  if (v.owner)
+    return adopt(p, id, b.mut, &v);
+  b.type = declared_ ? declared_ : v.type;
+  b.elem = v.elem;
+  b.index = v.reg;
+  b.root = v.root;
+  if (b.mut && !constrain(&p->types, b.type, VALUES))
+    return fail(p, 214, at, "a view binding cannot be mutable");
+  if (b.mut) {
+    if (!new_slot(p, fixed(p, b.type), at, &b.index))
+      return false;
+    if (value) {
+      if (!store(p, b.index, v.reg, at))
+        return false;
+      initialize(p, b.index);
+    }
+  }
+  declare(p, id, b);
+  return true;
+}
+/* The name is consumed and '=' is the current token. */
+static bool assignment(Parser *p, unsigned id, Span at) {
+  Bind b = p->bind[id];
+  if (!b.type)
+    return fail(p, 204, at, "unknown local");
+  if (b.type == OWN)
+    return fail(p, 213, at, "owning storage cannot be reassigned");
+  if (!b.mut)
+    return fail(p, 209, at, "binding is not mutable");
+  advance(p);
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (!is(p, &v, b.type))
+    return fail(p, 208, v.at, "type mismatch");
+  if (b.owner) {
+    if (!same_elements(p, b.type, v.elem, b.elem))
+      return fail(p, 208, v.at, "type mismatch");
+    return refill(p, &b, at, &v);
+  }
+  if (!store(p, b.index, v.reg, at))
+    return false;
+  initialize(p, b.index);
+  return true;
+}
+/* name.a.b = value: the value, then the struct is read, rebuilt from the inside
+   out and stored whole. An owner is changed in place instead. */
+static bool field_store(Parser *p, unsigned id, Span at, const Path *path_) {
+  Bind b = p->bind[id];
+  if (!b.mut)
+    return fail(p, 209, at, "binding is not mutable");
+  if (!b.owner && !initialized(p, b.index))
+    return fail(p, 210, at, "binding may be uninitialized");
+  advance(p);
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (!receives(p, &v, path_->type[path_->n]))
+    return fail(p, 208, v.at, "type mismatch");
+  if (b.owner)
+    return !moved_away(p, &b, at) && replace(p, &b, at, path_, &v);
+  uint16_t holder[TYPE_NEST], value = v.reg;
+  Inst load = {.op = LOAD, .type = path_->type[0], .at = at, .target = b.index};
+  if (!push(p, load, &holder[0]))
+    return false;
+  for (unsigned k = 1; k < path_->n; k++) {
+    Inst i = {.op = FIELD,
+              .type = path_->type[k],
+              .at = at,
+              .n = 1,
+              .target = path_->member[k - 1]};
+    i.arg[0] = holder[k - 1];
+    if (!push(p, i, &holder[k]))
+      return false;
+  }
+  for (unsigned k = path_->n; k > 0; k--) {
+    Inst i = {.op = INSERT,
+              .type = path_->type[k - 1],
+              .at = at,
+              .n = 2,
+              .target = path_->member[k - 1]};
+    i.arg[0] = holder[k - 1];
+    i.arg[1] = value;
+    if (!push(p, i, &value))
+      return false;
+  }
+  return store(p, b.index, value, at);
+}
+/* name[index] = value or name.a.b[index] = value, with '=' the current token. A
+   view in scope freezes the storage it reads until the end of its block. */
+static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
+  Bind b = p->bind[id];
+  /* A parameter that owns its buffer may be written like one that borrows. */
+  bool owner_ = b.type == OWN || (b.owner && !b.lend);
+  if (!owner_ && !b.lend)
+    return fail(p, 215, at, "cannot write through a read-only view");
+  if (owner_ && !b.mut)
+    return fail(p, 209, at, "binding is not mutable");
+  if (a->slice)
+    return fail(p, 102, p->tok, "unexpected token");
+  if (viewed(p, a->root))
+    return fail(p, 216, at, "storage is read by a view in scope");
+  written(p, a->root);
+  advance(p);
+  Value v;
+  if (!expression(p, &v, 0))
+    return false;
+  if (!is(p, &v, a->elem))
+    return fail(p, 208, v.at, "type mismatch");
+  if (moved_away(p, &b, at))
+    return false;
+  Inst i = {.op = SET,
+            .at = a->at,
+            .elem = fixed(p, a->elem),
+            .n = 3,
+            .target = a->part};
+  i.arg[0] = b.index;
+  i.arg[1] = a->index;
+  i.arg[2] = v.reg;
+  return push(p, i, NULL);
+}
+static bool region_mark(Parser *p, unsigned op, unsigned id, Span at) {
+  Inst i = {.op = (unsigned char)op, .at = at, .target = (uint16_t)id};
+  return push(p, i, NULL);
+}
+static bool region(Parser *p, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  if (p->ir->nr == REGIONS || p->nopen > NEST)
+    return fail(p, 2, at, "region limit");
+  unsigned id = ++p->ir->nr;
+  if (!region_mark(p, REGION_ENTER, id, at))
+    return false;
+  p->open[p->nopen++] = (uint16_t)id;
+  if (!block(p, depth + 1))
+    return false;
+  p->nopen--;
+  /* A return inside the block has already left the region. */
+  return !p->live || region_mark(p, REGION_EXIT, id, at);
+}
+/* Ends a branch that can fall through. Returns the block to patch, or 0. */
+static unsigned leave(Parser *p, Span at) {
+  if (!p->live)
+    return 0;
+  close_block(p, JUMP, 0, at);
+  return p->block;
+}
+static bool conditional(Parser *p, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  Value c;
+  if (!condition(p, &c))
+    return false;
+  unsigned head = p->block;
+  close_block(p, BRANCH, c.reg, at);
+  Init before = p->init;
+  Kept owned, kept;
+  save_owners(p, &owned);
+  if (!open_block(p, at))
+    return false;
+  p->ir->blocks[head].to = (uint16_t)p->block;
+  if (!block(p, depth + 1))
+    return false;
+  /* Without an else the other path owns what it did before. */
+  if (p->nowners && p->live && p->kind != TK_ELSE &&
+      !drop_except(p, &owned, at))
+    return false;
+  /* Block 0 is the first entry, so it can never end a branch. */
+  unsigned yes = leave(p, at), no = 0;
+  Init after = p->init;
+  save_owners(p, &kept);
+  bool yes_live = p->live, no_live = true, other = false;
+  p->init = before;
+  restore_owners(p, &owned);
+  p->live = true;
+  if (take(p, TK_ELSE)) {
+    other = true;
+    if (!open_block(p, at))
+      return false;
+    p->ir->blocks[head].other = (uint16_t)p->block;
+    if (p->kind == TK_IF) {
+      if (depth >= NEST)
+        return fail(p, 2, p->tok, "nesting limit");
+      if (!conditional(p, depth + 1))
+        return false;
+    } else if (!block(p, depth + 1))
+      return false;
+    no_live = p->live;
+    if (p->nowners && no_live && yes_live && !drop_except(p, &kept, at))
+      return false;
+    no = leave(p, at);
+  }
+  if (!other && yes_live && keeps_more(p, &kept)) {
+    /* The path around the block releases what the block moved. */
+    if (!open_block(p, at))
+      return false;
+    p->ir->blocks[head].other = (uint16_t)p->block;
+    if (!drop_except(p, &kept, at))
+      return false;
+    other = true;
+    no = leave(p, at);
+  }
+  /* The first branch has ended, so a block of its own releases the rest. */
+  if (other && yes_live && no_live) {
+    Kept both;
+    save_owners(p, &both);
+    restore_owners(p, &kept);
+    if (keeps_more(p, &both)) {
+      if (!open_block(p, at))
+        return false;
+      p->ir->blocks[yes].to = (uint16_t)p->block;
+      if (!drop_except(p, &both, at))
+        return false;
+      p->live = true;
+      yes = leave(p, at);
+    }
+  }
+  if (yes_live && !no_live)
+    restore_owners(p, &kept);
+  p->live = yes_live || no_live;
+  if (!p->live)
+    return true;
+  if (!open_block(p, at))
+    return false;
+  if (!other)
+    p->ir->blocks[head].other = (uint16_t)p->block;
+  if (yes)
+    p->ir->blocks[yes].to = (uint16_t)p->block;
+  if (no)
+    p->ir->blocks[no].to = (uint16_t)p->block;
+  /* Join: intersect the branches that fall through. */
+  if (yes_live && no_live)
+    /* No slot past the last one made can be set in either branch. */
+    for (unsigned w = 0; w < (p->ir->ns + 63) / 64; w++)
+      p->init.bits[w] &= after.bits[w];
+  else if (yes_live)
+    p->init = after;
+  return true;
+}
+static bool loop(Parser *p, unsigned depth) {
+  Span at = p->tok;
+  advance(p);
+  unsigned before_loop = p->block;
+  close_block(p, JUMP, 0, at);
+  if (!open_block(p, at))
+    return false;
+  unsigned header = p->block;
+  p->ir->blocks[before_loop].to = (uint16_t)header;
+  Kept entry, exit;
+  save_owners(p, &entry);
+  Value c;
+  if (!condition(p, &c))
+    return false;
+  unsigned head = p->block;
+  close_block(p, BRANCH, c.reg, at);
+  Init before = p->init;
+  save_owners(p, &exit);
+  if (!open_block(p, at))
+    return false;
+  p->ir->blocks[head].to = (uint16_t)p->block;
+  if (!block(p, depth + 1))
+    return false;
+  if (p->live) {
+    /* The next iteration must find what the first one did. */
+    for (unsigned k = 0; k < p->nowners; k++)
+      if (entry.bits[k / 64] >> (k % 64) & 1 && !keeps(p, k))
+        return fail(p, 226, (Span){p->moved[k], p->moved[k] + 4u},
+                    "moved again by the next iteration");
+    if (p->nowners && !drop_except(p, &entry, at))
+      return false;
+  }
+  unsigned back = leave(p, at);
+  if (back)
+    p->ir->blocks[back].to = (uint16_t)header;
+  p->init = before;
+  restore_owners(p, &exit);
+  p->live = true;
+  if (!open_block(p, at))
+    return false;
+  p->ir->blocks[head].other = (uint16_t)p->block;
+  return true;
+}
+/* Leaves the function: the owners that are left, then the open regions. */
+static bool finish(Parser *p, unsigned value, Span at) {
+  if (p->nowners && !drop_owners(p, 0, at))
+    return false;
+  for (unsigned r = p->nopen; r > 0; r--)
+    if (!region_mark(p, REGION_EXIT, p->open[r - 1], at))
+      return false;
+  close_block(p, RETURN, value, at);
+  p->live = false;
+  return true;
+}
+/* The first owner returned by a function without a result type settles that it
+   returns one. Later results must agree. */
+static bool owned_result(Parser *p, const Value *v) {
+  Function *f = p->fn;
+  if (p->result != NOTHING_YET)
+    return is(p, v, p->returns) &&
+           same_elements(p, p->returns, v->elem, p->returns_elem);
+  p->returns = f->returns = fixed(p, v->type);
+  if (!f->returns) {
+    p->returns = variable(&p->types, p->ir->nf, RESULT, OWNED);
+    if (!is(p, v, p->returns))
+      return false;
+  } else if (f->returns != HEAP)
+    return true;
+  p->returns_elem = v->elem;
+  f->elem = f->returns ? fixed(p, v->elem) : 0;
+  if (f->elem)
+    return true;
+  p->returns_elem = variable(&p->types, p->ir->nf, RESULT_ELEMENT, PRIMITIVE);
+  return unify(&p->types, v->elem, p->returns_elem);
+}
+static bool result(Parser *p, const Value *v, Span at) {
+  if (p->result == NO_VALUE ||
+      !(v->owner ? owned_result(p, v) : is(p, v, p->returns)))
+    return fail(p, 208, v->at, "type mismatch");
+  p->result = A_VALUE;
+  return finish(p, v->reg, at);
+}
+/* The end of a path that computes nothing: a return without a value, or the
+   closing brace. Only a function that has no result type and returns no value
+   elsewhere may have one, and it then has no result. */
+static bool nothing(Parser *p, Span at) {
+  if (p->result == A_VALUE)
+    return fail(p, 104, p->tok, "expected expression");
+  p->result = NO_VALUE;
+  p->returns = p->fn->returns = UNIT;
+  return finish(p, 0, at);
+}
+static bool reachable(Parser *p) {
+  if (p->live)
+    return true;
+  if (!p->kind)
+    return fail(p, 102, p->tok, "unexpected token");
+  return fail(p, 212, p->tok, "unreachable code");
+}
+static bool statement(Parser *p, unsigned depth) {
+  if (!reachable(p))
+    return false;
+  switch (p->kind) {
+  case TK_LET:
+    return let(p);
+  case TK_IF:
+    return conditional(p, depth);
+  case TK_WHILE:
+    return loop(p, depth);
+  case TK_REGION:
+    return region(p, depth);
+  case TK_RETURN: {
+    Span at = p->tok;
+    advance(p);
+    if (p->kind == '}' && p->result != A_VALUE)
+      return nothing(p, at);
+    Value v;
+    return expression(p, &v, 0) && result(p, &v, at);
+  }
+  case TK_ID: {
+    Span at = p->tok;
+    unsigned id;
+    if (!name(p, &id))
+      return false;
+    if (p->kind == '[') {
+      Access a;
+      if (!subscript(p, id, at, NULL, &a, 0))
+        return false;
+      if (p->kind != '=')
+        return fail(p, 102, at, "unexpected token");
+      return element_store(p, id, at, &a);
+    }
+    if (p->kind == '.') {
+      Path path_;
+      Access a;
+      if (!path(p, id, at, &path_))
+        return false;
+      bool opens = path_opens(p, &path_);
+      if (opens && !subscript(p, id, at, &path_, &a, 0))
+        return false;
+      if (p->kind != '=')
+        return fail(p, 102, at, "unexpected token");
+      return opens ? element_store(p, id, at, &a)
+                   : field_store(p, id, at, &path_);
+    }
+    if (p->kind == '(')
+      return unit_call(p, id, at);
+    if (p->kind != '=')
+      return fail(p, 102, at, "unexpected token");
+    return assignment(p, id, at);
+  }
+  default:
+    return fail(p, 102, p->tok, "unexpected token");
+  }
+}
+/* A function body may end in a tail expression, unlike a nested block. */
+bool body(Parser *p) {
+  if (!need(p, '{'))
+    return false;
+  while (p->kind != '}') {
+    unsigned k = p->kind;
+    if (k == TK_LET || k == TK_IF || k == TK_WHILE || k == TK_REGION ||
+        k == TK_RETURN) {
+      if (!statement(p, 0))
+        return false;
+      continue;
+    }
+    if (!reachable(p))
+      return false;
+    if (k == TK_ID) {
+      Span at = p->tok;
+      unsigned id;
+      if (!name(p, &id))
+        return false;
+      if (p->kind == '=') {
+        if (!assignment(p, id, at))
+          return false;
+        continue;
+      }
+      if (p->kind == '[') {
+        Access a;
+        if (!subscript(p, id, at, NULL, &a, 0))
+          return false;
+        if (p->kind == '=') {
+          if (!element_store(p, id, at, &a))
+            return false;
+          continue;
+        }
+        if (++p->ir->terms > TERMS)
+          return fail(p, 2, at, "too many terms");
+        if (!element(p, &a, at, &p->parsed_value))
+          return false;
+        p->parsed = true;
+      } else if (p->kind == '.') {
+        Path path_;
+        Access a;
+        if (!path(p, id, at, &path_))
+          return false;
+        bool opens = path_opens(p, &path_);
+        if (opens && !subscript(p, id, at, &path_, &a, 0))
+          return false;
+        if (p->kind == '=') {
+          if (!(opens ? element_store(p, id, at, &a)
+                      : field_store(p, id, at, &path_)))
+            return false;
+          continue;
+        }
+        p->ir->terms += 1 + path_.n;
+        if (p->ir->terms > TERMS)
+          return fail(p, 2, at, "too many terms");
+        if (!(opens ? element(p, &a, at, &p->parsed_value)
+                    : path_value(p, id, at, &path_, &p->parsed_value)))
+          return false;
+        p->parsed = true;
+      } else {
+        p->pending = true;
+        p->pending_id = id;
+        p->pending_at = at;
+      }
+    }
+    Value v;
+    if (!expression(p, &v, 0))
+      return false;
+    /* A call without a result is a statement. */
+    if (v.type == UNIT)
+      continue;
+    if (!result(p, &v, v.at))
+      return false;
+    if (!take(p, '}'))
+      return fail(p, 105, p->tok, "expected operator or }");
+    return true;
+  }
+  if (p->live && !nothing(p, p->tok))
+    return false;
+  advance(p);
+  return true;
+}

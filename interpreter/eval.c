@@ -1,65 +1,12 @@
-#include "ir/internal.h"
+#include "machine.h"
 #include <limits.h>
-#include <stdlib.h>
-#include <string.h>
-/* The dispatch loop keeps its few values in registers only while the larger
-   paths stay out of it. Only speed depends on the hint. */
-#if defined(__GNUC__)
-#define OUTLINE __attribute__((noinline))
-#elif defined(_MSC_VER)
-#define OUTLINE __declspec(noinline)
-#else
-#define OUTLINE
-#endif
-/* Elements are stored at their own width. */
-typedef struct {
-  void *cells;
-  uint64_t n;
-} Ref;
-typedef struct {
-  const IR *p;
-  Error *e;
-  Run *run;
-  uint64_t fuel, live;
-  /* One zeroed frame sized to the program, laid out after this struct. */
-  uint64_t *v, *s, *array;
-  Ref *r;
-  /* First word of each fixed array, and first member of each struct register.
-   */
-  uint16_t *offset;
-  /* What the dispatch loop does with each instruction: its opcode where the
-     loop handles it, otherwise RARE. Deciding once keeps type tests out of the
-     loop. */
-  unsigned char *code;
-  /* Struct registers and slots, as 64-bit scalar members. */
-  uint64_t *members;
-  uint16_t *slot_offset;
-  const Layout *layout;
-  Ref *held; /* live allocations; only a program with a region has any */
-  uint64_t empty[1]; /* storage for every zero-length buffer */
-  unsigned top, mark[REGIONS + 1];
-  unsigned owned; /* buffers that registers own */
-} Machine;
-static bool stop(Machine *m, unsigned code, Span at, const char *message) {
-  *m->e = (Error){code, at, message};
-  return false;
-}
-static bool exhausted(Machine *m, Span at) {
-  return stop(m, 3, at, "interpreter fuel budget exhausted");
-}
-static bool spend(Machine *m, uint64_t units, Span at) {
-  if (m->fuel < units)
-    return exhausted(m, at);
-  m->fuel -= units;
-  return true;
-}
 static void unwind(Machine *m, unsigned mark) {
   while (m->top > mark) {
     m->top--;
     m->live -= m->held[m->top].n;
     if (m->held[m->top].n) {
       free(m->held[m->top].cells);
-      m->run->releases++;
+      released(m, m->held[m->top].n);
     }
   }
 }
@@ -99,27 +46,14 @@ static bool allocate(Machine *m, uint64_t n, unsigned type, Span at, Ref *out) {
   m->held[m->top++] = *out;
   return true;
 }
-/* A register that owns a buffer holds its cells. One that has given it up holds
-   none, so the registers are the only record there is. */
-static Ref give(Ref *from) {
-  Ref taken = *from;
-  *from = (Ref){0};
-  return taken;
-}
-static void discard(Machine *m, Ref *from) {
-  Ref gone = give(from);
-  m->owned--;
-  m->live -= gone.n;
-  if (gone.n) {
-    free(gone.cells);
-    m->run->releases++;
-  }
-}
 /* After a trap, whatever any pending function still owns. */
 static void reclaim(Machine *m) {
   for (unsigned j = 0; m->owned && j < m->p->count; j++)
     if (m->p->ins[j].type == HEAP && m->r[j].cells)
       discard(m, &m->r[j]);
+  for (unsigned k = 0; m->owned && k < m->parts; k++)
+    if (m->part[k].cells)
+      discard(m, &m->part[k]);
 }
 /* Region and storage-creating instructions, which are not on the hot path. */
 static bool storage(Machine *m, const Inst *i, unsigned j) {
@@ -173,40 +107,6 @@ static bool storage(Machine *m, const Inst *i, unsigned j) {
     return true;
   default:
     return stop(m, 301, i->at, "invalid instruction");
-  }
-}
-/* One element, widened to its canonical 64-bit form. */
-static uint64_t read_element(const void *cells, uint64_t x, unsigned type) {
-  uint64_t sign = type_sign(type), v;
-  switch (type_bytes(type)) {
-  case 1:
-    v = ((const uint8_t *)cells)[x];
-    break;
-  case 2:
-    v = ((const uint16_t *)cells)[x];
-    break;
-  case 4:
-    v = ((const uint32_t *)cells)[x];
-    break;
-  default:
-    return ((const uint64_t *)cells)[x];
-  }
-  return (v ^ sign) - sign;
-}
-static void write_element(void *cells, uint64_t x, unsigned type, uint64_t v) {
-  switch (type_bytes(type)) {
-  case 1:
-    ((uint8_t *)cells)[x] = (uint8_t)v;
-    break;
-  case 2:
-    ((uint16_t *)cells)[x] = (uint16_t)v;
-    break;
-  case 4:
-    ((uint32_t *)cells)[x] = (uint32_t)v;
-    break;
-  default:
-    ((uint64_t *)cells)[x] = v;
-    break;
   }
 }
 /* Magnitude of a canonical signed value, as an unsigned number. */
@@ -308,20 +208,14 @@ static bool integer(Machine *m, const Inst *i, uint64_t x, uint64_t y,
   *out = r;
   return true;
 }
-static unsigned members_of(const Machine *m, unsigned type) {
-  return is_struct(m->p, type) ? m->layout->type[type - TYPE_FIRST].leaves : 0;
-}
-/* Copies a struct, charging one unit per scalar member. */
-static bool move(Machine *m, uint64_t *to, const uint64_t *from, unsigned n,
-                 Span at) {
-  if (!spend(m, n, at))
-    return false;
-  memcpy(to, from, n * sizeof *to);
-  return true;
-}
+/* Past every opcode, so the dispatch loop takes its default. OWNING marks an
+   instruction on an owning struct. */
+enum { RARE = UCHAR_MAX, OWNING = UCHAR_MAX - 1 };
 /* Everything the dispatch loop does not do itself: regions, storage, typed
    elements and arithmetic, conversions and structs. */
 static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
+  if (m->code[j] == OWNING)
+    return owning(m, i, j);
   const IR *p = m->p;
   uint64_t *v = m->v;
   switch (i->op) {
@@ -455,10 +349,9 @@ static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
     return storage(m, i, j);
   }
 }
-/* Past every opcode, so the dispatch loop takes its default. */
-enum { RARE = UCHAR_MAX };
+
 /* An argument or result that the dispatch loop does not copy itself: a struct
-   is copied, a buffer changes hands and nothing stays nothing. */
+   is copied, an owner changes hands and nothing stays nothing. */
 static OUTLINE bool pass(Machine *m, unsigned to, unsigned from, unsigned type,
                          Span at) {
   if (type == UNIT)
@@ -467,6 +360,8 @@ static OUTLINE bool pass(Machine *m, unsigned to, unsigned from, unsigned type,
     m->r[to] = give(&m->r[from]);
     return true;
   }
+  if (m->parts && buffers_in(m->p, m->layout, type))
+    return carry(m, to, from, type, at);
   unsigned n = members_of(m, type);
   if (n)
     return move(m, m->members + m->offset[to], m->members + m->offset[from], n,
@@ -599,6 +494,7 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
         j = p->blocks[next].first + g->arity;
         goto resume;
       }
+
       default:
         m->fuel = fuel;
         if (!rare(m, i, j))
@@ -711,14 +607,20 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
       members += layout.type[p->slots[k] - TYPE_FIRST].leaves;
     }
   }
+  bool structs = false;
+  for (unsigned k = 0; k < p->nt; k++)
+    structs |= p->types[k].kind == STRUCT && layout.type[k].buffers;
+  uint16_t first[OPS];
+  unsigned parts = structs ? owning_places(p, &layout, code, OWNING, first) : 0;
   /* One allocation: the machine, its zeroed registers, slots and arrays, then
      parts that are written before they are read. Counts are validated, so none
      of these sizes can overflow. */
   size_t ops = p->count, cells = ops + p->ns + used + members,
-         zeroed = ops * sizeof(Ref) + cells * sizeof(uint64_t),
-         held = p->nr ? ALLOCS * sizeof(Ref) : 0, slots = p->nt ? p->ns : 0;
+         zeroed = (ops + parts) * sizeof(Ref) + cells * sizeof(uint64_t),
+         held = p->nr ? ALLOCS * sizeof(Ref) : 0, slots = p->nt ? p->ns : 0,
+         owners = parts ? ops : 0;
   Machine *m = malloc(sizeof *m + zeroed + held +
-                      (ops + slots) * sizeof(uint16_t) + ops);
+                      (ops + slots + owners) * sizeof(uint16_t) + ops);
   if (!m) {
     *e = (Error){4, {0, 0}, "allocation failed"};
     return false;
@@ -726,7 +628,9 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
   *m = (Machine){.p = p, .e = e, .run = run, .fuel = run->fuel};
   m->r = (Ref *)(void *)(m + 1);
   memset(m->r, 0, zeroed);
-  m->v = (uint64_t *)(void *)(m->r + ops);
+  m->part = m->r + ops;
+  m->parts = parts;
+  m->v = (uint64_t *)(void *)(m->part + parts);
   m->s = m->v + ops;
   m->array = m->s + p->ns;
   m->members = m->array + used;
@@ -734,7 +638,10 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
   m->offset = (uint16_t *)(void *)((unsigned char *)m->held + held);
   memcpy(m->offset, offset, ops * sizeof *offset);
   m->slot_offset = m->offset + ops;
-  m->code = (unsigned char *)(void *)(m->slot_offset + slots);
+  m->first = m->slot_offset + slots;
+  if (owners)
+    memcpy(m->first, first, ops * sizeof *first);
+  m->code = (unsigned char *)(void *)(m->first + owners);
   memcpy(m->code, code, ops);
   if (slots)
     memcpy(m->slot_offset, slot_offset, slots * sizeof *slot_offset);

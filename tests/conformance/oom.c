@@ -135,9 +135,46 @@ static void owned(void) {
   release(p);
   REQUIRE(!outstanding);
 }
+/* Structs of owned buffers: half made, moved into a call, with a member about
+   to be replaced. */
+static void composed(void) {
+  const char *s =
+      "struct P{n:u64,b:own u8[]}struct Q{p:P,a:own u64[]}"
+      "fn mk(n){Q{p:P{n:n,b:own(u8,n)},a:own(n+1)}}"
+      "fn two(x,y){let mut z=move(x) z.p=move(y) z.a=own(3) move(z)}"
+      "fn main(){let mut q=mk(2) let mut n=0 while n<2{region{let r=alloc(2) "
+      "q=two(move(q),P{n:n,b:own(u8,4)})} n=n+1} q=mk(5) len(q.a)+q.p.n}";
+  Error e;
+  Program *p = NULL;
+  for (unsigned k = 1; !p; k++) {
+    countdown = k;
+    p = compile((const unsigned char *)s, strlen(s), &e);
+    REQUIRE(p || (e.code == 4 && !outstanding));
+    REQUIRE(k < 64);
+  }
+  unsigned failures = 0;
+  for (unsigned k = 1;; k++) {
+    countdown = k;
+    uint64_t value = 0;
+    bool ok = evaluate(p, &value, &e);
+    REQUIRE(outstanding == 1 && k < 64);
+    if (ok) {
+      REQUIRE(value == 11);
+      break;
+    }
+    REQUIRE(e.code == 4 || e.code == 406);
+    failures += e.code == 406;
+  }
+  /* Two for each value made, three in each round. */
+  REQUIRE(failures == 10);
+  countdown = 0;
+  release(p);
+  REQUIRE(!outstanding);
+}
 int main(void) {
   typed();
   owned();
+  composed();
   const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
                   "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";

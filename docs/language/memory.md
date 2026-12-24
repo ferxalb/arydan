@@ -15,11 +15,11 @@ The element type is `T` in `array(T, n)`, `alloc(T, n)` and `own(T, n)`, `u64` i
 
 `copy(x)` makes an independent fixed array with the elements of the fixed array `x`. Buffers are not copied by the language. Write a loop into a second buffer.
 
-Structs and enums cannot be elements, and no struct field can hold storage.
+Structs and enums cannot be elements. A struct field can hold an owned buffer and no other storage, see [structs that own buffers](#structs-that-own-buffers).
 
 ## Ownership
 
-The binding that declares an array or buffer is its only owner and its only identity. An owner may be indexed, sliced, measured with `len` and copied if it is a fixed array. It cannot be used as a value: no second binding, assignment, argument or result (E213). The owner of an array or region buffer never changes. That of an [owned buffer](#owned-buffers) does, by `move`. No storage type can be written in a `let` annotation, and only `own T[]` in a result type.
+The binding that declares an array or buffer is its only owner and its only identity. An owner may be indexed, sliced, measured with `len` and copied if it is a fixed array. It cannot be used as a value: no second binding, assignment, argument or result (E213). The owner of an array or region buffer never changes. That of an [owned buffer](#owned-buffers) does, by `move`. No storage type can be written in a `let` annotation, and only `own T[]` in a result or field type. A struct that owns buffers is named like any other struct.
 
 Element stores require `let mut` (E209). `let` storage is read-only.
 
@@ -49,11 +49,36 @@ fn main() {
 The caller lends with the slice it already writes for a shared parameter, `a[..]` or `a[low..high]`, or by naming its own exclusive parameter. The loan starts when the callee starts and ends when it returns. It is not a value: no binding, slot, element or result can hold one, so it cannot escape. No element is copied and nothing is allocated.
 
 * **Writable.** The storage must be a `let mut` owner or an exclusive parameter (E225). An immutable owner, a named slice and a `T[]` parameter cannot be lent exclusively.
-* **Exclusive.** During the call nothing else may reach the same storage (E223): no other argument of the call, shared or exclusive; no slice already evaluated as an argument of an enclosing call, as in `f(a[..], fill(a[..], 1))`; and no named slice in scope. Overlap is decided by storage and not by range, so `f(a[..1], a[1..])` is rejected too.
+* **Exclusive.** During the call nothing else may reach the same elements (E223). No other argument of the call may, shared or exclusive, unless both are [disjoint ranges](#disjoint-ranges). No slice already evaluated as an argument of an enclosing call, as in `f(a[..], fill(a[..], 1))`, and no named slice in scope may reach the same storage at all.
 
 An argument evaluated after the slice may still read the storage, as in `fill(a[..], a[0])`, because the loan has not started. Inside the callee an exclusive parameter follows the rules for an owner: a named slice of it blocks stores (E216).
 
 A function called only for its writes needs no result: `fn clear(b) { b[0] = 0 }` returns nothing and `clear(a[..])` is a [statement](semantics.md#functions-that-return-nothing).
+
+### Disjoint ranges
+
+One call may be lent several ranges of the same storage if their bounds show that they cannot overlap:
+
+```
+fn swap(a, b) { let t = a[0]  a[0] = b[0]  b[0] = t }
+fn main() {
+    let mut a = [1, 2, 3, 4]
+    let k = len(a) / 2
+    swap(a[..k], a[k..])
+    a[0] * 10 + a[2]
+}
+```
+
+The ranges are slices written as arguments, `x[low..high]`, of one name or one buffer of a struct. One ends before the other begins if the low bound of the second is at least the high bound of the first for every value the variables could have. The compiler compares the bounds as sums:
+
+* `+` and `-` are taken apart. They trap instead of wrapping, so the comparison is exact.
+* A number up to 4,294,967,295 counts as itself, and an omitted low bound is 0.
+* The same variable counts as the same value in both bounds. A `let mut` variable does so only while no assignment and no `if`, `while`, `&&` or `||` lies between the two reads. Give the value a name with `let` to use it further apart.
+* Anything else, such as a product, a quotient, a call, `len(x)`, a field or an element, is an unknown number of its own each time it is written. It is never negative, so `a[..n]` and `a[n + f(x)..]` are disjoint. Name it to use it in both bounds.
+
+What must remain is a sum in which nothing is subtracted. So `a[..n]` is disjoint from `a[n..]`, `a[n + 1..m]` and `a[n + n..]`, and `a[..n - 1]` from `a[n..]`, but not `a[..n]` from `a[1..]`, whatever `n` is. The order may also follow through a third range of the same call: with `a[..i]`, `a[i..j]` and `a[j..]` the first and last are disjoint. A bound may have at most 16 parts.
+
+Nothing about the ranges is checked at run time beyond what every slice checks, no hidden test decides whether a call is valid, and the arguments are evaluated in the order written. A pair that is not shown to be disjoint is E223 at the first argument lent exclusively. A slice of a named slice, a whole parameter passed by its name and an argument of an enclosing call have no range to compare and stay rejected.
 
 ## Owned buffers
 
@@ -78,13 +103,81 @@ fn main() {
 }
 ```
 
-An owned buffer is made by `own`, by a call to a function that returns one or by `move(x)`. Wherever it is made it must have a receiver: a `let` or `let mut` binding, an assignment to a `let mut` owner, an argument for a parameter that takes ownership, or the result of the function. Anywhere else it is E208.
+An owned buffer is made by `own`, by a call to a function that returns one or by `move(x)`. Wherever it is made it must have a receiver: a `let` or `let mut` binding, an assignment to a `let mut` owner, an argument for a parameter that takes ownership, a field of a struct, or the result of the function. Anywhere else it is E208.
 
 While a binding owns its buffer it is used like every other storage: indexed, stored to if it is `let mut`, sliced, measured and lent. Its bare name is still no value (E213), so nothing is copied or handed on silently.
 
 ### Moves
 
 `move(x)` hands the whole buffer of `x` to its receiver. No element is copied and nothing is allocated. Afterwards `x` owns nothing and any use of it is E226, until a `let mut` owner is assigned again. A part of a buffer cannot be moved.
+
+## Structs that own buffers
+
+A field declared `own T[]` holds an owned buffer. A struct with such a field, or with a field that is such a struct, is an **owner** as a whole:
+
+```
+struct Packet { kind: u8, body: own u8[] }
+fn packet(kind, size) {
+    let mut p = Packet { kind: kind, body: own(u8, size) }
+    p.body[0] = kind
+    move(p)
+}
+fn grown(p: Packet, size) {
+    let mut q = move(p)
+    let mut k = 0
+    let mut body = own(u8, size)
+    while k < len(q.body) { body[k] = q.body[k]  k = k + 1 }
+    q.body = move(body)
+    move(q)
+}
+fn main() {
+    let p = grown(packet(7u8, 3), 5)
+    len(p.body) * 10 + cast(u64, p.body[0])
+}
+```
+
+Structs without such a field stay values that are copied. Two owning structs are the same type only if they are the same declaration.
+
+### Making one
+
+A construction names every field, so an owner is always complete. The fields are evaluated in the order written. A field `own T[]` takes `own(T, n)`, `move(x)` or a call that returns such a buffer. A field that is an owning struct takes a construction, `move(x)` or a call. The bare name of an owner is E213, as everywhere. `let mut p: Packet` without a value is E221, because no path could release it.
+
+If a later field traps, the buffers already made are released.
+
+### Moving
+
+`move(p)` hands on the whole struct with every buffer in it, under the rules for [moves](#moves) of a buffer: for a binding, an assignment, an argument, a field or a result. Numbers and addresses are copied. No element is and nothing is allocated. Afterwards every use of `p` or of a part of it is E226.
+
+**A part of an owner cannot be moved.** `move(p.body)` is E229. There is therefore no owner with a hole in it, neither in the source nor at run time. To take a buffer out, move the struct into the function that needs it, or read what is needed through a slice.
+
+A parameter `p: Packet` takes ownership. So does a parameter without a type whose uses decide that it is an owning struct, even if the body only reads `p.kind`. A caller passes `move(p)`. A struct is never lent as a whole: lend its buffers. Within the function the parameter may be read, its buffers stored to and lent, but none of its fields assigned (E209). `let mut q = move(p)` makes it changeable.
+
+### Using the parts
+
+| Form | Meaning |
+| --- | --- |
+| `p.kind` | a copy of a field that owns nothing, a struct included |
+| `p.kind = e` | replaces such a field of a `let mut` binding |
+| `p.body[i]`, `p.body[i] = e`, `len(p.body)`, `p.body[a..b]` | as for a buffer. A store needs `let mut` or a parameter |
+| `f(p.body[..])` | lends the buffer for the call, shared or exclusively |
+| `p.body = own(u8, 4)` | replaces a buffer or an owning struct |
+| `p.body` alone | E213, whether the field is a buffer or an owning struct |
+
+Fields may be nested, as in `q.inner.body[0]`. A field can be read only from a name: `f().kind` would lose the rest of the struct and is E208.
+
+**Every buffer of a struct is storage of its own.** Lending `p.left[..]` and `p.right[..]` exclusively to one call is accepted. A named slice of `p.left` blocks stores to `p.left`, and moving or replacing it, but neither for `p.right` nor for `p.kind`. It does block moving or replacing `p`.
+
+### Replacing a field
+
+`p.body = value` evaluates `value`, then releases the old buffer, or every buffer of an old struct, and then installs the new one. The other fields are untouched. The old buffer counts against the budget until the new one exists, and if `value` traps `p` still has it. Replacing a buffer that a named slice covers is E228. The value may not move `p` itself: `p.body = f(move(p))` is E226.
+
+### Release
+
+A struct is released wherever its buffer would be: at the end of its block, at `return`, at an assignment to the whole, at a join and in a function that took it and keeps it. The fields go in the reverse order of their declaration, and a nested struct releases its own before the field declared before it goes. The order of construction does not matter. Several owners go last declared first, each of them whole. No other code runs at a release, it cannot trap and it takes at most 16 steps for each struct.
+
+### Cost
+
+An owning struct takes no allocation of its own. Each of its buffers counts against the budget like any other: its elements and one allocation. A construction, a move and a replacement copy the scalars, addresses and lengths concerned, at most 256 bytes.
 
 Only a binding that has an owner of its own can be moved. Fixed arrays, region buffers and slices cannot (E227), so region storage never leaves its region. A buffer cannot be moved while a named slice of it is in scope, or after a slice of it was evaluated as an argument of a call that has not started (E228).
 
@@ -148,11 +241,14 @@ Indexes, bounds and lengths are `u64` and count elements. An omitted low bound i
 | `u32` `i32` | 4 | 4 |
 | `u64` `i64` | 8 | 8 |
 | enum | that of its backing type | the same |
+| `own T[]` as a field | 16 | 8 |
 | struct | see below | the largest of its fields |
 
 A struct places its fields in declaration order, each at the next multiple of its alignment, and rounds its size up to a multiple of its own alignment. `bool` is one byte holding 0 or 1. Every host computes the same numbers: they come from these rules, not from a C compiler. Emitted C asserts at compile time that its structs agree with them.
 
 Elements of an array or buffer are packed at the size of their type.
+
+A buffer in a struct takes 16 bytes on every host, whatever the size of an address there. A struct of at most 256 bytes therefore holds at most 16 buffers, nested ones included.
 
 Layout is not a serialization format or an ABI. Byte order, padding contents and the representation of a value are not observable, so binary formats are decoded by reading bytes and combining them with explicit shifts.
 
@@ -162,4 +258,4 @@ A program may hold at most 1,048,576 live buffer elements and 4,096 live allocat
 
 ## Not provided
 
-Named mutable slices, loans that outlast a call, lending disjoint parts of one storage at once, returning arrays, slices or region buffers, moving part of a buffer, owners in structs or in buffers, code that runs when a buffer is released, region names or handles, lifetime parameters, arrays of structs or enums, storage inside structs, packed layouts, reinterpreting memory, raw pointers, and growing a buffer.
+Named mutable slices, loans that outlast a call, returning arrays, slices or region buffers, moving part of a buffer or of a struct, exchanging two fields, lending a struct as a whole, owners in buffers, slices or arrays in structs, code that runs when a buffer is released, region names or handles, lifetime parameters, arrays of structs or enums, packed layouts, reinterpreting memory, raw pointers, and growing a buffer.

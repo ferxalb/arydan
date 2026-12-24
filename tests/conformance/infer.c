@@ -458,7 +458,7 @@ static void ownership(void) {
 static void rejected(void) {
   /* E223: something else can reach the storage during the call. */
   AT(223, W2 M "let mut x=[1] w(", "x", "[..],x[..])}");
-  AT(223, W2 M "let mut x=[1,2] w(", "x", "[..1],x[1..])}"); /* disjoint */
+  AT(223, W2 M "let mut x=[1,2] w(", "x", "[..2],x[1..])}");
   AT(223, "fn w(b,a){a[0]=b[0] 0}" M "let mut x=[1] w(x[..],", "x", "[..])}");
   AT(223, "fn w(a,b){a[0]=1 b[0]=1 0}" M "let mut x=[1] w(", "x",
      "[..],x[..])}");

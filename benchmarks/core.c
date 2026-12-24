@@ -234,6 +234,39 @@ static void owners(const char *dir) {
 static void relay(const char *dir) {
   kernel(dir, "benchmarks/kernels/relay.ery", 20000, 7);
 }
+static void parcel(const char *dir) {
+  kernel(dir, "benchmarks/kernels/parcel.ery", 20000, 7);
+}
+static void split(const char *dir) {
+  kernel(dir, "benchmarks/kernels/split.ery", 20, 7);
+}
+/* Structs that own buffers: made, moved through a call, with a member replaced
+   on one side of many branches. */
+static void parts(const char *dir) {
+  (void)dir;
+  say("struct Leaf { n: u64, a: own u64[] }\n"
+      "struct Pair { l: Leaf, b: own u8[] }\n"
+      "fn leaf(n) { Leaf { n: n, a: own(1) } }\n"
+      "fn hand(p: Pair) { let mut q = move(p) q.l.n = q.l.n + 1 move(q) }\n"
+      "fn main() { let mut p = Pair { l: leaf(0), b: own(u8, 1) }\n"
+      " let mut t = 0\n");
+  for (unsigned j = 0; j < 60; j++)
+    say(" if t < %u { p = hand(move(p)) t = t + 1 } else { p.l = leaf(t) }\n",
+        j);
+  say(" t + p.l.n + p.l.a[0] }\n");
+}
+/* Calls that are lent neighbouring ranges of one array, up to seven at once. */
+static void ranges(const char *dir) {
+  (void)dir;
+  say("fn w(a, b, c, d, e, f, g, n) { a[0] = b[0] c[0] = d[0] e[0] = f[0]\n"
+      " g[0] = n n }\n"
+      "fn main() { let mut a = array(64) let n = 2 let m = n + 3 let mut t = "
+      "0\n");
+  for (unsigned j = 0; j < 24; j++)
+    say(" t = w(a[..n], a[n..m], a[m..m + n], a[m + n..m + m], a[m + m..20],\n"
+        "  a[20..20 + n], a[20 + m..], t)\n");
+  say(" t }\n");
+}
 static void rejected(const char *dir) {
   cfg(dir);
   length -= strlen(" n\n}\n");
@@ -267,6 +300,10 @@ static const struct {
     {"lend", lend, "eval"},
     {"owners", owners, "parse validate compile emit eval"},
     {"relay", relay, "eval"},
+    {"parts", parts, "parse validate compile emit eval"},
+    {"ranges", ranges, "parse validate compile emit eval"},
+    {"parcel", parcel, "eval"},
+    {"split", split, "eval"},
 };
 
 /* Hostile EryIR that no frontend emits: a chain of blocks laid out against the

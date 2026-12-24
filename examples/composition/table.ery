@@ -1,0 +1,31 @@
+struct Column { width: u64, cells: own u32[] }
+struct Table { rows: u64, keys: Column, sums: Column }
+fn column(width, rows) {
+    Column { width: width, cells: own(u32, width * rows) }
+}
+fn table(rows) {
+    let mut t = Table { rows: rows, keys: column(1, rows), sums: column(2, rows) }
+    let mut k = 0
+    while k < rows {
+        t.keys.cells[k] = cast(u32, rows - k)
+        k = k + 1
+    }
+    move(t)
+}
+fn fill(keys: u32[], sums, width) {
+    let mut total = 0u32
+    let mut k = 0
+    while k < len(keys) {
+        total = total + keys[k]
+        sums[k * width] = keys[k]
+        sums[k * width + 1] = total
+        k = k + 1
+    }
+}
+fn main() {
+    let mut t = table(10)
+    fill(t.keys.cells[..], t.sums.cells[..], t.sums.width)
+    let last = t.sums.cells[t.rows * t.sums.width - 1]
+    t.keys = column(3, 4)
+    cast(u64, last) * 1000 + len(t.keys.cells) + len(t.sums.cells) + t.keys.width
+}

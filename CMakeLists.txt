@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.3.0 LANGUAGES C)
+project(erydan VERSION 0.4.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -21,8 +21,9 @@ else()
   endif()
 endif()
 add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/frontend/lower.c
-  compiler/frontend/expr.c compiler/frontend/parser.c compiler/semantic/names.c
-  compiler/semantic/infer.c compiler/ir/validate.c compiler/ir/layout.c interpreter/eval.c compiler/backend/c/emit.c)
+  compiler/frontend/expr.c compiler/frontend/owner.c compiler/frontend/parser.c
+  compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c compiler/ir/layout.c
+  interpreter/eval.c compiler/backend/c/emit.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 add_executable(erydan driver/main.c)
 target_link_libraries(erydan PRIVATE ery)
@@ -50,6 +51,11 @@ if(BUILD_TESTING)
   target_include_directories(memory_test PRIVATE compiler)
   add_test(NAME memory COMMAND memory_test)
   set_tests_properties(memory PROPERTIES TIMEOUT 170)
+  add_executable(resource_test tests/conformance/resource.c)
+  target_link_libraries(resource_test PRIVATE ery)
+  target_include_directories(resource_test PRIVATE compiler)
+  add_test(NAME resource COMMAND resource_test)
+  set_tests_properties(resource PROPERTIES TIMEOUT 120)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(oom_test tests/conformance/oom.c)
     target_link_libraries(oom_test PRIVATE ery
@@ -77,7 +83,10 @@ if(BUILD_TESTING)
   foreach(name buffers bytes convert crc32 header loans records signed structs)
     list(APPEND typed_seeds ${PROJECT_SOURCE_DIR}/examples/types/${name}.ery)
   endforeach()
-  add_test(NAME mutate COMMAND mutate_test 100000 100000 ${typed_seeds})
+  foreach(name batches merge pipeline sieve stack)
+    list(APPEND typed_seeds ${PROJECT_SOURCE_DIR}/examples/resources/${name}.ery)
+  endforeach()
+  add_test(NAME mutate COMMAND mutate_test 160000 160000 ${typed_seeds})
   set_tests_properties(mutate PROPERTIES TIMEOUT 170)
   add_executable(flow_test tests/conformance/flow.c)
   target_link_libraries(flow_test PRIVATE ery)
@@ -118,6 +127,15 @@ if(BUILD_TESTING)
     -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/memory.cmake)
   set_tests_properties(memory_native PROPERTIES TIMEOUT 170)
+  add_executable(resource_generated tests/differential/resource.c)
+  target_link_libraries(resource_generated PRIVATE ery)
+  target_include_directories(resource_generated PRIVATE compiler)
+  add_test(NAME resource_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Dtool=$<TARGET_FILE:generated_tool> -Dgenerator=$<TARGET_FILE:resource_generated>
+    -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Dcc=${CMAKE_C_COMPILER}
+    -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/resource.cmake)
+  set_tests_properties(resource_native PROPERTIES TIMEOUT 170)
   add_executable(typed_generated tests/differential/typed.c)
   target_link_libraries(typed_generated PRIVATE ery)
   add_executable(typed_reference tests/differential/reference.c)

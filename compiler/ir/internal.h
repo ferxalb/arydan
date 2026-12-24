@@ -3,9 +3,11 @@
 #include "erydan/ery.h"
 /* Type identities. A declared struct or enum is TYPE_FIRST plus its position in
    declaration order. OWN is owning element storage, VIEW a read-only window
-   onto it and LOAN an exclusive writable window that lasts for one call. The
-   element type of each is kept beside it. None can be held in a slot, a field
-   or returned. */
+   onto it and LOAN an exclusive writable window that lasts for one call. HEAP
+   is an independently owned buffer, which a function may also return. The
+   element type of each is kept beside it. None can be held in a slot or a
+   field. UNIT is the result of a function that returns nothing, and no register
+   holds it. */
 enum {
   U64 = 1,
   BOOL,
@@ -20,6 +22,8 @@ enum {
   I64,
   PRIMITIVES,
   LOAN = PRIMITIVES,
+  HEAP,
+  UNIT,
   TYPE_FIRST = 16
 };
 enum { STRUCT = 1, ENUM };
@@ -67,6 +71,10 @@ enum {
   FIELD,    /* member target of a struct */
   INSERT,   /* copy of a struct with member target replaced */
   BORROW,   /* a LOAN, only ever an argument of a call */
+  NEW,      /* zeroed buffer that its register owns */
+  MOVE,     /* the buffer of another register, which gives it up */
+  REFILL,   /* puts the buffer of arg[1] into arg[0], which owns none */
+  DROP,     /* releases a buffer */
   OPCODES
 };
 enum { JUMP = 1, BRANCH, RETURN };
@@ -75,9 +83,9 @@ enum { JUMP = 1, BRANCH, RETURN };
 enum { FLOW = (OPS + SLOTS + 63) / 64 + (OPS + 63) / 64 };
 typedef struct {
   Span at;
-  /* elem: the element type of a storage result or of a SET, the operand type of
-     a comparison, the source type of a CAST and the slot type of a STORE.
-     Zero everywhere else. */
+  /* elem: the element type of a storage result, a SET or a REFILL, the operand
+     type of a comparison, the source type of a CAST and the slot type of a
+     STORE. Zero everywhere else. */
   unsigned char op, type, n, elem;
   /* callee for CALL, slot for LOAD and STORE, region for ALLOC and
      REGION_ENTER and REGION_EXIT, type for SIZE_OF and ALIGN_OF, member for
@@ -97,7 +105,7 @@ typedef struct {
 typedef struct {
   Span name;
   unsigned first, end, block, block_end, slot, slot_end, arity, symbol;
-  unsigned char returns;
+  unsigned char returns, elem; /* elem: of a HEAP result, otherwise 0 */
   uint16_t inferred; /* one bit per parameter, then the result at bit ARGS */
 } Function;
 /* A declaration. A struct owns a contiguous range of fields and an enum a
@@ -204,6 +212,7 @@ typedef struct {
   uint64_t fuel;
   unsigned fail_at; /* 1-based allocation that reports host failure, 0 never */
   unsigned allocations, releases;
+  unsigned abandoned; /* buffers still owned when the program returned */
 } Run;
 bool evaluate_run(const Program *, Run *, uint64_t *, Error *);
 #endif

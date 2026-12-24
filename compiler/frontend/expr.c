@@ -130,11 +130,21 @@ static bool fits(Parser *p, const Value *arg, unsigned k, unsigned x) {
                                       : term_of(k, x);
   if (!is(p, arg, want))
     return false;
-  if (arg->type < OPEN && arg->type != VIEW)
+  if (arg->type < OPEN && arg->type != VIEW && arg->type != HEAP)
     return true;
   uint16_t elem = param->elem ? param->elem : term_of(k, ELEMENT + x);
-  return arg->elem == elem || !possible(&p->types, arg->type, WINDOW) ||
+  return arg->elem == elem ||
+         (arg->type != HEAP && !possible(&p->types, arg->type, WINDOW)) ||
          unify(&p->types, arg->elem, elem);
+}
+/* A new buffer that no binding holds yet. */
+static bool owned(Parser *p, Inst i, uint16_t elem, Value *out) {
+  if (!emit(p, i, out))
+    return false;
+  out->elem = elem;
+  out->root = out->reg;
+  out->fresh = true;
+  return true;
 }
 static bool call(Parser *p, int k, Span at, Value *out, unsigned depth) {
   if (k < 0)
@@ -169,12 +179,18 @@ static bool call(Parser *p, int k, Span at, Value *out, unsigned depth) {
   if (lends && !loans(p, g, &i, args, outer))
     return false;
   p->nheld = outer;
+  if (g->returns == HEAP) {
+    uint16_t elem = g->elem ? g->elem : term_of((unsigned)k, RESULT_ELEMENT);
+    i.type = HEAP;
+    i.elem = fixed(p, elem);
+    return owned(p, i, elem, out);
+  }
   return emit_open(p, i, g->returns ? g->returns : term_of((unsigned)k, RESULT),
                    out);
 }
 /* An owner, or a slice, which an undecided parameter becomes by this use. */
 static bool storage(Parser *p, const Bind *b) {
-  return b->type == OWN || b->type == VIEW ||
+  return b->type == OWN || b->type == VIEW || b->type == HEAP ||
          (b->type >= OPEN && constrain(&p->types, b->type, WINDOW));
 }
 static bool index_(Parser *p, uint16_t *out, unsigned depth) {
@@ -192,15 +208,18 @@ bool subscript(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
     return fail(p, 204, at, "unknown local");
   if (!storage(p, &b))
     return fail(p, 208, at, "type mismatch");
+  if (moved_away(p, &b, at))
+    return false;
+  bool owner = b.type == OWN || b.type == HEAP;
   *a = (Access){.base = b.index, .at = p->tok, .elem = b.elem};
-  a->root = b.type == OWN ? b.index : b.root;
-  a->lend = b.type == OWN ? b.mut : b.lend;
+  a->root = owner ? b.index : b.root;
+  a->lend = b.type == OWN ? b.mut : b.mut || b.lend;
   advance(p);
   bool low = p->kind != TK_DOTS;
   if (low && !index_(p, &a->index, depth))
     return false;
   if (p->kind != TK_DOTS)
-    return need(p, ']');
+    return need(p, ']') && !moved_away(p, &b, at);
   a->slice = true;
   a->at = p->tok;
   if (!low &&
@@ -214,7 +233,8 @@ bool subscript(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
       return false;
   } else if (!index_(p, &a->high, depth))
     return false;
-  return need(p, ']');
+  /* The bounds may have moved the buffer. */
+  return need(p, ']') && !moved_away(p, &b, at);
 }
 bool element(Parser *p, const Access *a, Span at, Value *out) {
   Inst i = {.op = INDEX, .at = a->at, .n = 2};
@@ -310,6 +330,8 @@ static bool length(Parser *p, Value *out, unsigned depth) {
     return fail(p, 204, where, "unknown local");
   else if (!storage(p, &p->bind[id]))
     return fail(p, 208, where, "type mismatch");
+  if (moved_away(p, &p->bind[id], where))
+    return false;
   Inst i = {.op = LEN, .type = U64, .at = at, .n = 1};
   i.arg[0] = base;
   return need(p, ')') && emit(p, i, out);
@@ -394,10 +416,25 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
                 : spelled(p, id, "wrapping_add") ? WADD
                 : spelled(p, id, "wrapping_sub") ? WSUB
                 : spelled(p, id, "wrapping_mul") ? WMUL
+                : spelled(p, id, "own")          ? NEW
+                : spelled(p, id, "move")         ? MOVE
                                                  : 0;
   *known = op != 0;
   if (!op)
     return false;
+  if (op == MOVE)
+    return transfer(p, at, out);
+  if (op == NEW) {
+    uint16_t elem;
+    Value n;
+    if (!element_type(p, &elem) || !expression(p, &n, depth + 1) ||
+        !require(p, &n, U64, n.at))
+      return false;
+    Inst i = {.op = NEW, .type = HEAP, .at = at, .n = 1};
+    i.elem = (unsigned char)elem;
+    i.arg[0] = n.reg;
+    return need(p, ')') && owned(p, i, elem, out);
+  }
   unsigned char t = 0;
   if (op == SIZE_OF || op == ALIGN_OF) {
     if (!type(p, &t) || !need(p, ')'))
@@ -452,7 +489,7 @@ static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   }
   if (!b.type)
     return fail(p, 204, at, "unknown local");
-  if (b.type == OWN)
+  if (b.type == OWN || b.type == HEAP)
     return fail(p, 213, at, "owning storage cannot be copied or passed");
   if (!b.mut) {
     out->reg = b.index;
@@ -466,6 +503,15 @@ static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   if (!initialized(p, b.index))
     return fail(p, 210, at, "binding may be uninitialized");
   return load(p, b.index, b.type, at, out);
+}
+/* name(...) as a statement, with '(' the current token. Only a function without
+   a result can be called for its effect alone, so no value is lost silently. */
+bool unit_call(Parser *p, unsigned id, Span at) {
+  int k = resolve(p->ir, id);
+  if (k < 0 || p->ir->f[k].returns != UNIT)
+    return fail(p, 102, at, "unexpected token");
+  Value v = {.at = at};
+  return counted(p, at) && named(p, id, at, &v, 0);
 }
 /* A literal token, negated when it follows a unary minus. */
 static bool literal(Parser *p, Span at, bool negated, Value *out) {
@@ -731,18 +777,34 @@ static bool logical(Parser *p, bool conjunction, Value *left,
   if (!open_block(p, at))
     return false;
   unsigned rest = p->block;
+  Kept before;
+  save_owners(p, &before);
   Value right;
   if (!side(p, &right, depth) || !require(p, &right, BOOL, at) ||
       !store(p, slot, right.reg, at))
     return false;
-  unsigned tail = p->block;
+  unsigned tail = p->block, skip = 0;
   close_block(p, JUMP, 0, at);
+  /* The path around the right side releases what the right side moved. */
+  Kept after;
+  save_owners(p, &after);
+  restore_owners(p, &before);
+  if (keeps_more(p, &after)) {
+    if (!open_block(p, at) || !drop_except(p, &after, at))
+      return false;
+    skip = p->block;
+    close_block(p, JUMP, 0, at);
+  }
   if (!open_block(p, at))
     return false;
   Block *b = p->ir->blocks;
-  b[head].to = (uint16_t)(conjunction ? rest : p->block);
-  b[head].other = (uint16_t)(conjunction ? p->block : rest);
+  /* Block 0 is the first entry, so it is never on such a path. */
+  unsigned around = skip ? skip : p->block;
+  b[head].to = (uint16_t)(conjunction ? rest : around);
+  b[head].other = (uint16_t)(conjunction ? around : rest);
   b[tail].to = (uint16_t)p->block;
+  if (skip)
+    b[skip].to = (uint16_t)p->block;
   return load(p, slot, BOOL, at, left);
 }
 static bool conjunct(Parser *p, Value *out, unsigned depth) {

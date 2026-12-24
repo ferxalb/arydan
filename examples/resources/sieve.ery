@@ -1,0 +1,28 @@
+fn sieve(limit) {
+    let mut composite = own(bool, limit)
+    let mut n = 2
+    while n * n < limit {
+        if !composite[n] {
+            let mut k = n * n
+            while k < limit {
+                composite[k] = true
+                k = k + n
+            }
+        }
+        n = n + 1
+    }
+    move(composite)
+}
+fn count(composite) {
+    let mut found = 0
+    let mut n = 2
+    while n < len(composite) {
+        if !composite[n] { found = found + 1 }
+        n = n + 1
+    }
+    found
+}
+fn main() {
+    let composite = sieve(10000)
+    count(composite[..])
+}

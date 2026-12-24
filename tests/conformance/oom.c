@@ -100,8 +100,44 @@ static void typed(void) {
     release(p);
   }
 }
+/* Owned buffers wherever they can be when an allocation fails: held by a
+   caller, moved into a call, about to be replaced, returned. */
+static void owned(void) {
+  const char *s =
+      "fn wider(b){let mut c=own(u16,len(b)+1) let old=move(b) move(c)}"
+      "fn end(b:own u16[]){let c=own(1)}"
+      "fn main(){let mut a=own(u16,1) let mut n=0 while n<3{a=wider(move(a)) "
+      "region{let r=alloc(2) end(own(u16,2))} n=n+1} a=own(u16,9) len(a)}";
+  Error e;
+  Program *p = NULL;
+  for (unsigned k = 1; !p; k++) {
+    countdown = k;
+    p = compile((const unsigned char *)s, strlen(s), &e);
+    REQUIRE(p || (e.code == 4 && !outstanding));
+    REQUIRE(k < 64);
+  }
+  unsigned failures = 0;
+  for (unsigned k = 1;; k++) {
+    countdown = k;
+    uint64_t value = 0;
+    bool ok = evaluate(p, &value, &e);
+    REQUIRE(outstanding == 1 && k < 64);
+    if (ok) {
+      REQUIRE(value == 9);
+      break;
+    }
+    REQUIRE(e.code == 4 || e.code == 406);
+    failures += e.code == 406;
+  }
+  /* One to start, four in each round and one to finish. */
+  REQUIRE(failures == 14);
+  countdown = 0;
+  release(p);
+  REQUIRE(!outstanding);
+}
 int main(void) {
   typed();
+  owned();
   const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
                   "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";

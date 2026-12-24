@@ -85,8 +85,10 @@ bool unify(Types *t, uint16_t a, uint16_t b) {
 static void complete(IR *p, Inst *i) {
   if (i->op == LOAD)
     i->type = p->slots[i->target];
-  else if (i->op == CALL)
+  else if (i->op == CALL) {
     i->type = p->f[i->target].returns;
+    i->elem = p->f[i->target].elem;
+  }
   if (!i->n || i->op == CALL || i->op == MAKE)
     return;
   Inst *from = &p->ins[i->arg[0]];
@@ -123,6 +125,8 @@ static void complete(IR *p, Inst *i) {
   case SLICE:
   case BORROW:
   case COPY:
+  case MOVE:
+  case REFILL:
     i->elem = from->elem;
     break;
   case SET:
@@ -139,6 +143,9 @@ static void complete(IR *p, Inst *i) {
     break;
   }
 }
+static bool windowed(const Inst *i) {
+  return i->type == VIEW || i->type == LOAN || i->type == HEAP;
+}
 bool elaborate(Types *t, IR *p, Span *open) {
   if (!t->used)
     return true;
@@ -148,14 +155,16 @@ bool elaborate(Types *t, IR *p, Span *open) {
       Inst *i = &p->ins[f->first + x];
       if (!i->type)
         i->type = decided(t, term_of(k, x));
-      if (!i->elem && (i->type == VIEW || i->type == LOAN))
+      if (!i->elem && windowed(i))
         i->elem = decided(t, term_of(k, ELEMENT + x));
-      if (!i->type || (!i->elem && (i->type == VIEW || i->type == LOAN))) {
+      if (!i->type || (!i->elem && windowed(i))) {
         *open = i->at;
         return false;
       }
     }
-    if (!f->returns && !(f->returns = decided(t, term_of(k, RESULT)))) {
+    if ((!f->returns && !(f->returns = decided(t, term_of(k, RESULT)))) ||
+        (f->returns == HEAP && !f->elem &&
+         !(f->elem = decided(t, term_of(k, RESULT_ELEMENT))))) {
       *open = f->name;
       return false;
     }

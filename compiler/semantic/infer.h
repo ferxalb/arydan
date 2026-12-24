@@ -6,16 +6,18 @@
 
    Each unannotated parameter has one variable for its type and one for the
    element type it has if it turns out to be storage. Each unannotated result
-   has one. Variables are numbered by function and position, so a signature
+   has one, and a second for its elements if it is an owned buffer whose element
+   type is open. Variables are numbered by function and position, so a signature
    needs no storage of its own. A variable stands for a set of candidate types
    that constraints only narrow. VIEW stands for element storage passed by loan.
    Whether the loan is shared or exclusive is an access mode, decided by use and
-   not by unification. */
+   not by unification. So is ownership: HEAP is never a candidate. */
 enum {
   OPEN = 256, /* above every type */
   RESULT = ARGS,
   ELEMENT, /* plus a parameter's position */
-  POSITIONS = ELEMENT + ARGS,
+  RESULT_ELEMENT = ELEMENT + ARGS,
+  POSITIONS,
   VARIABLES = FUNCS * POSITIONS
 };
 /* Sets of types, 1 << type for each primitive and for VIEW. Declared types are
@@ -43,8 +45,8 @@ typedef struct {
      representative. */
   uint16_t cell[VARIABLES];
 } Types;
-/* Opens a variable for a position: a parameter, RESULT or ELEMENT + parameter.
- */
+/* Opens a variable for a position: a parameter, RESULT, ELEMENT + parameter or
+   RESULT_ELEMENT. */
 uint16_t variable(Types *, unsigned function, unsigned position,
                   unsigned candidates);
 uint16_t term_of(unsigned function, unsigned position);

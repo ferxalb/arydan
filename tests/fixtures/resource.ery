@@ -1,0 +1,10 @@
+fn note(log) { log[0] = 7u8 }
+fn keep(b, n) -> own u8[] {
+    if n == 0 { return own(u8, 0) }
+    move(b)
+}
+fn main() {
+    let mut a = keep(own(u8, 2), 1)
+    note(a[..])
+    cast(u64, a[0]) * 10 + len(a)
+}

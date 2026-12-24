@@ -8,6 +8,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | --- | --- |
 | E001 / E002 / E003 | byte limit, structural limit, interpreter fuel budget |
 | E010 / E011 / E012 | file access, encoding or invocation |
+| E013 | a signature that the requested inspection version cannot state |
 | E101 / E102 | unsupported character or unexpected token |
 | E103 / E104 / E105 | expected identifier, expression or sum continuation/close |
 | E201 / E202 / E203 | missing main, unknown type name or wrong result of main, literal outside its type |
@@ -21,7 +22,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E215 / E216 | store through a slice, store while a slice of the storage is in scope |
 | E217 | `alloc` outside a region |
 | E403 / E404 | index out of bounds, slice range out of bounds |
-| E405 / E406 | region memory budget exhausted, host allocation failure |
+| E405 / E406 | buffer memory budget exhausted, by region or owned buffers, host allocation failure |
 | E501 / E502 | build failure, unsupported native driver |
 | E218 | malformed integer literal |
 | E219 / E220 | unknown field or variant, construction without a field |
@@ -29,17 +30,20 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E222 | duplicate discriminant |
 | E223 / E225 | exclusive loan of storage that something else can reach, exclusive loan of storage that is not writable |
 | E224 | type that no use decides |
+| E226 | use of an owner that has no buffer: moved on this path, on a branch before a join or by the previous iteration |
+| E227 | `move` of storage without an owner of its own: a fixed array, a region buffer or a slice |
+| E228 | move or replacement of a buffer that a named slice or an argument already evaluated can reach |
 | E407 / E408 / E409 | value not representable in the type, shift count out of range, invalid enum discriminant |
 
-E207 also covers a duplicate type, field or variant name. E104 covers a path that reaches the closing brace without a result, and a discriminant that is not a number. E211 is unassigned.
+E207 also covers a duplicate type, field or variant name. E104 covers a path that reaches the closing brace without a result in a function that returns one elsewhere or by its declaration, and a discriminant that is not a number. E211 is unassigned.
 
-E208 points at the operator or builtin name for a wrong operand, at the `.` of a field read of something that is no struct, and at the first token of the expression for a wrong condition, initializer, assigned value, argument, field value or result. E219 points at the unknown name and E220 at the struct name of the construction. E218 spans the number up to its first wrong character. E209, E210, E213, E215 and E216 point at the name, or at the token that starts a misplaced storage initializer. E214 points at the binding name and E217 at `alloc`. E212 points at the first unreachable token. E223 and E225 point at the first token of the argument lent exclusively, the first such argument if there are several. E224 points at the `.` of a field read that fits several structs. Otherwise it points at the parameter name, or at the function name for a result, and is reported after the whole file has been read.
+E208 points at the operator or builtin name for a wrong operand, at the `.` of a field read of something that is no struct, and at the first token of the expression for a wrong condition, initializer, assigned value, argument, field value or result. E219 points at the unknown name and E220 at the struct name of the construction. E218 spans the number up to its first wrong character. E209, E210, E213, E215 and E216 point at the name, or at the token that starts a misplaced storage initializer. E214 points at the binding name and E217 at `alloc`. E212 points at the first unreachable token. E226, E227 and E228 point at the name, and E226 at the word `move` when the next iteration would move the buffer again. A call that returns nothing where a value is needed is E208 at the call. E013 spans the name of the first function concerned, has exit status 2 because the request is what cannot be met, and does not occur without `--schema 2`. E223 and E225 point at the first token of the argument lent exclusively, the first such argument if there are several. E224 points at the `.` of a field read that fits several structs. Otherwise it points at the parameter name, or at the function name for a result, and is reported after the whole file has been read.
 
 Codes identify categories. Messages may improve. Emit only the first error. Future multiple diagnostics sort by logical path, start, end, code and message.
 
 ## Inference
 
-compiler/semantic/infer.c holds the solver. A term is an EryIR type or a variable. Every parameter without a type has two variables, for its type and for the element type it has if it is a slice, and every result without a type has one. They are numbered by function and position, so there are at most 1,088 in a fixed table of two bytes each and signatures need no storage of their own.
+compiler/semantic/infer.c holds the solver. A term is an EryIR type or a variable. Every parameter without a type has two variables, for its type and for the element type it has if it is a slice, and every result without a type has two, for its type and for the element type it has if it is an owned buffer. They are numbered by function and position, so there are at most 1,152 in a fixed table of two bytes each and signatures need no storage of their own.
 
 A variable holds a set of candidate types and constraints only narrow it. The set has one bit for each primitive type, one for slices, one for all structs and one for enums of each backing type, so an operator, a conversion or a builtin is one intersection. A single primitive bit decides the variable. Structs and enums are nominal, so their bits never do: such a variable is decided by meeting a value, an annotation or a field. Unification joins two variables and keeps the earlier one as representative, so the outcome does not depend on anything but the source order. When two types that may be slices are joined, so are their elements.
 
@@ -52,3 +56,11 @@ Access is not a type and is not unified. A function's body, read once, shows whi
 EryIR carries only decided types. The validator knows nothing of variables and rejects type 0.
 
 A later polymorphic design would keep a function's undecided variables as its scheme when its body ends and give each call fresh copies. `call` in compiler/frontend/expr.c is the one place where a call obtains a callee's terms. Neither exists today.
+
+## Owned buffers and functions that return nothing
+
+compiler/frontend/owner.c holds the rules of [owned buffers](../language/memory.md#owned-buffers). Each owner in scope has a position in declaration order, and one bit set in the parser says which of them hold a buffer at the current point. A branch saves a copy of the set and a join compares two, as initialization already does. Where one side of a join kept more, the parser emits the missing DROP at the end of that side, so both sides agree when the validator compares them. Scope ends and `return` emit a DROP for each bit from the last position down. The end of a loop body checks the set against the one at loop entry. Nothing here allocates.
+
+Whether a parameter without a type takes ownership is known only when its body reaches `move(x)`, after code may have been lowered that treats it as a slice. The function is then read again from its header with that parameter marked. A parameter is marked once, so a function is read at most 9 times, and only functions that move such a parameter are read more than once. Instructions, blocks and counts return to where the function began. Constraints stay, because the second reading adds the same ones. A file without `move` never takes this path.
+
+The result kind of a function without a result type starts open. The first `return` or the closing brace decides whether it is a value, an owned buffer or nothing, and each later one must agree.

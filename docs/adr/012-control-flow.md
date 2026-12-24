@@ -10,4 +10,4 @@ Realizes the CFG that ADR 005 deferred and ADR 011 left to a later step.
 
 **Fuel belongs to the interpreter.** It protects the tool. Putting a budget in native code would change program meaning.
 
-**Comparisons do not chain and there is no unit type.** Both can be added later without changing the meaning of accepted programs.
+**Comparisons do not chain and there is no unit type.** Both can be added later without changing the meaning of accepted programs. [ADR 016](016-resources.md) added functions that return nothing.

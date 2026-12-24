@@ -3,9 +3,11 @@
    Random small control-flow graphs are built directly in EryIR, structurally
    sound by construction, so that only the path conditions of
    docs/internals/ir.md decide acceptance. The model explores every reachable
-   combination of block, open regions, defined registers, stale views and stored
-   slots, one path state at a time, with no meet and no iteration to a fixed
-   point. validate must agree with it on every graph.
+   combination of block, open regions, defined registers, owned buffers, stale
+   views and stored slots, one path state at a time, with no meet and no
+   iteration to a fixed point. validate must agree with it on every graph. Half
+   of the graphs own buffers, and there the callee may take one, return it or
+   return nothing.
 
    flow_test [GRAPHS] [SEED] */
 #include "ir/internal.h"
@@ -19,9 +21,9 @@
       exit(1);                                                                 \
     }                                                                          \
   } while (0)
-/* The graph under test is function 1. Function 0 is a callee that takes an
-   exclusive and a shared slice, and function 2 is main. */
-enum { MAXB = 7, MAXI = 43, DEPTH = 4, STATES = 1 << 16 };
+/* The graph under test is function 1. Function 0 is a callee that takes a loan
+   or a buffer and a shared slice, and function 2 is main. */
+enum { MAXB = 7, MAXI = 58, DEPTH = 4, STATES = 1 << 16 };
 enum { FIRST = 3, ENTRY = 1 }; /* its first register and block */
 
 static uint64_t seed;
@@ -30,7 +32,7 @@ static unsigned pick(unsigned n) {
   return (unsigned)(seed >> 33) % n;
 }
 static bool stored_type(unsigned t) {
-  return t == OWN || t == VIEW || t == LOAN;
+  return t == OWN || t == VIEW || t == LOAN || t == HEAP;
 }
 static bool window(unsigned t) { return t == VIEW || t == LOAN; }
 
@@ -73,6 +75,11 @@ static int model(const IR *p) {
   for (unsigned b = 0; b < ENTRY + MAXB; b++)
     depth[b] = -1;
   depth[ENTRY] = 0;
+  /* The buffers owned on entry to each block; all paths must agree. */
+  uint64_t held[ENTRY + MAXB], heap = 0;
+  for (unsigned r = FIRST; r < p->f[1].end; r++)
+    if (p->ins[r].type == HEAP)
+      heap |= UINT64_C(1) << r;
   states[0] = (State){.block = ENTRY};
   table[digest(states) % (2 * STATES)] = 1;
   while (next < count) {
@@ -84,7 +91,8 @@ static int model(const IR *p) {
         if (!(s.slots >> i->target & 1))
           return -1;
       } else {
-        for (unsigned a = 0; a < i->n; a++) {
+        /* A REFILL needs its place empty, which is checked below. */
+        for (unsigned a = i->op == REFILL; a < i->n; a++) {
           unsigned r = i->arg[a];
           if (!(s.defined >> r & 1) ||
               (window(p->ins[r].type) && s.stale >> r & 1))
@@ -128,6 +136,16 @@ static int model(const IR *p) {
       case BORROW:
         s.stale &= ~(UINT64_C(1) << j);
         break;
+      case REFILL:
+        if (s.defined >> i->arg[0] & 1)
+          return -1;
+        s.defined |= UINT64_C(1) << i->arg[0];
+        written = i->arg[1];
+        break;
+      case MOVE:
+      case DROP:
+        written = i->arg[0];
+        break;
       default:
         break;
       }
@@ -143,13 +161,23 @@ static int model(const IR *p) {
           if (window(p->ins[r].type) && r != written &&
               root_of(p, r) == written)
             s.stale |= UINT64_C(1) << r;
-      if (i->op != SET)
+      /* A buffer has left the register that held it. */
+      if (i->op == REFILL || i->op == MOVE || i->op == DROP ||
+          (i->op == CALL && p->ins[i->arg[0]].type == HEAP))
+        s.defined &= ~(UINT64_C(1) << written);
+      /* One that is still there would be lost. */
+      if (heap & s.defined >> j << j & UINT64_C(1) << j)
+        return -1;
+      if (i->op != SET && i->op != REFILL && i->op != DROP)
         s.defined |= UINT64_C(1) << j;
     }
-    if (b->term != JUMP && !(s.defined >> b->value & 1))
+    bool empty = b->term == RETURN && p->f[1].returns == UNIT;
+    if (b->term != JUMP && !empty && !(s.defined >> b->value & 1))
       return -1;
     if (b->term == RETURN) {
-      if (s.depth)
+      if (p->f[1].returns == HEAP)
+        s.defined &= ~(UINT64_C(1) << b->value);
+      if (s.depth || s.defined & heap)
         return -1;
       continue;
     }
@@ -160,9 +188,11 @@ static int model(const IR *p) {
       if (depth[t.block] < 0) {
         depth[t.block] = (int)t.depth;
         memcpy(seen[t.block], t.open, t.depth);
+        held[t.block] = t.defined & heap;
         reached++;
       } else if (depth[t.block] != (int)t.depth ||
-                 memcmp(seen[t.block], t.open, t.depth))
+                 memcmp(seen[t.block], t.open, t.depth) ||
+                 held[t.block] != (t.defined & heap))
         return -1;
       unsigned at = (unsigned)(digest(&t) % (2 * STATES));
       while (table[at] && !equal(&states[table[at] - 1], &t))
@@ -192,39 +222,93 @@ static unsigned one_of(const IR *p, unsigned before, unsigned type,
 }
 /* Storage that may be read, or written, by the operands of an instruction. */
 static unsigned readable(const IR *p, unsigned j) {
-  unsigned r = pick(3) ? one_of(p, j, VIEW, 0) : one_of(p, j, LOAN, PARAM);
+  unsigned r;
+  if (!pick(3) && (r = one_of(p, j, HEAP, 0)) != MAXI)
+    return r;
+  r = pick(3) ? one_of(p, j, VIEW, 0) : one_of(p, j, LOAN, PARAM);
   return pick(2) ? r : one_of(p, j, OWN, 0);
 }
 static unsigned writable(const IR *p, unsigned j) {
+  unsigned r;
+  if (!pick(3) && (r = one_of(p, j, HEAP, 0)) != MAXI)
+    return r;
   return pick(2) ? one_of(p, j, OWN, 0) : one_of(p, j, LOAN, PARAM);
 }
-static void generate(IR *p) {
+/* Appends an instruction on buffers. */
+static void append(IR *p, unsigned op, unsigned type, unsigned a, unsigned b) {
+  Inst i = {.op = (unsigned char)op, .type = (unsigned char)type, .at = at};
+  i.n = op == REFILL ? 2 : 1;
+  i.elem = op == DROP ? 0 : U64;
+  i.arg[0] = (uint16_t)a;
+  i.arg[1] = (uint16_t)b;
+  p->ins[p->count++] = i;
+}
+/* Some register of a set, or MAXI. */
+static unsigned some(uint64_t set) {
+  unsigned found[64], n = 0;
+  for (unsigned r = 0; r < 64; r++)
+    if (set >> r & 1)
+      found[n++] = r;
+  return n ? found[pick(n)] : MAXI;
+}
+/* What the generator expects to be owned, along the layout. Every block after
+   the entry starts with what the entry block left and mostly ends with it, so
+   that joins often agree. */
+static uint64_t kept(const IR *p, uint64_t guess, unsigned j) {
+  const Inst *i = &p->ins[j];
+  uint64_t a = i->n ? UINT64_C(1) << i->arg[0] : 0;
+  if (i->op == DROP || i->op == MOVE ||
+      (i->op == CALL && p->ins[0].type == HEAP))
+    guess &= ~a;
+  if (i->op == REFILL)
+    guess = (guess | a) & ~(UINT64_C(1) << i->arg[1]);
+  return i->type == HEAP ? guess | UINT64_C(1) << j : guess;
+}
+static void generate(IR *p, bool owners) {
   memset(p, 0, sizeof *p);
   p->bytes = 4;
   p->terms = 1;
   p->nf = 3;
   p->main_id = 2;
-  /* The callee. */
-  p->ins[0] = (Inst){.op = PARAM, .type = LOAN, .elem = U64, .at = at};
+  /* The callee returns a number, or with a buffer it returns that or drops it.
+   */
+  unsigned returns = !owners || pick(2) ? U64 : pick(2) ? HEAP : UNIT;
+  p->ins[0] = (Inst){
+      .op = PARAM, .type = returns == U64 ? LOAN : HEAP, .elem = U64, .at = at};
   p->ins[1] = (Inst){.op = PARAM, .type = VIEW, .elem = U64, .at = at};
   p->ins[2] = (Inst){.op = CONSTANT, .type = U64, .at = at};
   p->count = FIRST;
-  p->blocks[0] = (Block){.at = at, .end = FIRST, .term = RETURN, .value = 2};
+  if (returns == UNIT)
+    p->ins[2] = (Inst){.op = DROP, .at = at, .n = 1};
+  p->blocks[0] = (Block){
+      .at = at, .end = FIRST, .term = RETURN, .value = returns == U64 ? 2 : 0};
   p->f[0] = (Function){.name = at,
                        .end = FIRST,
                        .block_end = 1,
                        .arity = 2,
                        .symbol = 0,
-                       .returns = U64};
+                       .returns = (unsigned char)returns,
+                       .elem = returns == HEAP ? U64 : 0};
   unsigned blocks = 1 + pick(MAXB), arity = pick(3);
   p->nb = ENTRY + blocks;
   p->ns = pick(3);
   for (unsigned s = 0; s < p->ns; s++)
     p->slots[s] = U64;
+  /* The graph itself returns a number, a buffer or nothing. */
+  unsigned result = !owners || pick(2) ? U64 : pick(2) ? HEAP : UNIT;
+  uint64_t guess = 0, base = 0;
+  unsigned char ending[ENTRY + MAXB];
+  unsigned given[ENTRY + MAXB], cap = owners ? MAXI : 43;
   unsigned regions = pick(3), entered = 0, open = 0, wanted[DEPTH];
   for (unsigned x = 0; x < arity; x++)
-    p->ins[p->count++] = (Inst){
-        .op = PARAM, .type = pick(3) ? LOAN : VIEW, .elem = U64, .at = at};
+    p->ins[p->count++] = (Inst){.op = PARAM,
+                                .type = owners && pick(2) ? HEAP
+                                        : pick(3)         ? LOAN
+                                                          : VIEW,
+                                .elem = U64,
+                                .at = at};
+  for (unsigned x = FIRST; x < p->count; x++)
+    guess = kept(p, guess, x);
   /* Two constants open the entry block, so that operands usually exist. */
   unsigned truth = p->count + 1;
   p->ins[p->count++] =
@@ -235,10 +319,10 @@ static void generate(IR *p) {
     Block *k = &p->blocks[b];
     k->at = at;
     k->first = b == ENTRY ? FIRST : p->count;
-    for (unsigned n = pick(6); n && p->count < MAXI - 4; n--) {
+    for (unsigned n = pick(6); n && p->count < cap - 4; n--) {
       unsigned j = p->count, r, q;
       Inst i = {.at = at};
-      switch (pick(18)) {
+      switch (pick(owners ? 28 : 18)) {
       case 0:
         i = (Inst){.op = CONSTANT, .type = U64, .at = at};
         break;
@@ -324,14 +408,51 @@ static void generate(IR *p) {
         break;
       case 15:
       case 16:
-        r = one_of(p, j, LOAN, 0);
+        r = one_of(p, j, p->ins[0].type, 0);
+        if (p->ins[0].type == HEAP && pick(6))
+          r = some(guess);
         q = pick(4) ? one_of(p, j, VIEW, 0) : one_of(p, j, LOAN, PARAM);
         if (r == MAXI || q == MAXI)
           continue;
-        i = (Inst){.op = CALL, .type = U64, .at = at, .n = 2};
+        i = (Inst){.op = CALL,
+                   .type = p->f[0].returns,
+                   .elem = p->f[0].elem,
+                   .at = at,
+                   .n = 2};
         i.arg[0] = (uint16_t)r;
         i.arg[1] = (uint16_t)q;
         break;
+      case 18:
+      case 19:
+      case 20:
+        i = (Inst){.op = NEW, .type = HEAP, .elem = U64, .at = at, .n = 1};
+        break;
+      case 21:
+      case 22:
+        r = pick(8) ? some(guess) : one_of(p, j, HEAP, 0);
+        if (r == MAXI)
+          continue;
+        append(p, MOVE, HEAP, r, 0);
+        guess = kept(p, guess, j);
+        continue;
+      case 23:
+      case 24:
+        r = pick(8) ? some(guess) : one_of(p, j, HEAP, 0);
+        if (r == MAXI)
+          continue;
+        append(p, DROP, 0, r, 0);
+        guess = kept(p, guess, j);
+        continue;
+      case 25:
+      case 26:
+      case 27:
+        r = pick(8) ? some(guess) : one_of(p, j, HEAP, 0);
+        q = one_of(p, j, HEAP, 0);
+        if (r == MAXI || q == r || (guess >> q & 1 && pick(8)))
+          continue;
+        append(p, REFILL, 0, q, r);
+        guess = kept(p, guess, j);
+        continue;
       default:
         q = writable(p, j);
         if (q == MAXI)
@@ -341,9 +462,26 @@ static void generate(IR *p) {
         break;
       }
       p->ins[p->count++] = i;
+      guess = kept(p, guess, j);
     }
+    /* How the block ends is decided here, so that its buffers can follow. */
+    unsigned last = b + 1 == p->nb;
+    ending[b] = (unsigned char)(last ? 0 : pick(8));
+    given[b] = result == HEAP ? some(guess) : MAXI;
+    if (b == ENTRY && ending[b])
+      base = guess;
+    uint64_t wants = ending[b]          ? base
+                     : given[b] != MAXI ? UINT64_C(1) << given[b]
+                                        : 0;
+    for (unsigned r = FIRST; r < MAXI && pick(24); r++)
+      if (guess & ~wants & UINT64_C(1) << r && p->count < cap) {
+        unsigned to = some(wants & ~guess);
+        append(p, to == MAXI ? DROP : REFILL, 0, to == MAXI ? r : to, r);
+        guess = kept(p, guess, p->count - 1);
+      }
+    guess = base;
     /* Usually close what is open before leaving, to keep graphs plausible. */
-    while (open && p->count < MAXI && (b + 1 == p->nb || !pick(2)))
+    while (open && p->count < cap && (b + 1 == p->nb || !pick(2)))
       p->ins[p->count++] = (Inst){
           .op = REGION_EXIT, .at = at, .target = (uint16_t)wanted[--open]};
     k->end = p->count;
@@ -353,9 +491,10 @@ static void generate(IR *p) {
   /* Scalar operands, mostly near and earlier, sometimes anywhere. */
   for (unsigned j = FIRST; j < p->count; j++) {
     Inst *i = &p->ins[j];
-    unsigned from = i->op == ADD || i->op == STORE || i->op == ALLOC    ? 0
-                    : i->op == SLICE || i->op == BORROW || i->op == SET ? 1
-                                                                        : i->n;
+    unsigned from =
+        i->op == ADD || i->op == STORE || i->op == ALLOC || i->op == NEW ? 0
+        : i->op == SLICE || i->op == BORROW || i->op == SET              ? 1
+                                                                         : i->n;
     for (unsigned a = from; a < i->n; a++) {
       unsigned r = pick(5) ? one_of(p, j, U64, 0) : MAXI;
       i->arg[a] = (uint16_t)(r != MAXI ? r : one_of(p, p->count, U64, 0));
@@ -363,11 +502,16 @@ static void generate(IR *p) {
   }
   for (unsigned b = ENTRY; b < p->nb; b++) {
     Block *k = &p->blocks[b];
-    unsigned last = b + 1 == p->nb, choice = last ? 0 : pick(8);
+    unsigned choice = ending[b];
     if (choice == 0) {
       k->term = RETURN;
       unsigned r = pick(4) ? one_of(p, k->end, U64, 0) : MAXI;
       k->value = (uint16_t)(r != MAXI ? r : one_of(p, p->count, U64, 0));
+      if (result == HEAP)
+        k->value = (uint16_t)(given[b] != MAXI ? given[b]
+                                               : one_of(p, p->count, HEAP, 0));
+      if (result == UNIT || k->value == MAXI)
+        k->value = 0;
     } else {
       /* Mostly forward, with some edges back or across. */
       unsigned forward = b + 1, far = ENTRY + 1 + pick(blocks - 1);
@@ -385,7 +529,8 @@ static void generate(IR *p) {
                        .slot_end = p->ns,
                        .arity = arity,
                        .symbol = 1,
-                       .returns = U64};
+                       .returns = (unsigned char)result,
+                       .elem = result == HEAP ? U64 : 0};
   p->ins[p->count] = (Inst){.op = CONSTANT, .type = U64, .at = at};
   p->blocks[p->nb] = (Block){.at = at,
                              .first = p->count,
@@ -442,13 +587,13 @@ static void reversed(IR *p, bool defined) {
 }
 
 int main(int argc, char **argv) {
-  unsigned graphs = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 100000;
+  unsigned graphs = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 10) : 200000;
   seed = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
   static IR ir;
-  unsigned accepted = 0, rejected = 0, skipped = 0, lending = 0;
+  unsigned accepted = 0, rejected = 0, skipped = 0, lending = 0, moving = 0;
   for (unsigned n = 0; n < graphs; n++) {
     uint64_t here = seed;
-    generate(&ir);
+    generate(&ir, n % 2);
     int want = model(&ir);
     if (!want) {
       skipped++;
@@ -464,15 +609,21 @@ int main(int argc, char **argv) {
         lending++;
         break;
       }
+    for (unsigned j = FIRST; want > 0 && j < ir.count; j++)
+      if (ir.ins[j].type == HEAP) {
+        moving++;
+        break;
+      }
     if (want > 0)
       accepted++;
     else
       rejected++;
   }
   printf("flow: %u graphs, %u valid, %u invalid, %u over the state bound, %u "
-         "valid with a loan\n",
-         graphs, accepted, rejected, skipped, lending);
+         "valid with a call, %u valid with a buffer\n",
+         graphs, accepted, rejected, skipped, lending, moving);
   REQUIRE(lending > graphs / 200);
+  REQUIRE(moving > graphs / 50);
   REQUIRE(accepted > graphs / 20 && rejected > graphs / 20 &&
           skipped < graphs / 100);
   reversed(&ir, true);

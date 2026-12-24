@@ -1,0 +1,53 @@
+fn merge(from, middle, to) {
+    let mut a = 0
+    let mut b = middle
+    let mut k = 0
+    while k < len(to) {
+        if b == len(from) || (a < middle && from[a] <= from[b]) {
+            to[k] = from[a]
+            a = a + 1
+        } else {
+            to[k] = from[b]
+            b = b + 1
+        }
+        k = k + 1
+    }
+}
+fn least(a, b) {
+    if a < b { return a }
+    b
+}
+fn sorted(input) {
+    let mut from = move(input)
+    let mut width = 1
+    while width < len(from) {
+        let mut to = own(len(from))
+        let mut low = 0
+        while low < len(from) {
+            let middle = least(low + width, len(from))
+            let high = least(middle + width, len(from))
+            merge(from[low..high], middle - low, to[low..high])
+            low = high
+        }
+        from = move(to)
+        width = width * 2
+    }
+    move(from)
+}
+fn main() {
+    let digits = [5, 3, 9, 1, 7, 2, 8]
+    let mut items = own(len(digits))
+    let mut k = 0
+    while k < len(digits) {
+        items[k] = digits[k]
+        k = k + 1
+    }
+    let result = sorted(move(items))
+    let mut number = 0
+    k = 0
+    while k < len(result) {
+        number = number * 10 + result[k]
+        k = k + 1
+    }
+    number
+}

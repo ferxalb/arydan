@@ -50,8 +50,8 @@ static inline void put(uint64_t *p, uint64_t n, uint64_t i, uint64_t v) {
 #endif
   p[i] = v;
 }
-/* One live buffer at a time. The global keeps the allocation observable, as the
-   region bookkeeping of the emitted unit does. */
+/* The global keeps the last allocation observable, as the region bookkeeping of
+   the emitted unit does. */
 static uint64_t *held;
 static inline uint64_t *take(uint64_t n) {
   if (n > (UINT64_C(1) << 20))

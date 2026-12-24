@@ -1,10 +1,12 @@
-# Ownership proposal
+# Ownership beyond the implementation
 
-[Memory](memory.md) states what is implemented: unmovable owners, lexical regions, scoped read-only slices and exclusive loans that last for one call. The rest of this document is not implemented.
+[Memory](memory.md) states what is implemented: arrays and region buffers whose owner never changes, [owned buffers](memory.md#owned-buffers) that move as a whole and are released at fixed places, scoped read-only slices and exclusive loans that last for one call. The decisions are in [ADR 013](../adr/013-memory.md), [ADR 015](../adr/015-inference.md) and [ADR 016](../adr/016-resources.md). The rest of this document is not implemented.
 
-A later design may move resources: a non-copy assignment, argument or return moves the resource and invalidates its old place. At CFG joins require initialization on all predecessors and conservatively union active loans. Reject partial moves initially. For each place include overlapping projections, treating unknown indexes as overlapping. Allow many read loans or one exclusive loan. Freeze an owner against incompatible writes, moves and destruction until all conflicting loans end. Reject unresolved lifetime relationships.
+Moving part of a resource, or an owner that lives in a struct field or an element, needs a record of initialization for each place. For each place include overlapping projections, treating unknown indexes as overlapping. Reject such moves until that record exists in the validator too.
 
-Explicit heap allocation outside regions would require an allocator capability and a unique owner. Drop live owners in reverse construction order on normal exits and error returns, including early exits. Never drop moved values. Require cleanup effects in the caller's budget. No cleanup guarantee on fatal traps. Resource cycles, conditional drop flags, custom destructors and lifetime inference require separate decisions.
+Named exclusive slices need a loan that can outlast a call. Allow many read loans or one exclusive loan. Freeze an owner against incompatible writes, moves and release until all conflicting loans end. Reject unresolved lifetime relationships.
+
+Resources other than memory need a release that may fail and an effect in the caller's budget. A trap gives no guarantee of cleanup for them. Resource cycles, conditional flags, custom release code and lifetime inference require separate decisions.
 
 ## Outliving
 

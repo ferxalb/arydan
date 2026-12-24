@@ -1,0 +1,5 @@
+fn main() {
+    let a = own(4)
+    let b = move(a)
+    len(a) + len(b)
+}

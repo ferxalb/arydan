@@ -10,13 +10,23 @@ All arithmetic is unsigned uint64_t arithmetic, which C defines for every value,
 
 A struct is a `typedef struct` named by declaration number, with fields named by position, so no user spelling appears. Eight-byte members carry `_Alignas(8)`, which gives every host the alignment of [layout](../language/memory.md#layout), and `_Static_assert` checks size, alignment and every offset against it. Signed members and elements are held in unsigned C types of the same width, so no conversion depends on the implementation. Structs are assigned, passed and returned by value. Elements have their own width in fixed arrays and buffers.
 
-A program that uses none of the types added after `u64` and `bool` produces the same C as it did before them.
+A program that uses none of the types added after `u64` and `bool` produces the same C as it did before them. A function that returns nothing is a C `void` function and its call an expression statement.
 
 ## Storage
 
-A storage register is a pointer and an element count. Views are pointers to const. Loans are plain pointers, and SLICE and BORROW emit the same check and arithmetic. No pointer is declared `restrict`, although EryIR would allow it for a loan: the output must not depend on that proof. A fixed array is a local C array, of one element when its extent is zero, cleared with `memset` at ARRAY and filled with `memcpy` at COPY. Pointers are formed only inside an array or allocation or one past its end.
+A storage register is a pointer and an element count. Views are pointers to const. Loans and owned buffers are plain pointers, and SLICE and BORROW emit the same check and arithmetic. No pointer is declared `restrict`, although EryIR would allow it for a loan: the output must not depend on that proof. A fixed array is a local C array, of one element when its extent is zero, cleared with `memset` at ARRAY and filled with `memcpy` at COPY. Pointers are formed only inside an array or allocation or one past its end.
 
 A program with a region also carries a small runtime: a stack of at most 4,096 live allocations, `ery_alloc`, or `ery_typed` for elements other than u64, which check the element budget and record count before `calloc`, and `ery_release`, which frees down to a mark. REGION_ENTER saves the mark and REGION_EXIT releases to it. Zero-length buffers share one static object, so no arithmetic is done on a null pointer. The byte count cannot overflow because the budget bounds the element count first. Every trap releases all regions before exiting. `ERY_ALLOC` and `ERY_FREE` may be predefined, which the tests use to count releases and fail allocations.
+
+## Owned buffers
+
+A program with a `HEAP` register carries the element budget and three functions of its own, `ery_new`, `ery_drop` and `ery_unwind`, and one array of pointers, `ery_root`. A program without one carries none of them and its C is unchanged. The region functions are present only if a region is. Both kinds then share one element count and their records are added for the allocation limit.
+
+Every register that can own a buffer has a fixed place in `ery_root`, and place 0 holds a buffer on its way from a RETURN to the caller. A place holds the address while the register owns the buffer and is null otherwise. A move copies the pointer and the count and hands the place on. The first owner's count becomes 0, so an access through it could only trap. Functions cannot re-enter, so one place for each register is enough.
+
+`ery_root` exists for traps. A trap must release what any pending function owns, and C has no other way to find it. Normal paths do not consult it to decide anything: DROP is emitted where EryIR has it and releases without a test for a moved buffer. `ery_unwind` walks the places once with `goto`, after releasing the regions, and only a trap calls it. An owned buffer without elements shares the static object of empty region buffers and has no place, and is counted all the same.
+
+`ery_new` checks the budget and the record count before it allocates. It bounds the size once more in the call to `calloc`, because the C compiler cannot see that `ery_fail` does not return and would otherwise warn about a constant request that always traps.
 
 ## Driver
 

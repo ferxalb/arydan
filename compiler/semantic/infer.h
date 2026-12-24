@@ -1,0 +1,66 @@
+#ifndef INFER_H
+#define INFER_H
+#include "ir/internal.h"
+/* A term is what the frontend knows about a type: a type from ir/internal.h, or
+   OPEN plus a variable. Terms never reach EryIR.
+
+   Each unannotated parameter has one variable for its type and one for the
+   element type it has if it turns out to be storage. Each unannotated result
+   has one. Variables are numbered by function and position, so a signature
+   needs no storage of its own. A variable stands for a set of candidate types
+   that constraints only narrow. VIEW stands for element storage passed by loan.
+   Whether the loan is shared or exclusive is an access mode, decided by use and
+   not by unification. */
+enum {
+  OPEN = 256, /* above every type */
+  RESULT = ARGS,
+  ELEMENT, /* plus a parameter's position */
+  POSITIONS = ELEMENT + ARGS,
+  VARIABLES = FUNCS * POSITIONS
+};
+/* Sets of types, 1 << type for each primitive and for VIEW. Declared types are
+   not listed one by one: a set holds all structs or none, and all enums of one
+   backing type or none. The bits of types that are never candidates serve. */
+enum {
+  WINDOW = 1 << VIEW,
+  SIGNED = 1 << I8 | 1 << I16 | 1 << I32 | 1 << I64,
+  INTEGER = 1 << U64 | 1 << U8 | 1 << U16 | 1 << U32 | SIGNED,
+  PRIMITIVE = INTEGER | 1 << BOOL,
+  RECORD = 1 << OWN,
+  ENUM_U64 = 1,
+  ENUM_U8 = 1 << 12,
+  ENUM_U16 = 1 << 13,
+  ENUM_U32 = 1 << 14,
+  ENUMS = ENUM_U64 | ENUM_U8 | ENUM_U16 | ENUM_U32,
+  VALUES = PRIMITIVE | RECORD | ENUMS,
+  ANY = VALUES | WINDOW
+};
+typedef struct {
+  const IR *ir; /* for the declared types */
+  bool used;
+  /* A representative holds its candidates above CANDIDATES. Any other cell is a
+     term: the type it was decided to be, or a variable nearer to its
+     representative. */
+  uint16_t cell[VARIABLES];
+} Types;
+/* Opens a variable for a position: a parameter, RESULT or ELEMENT + parameter.
+ */
+uint16_t variable(Types *, unsigned function, unsigned position,
+                  unsigned candidates);
+uint16_t term_of(unsigned function, unsigned position);
+/* The set a type belongs to. */
+unsigned set_of(const IR *, unsigned type);
+/* The enums a value of this integer type converts to and from. */
+unsigned backed_by(unsigned type);
+/* The type if it is decided, otherwise a representative variable. */
+uint16_t settle(Types *, uint16_t term);
+/* The type if it is decided, otherwise 0. */
+unsigned char decided(Types *, uint16_t term);
+bool possible(Types *, uint16_t term, unsigned candidates);
+/* Each adds one constraint and is false if no candidate would remain. */
+bool constrain(Types *, uint16_t term, unsigned candidates);
+bool unify(Types *, uint16_t, uint16_t);
+/* Writes every type the frontend left as 0 into the IR in one pass. False, with
+   the declaration, at the first position with more than one candidate. */
+bool elaborate(Types *, IR *, Span *);
+#endif

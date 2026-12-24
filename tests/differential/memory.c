@@ -4,13 +4,27 @@
    ones out for native comparison.
 
    memory_generated DIR CHECKED WRITTEN */
+#include "erase.h"
 #include "ir/internal.h"
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { STORE_, READ, LENGTH, SUM, VIEWS, LOOP, REGION, ARRAY_, LEAVE, BOOM };
+enum {
+  STORE_,
+  READ,
+  LENGTH,
+  SUM,
+  VIEWS,
+  LOOP,
+  REGION,
+  ARRAY_,
+  LEAVE,
+  TURN, /* turn(x[..], k) writes through a loan and lends a part on */
+  PUT,  /* put(x[..], y[..], k) writes x while it reads y */
+  BOOM
+};
 enum { CAP = 16, STORAGE = 512, ALLOCATIONS = 4096 };
 /* A literal, or (t + k) % len(x). */
 typedef struct {
@@ -27,7 +41,7 @@ typedef struct {
 typedef struct Node Node;
 struct Node {
   int kind;
-  unsigned x, y;      /* storage acted on, and the source of a copy */
+  unsigned x, y;      /* storage acted on, and what is read or copied */
   unsigned at, end;   /* '[' or '..' or 'alloc' */
   unsigned at2, end2; /* the second '..' */
   Index index;
@@ -142,7 +156,28 @@ static Node *scoped(unsigned depth, int kind) {
   say("}\n");
   return n;
 }
+/* Both print their ranges in order, so the first bad range is the trap. */
+static Node *lend(void) {
+  Node *n = node(TURN);
+  n->x = visible();
+  n->y = visible();
+  n->k = pick(100);
+  if (n->x != n->y && pick(2)) {
+    n->kind = PUT;
+    say("t = (t + put(");
+    range(&n->low, &n->high, &n->at, &n->end, n->x);
+    say(", ");
+    range(&n->low2, &n->high2, &n->at2, &n->end2, n->y);
+  } else {
+    say("t = (t + turn(");
+    range(&n->low, &n->high, &n->at, &n->end, n->x);
+  }
+  say(", %" PRIu64 ")) %% 1000003\n", n->k);
+  return n;
+}
 static Node *statement(unsigned depth) {
+  if (!pick(5))
+    return lend();
   unsigned r = depth ? pick(14) : pick(8);
   Node *n;
   if (r < 3) {
@@ -334,6 +369,34 @@ static int run(State *s, const Node *n) {
       if (!run(s, n->body))
         return 0;
       break;
+    case TURN:
+      if (!cut(s, &n->low, &n->high, (unsigned)x->n, n->at, n->end, &from,
+               &count))
+        return 0;
+      if (count) {
+        uint64_t first = x->cell[from], sum = 0;
+        for (uint64_t c = from; c < from + count; c++) {
+          x->cell[c] = (x->cell[c] + n->k) % 1000;
+          sum += c > from ? x->cell[c] : 0;
+        }
+        s->t = (s->t + first + sum) % 1000003;
+      }
+      break;
+    case PUT: {
+      const Storage *y = &s->s[n->y];
+      uint64_t other, more;
+      if (!cut(s, &n->low, &n->high, (unsigned)x->n, n->at, n->end, &from,
+               &count) ||
+          !cut(s, &n->low2, &n->high2, (unsigned)y->n, n->at2, n->end2, &other,
+               &more))
+        return 0;
+      uint64_t both = count < more ? count : more;
+      for (uint64_t c = 0; c < both; c++)
+        x->cell[from + c] =
+            (x->cell[from + c] + y->cell[other + c] * n->k) % 1000;
+      s->t = (s->t + both) % 1000003;
+      break;
+    }
     case LEAVE:
       if (s->t % 4 == n->k)
         s->done = 1;
@@ -356,6 +419,15 @@ static void program(unsigned index, char *expected, size_t size) {
   memset(&state, 0, sizeof state);
   say("fn sum(x: u64[]) -> u64 {\nlet mut t = 0\nlet mut i = 0\n"
       "while i < len(x) {\nt = (t + x[i]) %% 1000003\ni = i + 1\n}\nt\n}\n"
+      "fn bump(x: mut u64[], k: u64) -> u64 {\nlet mut i = 0\n"
+      "while i < len(x) {\nx[i] = (x[i] + k) %% 1000\ni = i + 1\n}\n"
+      "sum(x)\n}\n"
+      "fn turn(x: mut u64[], k: u64) -> u64 {\nif len(x) == 0 { return 0 }\n"
+      "let first = x[0]\nx[0] = (first + k) %% 1000\n"
+      "first + bump(x[1..], k)\n}\n"
+      "fn put(x: mut u64[], y: u64[], k: u64) -> u64 {\nlet mut i = 0\n"
+      "while i < len(x) && i < len(y) {\nx[i] = (x[i] + y[i] * k) %% 1000\n"
+      "i = i + 1\n}\ni\n}\n"
       "fn main() -> u64 {\n");
   state.t = pick(100);
   say("let mut t = %" PRIu64 "\n", state.t);
@@ -407,6 +479,9 @@ int main(int argc, char **argv) {
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            written = (unsigned)strtoul(argv[3], NULL, 10);
   unsigned seen[6] = {0}, failures = 0;
+  FILE *sinks[2] = {tmpfile(), tmpfile()};
+  if (!sinks[0] || !sinks[1])
+    fatal("cannot open sink");
   for (unsigned n = 0; n < checked; n++) {
     char expected[64], got[64];
     program(n, expected, sizeof expected);
@@ -417,6 +492,16 @@ int main(int argc, char **argv) {
       fprintf(stderr, "case %u: E%03u %u\n%s", n, e.code, e.at.start, text);
       return 1;
     }
+    /* The same program without a type in any function header. */
+    static char bare[sizeof text];
+    memcpy(bare, text, length + 1);
+    erase(bare);
+    Program *q = compile((const unsigned char *)bare, length, &e);
+    if (!q || !same_c(p, q, sinks[0], sinks[1])) {
+      fprintf(stderr, "case %u: inference differs\n%s", n, bare);
+      return 1;
+    }
+    release(q);
     observe(p, 0, got, sizeof got);
     if (strcmp(got, expected)) {
       fprintf(stderr, "case %u: interpreter %s oracle %s%s", n, got, expected,
@@ -437,7 +522,7 @@ int main(int argc, char **argv) {
     }
     release(p);
     if (n < written) {
-      save(argv[1], n, "ery", text);
+      save(argv[1], n, "ery", n % 2 ? bare : text);
       save(argv[1], n, "expected", expected);
       /* The last allocation the program reaches, for native injection. */
       char inject[80] = "0\n";
@@ -448,6 +533,8 @@ int main(int argc, char **argv) {
       save(argv[1], n, "inject", inject);
     }
   }
+  if (fclose(sinks[0]) || fclose(sinks[1]))
+    fatal("cannot close sink");
   printf("checked %u: %u values, E402 %u, E403 %u, E404 %u, E405 %u; %u "
          "injected host failures\n",
          checked, seen[0], seen[2], seen[3], seen[4], seen[5], failures);

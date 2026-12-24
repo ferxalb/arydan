@@ -1,6 +1,6 @@
 #ifndef PARSER_H
 #define PARSER_H
-#include "ir/internal.h"
+#include "semantic/infer.h"
 enum {
   TK_ID = 256,
   TK_NUM,
@@ -33,14 +33,16 @@ enum {
   SYMS = 2048,
   INDEXED = 2 * SYMS /* a power of two, so the index is at most half full */
 };
-/* A visible name. type == 0 means unbound. index is a register, or a slot.
-   nominal is the declared type this name spells, which no value may reuse. */
+/* A visible name. type == 0 means unbound, and may be an open term, as may
+   elem. index is a register, or a slot. nominal is the declared type this name
+   spells, which no value may reuse. */
 typedef struct {
-  unsigned char type;
-  bool mut;
-  unsigned char elem, nominal;
+  uint16_t type, elem;
   uint16_t index; /* register or slot */
-  uint16_t root;  /* for a VIEW, the register whose storage it reads */
+  uint16_t root;  /* for a slice, the register whose storage it reads */
+  unsigned char nominal;
+  bool mut : 1;
+  bool lend : 1; /* a parameter that may be lent exclusively or written */
 } Bind;
 /* Slots definitely initialized on the current path. */
 typedef struct {
@@ -48,9 +50,10 @@ typedef struct {
 } Init;
 typedef struct {
   uint16_t reg;
-  unsigned char type, elem;
-  uint16_t root; /* meaningful for a VIEW */
-  Span at;       /* first token of the expression */
+  uint16_t type, elem;
+  uint16_t root;    /* meaningful for a slice */
+  bool lend, fresh; /* for a slice: of writable storage, made here */
+  Span at;          /* first token of the expression */
 } Value;
 typedef struct {
   IR *ir;
@@ -72,21 +75,27 @@ typedef struct {
   bool parsed; /* an access was consumed to look for '=' */
   Value parsed_value;
   uint16_t open[NEST + 2]; /* regions around the current point */
+  /* Storage read by the finished arguments of calls still being parsed. */
+  unsigned nheld;
+  uint16_t held[(NEST + 1) * ARGS];
+  unsigned exclusive; /* parameters this function writes or lends, by bit */
+  uint16_t returns;   /* result of the current function, which may be open */
   unsigned nopen;
   /* Large arrays last: parse clears only what precedes them. names and bind
      are written when a name is first seen, before any read, and a layout when
      its type is declared. */
   Span names[SYMS];
   Bind bind[SYMS];
-  unsigned scope[SYMS];    /* names in declaration order */
+  uint16_t scope[SYMS];    /* names in declaration order */
+  Types types;             /* cells are written when a variable opens */
   uint16_t index[INDEXED]; /* by name hash: symbol plus one, 0 empty */
   Layout layout;
 } Parser;
 /* name[index] or name[low..high], with the name already consumed. */
 typedef struct {
   uint16_t base, index, high;
-  bool slice;
-  unsigned char elem;
+  bool slice, lend; /* lend: the storage is writable */
+  uint16_t elem;
   uint16_t root;
   Span at; /* '[' for an index, '..' for a slice */
 } Access;
@@ -122,5 +131,21 @@ bool initialized(const Parser *, unsigned);
 void initialize(Parser *, unsigned);
 bool new_slot(Parser *, unsigned char type, Span, uint16_t *);
 bool store(Parser *, uint16_t slot, uint16_t value, Span);
+/* The type of a term as an instruction holds it: 0 while it is open, which
+   elaborate fills in later. */
+static inline unsigned char fixed(Parser *p, uint16_t term) {
+  return term < OPEN ? (unsigned char)term : decided(&p->types, term);
+}
+/* Adds the constraint that a value has this type. */
+static inline bool is(Parser *p, const Value *v, uint16_t term) {
+  return v->type == term || unify(&p->types, v->type, term);
+}
+/* Adds the constraint that a value has one type of a set. */
+static inline bool within(Parser *p, const Value *v, unsigned set) {
+  return v->type < PRIMITIVES ? 1u << v->type & set
+                              : constrain(&p->types, v->type, set);
+}
+void written(Parser *, unsigned root);
+bool viewed(Parser *, unsigned root);
 bool expression(Parser *, Value *, unsigned depth);
 #endif

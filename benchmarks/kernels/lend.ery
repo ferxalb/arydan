@@ -1,0 +1,25 @@
+fn step(to, from, salt) {
+    let last = len(from) - 1
+    let mut i = 0
+    while i < last {
+        to[i] = (from[i] * 3 + from[i + 1] + salt) % 1000003
+        i = i + 1
+    }
+    to[last] = from[0]
+    to[0]
+}
+fn kernel(n, seed) {
+    let mut a = array(1024)
+    let mut b = array(1024)
+    let mut total = seed
+    let mut round = 0
+    while round < n {
+        total = (total + step(b[..], a[..], round)) % 1000003
+        total = (total + step(a[..], b[..], total)) % 1000003
+        round = round + 1
+    }
+    total
+}
+fn main() {
+    kernel(2, 1)
+}

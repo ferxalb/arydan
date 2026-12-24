@@ -40,6 +40,31 @@ Program *compile(const unsigned char *, size_t, Error *);
 void release(Program *);
 Span entry(const Program *);
 unsigned terms(const Program *);
+/* How a call uses an argument. Scalars are copied. A slice is a loan of the
+   caller's elements for the length of the call. */
+typedef enum { ACCESS_COPY, ACCESS_SHARED, ACCESS_EXCLUSIVE } AccessMode;
+/* A type as the source spells it: a built-in name, or the span of the name of
+   a declared type. */
+typedef struct {
+  const char *builtin; /* NULL for a declared type */
+  Span declared;
+  bool slice; /* of elements of this type */
+} TypeName;
+typedef struct {
+  Span name;
+  TypeName type;
+  AccessMode access;
+  bool inferred; /* not written in the source */
+} Parameter;
+typedef struct {
+  Span name;
+  unsigned arity;
+  Parameter parameters[ARGS];
+  TypeName returns;
+  bool returns_inferred;
+} Signature;
+unsigned functions(const Program *);
+Signature signature(const Program *, unsigned function); /* in source order */
 bool evaluate(const Program *, uint64_t *, Error *);
 bool emit_c(const Program *, FILE *);
 #endif

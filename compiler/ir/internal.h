@@ -2,9 +2,10 @@
 #define INTERNAL_H
 #include "erydan/ery.h"
 /* Type identities. A declared struct or enum is TYPE_FIRST plus its position in
-   declaration order. OWN is owning element storage and VIEW a read-only window
-   onto it; the element type of either is kept beside it. Neither can be held in
-   a slot, a field or returned. */
+   declaration order. OWN is owning element storage, VIEW a read-only window
+   onto it and LOAN an exclusive writable window that lasts for one call. The
+   element type of each is kept beside it. None can be held in a slot, a field
+   or returned. */
 enum {
   U64 = 1,
   BOOL,
@@ -18,6 +19,7 @@ enum {
   I32,
   I64,
   PRIMITIVES,
+  LOAN = PRIMITIVES,
   TYPE_FIRST = 16
 };
 enum { STRUCT = 1, ENUM };
@@ -46,8 +48,8 @@ enum {
   COPY,  /* independent copy of a fixed array */
   LEN,
   INDEX,
-  SET, /* owner, index, value */
-  SLICE,
+  SET,   /* owner, index, value */
+  SLICE, /* a VIEW */
   BAND,
   BOR,
   BXOR,
@@ -64,11 +66,12 @@ enum {
   MAKE,     /* struct from the registers at operands[arg[0]] */
   FIELD,    /* member target of a struct */
   INSERT,   /* copy of a struct with member target replaced */
+  BORROW,   /* a LOAN, only ever an argument of a call */
   OPCODES
 };
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most dataflow words the validator keeps for one block: one bit per
-   register and slot, then one bit per register for stale views. */
+   register and slot, then one bit per register for stale windows. */
 enum { FLOW = (OPS + SLOTS + 63) / 64 + (OPS + 63) / 64 };
 typedef struct {
   Span at;
@@ -95,6 +98,7 @@ typedef struct {
   Span name;
   unsigned first, end, block, block_end, slot, slot_end, arity, symbol;
   unsigned char returns;
+  uint16_t inferred; /* one bit per parameter, then the result at bit ARGS */
 } Function;
 /* A declaration. A struct owns a contiguous range of fields and an enum a
    contiguous range of variants. No size or offset is stored: see layout.c. */

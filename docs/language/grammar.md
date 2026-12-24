@@ -7,8 +7,8 @@ struct    = "struct", id, "{", field, { ",", field }, [ "," ], "}" ;
 field     = id, ":", type ;
 enum      = "enum", id, ":", unsigned, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant   = id, "=", number ;
-function  = "fn", id, "(", [ param, { ",", param } ], ")", "->", type, body ;
-param     = id, ":", ( type | primitive, "[", "]" ) ;
+function  = "fn", id, "(", [ param, { ",", param } ], ")", [ "->", type ], body ;
+param     = id, [ ":", ( type | [ "mut" ], primitive, "[", "]" ) ] ;
 type      = primitive | id ;
 primitive = integer | "bool" ;
 integer   = unsigned | "i8" | "i16" | "i32" | "i64" ;
@@ -78,6 +78,8 @@ A `-` written before a number is part of the literal, so `-128i8` is valid. It r
 A statement ends where its expression cannot continue. An identifier followed by `(` is always a call and one followed by `[` is always an access. `-` after an expression is subtraction. So a tail expression that starts with `(` or `-` must not follow an expression it could continue. An identifier followed by `=` starts an assignment. A tail expression is allowed only as the last item of a function body, never in a `block`. Comparisons do not associate: `a < b < c` is rejected.
 
 `storage` appears only as a `let` initializer. `len` applies to a name or to an access that is a slice.
+
+A parameter type and a result type may be left out. [Inference](semantics.md#inference) then decides them. `let mut x` without an initializer still needs its type.
 
 Require exactly one nullary `main` returning `u64`. Functions are unique and calls resolve only to earlier functions of matching arity and parameter types. A type is declared before its first use. Function and value namespaces are separate. There is no recursion, of calls or of types.
 

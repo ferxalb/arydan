@@ -4,6 +4,8 @@
 
 Implemented check, inspect, run and diagnostic responses cover one file. Inspect gives the resolved entry identity, identifier span, result type, file-wide atom count and external effects. It has no revision and cannot authorize an edit. Diagnostics include an empty repairs list. A suggestion will be an untrusted proposal requiring independent approval and checks.
 
+Inspect has two versions. Version 1 is what `inspect FILE --json` prints and has not changed. `inspect FILE --json --schema 2` prints [version 2](../../schemas/inspect.v2.json): every function in source order with its symbol, name span, parameters and result. Each parameter has its type, whether that type was inferred and its access: `copy` for a scalar, struct or enum, `shared` for a read-only slice, `exclusive` for a slice the function may write until it returns. A struct or enum is given by its declared name. Types are as decided, never as guessed, so a file with an undecided type yields a diagnostic instead. An unknown version is an invocation error.
+
 ## Future snapshot transactions
 
 1. CLI, LSP and MCP bind to the same workspace service and authorized revision. A query selects a symbol, direct dependencies or reverse edges. Return symbols sorted by identity with declaration span, dependencies and SHA-256 of exact bytes between body braces. Reject absent or ambiguous targets and oversized responses.

@@ -117,7 +117,8 @@ static bool storage(Machine *m, const Inst *i, unsigned j) {
     m->r[j] = (Ref){cells, n};
     return true;
   }
-  case SLICE: {
+  case SLICE:
+  case BORROW: {
     Ref a = m->r[i->arg[0]];
     uint64_t low = m->v[i->arg[1]], high = m->v[i->arg[2]];
     if (low > high || high > a.n)
@@ -529,7 +530,7 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
         const Function *g = &p->f[i->target];
         for (unsigned a = 0; a < i->n; a++) {
           unsigned type = p->ins[g->first + a].type;
-          if (type == VIEW)
+          if (type == VIEW || type == LOAN)
             r[g->first + a] = r[i->arg[a]];
           else if (type < TYPE_FIRST)
             v[g->first + a] = v[i->arg[a]];

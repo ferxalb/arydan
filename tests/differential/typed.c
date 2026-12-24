@@ -6,6 +6,7 @@
    typed DIR CHECKED WRITTEN   check CHECKED programs, write the first WRITTEN
    typed DIR exhaustive        check and write the sweeps of 8-bit operands
                                that do not trap */
+#include "erase.h"
 #include "erydan/ery.h"
 #include "wide.h"
 #include <inttypes.h>
@@ -41,6 +42,7 @@ typedef enum {
   S_ARRAY,
   S_ALLOC,
   S_COPY,
+  S_LEND,
   S_SLICE,
   S_RETURN,
   S_REGION
@@ -584,12 +586,7 @@ static Node *declare(unsigned type) {
   serial = keep;
   return n;
 }
-static Node *array_declaration(bool region) {
-  unsigned elem = pick(10);
-  if (elem == 9)
-    elem = BOOL_;
-  else if (elem == 8)
-    elem = sum_kind;
+static Node *array_of(bool region, unsigned elem) {
   unsigned len = 1 + pick(LENGTH_);
   unsigned id = serial++;
   Node *n;
@@ -620,7 +617,40 @@ static Node *array_declaration(bool region) {
   cur->vars[n->var].buffer = region;
   return n;
 }
+static Node *array_declaration(bool region) {
+  unsigned elem = pick(10);
+  return array_of(region, elem == 9 ? BOOL_ : elem == 8 ? sum_kind : elem);
+}
+/* Lends part of one array to a call that writes it, next to a shared slice of
+   another and a value that may read the first. */
+static Node *lending(void) {
+  unsigned found[VARS], n = 0;
+  int to = find_array((int)sum_kind, true);
+  for (unsigned i = 0; i < nvisible; i++)
+    if (cur->vars[visible[i]].type == ARRAY_ + sum_kind &&
+        (int)visible[i] != to)
+      found[n++] = visible[i];
+  if (to < 0 || !n)
+    return array_of(false, sum_kind);
+  Node *s = node(S_LEND, sum_kind);
+  s->var = to;
+  s->other_var = (int)found[pick(n)];
+  unsigned len = cur->vars[to].len, id = serial++;
+  s->value = pick(len + 1);
+  s->high = s->value + pick(len + 1 - (unsigned)s->value);
+  say("let v%u=mix(%s[%" PRIu64 "..%" PRIu64 "],%s[..],", id,
+      cur->vars[to].name, s->value, s->high, cur->vars[s->other_var].name);
+  s->a = expression(sum_kind, 2);
+  say(")\n");
+  unsigned keep = serial;
+  serial = id;
+  s->inner = bind(sum_kind, false);
+  serial = keep;
+  return s;
+}
 static Node *statement(unsigned depth) {
+  if (!pick(8))
+    return lending();
   unsigned r = pick(depth ? 16 : 10);
   if (r < 2)
     return declare(any_type());
@@ -900,6 +930,10 @@ static void program(uint64_t n) {
   say("fn total(x:%s[])->%s{let mut i=0 let mut s=0%s while i<len(x){"
       "s=wrapping_add(s,x[i]) i=i+1}s}\n",
       s, s, s);
+  say("fn mix(x:mut %s[],y:%s[],v:%s)->%s{let mut i=0 while i<len(x){"
+      "x[i]=wrapping_add(x[i],v) if i<len(y){x[i]=wrapping_mul(x[i],y[i])}"
+      "i=i+1}total(x)}\n",
+      s, s, s, s);
   nfuncs = 0;
   unsigned helpers = pick(HELPERS);
   for (unsigned i = 0; i < helpers; i++) {
@@ -1134,6 +1168,23 @@ static void run(Frame *f, const Func *fn, const Node *s) {
             (Array){a.data + s->value, (unsigned)(s->high - s->value)};
       break;
     }
+    case S_LEND: {
+      Value v = eval(f, fn, s->a);
+      if (state.code)
+        break;
+      Array x = f->array[s->var], y = f->array[s->other_var];
+      const Kind *k = &kinds[s->type];
+      uint64_t total = 0;
+      for (uint64_t i = s->value; i < s->high; i++) {
+        uint64_t *w = &x.data[i], at = i - s->value;
+        (void)oracle_apply(W_WADD, k, *w, v.w[0], w);
+        if (at < y.len)
+          (void)oracle_apply(W_WMUL, k, *w, y.data[at], w);
+        (void)oracle_apply(W_WADD, k, total, *w, &total);
+      }
+      f->value[s->inner] = scalar(total);
+      break;
+    }
     case S_RETURN:
       f->returned = eval(f, fn, s->a);
       f->done = true;
@@ -1196,6 +1247,25 @@ static void save(const char *dir, unsigned n, const char *suffix,
   FILE *f = fopen(path, "wb");
   if (!f || fputs(data, f) < 0 || fclose(f))
     fatal("cannot write");
+}
+/* Whatever headers are left out, the program must compile to the same C or be
+   refused because its uses do not decide a type. */
+static unsigned inferred, undecided;
+static bool same_without_types(const Program *p, uint64_t keep, FILE *x,
+                               FILE *y) {
+  static char bare[sizeof text];
+  memcpy(bare, text, length + 1);
+  erase_some(bare, keep);
+  Error e;
+  Program *q = compile((const unsigned char *)bare, length, &e);
+  if (!q) {
+    undecided++;
+    return e.code == 224;
+  }
+  inferred++;
+  bool same = same_c(p, q, x, y);
+  release(q);
+  return same;
 }
 /* Every u8 and i8 operand pair that does not trap, in native code: shift counts
    stop below the width and the unary operators appear once per pair. Each
@@ -1321,6 +1391,9 @@ int main(int argc, char **argv) {
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            written = (unsigned)strtoul(argv[3], NULL, 10);
   unsigned seen[10] = {0}, empty = 0;
+  FILE *x = tmpfile(), *y = tmpfile();
+  if (!x || !y)
+    fatal("cannot open a temporary file");
   for (unsigned n = 0; n < checked; n++) {
     char want[64], got[64];
     program(n);
@@ -1338,11 +1411,15 @@ int main(int argc, char **argv) {
               e.message, text);
       return 1;
     }
-    uint64_t value = 0;
+    uint64_t value = 0, mask = n * UINT64_C(0x9e3779b97f4a7c15);
     if (evaluate(p, &value, &e))
       snprintf(got, sizeof got, "%" PRIu64 "\n", value);
     else
       snprintf(got, sizeof got, "E%03u %u %u\n", e.code, e.at.start, e.at.end);
+    if (!same_without_types(p, 0, x, y) || !same_without_types(p, mask, x, y)) {
+      fprintf(stderr, "case %u: differs without its types\n%s", n, text);
+      return 1;
+    }
     release(p);
     if (strcmp(got, want)) {
       fprintf(stderr, "case %u: interpreter %s oracle %s%s", n, got, want,
@@ -1358,7 +1435,10 @@ int main(int argc, char **argv) {
          "E408 %u, E409 %u, empty slice reads %u\n",
          checked, seen[0], seen[1], seen[2], seen[3], seen[4], seen[7], seen[8],
          seen[9], empty);
+  printf("without types: %u equal, %u undecided\n", inferred, undecided);
   /* A generator that stops reaching an outcome no longer tests it. */
+  if (checked && (!inferred || !undecided))
+    return 1;
   if (!empty)
     return 1;
   for (unsigned i = 0; i < 10; i++)

@@ -61,6 +61,24 @@ The first trap ends execution. It reports its code and the half-open byte span o
 
 `let` introduces an immutable binding, visible after its initializer. `let mut` introduces a mutable one. Only `let mut` bindings may be assigned. Parameters are immutable. Each `{ }` block opens a lexical scope. A name is visible to the end of its block. No name may be declared while another binding of that name is visible (no shadowing). Sibling blocks may reuse a name. Values are copied.
 
+## Inference
+
+A parameter type, a result type and the type of an initialized `let` may be left out. Their types are decided at check time and are the same as if they had been written: same width, same traps, same execution. Nothing about them remains at run time. `main` without a result type returns `u64`.
+
+Each missing parameter or result type starts as the set of types it could have: any integer type, `bool`, any declared struct or enum or, for a parameter only, a slice of integers or `bool`. Every use narrows the set:
+
+* an operator, condition, index, length, initializer, assignment or annotation requires its operand type;
+* `x[..]`, `x[i]`, `len(x)` and `x[i] = v` require a slice, whose element type is decided separately in the same way;
+* `x.field` requires a struct, and `cast(T, x)` a type that converts to `T`;
+* a `let mut` initializer and a result cannot be a slice;
+* a call makes each argument and its parameter, and the call and the callee's result, one type.
+
+A function has one signature in the whole file, shared by all its calls. `fn id(x) { x }` may serve `u8` or `bool`, not both. Uses are taken in source order and may come after the function, so a caller can decide the type of an earlier function. The first use that leaves no candidate is rejected with E208 at that use. When the file ends, a position with more than one candidate is rejected with E224 at its parameter name, or at the function name for a result. This includes a slice whose element type is open. There is no default type: `x + 1` makes `x` a `u64` because `1` is one, but `x + y` leaves every integer type. So a function that is never called needs annotations or uses that decide its types.
+
+A field is read from a known struct. If `x` in `x.field` is still undecided, the read decides it when exactly one struct declared so far has that field. With several the read is rejected with E224 at the `.`, even if a later use would have decided `x`. With none it is E219 at the field name.
+
+An inferred slice parameter also has an inferred access: exclusive if the function stores through it or passes it to an exclusive parameter, otherwise shared. See [memory](memory.md#exclusive-loans). `erydan inspect FILE --json --schema 2` prints every signature as decided.
+
 ## Definite initialization
 
 `let mut x: T` declares without a value. Every read must be preceded by an assignment on every path, decided from program structure alone:
@@ -77,7 +95,7 @@ A condition must be `bool`. `while` evaluates its condition before every iterati
 
 ## Arguments and calls
 
-Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings.
+Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings. It can change the elements of storage lent to it exclusively, and only until it returns.
 
 ## Termination and interpreter budget
 
@@ -85,6 +103,6 @@ Programs may fail to terminate. That is defined behavior and native code preserv
 
 ## Compatibility
 
-Every accepted program of the Memory Core keeps its meaning, result, traps, interpreter cost and emitted C. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
+Every accepted program of the Memory Core and of the Type & Data Core keeps its meaning, result, traps, interpreter cost and emitted C. Header types became optional, so a source that lacks one may be valid, or be rejected at a later point or with a different code than before. The other changes came with the Type & Data Core. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
 
 **Provisional.** Transparent aliases expand to their referent. Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, unwinding and cross-thread destruction remain open.

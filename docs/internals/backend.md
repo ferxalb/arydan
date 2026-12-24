@@ -14,7 +14,7 @@ A program that uses none of the types added after `u64` and `bool` produces the 
 
 ## Storage
 
-A storage register is a pointer and an element count. Views are pointers to const. No pointer is declared `restrict`. A fixed array is a local C array, of one element when its extent is zero, cleared with `memset` at ARRAY and filled with `memcpy` at COPY. Pointers are formed only inside an array or allocation or one past its end.
+A storage register is a pointer and an element count. Views are pointers to const. Loans are plain pointers, and SLICE and BORROW emit the same check and arithmetic. No pointer is declared `restrict`, although EryIR would allow it for a loan: the output must not depend on that proof. A fixed array is a local C array, of one element when its extent is zero, cleared with `memset` at ARRAY and filled with `memcpy` at COPY. Pointers are formed only inside an array or allocation or one past its end.
 
 A program with a region also carries a small runtime: a stack of at most 4,096 live allocations, `ery_alloc`, or `ery_typed` for elements other than u64, which check the element budget and record count before `calloc`, and `ery_release`, which frees down to a mark. REGION_ENTER saves the mark and REGION_EXIT releases to it. Zero-length buffers share one static object, so no arithmetic is done on a null pointer. The byte count cannot overflow because the budget bounds the element count first. Every trap releases all regions before exiting. `ERY_ALLOC` and `ERY_FREE` may be predefined, which the tests use to count releases and fail allocations.
 

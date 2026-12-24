@@ -166,12 +166,29 @@ static uint64_t example_bytes(void) {
   return (uint64_t)(b << 16 | a) * 1000000u + distinct * 1000u + most;
 }
 
+static int by_value(const void *a, const void *b) {
+  int16_t x = *(const int16_t *)a, y = *(const int16_t *)b;
+  return (x > y) - (x < y);
+}
+static uint64_t example_loans(void) {
+  int16_t samples[] = {5, -9, 36, 0, -27, 7};
+  uint64_t inversions = 0;
+  for (unsigned i = 0; i < 6; i++)
+    for (unsigned j = i + 1; j < 6; j++)
+      inversions += samples[i] > samples[j];
+  qsort(samples, 6, sizeof *samples, by_value);
+  unsigned span = (unsigned)(samples[5] - samples[0]);
+  return (uint64_t)span * 1000000u + (4 * 100 + inversions) * 1000u + 3 * 2 +
+         80 / 2 + 4;
+}
+
 int main(void) {
   printf("buffers %" PRIu64 "\n", example_buffers());
   printf("bytes %" PRIu64 "\n", example_bytes());
   printf("convert %" PRIu64 "\n", example_convert());
   printf("crc32 %" PRIu64 "\n", example_crc32());
   printf("header %" PRIu64 "\n", example_header());
+  printf("loans %" PRIu64 "\n", example_loans());
   printf("records %" PRIu64 "\n", example_records());
   printf("signed %" PRIu64 "\n", example_signed());
   printf("structs %" PRIu64 "\n", example_structs());

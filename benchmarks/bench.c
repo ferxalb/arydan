@@ -140,7 +140,8 @@ static const struct {
              {"collatz", "f0", "300000", "1", 2},
              {"scan", "f1", "2000", "7", SIDES},
              {"stencil", "f0", "50000", "7", SIDES},
-             {"churn", "f0", "3000000", "7", SIDES}};
+             {"churn", "f0", "3000000", "7", SIDES},
+             {"lend", "f1", "30000", "7", SIDES}};
 static const char *const side_name[SIDES] = {"erydan", "baseline", "unchecked"};
 
 int main(int argc, char **argv) {

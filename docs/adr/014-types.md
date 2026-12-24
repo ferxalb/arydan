@@ -6,7 +6,7 @@ Extends ADR 004 and ADR 013. Semantics are in [semantics](../language/semantics.
 
 **Checked by default.** Wrapping is a named operation, so overflow that a program relies on is visible where it happens. Shift counts are `u64` and are never masked.
 
-**Unsuffixed numbers stay `u64`.** No existing program changes meaning, and no inference pass is needed.
+**Unsuffixed numbers stay `u64`.** No existing program changes meaning, and [inference](015-inference.md) never has to guess the type of a number.
 
 **A name in use ends a number.** Earlier programs could write a name directly after a number, and `5u64(3)` or `0x1` would silently read differently as a literal. The lexer therefore asks whether the word is a visible binding or function before it reads a prefix or suffix. The word could not be accepted there otherwise, so this keeps every earlier program and costs a lookup only when a letter follows the digits. Breaking earlier sources is acceptable when it buys speed or a simpler language. Here it would buy neither: plain numbers pay nothing.
 

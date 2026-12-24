@@ -11,7 +11,7 @@ typedef struct {
   const IR *p;
   const Layout *layout;
 } Unit;
-static bool reference(unsigned t) { return t == OWN || t == VIEW; }
+static bool reference(unsigned t) { return t == OWN || t == VIEW || t == LOAN; }
 static void trap(const Unit *u, unsigned code, Span at) {
   fprintf(u->out, "{%sputs(\"E%u %u %u\");exit(1);}\n",
           u->p->nr ? "ery_release(0);" : "", code, at.start, at.end);
@@ -114,6 +114,7 @@ static bool memory(const Unit *u, const Inst *i, unsigned j) {
     }
     return true;
   case SLICE:
+  case BORROW:
     fprintf(out, "if(v%u>v%u||v%u>n%u)", b, c, c, a);
     trap(u, 404, i->at);
     fprintf(out, "p%u=p%u+v%u;n%u=v%u-v%u;\n", j, a, b, j, c, b);
@@ -380,7 +381,7 @@ static bool instruction(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "v%u=f%u(", j, (unsigned)i->target);
     for (unsigned x = 0; x < i->n; x++) {
       unsigned r = i->arg[x];
-      if (u->p->ins[g->first + x].type == VIEW)
+      if (reference(u->p->ins[g->first + x].type))
         fprintf(out, "%sp%u,n%u", x ? "," : "", r, r);
       else
         fprintf(out, "%sv%u", x ? "," : "", r);
@@ -446,9 +447,10 @@ static bool function(const Unit *u, unsigned k) {
   for (unsigned x = 0; x < f->arity; x++) {
     unsigned r = f->first + x;
     fputs(x ? "," : "", out);
-    if (p->ins[r].type == VIEW)
-      fprintf(out, "const %s *p%u,uint64_t n%u", narrow(u, p->ins[r].elem), r,
-              r);
+    if (reference(p->ins[r].type))
+      fprintf(out, "%s%s *p%u,uint64_t n%u",
+              p->ins[r].type == VIEW ? "const " : "", narrow(u, p->ins[r].elem),
+              r, r);
     else {
       value_type(u, p->ins[r].type);
       fprintf(out, " v%u", r);

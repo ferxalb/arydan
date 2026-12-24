@@ -1,6 +1,6 @@
 # ADR 013 · Accepted for the Memory Core
 
-Replaces the storage part of ADR 002. Semantics are in [memory](../language/memory.md).
+Replaces the storage part of ADR 002. Semantics are in [memory](../language/memory.md). [ADR 015](015-inference.md) adds exclusive loans, so a callee can now write what its caller lends.
 
 **Escape is impossible by shape.** Owners are never values, slices are never stored in slots or returned, and no construct writes a slice into an existing binding. No lifetime analysis is needed in the source language. The cost is that a function cannot build a buffer for its caller. The caller allocates, and the callee may only read it.
 

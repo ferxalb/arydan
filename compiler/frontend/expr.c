@@ -1,19 +1,24 @@
 #include "frontend/parser.h"
 #include <string.h>
 static bool require(Parser *p, const Value *v, unsigned t, Span at) {
-  return v->type == t || fail(p, 208, at, "type mismatch");
+  return is(p, v, (uint16_t)t) || fail(p, 208, at, "type mismatch");
+}
+/* A new register's value: nothing lent, nothing it was made from. */
+static inline void made(Value *out, uint16_t type, unsigned char elem) {
+  *out = (Value){.type = type, .elem = elem, .at = out->at};
 }
 static bool emit(Parser *p, Inst i, Value *out) {
-  out->type = i.type;
-  out->elem = i.type == VIEW ? i.elem : 0;
-  out->root = 0;
+  made(out, i.type, i.type == VIEW ? i.elem : 0);
   return push(p, i, &out->reg);
 }
-static bool load(Parser *p, uint16_t slot, Span at, Value *out) {
-  return emit(
-      p,
-      (Inst){.op = LOAD, .type = p->ir->slots[slot], .at = at, .target = slot},
-      out);
+/* A result of a type that may still be open. */
+static bool emit_open(Parser *p, Inst i, uint16_t term, Value *out) {
+  i.type = fixed(p, term);
+  made(out, term, 0);
+  return push(p, i, &out->reg);
+}
+static bool load(Parser *p, uint16_t slot, uint16_t term, Span at, Value *out) {
+  return emit_open(p, (Inst){.op = LOAD, .at = at, .target = slot}, term, out);
 }
 /* One more atom or member access. */
 static bool counted(Parser *p, Span at) {
@@ -33,39 +38,145 @@ static int member(const Parser *p, const Type *d, unsigned id) {
       return (int)j;
   return -1;
 }
+/* '.' is the current token, after a value of this type. Reads the name of a
+   field and finds it. Reading a field of an open type decides that type if just
+   one struct declared so far has such a field. */
+static bool chosen(Parser *p, uint16_t term, unsigned *type_, unsigned *index,
+                   Span *field_at) {
+  const IR *r = p->ir;
+  Span dot = p->tok;
+  uint16_t t = settle(&p->types, term);
+  if (t < OPEN ? !is_struct(r, t) : !possible(&p->types, t, RECORD))
+    return fail(p, 208, dot, "type mismatch");
+  advance(p);
+  Span where = p->tok;
+  unsigned id;
+  if (!name(p, &id))
+    return false;
+  if (t >= OPEN) {
+    unsigned found = 0;
+    for (unsigned k = 0; k < r->nt; k++)
+      if (r->types[k].kind == STRUCT && member(p, &r->types[k], id) >= 0) {
+        if (found)
+          return fail(p, 224, dot, "type cannot be inferred");
+        found = TYPE_FIRST + k;
+      }
+    if (!found)
+      return fail(p, 219, where, "unknown field or variant");
+    if (!unify(&p->types, t, (uint16_t)found))
+      return fail(p, 208, dot, "type mismatch");
+    t = (uint16_t)found;
+  }
+  int k = member(p, &r->types[t - TYPE_FIRST], id);
+  if (k < 0)
+    return fail(p, 219, where, "unknown field or variant");
+  *type_ = t;
+  *index = (unsigned)k;
+  *field_at = where;
+  return true;
+}
+/* The storage behind a loan is a parameter of this function: record that the
+   parameter itself must be exclusive. */
+void written(Parser *p, unsigned root) {
+  unsigned x = root - p->fn->first;
+  if (root >= p->fn->first && x < p->fn->arity)
+    p->exclusive |= 1u << x;
+}
+/* Does a named slice, other than the parameter itself, read this storage? */
+bool viewed(Parser *p, unsigned root) {
+  for (unsigned s = 0; s < p->nscope; s++) {
+    const Bind *held = &p->bind[p->scope[s]];
+    if (held->root == root && !held->lend &&
+        settle(&p->types, held->type) == VIEW)
+      return true;
+  }
+  return false;
+}
+/* Turns the arguments for exclusive parameters into loans. For the length of
+   the call nothing else may reach the storage: no other argument, no argument
+   that an enclosing call already holds and no named slice. Overlap is decided
+   by storage, whatever the ranges. */
+static bool loans(Parser *p, const Function *g, const Inst *call,
+                  const Value *args, unsigned outer) {
+  for (unsigned x = 0; x < call->n; x++) {
+    if (p->ir->ins[g->first + x].type != LOAN)
+      continue;
+    const Value *a = &args[x];
+    if (!a->lend)
+      return fail(p, 225, a->at, "exclusive loan needs writable storage");
+    bool shared = viewed(p, a->root);
+    for (unsigned y = 0; y < call->n && !shared; y++)
+      shared = y != x && args[y].root == a->root &&
+               settle(&p->types, args[y].type) == VIEW;
+    for (unsigned h = 0; h < outer && !shared; h++)
+      shared = p->held[h] == a->root;
+    if (shared)
+      return fail(p, 223, a->at, "exclusive loan of storage in use");
+    written(p, a->root);
+    if (a->fresh) {
+      p->ir->ins[a->reg].op = BORROW;
+      p->ir->ins[a->reg].type = LOAN;
+    }
+  }
+  return true;
+}
+/* An argument has its parameter's type and, if that is a slice, its element
+   type. A position of open type constrains both sides, so every call of one
+   function sees the same signature. */
+static bool fits(Parser *p, const Value *arg, unsigned k, unsigned x) {
+  const Inst *param = &p->ir->ins[p->ir->f[k].first + x];
+  uint16_t want = param->type == LOAN ? VIEW
+                  : param->type       ? param->type
+                                      : term_of(k, x);
+  if (!is(p, arg, want))
+    return false;
+  if (arg->type < OPEN && arg->type != VIEW)
+    return true;
+  uint16_t elem = param->elem ? param->elem : term_of(k, ELEMENT + x);
+  return arg->elem == elem || !possible(&p->types, arg->type, WINDOW) ||
+         unify(&p->types, arg->elem, elem);
+}
 static bool call(Parser *p, int k, Span at, Value *out, unsigned depth) {
   if (k < 0)
     return fail(p, 205, at, "expected earlier function");
   const Function *g = &p->ir->f[k];
-  Inst i = {.op = CALL, .type = g->returns, .at = at, .target = (uint16_t)k};
-  Span where[ARGS];
-  unsigned char types[ARGS], elems[ARGS];
+  Inst i = {.op = CALL, .at = at, .target = (uint16_t)k};
+  Value args[ARGS];
+  unsigned outer = p->nheld;
   if (!take(p, ')')) {
     do {
-      Value arg;
+      Value *arg = &args[i.n];
       if (i.n == ARGS)
         return fail(p, 206, at, "argument limit");
-      if (!expression(p, &arg, depth + 1))
+      if (!expression(p, arg, depth + 1))
         return false;
-      where[i.n] = arg.at;
-      types[i.n] = arg.type;
-      elems[i.n] = arg.elem;
-      i.arg[i.n++] = arg.reg;
+      i.arg[i.n++] = arg->reg;
+      if (arg->type == VIEW ||
+          (arg->type >= OPEN && possible(&p->types, arg->type, WINDOW)))
+        p->held[p->nheld++] = arg->root;
     } while (take(p, ','));
     if (!need(p, ')'))
       return false;
   }
   if (i.n != g->arity)
     return fail(p, 206, at, "wrong argument count");
+  bool lends = false;
   for (unsigned x = 0; x < i.n; x++) {
-    const Inst *param = &p->ir->ins[g->first + x];
-    if (types[x] != param->type ||
-        (types[x] == VIEW && elems[x] != param->elem))
-      return fail(p, 208, where[x], "type mismatch");
+    if (!fits(p, &args[x], (unsigned)k, x))
+      return fail(p, 208, args[x].at, "type mismatch");
+    lends |= p->ir->ins[g->first + x].type == LOAN;
   }
-  return emit(p, i, out);
+  if (lends && !loans(p, g, &i, args, outer))
+    return false;
+  p->nheld = outer;
+  return emit_open(p, i, g->returns ? g->returns : term_of((unsigned)k, RESULT),
+                   out);
 }
-static bool reference(unsigned t) { return t == OWN || t == VIEW; }
+/* An owner, or a slice, which an undecided parameter becomes by this use. */
+static bool storage(Parser *p, const Bind *b) {
+  return b->type == OWN || b->type == VIEW ||
+         (b->type >= OPEN && constrain(&p->types, b->type, WINDOW));
+}
 static bool index_(Parser *p, uint16_t *out, unsigned depth) {
   Value v;
   if (!expression(p, &v, depth + 1) || !require(p, &v, U64, v.at))
@@ -79,10 +190,11 @@ bool subscript(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
   Bind b = p->bind[id];
   if (!b.type)
     return fail(p, 204, at, "unknown local");
-  if (!reference(b.type))
+  if (!storage(p, &b))
     return fail(p, 208, at, "type mismatch");
   *a = (Access){.base = b.index, .at = p->tok, .elem = b.elem};
   a->root = b.type == OWN ? b.index : b.root;
+  a->lend = b.type == OWN ? b.mut : b.lend;
   advance(p);
   bool low = p->kind != TK_DOTS;
   if (low && !index_(p, &a->index, depth))
@@ -105,20 +217,23 @@ bool subscript(Parser *p, unsigned id, Span at, Access *a, unsigned depth) {
   return need(p, ']');
 }
 bool element(Parser *p, const Access *a, Span at, Value *out) {
-  Inst i = {.op = INDEX, .type = a->elem, .at = a->at, .n = 2};
+  Inst i = {.op = INDEX, .at = a->at, .n = 2};
   i.arg[0] = a->base;
   i.arg[1] = a->index;
-  if (a->slice) {
-    i.op = SLICE;
-    i.type = VIEW;
-    i.elem = a->elem;
-    i.n = 3;
-    i.arg[2] = a->high;
-  }
+  out->at = at;
+  if (!a->slice)
+    return emit_open(p, i, a->elem, out);
+  i.op = SLICE;
+  i.type = VIEW;
+  i.elem = fixed(p, a->elem);
+  i.n = 3;
+  i.arg[2] = a->high;
   if (!emit(p, i, out))
     return false;
+  out->elem = a->elem;
   out->root = a->root;
-  out->at = at;
+  out->lend = a->lend;
+  out->fresh = true;
   return true;
 }
 /* '.' is the current token. */
@@ -127,25 +242,18 @@ bool path(Parser *p, unsigned id, Span at, Path *path_) {
   if (!b.type)
     return fail(p, 204, at, "unknown local");
   path_->n = 0;
-  path_->type[0] = b.type;
+  uint16_t next = b.type;
   while (p->kind == '.') {
-    unsigned t = path_->type[path_->n];
-    Span dot = p->tok;
-    if (!is_struct(p->ir, t))
-      return fail(p, 208, dot, "type mismatch");
-    advance(p);
-    Span where = p->tok;
-    unsigned name_;
-    if (!name(p, &name_))
+    unsigned t, k;
+    Span where;
+    if (!chosen(p, next, &t, &k, &where))
       return false;
-    const Type *d = &p->ir->types[t - TYPE_FIRST];
-    int k = member(p, d, name_);
-    if (k < 0)
-      return fail(p, 219, where, "unknown field or variant");
     /* A struct nests less deeply than every struct that contains it, so a path
        cannot be longer than the nesting limit. */
+    next = p->ir->field_type[p->ir->types[t - TYPE_FIRST].first + k];
+    path_->type[path_->n] = (unsigned char)t;
     path_->member[path_->n] = (uint16_t)k;
-    path_->type[++path_->n] = p->ir->field_type[d->first + (unsigned)k];
+    path_->type[++path_->n] = (unsigned char)next;
   }
   return true;
 }
@@ -167,7 +275,7 @@ bool path_value(Parser *p, unsigned id, Span at, const Path *path_,
   if (b.mut) {
     if (!initialized(p, b.index))
       return fail(p, 210, at, "binding may be uninitialized");
-    if (!load(p, b.index, at, out))
+    if (!load(p, b.index, b.type, at, out))
       return false;
   } else {
     out->reg = b.index;
@@ -200,7 +308,7 @@ static bool length(Parser *p, Value *out, unsigned depth) {
     base = v.reg;
   } else if (!p->bind[id].type)
     return fail(p, 204, where, "unknown local");
-  else if (!reference(p->bind[id].type))
+  else if (!storage(p, &p->bind[id]))
     return fail(p, 208, where, "type mismatch");
   Inst i = {.op = LEN, .type = U64, .at = at, .n = 1};
   i.arg[0] = base;
@@ -228,7 +336,7 @@ static bool construction(Parser *p, unsigned t, Span at, Value *out,
     Value v;
     if (!need(p, ':') || !expression(p, &v, depth + 1))
       return false;
-    if (v.type != p->ir->field_type[d->first + (unsigned)k])
+    if (!is(p, &v, p->ir->field_type[d->first + (unsigned)k]))
       return fail(p, 208, v.at, "type mismatch");
     value[k] = v.reg;
     given[k] = true;
@@ -268,12 +376,13 @@ static bool variant(Parser *p, unsigned t, Span at, Value *out) {
   i.value = p->ir->variant_value[d->first + (unsigned)k];
   return emit(p, i, out);
 }
-/* A conversion that exists, whether or not every value survives it. */
-static bool convertible(const IR *ir, unsigned from, unsigned to) {
-  if (is_integer(from))
-    return is_integer(to) ||
-           (is_enum(ir, to) && ir->types[to - TYPE_FIRST].backing == from);
-  return is_enum(ir, from) && ir->types[from - TYPE_FIRST].backing == to;
+/* The types that convert to this one, whether or not every value survives it.
+   An enum converts only from its backing type, an integer from every integer
+   and from the enums it backs. */
+static unsigned convertible(const IR *ir, unsigned to) {
+  if (is_integer(to))
+    return INTEGER | backed_by(to);
+  return is_enum(ir, to) ? 1u << ir->types[to - TYPE_FIRST].backing : 0;
 }
 /* The builtin a call names when no earlier function has that name. The '(' is
    consumed. Returns false through *known when it is no builtin. */
@@ -301,9 +410,10 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
     if (!type(p, &t) || !need(p, ',') || !expression(p, &v, depth + 1) ||
         !need(p, ')'))
       return false;
-    if (!convertible(p->ir, v.type, t))
+    if (!within(p, &v, convertible(p->ir, t)))
       return fail(p, 208, at, "type mismatch");
-    Inst i = {.op = CAST, .type = t, .at = at, .n = 1, .elem = v.type};
+    Inst i = {
+        .op = CAST, .type = t, .at = at, .n = 1, .elem = fixed(p, v.type)};
     i.arg[0] = v.reg;
     return emit(p, i, out);
   }
@@ -311,12 +421,12 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
   if (!expression(p, &left, depth + 1) || !need(p, ',') ||
       !expression(p, &right, depth + 1) || !need(p, ')'))
     return false;
-  if (!is_integer(left.type) || right.type != left.type)
+  if (!within(p, &left, INTEGER) || !is(p, &right, left.type))
     return fail(p, 208, at, "type mismatch");
-  Inst i = {.op = (unsigned char)op, .type = left.type, .at = at, .n = 2};
+  Inst i = {.op = (unsigned char)op, .at = at, .n = 2};
   i.arg[0] = left.reg;
   i.arg[1] = right.reg;
-  return emit(p, i, out);
+  return emit_open(p, i, left.type, out);
 }
 static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   if (take(p, '(')) {
@@ -349,11 +459,13 @@ static bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     out->type = b.type;
     out->elem = b.elem;
     out->root = b.root;
+    out->lend = b.lend;
+    out->fresh = false;
     return true;
   }
   if (!initialized(p, b.index))
     return fail(p, 210, at, "binding may be uninitialized");
-  return load(p, b.index, at, out);
+  return load(p, b.index, b.type, at, out);
 }
 /* A literal token, negated when it follows a unary minus. */
 static bool literal(Parser *p, Span at, bool negated, Value *out) {
@@ -424,21 +536,14 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
 /* The field reads that follow a primary. */
 static bool reads(Parser *p, Value *out) {
   while (p->kind == '.') {
-    Span dot = p->tok, at = out->at;
-    if (!is_struct(p->ir, out->type))
-      return fail(p, 208, dot, "type mismatch");
-    const Type *d = &p->ir->types[out->type - TYPE_FIRST];
-    advance(p);
-    Span where = p->tok;
-    unsigned id;
-    if (!name(p, &id))
+    Span at = out->at, where;
+    unsigned t, k;
+    if (!chosen(p, out->type, &t, &k, &where))
       return false;
-    int k = member(p, d, id);
-    if (k < 0)
-      return fail(p, 219, where, "unknown field or variant");
     if (!counted(p, where) ||
-        !field(p, out->reg, (unsigned)k,
-               p->ir->field_type[d->first + (unsigned)k], where, out))
+        !field(p, out->reg, k,
+               p->ir->field_type[p->ir->types[t - TYPE_FIRST].first + k], where,
+               out))
       return false;
     out->at = at;
   }
@@ -494,19 +599,16 @@ static bool unary(Parser *p, Value *out, unsigned depth) {
   Value v;
   if (!unary(p, &v, depth + 1))
     return false;
-  if (kind == '!'   ? v.type != BOOL
-      : kind == '~' ? !is_integer(v.type)
-                    : !is_signed(v.type))
+  if (!within(p, &v, kind == '!' ? 1u << BOOL : kind == '~' ? INTEGER : SIGNED))
     return fail(p, 208, at, "type mismatch");
   Inst i = {.op = (unsigned char)(kind == '!'   ? NOT
                                   : kind == '~' ? BNOT
                                                 : NEG),
-            .type = v.type,
             .at = at,
             .n = 1};
   i.arg[0] = v.reg;
   out->at = at;
-  return emit(p, i, out);
+  return emit_open(p, i, v.type, out);
 }
 /* Binary operators from loosest to tightest, below the comparisons. */
 static unsigned level(unsigned kind, unsigned *op) {
@@ -550,23 +652,26 @@ static bool arithmetic(Parser *, Value *, unsigned min, unsigned depth);
    right side binds tighter than `min`; comparisons pass 1. */
 static bool binary(Parser *p, unsigned op, Value *left, unsigned min,
                    unsigned depth) {
-  Inst i = {.op = (unsigned char)op, .at = p->tok, .n = 2};
+  Span at = p->tok;
   if (p->ir->terms == TERMS)
-    return fail(p, 2, i.at, "too many terms");
+    return fail(p, 2, at, "too many terms");
   advance(p);
   Value right;
   if (!arithmetic(p, &right, min, depth))
     return false;
   bool compares = op >= EQ && op <= GE, shifts = op == SHL || op == SHR;
-  if (!(is_integer(left->type) ||
-        ((op == EQ || op == NE) && is_enum(p->ir, left->type))) ||
-      right.type != (shifts ? U64 : left->type))
-    return fail(p, 208, i.at, "type mismatch");
-  i.type = compares ? BOOL : left->type;
-  i.elem = compares ? left->type : 0;
-  i.arg[0] = left->reg;
-  i.arg[1] = right.reg;
-  return emit(p, i, left);
+  if (!within(p, left, op == EQ || op == NE ? INTEGER | ENUMS : INTEGER) ||
+      !is(p, &right, shifts ? U64 : left->type))
+    return fail(p, 208, at, "type mismatch");
+  unsigned char type = fixed(p, left->type);
+  Inst i = {.op = (unsigned char)op,
+            .type = compares ? BOOL : type,
+            .elem = compares ? type : 0,
+            .at = at,
+            .n = 2,
+            .arg = {left->reg, right.reg}};
+  made(left, compares ? BOOL : left->type, 0);
+  return push(p, i, &left->reg);
 }
 /* Every operator of level `min` or tighter, associating to the left. */
 static bool arithmetic(Parser *p, Value *out, unsigned min, unsigned depth) {
@@ -638,7 +743,7 @@ static bool logical(Parser *p, bool conjunction, Value *left,
   b[head].to = (uint16_t)(conjunction ? rest : p->block);
   b[head].other = (uint16_t)(conjunction ? p->block : rest);
   b[tail].to = (uint16_t)p->block;
-  return load(p, slot, at, left);
+  return load(p, slot, BOOL, at, left);
 }
 static bool conjunct(Parser *p, Value *out, unsigned depth) {
   if (!compare(p, out, depth))

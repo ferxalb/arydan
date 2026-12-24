@@ -1,4 +1,4 @@
-# Erydan · Type & Data Core
+# Erydan · Inference and Ownership Core
 
 Experimental systems language with a C17 compiler, validated EryIR, reference interpreter and C-mediated native compilation. A hosted C17 toolchain and CMake 4.5+ suffice. Native builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
@@ -14,25 +14,44 @@ build/erydan build examples/calculate.ery --backend c --out program
 ./program
 ```
 
-The language has the integers `u8` to `u64` and `i8` to `i64`, `bool`, structs and enums, checked and wrapping arithmetic, bitwise operators and shifts, checked conversions, comparisons, short-circuit logic, `let mut`, `if`, `while`, `return`, typed fixed arrays, region-owned typed buffers and read-only slices ([semantics](docs/language/semantics.md), [memory](docs/language/memory.md)):
+```erydan
+fn add(a, b) {
+    a + b
+}
 
-```sh
-build/erydan run examples/primes.ery --json
+fn main() {
+    add(10, 20)
+}
 ```
 
-[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions and sliding windows. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums and packed bytes.
+Types in a function header are optional. The compiler infers them within one source file, exactly, and rejects a program whose types conflict or stay undecided ([inference](docs/language/semantics.md#inference)).
 
-```
+The language has the integers `u8` to `u64` and `i8` to `i64`, `bool`, structs and enums, checked and wrapping arithmetic, bitwise operators and shifts, checked conversions, comparisons, short-circuit logic, `let mut`, `if`, `while`, `return`, typed fixed arrays, region-owned typed buffers, read-only slices and exclusive loans that let a function write its caller's storage for one call ([semantics](docs/language/semantics.md), [memory](docs/language/memory.md)):
+
+```erydan
 struct Header { kind: u8, length: u16 }
-fn parse(b: u8[]) -> Header {
-  Header { kind: b[0], length: cast(u16, b[1]) << 8 | cast(u16, b[2]) }
+fn parse(b) {
+    Header { kind: b[0], length: cast(u16, b[1]) << 8 | cast(u16, b[2]) }
 }
-fn main() -> u64 {
-  let bytes = [7u8, 1u8, 2u8]
-  let h = parse(bytes[..])
-  cast(u64, h.length) * 1000 + cast(u64, h.kind)
+fn mask(b, key) {
+    let mut i = 0
+    while i < len(b) {
+        b[i] = b[i] ^ key
+        i = i + 1
+    }
+    i
+}
+fn main() {
+    let mut bytes = [82u8, 84u8, 87u8]
+    let n = mask(bytes[..], 0x55u8)
+    let h = parse(bytes[..])
+    cast(u64, h.length) * 1000 + cast(u64, h.kind) + n
 }
 ```
+
+`inspect FILE --json --schema 2` reports every type as decided, whether it was inferred, and whether each parameter is copied, shared or lent exclusively, in [inspect v2](schemas/inspect.v2.json). Without the option the output is still v1.
+
+[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans.
 
 Windows is not supported: CI does not build or test it, and there is no native driver.
 

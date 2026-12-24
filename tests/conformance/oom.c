@@ -47,8 +47,9 @@ void __wrap_free(void *p) {
 static void typed(void) {
   const char *s = "enum E:u8{A=1,B=2}struct P{x:u8,e:E}struct Q{p:P,n:u32}"
                   "fn f(x:u8[],q:Q)->Q{let mut r=q r.p.x=x[0] r}"
+                  "fn w(x,v){x[4]=v 0}"
                   "fn main()->u64{let mut a=array(u8,3) a[0]=7u8 let b=copy(a) "
-                  "region{let mut c=alloc(u16,5) c[4]=1u16 "
+                  "region{let mut c=alloc(u16,5) let n=w(c[..],1u16) "
                   "let q=f(a[..],Q{p:P{x:b[0],e:E::B},n:9u32}) "
                   "return cast(u64,q.p.x)+cast(u64,c[4])+cast(u64,q.n)}}";
   Error e;
@@ -101,9 +102,9 @@ static void typed(void) {
 }
 int main(void) {
   typed();
-  const char *s = "fn f(x:u64[])->u64{x[0]}"
+  const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
-                  "let mut b=alloc(4) b[n]=a[0] n=n+f(b[n..])-2}} n}";
+                  "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";
   Error e;
   unsigned failures = 0;
   Program *p = NULL;

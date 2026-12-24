@@ -37,7 +37,7 @@ execute_process(COMMAND "${reference}" TIMEOUT 10 OUTPUT_VARIABLE lines
   COMMAND_ERROR_IS_FATAL ANY)
 string(REGEX MATCHALL "[a-z0-9]+ [0-9]+" pairs "${lines}")
 list(LENGTH pairs examples)
-if(NOT examples EQUAL 8)
+if(NOT examples EQUAL 9)
   message(FATAL_ERROR "reference printed ${lines}")
 endif()
 foreach(pair IN LISTS pairs)

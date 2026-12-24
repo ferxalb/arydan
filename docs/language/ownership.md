@@ -1,6 +1,6 @@
 # Ownership proposal
 
-[Memory](memory.md) states what is implemented: unmovable owners, lexical regions and scoped read-only slices. The rest of this document is not implemented.
+[Memory](memory.md) states what is implemented: unmovable owners, lexical regions, scoped read-only slices and exclusive loans that last for one call. The rest of this document is not implemented.
 
 A later design may move resources: a non-copy assignment, argument or return moves the resource and invalidates its old place. At CFG joins require initialization on all predecessors and conservatively union active loans. Reject partial moves initially. For each place include overlapping projections, treating unknown indexes as overlapping. Allow many read loans or one exclusive loan. Freeze an owner against incompatible writes, moves and destruction until all conflicting loans end. Reject unresolved lifetime relationships.
 

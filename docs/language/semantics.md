@@ -97,7 +97,7 @@ A condition must be `bool`. `while` evaluates its condition before every iterati
 
 ## Functions that return nothing
 
-A function without a result type returns nothing when no path of it returns a value: control reaches the closing brace, or `return` stands without an expression directly before a `}`. If any path returns a value every path must (E104). `main` always returns `u64`.
+A function without a result type returns nothing when no path of it returns a value: control reaches the closing brace, or `return` stands without an expression directly before a `}`. If any path returns a value every path must. The first path in the source decides: a later path without a value is E104 in a function that returns one, and a later value is E208 in a function that returns nothing. `main` always returns `u64`.
 
 A call of such a function is a statement and only that: it has no value, so it cannot be bound, passed, compared or returned (E208). A call that has a result is never a statement, so no result is dropped unnoticed. `inspect` prints the result type as `()`, which the source cannot write.
 

@@ -43,7 +43,7 @@ Codes identify categories. Messages may improve. Emit only the first error. Futu
 
 ## Inference
 
-compiler/semantic/infer.c holds the solver. A term is an EryIR type or a variable. Every parameter without a type has two variables, for its type and for the element type it has if it is a slice, and every result without a type has one. They are numbered by function and position, so there are at most 1,088 in a fixed table of two bytes each and signatures need no storage of their own.
+compiler/semantic/infer.c holds the solver. A term is an EryIR type or a variable. Every parameter without a type has two variables, for its type and for the element type it has if it is a slice, and every result without a type has two, for its type and for the element type it has if it is an owned buffer. They are numbered by function and position, so there are at most 1,152 in a fixed table of two bytes each and signatures need no storage of their own.
 
 A variable holds a set of candidate types and constraints only narrow it. The set has one bit for each primitive type, one for slices, one for all structs and one for enums of each backing type, so an operator, a conversion or a builtin is one intersection. A single primitive bit decides the variable. Structs and enums are nominal, so their bits never do: such a variable is decided by meeting a value, an annotation or a field. Unification joins two variables and keeps the earlier one as representative, so the outcome does not depend on anything but the source order. When two types that may be slices are joined, so are their elements.
 

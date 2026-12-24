@@ -18,7 +18,7 @@ Memory safety of a native program rests on the emitter and on the C compiler. Sa
 
 ## Inference
 
-Inference reads hostile source. Its table is fixed at 1,088 variables, it allocates nothing and does not recurse, and each constraint costs a few table steps, so its work is bounded by the file limits. A function that moves parameters without a type is read again, at most once for each of them, so at most nine times. An undecided or contradictory type is a diagnostic. The solver is not trusted for safety: it only fills in types that the validator then checks as if they had been written. An error in it could still assign a type or access the source did not imply, which the validator cannot see. Inspection versions 2 and 3 print identifiers from the source. They are ASCII letters, digits and underscores, so they need no escaping, and their total length is bounded by the file.
+Inference reads hostile source. Its table is fixed at 1,152 variables, it allocates nothing and does not recurse, and each constraint costs a few table steps, so its work is bounded by the file limits. A function that moves parameters without a type is read again, at most once for each of them, so at most nine times. An undecided or contradictory type is a diagnostic. The solver is not trusted for safety: it only fills in types that the validator then checks as if they had been written. An error in it could still assign a type or access the source did not imply, which the validator cannot see. Inspection versions 2 and 3 print identifiers from the source. They are ASCII letters, digits and underscores, so they need no escaping, and their total length is bounded by the file.
 
 ## Hosts
 

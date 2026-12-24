@@ -663,7 +663,7 @@ int main(int argc, char **argv) {
       if (!same(n, got, expected))
         return 1;
     } else if (refused)
-      return same(n, "accepted\n", expected);
+      return !same(n, "accepted\n", expected);
     /* The same program without a type in any function header. */
     static char bare[sizeof text];
     memcpy(bare, text, length + 1);

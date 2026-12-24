@@ -8,7 +8,7 @@ Extends [ADR 013](013-memory.md), whose "owners are never values" now holds for 
 
 **`own` and `move` are not reserved.** They are builtins where no function has the name, like `cast`. No accepted program changes.
 
-**Whole buffers only.** Moving a part would need a run-time or compile-time record of which part is left. Owners in structs or in buffers would need the same record per field or element. Neither exists here, and neither do hooks that run on release: a release can then never trap, loop or be observed.
+**Whole buffers only.** Moving a part would need a run-time or compile-time record of which part is left. Owners in structs or in buffers would need the same record per field or element. Neither exists here, and neither do hooks that run on release: a release can then never trap or loop, and a program observes it only through the memory budget it gives back.
 
 **No flags at run time.** The compiler knows at each point whether an owner holds its buffer. Where two branches disagree, the one that kept it releases it at its end. The alternative, a flag per owner tested at scope end, hides the point of release from the reader and from the validator. The cost is that an owner moved on one branch cannot be used after the join, even if the program could know it is still there.
 

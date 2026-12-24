@@ -7,10 +7,11 @@
 /* A generic function. Its body is read once for each instance. */
 typedef struct {
   unsigned module;
-  unsigned item;   /* its place in the module: it sees only what is before */
-  Span name;       /* in the module's source; reading starts here */
+  unsigned item; /* its place in the module: it sees only what is before */
+  Span name;     /* in the module's source; reading starts here */
   unsigned arity;
-  unsigned open;   /* parameters without a type, by bit: they make the key */
+  unsigned open;    /* parameters without a type, by bit: they make the key */
+  unsigned windows; /* those that can be slices, by bit: open or T[] */
   bool shared;
   uint64_t callable; /* earlier functions of the module whose types were all
                         decided where the generic is declared, by ordinal */
@@ -38,6 +39,18 @@ typedef struct {
   unsigned nest;    /* instances being read inside one another */
   bool open;        /* some type was decided after its instruction was made */
 } Frontend;
+/* How far the program has been built. Reading a module or a function again
+   starts from here. Names keep their identities, as the same source names the
+   same things again. */
+typedef struct {
+  unsigned nf, count, nb, ns, nr, main_id, terms;
+  unsigned nt, nfields, nvariants, noperands;
+  unsigned items; /* of the module being read */
+  unsigned ngeneric, ninstance, members;
+  uint64_t cells;
+} Mark;
+Mark mark(const Frontend *, unsigned module);
+void rewind_to(Frontend *, unsigned module, const Mark *);
 /* Whether a type of this module is one that only it can name. */
 bool hidden(const Frontend *, unsigned type, unsigned module);
 /* link.c: orders the sources so that each imports only earlier ones, and makes

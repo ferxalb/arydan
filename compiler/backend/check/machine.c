@@ -275,16 +275,21 @@ Event step_machine(Witness *w) {
   return (Event){.kind = E_END};
 }
 /* push for each register of the caller that the body changes, then rsp goes
-   down. No step passes a page without touching it, so that a stack that is too
-   small faults at its guard and not beyond it. */
+   down. `gap` is the distance from the lowest word written so far to rsp: the
+   call has just written the return address, and a push writes where rsp comes
+   to be. A write a page or less below the lowest one cannot pass over a guard
+   page, so no step may leave more. The body moves rsp only by a call, which
+   writes one word below, for its callee or for the trap routine. So the gap
+   that stays may be a page less that word, and every function starts with none.
+ */
 bool prologue(Witness *w) {
-  enum { PAGE = 4096 };
+  enum { PAGE = 4096, WORD = 8 };
   Decoded d = {0};
   w->depth = w->saved = 0;
   w->end = w->c->block[0];
   if (w->end > w->c->size)
     return refuse(w, "a block lies outside the function");
-  bool touched = true;
+  uint64_t gap = 0;
   while (w->at < w->end) {
     if (!next(w, &d))
       return false;
@@ -294,16 +299,18 @@ bool prologue(Witness *w) {
       w->depth++;
     } else if (d.op == D_SUB && d.a.at == AT_REG && d.a.reg == R_SP &&
                d.b.at == AT_VALUE && d.b.value && d.b.value <= PAGE &&
-               d.b.value % 8 == 0 && touched) {
-      w->depth += (unsigned)(d.b.value / 8);
-      touched = false;
+               d.b.value % WORD == 0 && !gap) {
+      w->depth += (unsigned)(d.b.value / WORD);
+      gap = d.b.value;
       if (w->depth > FRAME_WORDS)
         return refuse(w, "a frame is too large");
-    } else if (d.op == D_MOV && d.a.at == AT_STACK && !d.a.offset && !touched)
-      touched = true;
+    } else if (d.op == D_MOV && d.a.at == AT_STACK && !d.a.offset && gap)
+      gap = 0;
     else
       return refuse(w, "a function does not begin as it must");
   }
+  if (gap > PAGE - WORD)
+    return refuse(w, "a call could pass over a page of the stack");
   /* The stack is aligned to 16 bytes where a call is made. */
   if (w->depth % 2 == 0)
     return refuse(w, "the stack is not aligned");

@@ -2,6 +2,9 @@
    constraint costs one or two finds, and elaborate one pass over the IR. */
 #include "semantic/infer.h"
 #define CANDIDATES UINT32_C(0x80000000)
+/* Beside the candidates: a number without a suffix is among the values that
+   have this type, so it is u64 unless a constraint says otherwise. */
+#define PREFERS UINT32_C(0x40000000)
 uint16_t term_of(unsigned function, unsigned position) {
   return (uint16_t)(OPEN + function * POSITIONS + position);
 }
@@ -57,7 +60,12 @@ unsigned char decided(Types *t, uint16_t term) {
 }
 static unsigned candidates_of(const Types *t, uint16_t settled) {
   return settled < OPEN ? set_of(t, settled)
-                        : t->cell[settled - OPEN] & ~CANDIDATES;
+                        : t->cell[settled - OPEN] & ~(CANDIDATES | PREFERS);
+}
+/* Leaves these candidates to a representative that had `was`. */
+static void narrow(uint32_t *cell, unsigned set, uint32_t was) {
+  uint32_t next = narrowed(set);
+  *cell = next & CANDIDATES ? next | (was & PREFERS) : next;
 }
 bool possible(Types *t, uint16_t term, unsigned candidates) {
   return candidates_of(t, settle(t, term)) & candidates;
@@ -70,7 +78,7 @@ bool constrain(Types *t, uint16_t term, unsigned candidates) {
   term = settle(t, term);
   unsigned left = candidates_of(t, term) & candidates;
   if (left && term >= OPEN)
-    t->cell[term - OPEN] = narrowed(left);
+    narrow(&t->cell[term - OPEN], left, t->cell[term - OPEN]);
   return left;
 }
 bool unify(Types *t, uint16_t a, uint16_t b) {
@@ -84,8 +92,58 @@ bool unify(Types *t, uint16_t a, uint16_t b) {
   if (!left || second < OPEN)
     return false;
   if (first >= OPEN)
-    t->cell[first - OPEN] = narrowed(left);
+    narrow(&t->cell[first - OPEN], left,
+           t->cell[first - OPEN] | t->cell[second - OPEN]);
   t->cell[second - OPEN] = first;
+  return true;
+}
+bool numeral_variable(Types *t, unsigned at, bool negative, uint16_t *term) {
+  if (t->numerals == t->room)
+    return false;
+  unsigned k = t->numerals++;
+  t->numeral[k] = at << 1 | negative;
+  *term = (uint16_t)(OPEN + VARIABLES + k);
+  t->cell[VARIABLES + k] =
+      CANDIDATES | (negative ? (uint32_t)SIGNED : PREFERS | INTEGER);
+  t->used = true;
+  return true;
+}
+unsigned char preferred(Types *t, uint16_t term) {
+  term = settle(t, term);
+  if (term < OPEN)
+    return (unsigned char)term;
+  uint32_t *cell = &t->cell[term - OPEN];
+  if (!(*cell & PREFERS) || !(*cell & 1u << U64))
+    return 0;
+  *cell = U64;
+  return U64;
+}
+bool settle_numerals(Types *t, IR *p, unsigned *code, Span *at) {
+  /* Every preference first, so that no answer depends on the order. */
+  for (unsigned k = 0; k < t->numerals; k++)
+    preferred(t, (uint16_t)(OPEN + VARIABLES + k));
+  for (unsigned k = 0; k < t->numerals; k++) {
+    Inst *i = &p->ins[t->numeral[k] >> 1];
+    uint16_t term = settle(t, (uint16_t)(OPEN + VARIABLES + k));
+    *at = i->at;
+    if (term >= OPEN) {
+      /* A position of a signature represents it, and is reported itself. */
+      if (term < OPEN + VARIABLES)
+        continue;
+      *code = 224;
+      return false;
+    }
+    /* A minus has left a number of 64 bits that is not above 0. Without one the
+       sign bit of the type has to stay clear. */
+    bool fits = t->numeral[k] & 1
+                    ? canonical(term, i->value)
+                    : i->value <= type_mask(term) - type_sign(term);
+    if (!fits) {
+      *code = 203;
+      return false;
+    }
+    i->type = (unsigned char)term;
+  }
   return true;
 }
 /* An instruction's types follow from its operands, which are earlier. The first
@@ -168,17 +226,17 @@ bool decide_signature(Types *t, IR *p, unsigned function, unsigned k,
   for (unsigned x = 0; x < f->arity; x++) {
     Inst *i = &p->ins[f->first + x];
     if (!i->type)
-      i->type = decided(t, term_of(k, x));
+      i->type = preferred(t, term_of(k, x));
     if (!i->elem && windowed(i))
-      i->elem = decided(t, term_of(k, ELEMENT + x));
+      i->elem = preferred(t, term_of(k, ELEMENT + x));
     if (!i->type || (!i->elem && windowed(i))) {
       *open = i->at;
       return false;
     }
   }
-  if ((!f->returns && !(f->returns = decided(t, term_of(k, RESULT)))) ||
+  if ((!f->returns && !(f->returns = preferred(t, term_of(k, RESULT)))) ||
       (f->returns == HEAP && !f->elem &&
-       !(f->elem = decided(t, term_of(k, RESULT_ELEMENT))))) {
+       !(f->elem = preferred(t, term_of(k, RESULT_ELEMENT))))) {
     *open = f->name;
     return false;
   }

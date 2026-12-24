@@ -1,5 +1,65 @@
 # Recorded results
 
+## Pure Syntax & Safety Core
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit b3f3f8a, version 0.7.0. Compare within a row only. See [how to reproduce](README.md).
+
+### Existing paths against the old build
+
+`bench_compare`, medians of 21 fresh processes per side, alternated, each compiler pinned to one processor, "ratio" new over old with its 95% interval.
+
+| Command | GCC, ms (old / new) | ratio | Clang, ms (old / new) | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 0.96 / 1.00 | 1.034 (1.009 to 1.074) | 0.97 / 0.99 | 0.992 (0.938 to 1.016) |
+| cli/check | 1.24 / 1.17 | 0.943 (0.913 to 0.996) | 0.84 / 0.81 | 0.988 (0.948 to 1.002) |
+| cli/run | 1.04 / 0.97 | 1.004 (0.975 to 1.041) | 0.93 / 0.90 | 0.990 (0.933 to 1.024) |
+| cli/build-O0 | 55.4 / 53.3 | 1.019 (0.995 to 1.052) | 61.6 / 61.4 | 0.991 (0.963 to 1.012) |
+| cli/build-O2 | 95.4 / 96.3 | 1.005 (0.977 to 1.023) | 105.0 / 110.5 | 1.006 (1.000 to 1.024) |
+
+Of the 29 stages of `core_bench` that run the frontend, lexing, parsing, compiling and rejecting, no median ratio is above 1.05: 0.875 to 1.047 with GCC and 0.938 to 1.023 with Clang.
+
+The object code of the interpreter, the validator and the C emitter is the same, byte for byte, as in the old build, with both compilers. Their stages still gave ratios from 0.908 to 1.087 in a run on this host. That is what the placement of code and the machine do here, and time cannot show a smaller difference. So the frontend was measured in executed instructions too, which do not vary:
+
+| Workload | lex, GCC | lex, Clang | parse, GCC | parse, Clang |
+| --- | --- | --- | --- | --- |
+| small | 1.025 | 1.023 | 1.015 | 1.006 |
+| nested | 1.019 | 1.015 | 1.010 | 1.008 |
+| terms | 1.000 | 1.000 | 1.008 | 1.003 |
+| names | 1.015 | 1.014 | 1.007 | 1.008 |
+| cfg | 1.029 | 1.027 | 1.007 | 1.008 |
+| parts | 1.022 | 1.020 | 1.015 | 1.013 |
+| loans | 1.023 | 1.020 | 1.021 | 1.021 |
+
+The lexer compares the first letter of a name with `b`, the parser notes that a number had no suffix, and a call looks whether an argument is only a name. A first version tested for a byte literal after each name and cost 7% to 12% of the lexer's instructions with GCC. It was changed.
+
+Allocations are equal in every existing workload. Their peak heap grew by 32 bytes and peak resident memory by at most 0.13 MiB. `erydan`, not stripped, grew from 275,832 to 284,576 bytes with GCC and from 263,936 to 272,688 with Clang, 3%.
+
+### Second readings
+
+`core_bench`, GCC, one source of about 30 KB with about 1,700 numbers and three endings, medians of 7 runs in microseconds, and instructions of the parser.
+
+| Source | compile | instructions of `parse` | allocations | peak heap |
+| --- | --- | --- | --- | --- |
+| one reading, a suffix at the end (`suffixed`) | 528 | 4.24 million | 32 | 837,384 |
+| the same as a `u8` without a suffix, all read twice (`contextual`) | 941 | 8.47 million | 33 | 837,384 |
+| refused by both readings (`mismatched`) | 780 | | 29 | 697,840 |
+
+A second reading costs what the first did, up to where that ended, and one allocation. This is the worst case for a module. Sources that check under the old rules never pay for it.
+
+### Scaling workloads
+
+`bench_scale`, GCC, medians of 9 samples in milliseconds (old / new). The complete build is the median of 5 with process start, linker and the check of the linked file. The programs, their emitted C and their objects have the same sizes.
+
+| | 970 lines | 9,597 lines | 95,881 lines |
+| --- | --- | --- | --- |
+| front | 0.70 / 0.72 | 8.81 / 5.91 | 65.9 / 69.8 |
+| `emit_native` | 1.85 / 1.84 | 17.0 / 11.5 | 116.3 / 120.7 |
+| `emit_c` | 1.72 / 1.97 | 16.1 / 13.3 | 151.8 / 148.5 |
+| **complete `erydan build --backend native`** | 9.7 / 10.4 | 32.2 / 25.8 | 208 / 216 |
+| peak memory of the process with `emit_native`, KiB | 2,868 / 2,888 | 10,604 / 10,600 | 80,544 / 80,508 |
+
+The largest program builds in 0.22 s. The front at that size was measured again in six alternated runs, which gave 64.4 to 93.3 ms for the old build and 65.2 to 95.7 for the new, so the host varies by more than the builds differ. At 9,597 lines the front executes 0.9% more instructions than before.
+
 ## Native execution core
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture and no emulation. GCC and Clang, Release builds, one machine, one session. "Old" is commit 937d612, version 0.6. Compare within a row only. See [how to reproduce](README.md).

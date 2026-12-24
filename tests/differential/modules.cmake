@@ -1,6 +1,6 @@
 # Modules on disk: the interpreter and the native program against results worked
 # out here, and the module graphs that the loader must refuse. Inputs: cli,
-# emitter (the module test), native, cc, strict and sanitize.
+# emitter (the module test), root, native, direct, cc, strict and sanitize.
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/module-cases")
@@ -34,6 +34,34 @@ foreach(i RANGE 49)
 endforeach()
 math(EXPR expected "${expected}+7+250+6*7")
 compare("${dir}/main.ery" "${expected}")
+
+# starts_with of the examples, which imports nothing. Each case is a weight in
+# the sum, written here with the answer worked out by hand.
+compare("${root}/examples/modules/request.ery" 133)
+program(prefix)
+file(COPY "${root}/examples/modules/text.ery" DESTINATION "${dir}")
+set(calls)
+set(expected 0)
+set(weight 1)
+foreach(case "abc|abc|1" "abc|ab|1" "abc||1" "||1" "|a|0" "ab|abc|0" "abc|abd|0"
+    "abc|b|0" "abc|Abc|0" "\\x00\\xff|\\x00|1" "\\x00\\xff|\\xff|0" "\\x00||1"
+    "|\\x00|0" "\\\"\\\\n|\\\"\\\\|1" "\\r\\n|\\x0d\\x0A|1" "\\n|n|0")
+  string(REGEX MATCH "^(.*)\\|(.*)\\|(.)$" all "${case}")
+  math(EXPR expected "${expected}+${weight}*${CMAKE_MATCH_3}")
+  string(APPEND calls "if text::starts_with(b\"${CMAKE_MATCH_1}\",b\"${CMAKE_MATCH_2}\")"
+    "{sum=sum+${weight}}\n")
+  math(EXPR weight "${weight}*2")
+endforeach()
+file(WRITE "${dir}/main.ery" "import text\nfn main()->u64{let mut sum=0\n${calls}sum}\n")
+compare("${dir}/main.ery" "${expected}")
+# The scalar profile refuses it, and builds nothing by another way.
+if(direct)
+  expect(1 "E504" build "${dir}/main.ery" --backend native --target x86_64-linux
+    --out "${dir}/program")
+  if(EXISTS "${dir}/program")
+    message(FATAL_ERROR "a refused program was built")
+  endif()
+endif()
 
 # A trap inside an imported module names it, in both engines.
 program(trap)

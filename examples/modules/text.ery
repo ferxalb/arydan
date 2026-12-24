@@ -1,0 +1,9 @@
+pub fn starts_with(data: u8[], prefix: u8[]) -> bool {
+    if len(data) < len(prefix) { return false }
+    let mut i = 0
+    while i < len(prefix) {
+        if data[i] != prefix[i] { return false }
+        i = i + 1
+    }
+    true
+}

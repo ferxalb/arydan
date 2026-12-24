@@ -2,8 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 bool fail(Parser *p, unsigned code, Span at, const char *msg) {
-  if (!p->err->code)
+  if (!p->err->code) {
     *p->err = (Error){code, at, msg, p->front ? p->front->scope[p->module].source : 0};
+    p->mismatch = code == 208 && p->plain && !p->contextual;
+  }
   return false;
 }
 static unsigned width(unsigned c) {
@@ -124,6 +126,82 @@ static bool single(unsigned c) {
 static bool hex(unsigned c) {
   return digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
+/* The byte at s[i] of a literal whose quote is still to come, and in *next
+   where the one after it starts. 0, or the diagnostic for s[i..*next). A plain
+   character stands for its own ASCII code, so only those that print do. */
+static unsigned scan_byte(const unsigned char *s, unsigned n, unsigned i,
+                          unsigned *next, unsigned char *value) {
+  unsigned c = s[i];
+  *next = i + (c == '\\' ? 1 : width(c));
+  *value = (unsigned char)c;
+  if (c != '\\')
+    return c >= ' ' && c <= '~' ? 0 : 101;
+  if (*next == n)
+    return 239;
+  c = s[*next];
+  *next += width(c);
+  switch (c) {
+  case '"':
+  case '\\':
+    *value = (unsigned char)c;
+    return 0;
+  case 'n':
+    *value = '\n';
+    return 0;
+  case 'r':
+    *value = '\r';
+    return 0;
+  case 't':
+    *value = '\t';
+    return 0;
+  case 'x':
+    break;
+  default:
+    return 239;
+  }
+  unsigned v = 0;
+  for (unsigned k = 0; k < 2; k++) {
+    if (*next == n)
+      return 239;
+    c = s[*next];
+    *next += width(c);
+    if (!hex(c))
+      return 239;
+    v = v * 16 + (digit(c) ? c - '0' : (c | 32) - 'a' + 10);
+  }
+  *value = (unsigned char)v;
+  return 0;
+}
+unsigned literal_byte(const Parser *p, unsigned at, unsigned char *value) {
+  unsigned next;
+  scan_byte(p->src, p->length, at, &next, value);
+  return next - at;
+}
+/* The end of the byte literal at s[a], whose quote is s[a + 1], or 0 with a
+   diagnostic. A literal ends on the line where it starts. */
+static unsigned scan_bytes(const unsigned char *s, unsigned n, unsigned a,
+                           Error *error) {
+  unsigned i = a + 2, next;
+  for (; i < n && s[i] != '\n' && s[i] != '\r'; i = next) {
+    if (s[i] == '"')
+      return i + 1;
+    unsigned char value;
+    unsigned code = scan_byte(s, n, i, &next, &value);
+    if (code) {
+      /* A line does not end inside the span of an escape. */
+      if (code == 239 && (s[next - 1] == '\n' || s[next - 1] == '\r'))
+        next--;
+      *error = (Error){code,
+                       {i, next},
+                       code == 101 ? "unsupported character"
+                                   : "malformed escape in byte literal",
+                       0};
+      return 0;
+    }
+  }
+  *error = (Error){239, {a, i}, "byte literal is not closed", 0};
+  return 0;
+}
 static const struct {
   char text[4];
   unsigned char length, type;
@@ -208,6 +286,15 @@ unsigned numeral(Parser *p, unsigned a, unsigned b) {
     fail(p, 218, (Span){a, b + 1}, "malformed integer literal");
   return b;
 }
+/* The byte literal at s[a] becomes the token. */
+static OUTLINE void byte_token(Parser *p, unsigned a) {
+  Error e;
+  unsigned b = scan_bytes(p->src, p->length, a, &e);
+  if (!b)
+    fail(p, e.code, e.at, e.message);
+  p->tok = (Span){a, b ? b : a + 2};
+  p->kind = b ? TK_BYTES : TK_BAD;
+}
 bool number_value(const Parser *p, Span at, uint64_t *out,
                   unsigned char *suffix) {
   const unsigned char *s = p->src;
@@ -263,6 +350,10 @@ void advance(Parser *p) {
     return;
   unsigned c = s[a], b = a + 1, two = 0;
   if (letter(c)) {
+    if (c == 'b' && b < n && s[b] == '"') {
+      byte_token(p, a);
+      return;
+    }
     while (b < n && (letter(s[b]) || digit(s[b])))
       b++;
     p->tok.end = b;
@@ -341,16 +432,32 @@ unsigned type_here(Parser *p) {
   unsigned id = interned(p, p->tok.start, p->tok.end - p->tok.start);
   return id ? p->bind[id - 1].nominal : 0;
 }
+static unsigned space(const unsigned char *s, unsigned n, unsigned a) {
+  while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
+                   s[a] == '\r' || s[a] == '\f'))
+    a++;
+  return a;
+}
 /* A type held by value. Storage and view types are spelled separately. */
 /* Whether "::" is what comes after the current token. It lexes nothing, so an
    error further on is not reported ahead of one here. */
 static bool path_follows(const Parser *p) {
   const unsigned char *s = p->src;
-  unsigned n = p->length, a = p->tok.end;
-  while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
-                   s[a] == '\r' || s[a] == '\f'))
-    a++;
+  unsigned n = p->length, a = space(s, n, p->tok.end);
   return n - a > 1 && s[a] == ':' && s[a + 1] == ':';
+}
+bool names_whole(const Parser *p) {
+  const unsigned char *s = p->src;
+  unsigned n = p->length, a = space(s, n, p->tok.end);
+  while (a < n && s[a] == '.') {
+    a = space(s, n, a + 1);
+    if (a == n || !letter(s[a]))
+      return false;
+    while (a < n && (letter(s[a]) || digit(s[a])))
+      a++;
+    a = space(s, n, a);
+  }
+  return a < n && (s[a] == ',' || s[a] == ')');
 }
 /* module::Name, if that is what stands here. Sets *found if so. */
 static bool imported_type(Parser *p, unsigned char *out, bool *found) {
@@ -401,6 +508,12 @@ static bool head_token(const unsigned char *s, unsigned n, unsigned *pos,
     while (b < n && (letter(s[b]) || digit(s[b])))
       b++;
     *kind = keyword_id(s + a, b - a);
+    if (b < n && s[b] == '"' && c == 'b' && b == a + 1) {
+      b = scan_bytes(s, n, a, error);
+      if (!b)
+        return false;
+      *kind = TK_BYTES;
+    }
   } else if (digit(c)) {
     while (b < n && digit(s[b]))
       b++;

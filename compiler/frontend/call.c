@@ -87,16 +87,41 @@ bool new_owner(Parser *p, Inst i, uint16_t type_, uint16_t elem, Value *out) {
   out->root = out->reg;
   return true;
 }
+/* Whether a slice can be the next argument of this callee: the parameter is
+   one, or its type is still open. */
+static bool window(Parser *p, const Item *callee, unsigned x) {
+  if (callee->kind == ITEM_GENERIC)
+    return p->front->generic[callee->index].windows >> x & 1;
+  const Function *g = &p->ir->f[callee->index];
+  if (x >= g->arity)
+    return false;
+  unsigned t = p->ir->ins[g->first + x].type;
+  return t ? t == VIEW || t == LOAN
+           : possible(&p->types, term_of(callee->ordinal, x), WINDOW);
+}
+/* One argument. Where a slice is wanted, storage named without a range stands
+   for all of itself, and a byte literal for a slice of new read-only storage.
+ */
+static bool argument(Parser *p, const Item *callee, unsigned x, Value *out,
+                     unsigned depth) {
+  if (p->kind == TK_BYTES && window(p, callee, x))
+    return byte_argument(p, out);
+  p->whole = p->kind == TK_ID && window(p, callee, x) && names_whole(p);
+  if (!expression(p, out, depth + 1))
+    return false;
+  p->whole = false;
+  return true;
+}
 /* The arguments, to the ')'. Storage they read is held until the call. */
-static bool arguments(Parser *p, Span at, Inst *i, Value *args,
-                      unsigned depth) {
+static bool arguments(Parser *p, const Item *callee, Span at, Inst *i,
+                      Value *args, unsigned depth) {
   if (take(p, ')'))
     return true;
   do {
     Value *arg = &args[i->n];
     if (i->n == ARGS)
       return fail(p, 206, at, "argument limit");
-    if (!expression(p, arg, depth + 1))
+    if (!argument(p, callee, i->n, arg, depth))
       return false;
     i->arg[i->n++] = arg->reg;
     if (arg->type == VIEW ||
@@ -114,9 +139,11 @@ static bool instance_of(Parser *p, unsigned generic, const Inst *i,
   for (unsigned x = 0; x < i->n; x++) {
     if (!(f->generic[generic].open >> x & 1))
       continue;
-    unsigned char t = fixed(p, args[x].type), e = 0;
+    /* The instance is needed now, so a number that nothing has decided is u64.
+     */
+    unsigned char t = preferred(&p->types, args[x].type), e = 0;
     if (t == VIEW || t == HEAP) {
-      e = fixed(p, args[x].elem);
+      e = preferred(&p->types, args[x].elem);
       if (!e)
         t = 0;
     }
@@ -150,7 +177,7 @@ bool call_function(Parser *p, const Item *callee, unsigned module, Span at,
   Inst i = {.op = CALL, .at = at};
   Value args[ARGS];
   unsigned outer = p->nheld, k = item.index;
-  if (!arguments(p, at, &i, args, depth))
+  if (!arguments(p, &item, at, &i, args, depth))
     return false;
   if (item.kind == ITEM_GENERIC) {
     if (i.n != p->front->generic[k].arity)

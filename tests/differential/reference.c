@@ -182,12 +182,24 @@ static uint64_t example_loans(void) {
          80 / 2 + 4;
 }
 
+static uint64_t example_literals(void) {
+  static const uint8_t body[] = {69, 114, 121, 100, 97, 110, 0, 34, 92},
+                       flags[] = {9, 10};
+  uint64_t sum = 200;
+  for (unsigned i = 0; i < sizeof body; i++)
+    sum += body[i] ^ 32u;
+  for (unsigned i = 0; i < sizeof flags; i++)
+    sum += flags[i] ^ 32u;
+  return UINT64_C(4096) * 10000 + sum;
+}
+
 int main(void) {
   printf("buffers %" PRIu64 "\n", example_buffers());
   printf("bytes %" PRIu64 "\n", example_bytes());
   printf("convert %" PRIu64 "\n", example_convert());
   printf("crc32 %" PRIu64 "\n", example_crc32());
   printf("header %" PRIu64 "\n", example_header());
+  printf("literals %" PRIu64 "\n", example_literals());
   printf("loans %" PRIu64 "\n", example_loans());
   printf("records %" PRIu64 "\n", example_records());
   printf("signed %" PRIu64 "\n", example_signed());

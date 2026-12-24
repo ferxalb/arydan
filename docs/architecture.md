@@ -32,6 +32,9 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | Fact | Kept in | Everyone else |
 | --- | --- | --- |
 | spelling and position | the source bytes of each module | EryIR holds spans |
+| the type of a number without a suffix | the solver's cell for it, for one reading | EryIR gets it when the unit has been read |
+| how much of the program a reading may undo | the counts in `Mark`, taken by the reader of a module or function before it starts | nobody keeps one after the reading |
+| that no page of the stack is passed untouched | the prologue's bytes | the generator writes it, the witness measures the gap for itself |
 | what a module declares and imports | the frontend's item lists while reading; `Module`, `Function` and `Type` in EryIR | the validator proves the rules for calls again from EryIR |
 | which instance a set of types has | the frontend's instance table | EryIR holds only the functions |
 | the SHA-256 revision of a source | computed by the driver from the bytes compiled | stored nowhere |
@@ -49,7 +52,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 
 | File | Responsibility |
 | --- | --- |
-| frontend/lexer.c, lower.c | tokens, numbers and import lines, blocks and slots |
+| frontend/lexer.c, lower.c | tokens, numbers, byte literals and import lines, blocks and slots |
 | frontend/link.c, scope.c, generic.c | the order of the modules, names as a module sees them, generic functions and their instances |
 | frontend/parser.c, function.c, statement.c, types.c, storage.c | the file, a function and its readings, statements and joins, declarations, storage initializers |
 | frontend/expr.c, access.c, call.c | operators and literals, what a name with fields and subscripts means, calls and their loans |
@@ -79,4 +82,4 @@ backend/native -> backend/check -> ir
 
 An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backends and the validator do not know each other or the frontend. backend/check knows nothing of backend/native: it takes bytes and a claim and gives a verdict. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.
 
-See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).
+See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).

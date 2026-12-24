@@ -172,36 +172,31 @@ static bool place(Parser *p, const Function *proto) {
    functions stays, because the next reading adds the same constraints again,
    and an earlier function's variable never names a later one's. */
 static bool settled(Parser *p, const Function *proto, bool main_name) {
-  IR *r = p->ir;
   const Span tok = p->tok;
   const unsigned kind = p->kind;
   p->owned = 0;
   for (;;) {
     if (!place(p, proto))
       return false;
-    const unsigned count = r->count, nb = r->nb, ns = r->ns, terms = r->terms,
-                   regions = r->nr, operands = r->noperands,
-                   members = p->front->members;
-    const uint64_t cells_ = p->front->cells;
+    const Mark start = mark(p->front, p->module);
+    const unsigned numerals = p->types.numerals;
     bool complete = definition(p, main_name);
     bool wanted = p->wanted;
-    if (!wanted && !found_owners(p, complete) && !p->again)
+    if (!wanted && !found_owners(p, complete) && !p->again) {
+      /* A contextual reading of an instance starts where this one did. */
+      if (!complete && p->mismatch)
+        rewind_to(p->front, p->module, &start);
       return complete;
-    p->again = p->wanted = false;
+    }
+    p->again = p->wanted = p->mismatch = false;
     *p->err = (Error){0};
     p->tok = tok;
     p->kind = kind;
-    r->count = count;
-    r->nb = nb;
-    r->ns = ns;
-    r->terms = terms;
-    r->nr = regions;
-    r->noperands = operands;
-    p->front->members = members;
-    p->front->cells = cells_;
+    rewind_to(p->front, p->module, &start);
+    p->types.numerals = numerals;
     p->nheld = 0;
     p->naming = 0;
-    p->pending = p->parsed = false;
+    p->pending = p->parsed = p->whole = false;
     /* The instance comes before its caller, which starts again after it. */
     if (wanted && !specialize(p->front, &p->want, p->want_at,
                               p->front->scope[p->module].source))
@@ -271,7 +266,5 @@ bool instance_body(Parser *p, const Generic *g) {
   if (!add(p, &f, false))
     return false;
   p->functions[0] = p->ir->nf - 1;
-  Span open;
-  return elaborate(&p->types, p->ir, p->functions, 1, &open) ||
-         fail(p, 224, open, "type cannot be inferred");
+  return elaborated(p, 1);
 }

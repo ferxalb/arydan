@@ -6,7 +6,7 @@
 
 | Kind | Made by | Length | Lives until |
 | --- | --- | --- | --- |
-| fixed array | `[a, b]`, `array(n)`, `array(T, n)`, `copy(x)` | known at check time | the end of its block |
+| fixed array | `[a, b]`, `array(n)`, `array(T, n)`, `copy(x)`, `b"..."` | known at check time | the end of its block |
 | buffer | `alloc(n)`, `alloc(T, n)` | computed at run time | its region exits |
 | owned buffer | `own(n)`, `own(T, n)` | computed at run time | its owner is released, see [owned buffers](#owned-buffers) |
 | slice | `x[low..high]`, `x` when `x` is a slice | computed at run time | the end of its block, and never longer than `x` |
@@ -15,11 +15,19 @@ The element type is `T` in `array(T, n)`, `alloc(T, n)` and `own(T, n)`, `u64` i
 
 `copy(x)` makes an independent fixed array with the elements of the fixed array `x`. Buffers are not copied by the language. Write a loop into a second buffer.
 
+### Byte literals
+
+`let x = b"GET "` declares a fixed array that is the same in every respect as `let x = [71u8, 69u8, 84u8, 32u8]`: its elements count against the same [limits](grammar.md#limits), it lives until the end of its block and it can be read, sliced, measured, copied and lent for reading. It cannot be `let mut` (E240 at the name). `copy(x)` makes an array that can.
+
+As an argument for a `u8[]` parameter, as in `starts_with(x, b"GET ")`, the literal makes such an array in place, in the order of the arguments, and lends all of it for reading. No name holds it and no value can, so nothing can reach it after the call. Lending it exclusively is E225. Each evaluation makes it again and counts as such in the interpreter's budget. It takes room in the frame of the function for as long as that runs and no allocation.
+
+Anywhere else, as in `len(b"a")`, `b"a"[0]`, a result, a field or an assignment, a literal is refused, most often with E213.
+
 Structs and enums cannot be elements. A struct field can hold an owned buffer and no other storage, see [structs that own buffers](#structs-that-own-buffers).
 
 ## Ownership
 
-The binding that declares an array or buffer is its only owner and its only identity. An owner may be indexed, sliced, measured with `len` and copied if it is a fixed array. It cannot be used as a value: no second binding, assignment, argument or result (E213). The owner of an array or region buffer never changes. That of an [owned buffer](#owned-buffers) does, by `move`. No storage type can be written in a `let` annotation, and only `own T[]` in a result or field type. A struct that owns buffers is named like any other struct.
+The binding that declares an array or buffer is its only owner and its only identity. An owner may be indexed, sliced, measured with `len` and copied if it is a fixed array. It cannot be used as a value: no second binding, assignment or result, and no argument (E213) except to [lend all of it](#lending-all-of-a-storage). The owner of an array or region buffer never changes. That of an [owned buffer](#owned-buffers) does, by `move`. No storage type can be written in a `let` annotation, and only `own T[]` in a result or field type. A struct that owns buffers is named like any other struct.
 
 Element stores require `let mut` (E209). `let` storage is read-only.
 
@@ -28,6 +36,29 @@ Element stores require `let mut` (E209). `let` storage is read-only.
 A named slice is a read-only window. It is bound only by an immutable `let` (E214), passed only to a slice parameter of its element type and never returned or assigned. Stores through it are rejected (E215). A function that receives a slice cannot keep it, because nothing it can write or return holds one.
 
 While a named slice of some storage is in scope, stores to that storage are rejected (E216), whether or not the slice is used again and whether or not the ranges overlap. The freeze ends with the block that declares the slice. A slice made only for one expression or call, such as `sum(a[..])`, freezes nothing. Any number of slices may coexist, including two views of the same storage passed to one call.
+
+## Lending all of a storage
+
+An argument that is only a name, or only a path to a buffer such as `p.body`, stands for `x[..]` where the parameter is a slice or may still become one: `T[]`, `mut T[]`, or a parameter without a type. It is the same slice with the same rules, checks, cost and code. Whether it is lent shared or exclusively follows from the callee, as for `x[..]`.
+
+```
+fn fill(to: mut u8[], value: u8) {
+    let mut i = 0
+    while i < len(to) { to[i] = value  i = i + 1 }
+}
+fn main() {
+    let mut a = array(u8, 4)
+    fill(a, 7)
+    cast(u64, a[3])
+}
+```
+
+* It never moves. For a parameter that takes ownership the name stays E213, and `move(x)` is the only way to hand a buffer on.
+* It never copies and allocates nothing.
+* Only the whole argument counts. In `f((x))`, `f(x + 1)` or `let y = x` the name is E213 as before. An owning struct is never lent as a whole.
+* A part is always written out: `x[..n]`, `x[a..b]`.
+
+For a parameter without a type the call is evidence like `x[..]`: it makes the parameter a slice.
 
 ## Exclusive loans
 
@@ -46,7 +77,7 @@ fn main() {
 }
 ```
 
-The caller lends with the slice it already writes for a shared parameter, `a[..]` or `a[low..high]`, or by naming its own exclusive parameter. The loan starts when the callee starts and ends when it returns. It is not a value: no binding, slot, element or result can hold one, so it cannot escape. No element is copied and nothing is allocated.
+The caller lends with the slice it already writes for a shared parameter, `a[..]`, `a` for all of it or `a[low..high]`, or by naming its own exclusive parameter. The loan starts when the callee starts and ends when it returns. It is not a value: no binding, slot, element or result can hold one, so it cannot escape. No element is copied and nothing is allocated.
 
 * **Writable.** The storage must be a `let mut` owner or an exclusive parameter (E225). An immutable owner, a named slice and a `T[]` parameter cannot be lent exclusively.
 * **Exclusive.** During the call nothing else may reach the same elements (E223). No other argument of the call may, shared or exclusive, unless both are [disjoint ranges](#disjoint-ranges). No slice already evaluated as an argument of an enclosing call, as in `f(a[..], fill(a[..], 1))`, and no named slice in scope may reach the same storage at all.
@@ -161,7 +192,8 @@ A parameter `p: Packet` takes ownership. So does a parameter without a type whos
 | `p.body[i]`, `p.body[i] = e`, `len(p.body)`, `p.body[a..b]` | as for a buffer. A store needs `let mut` or a parameter |
 | `f(p.body[..])` | lends the buffer for the call, shared or exclusively |
 | `p.body = own(u8, 4)` | replaces a buffer or an owning struct |
-| `p.body` alone | E213, whether the field is a buffer or an owning struct |
+| `f(p.body)` | the same as `f(p.body[..])` if the parameter is a slice |
+| `p.body` anywhere else | E213, whether the field is a buffer or an owning struct |
 
 Fields may be nested, as in `q.inner.body[0]`. A field can be read only from a name: `f().kind` would lose the rest of the struct and is E208.
 

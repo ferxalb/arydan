@@ -29,6 +29,8 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E504 | program outside the scalar profile of the native backend, or too large for it |
 | E505 | native code, object or executable refused by its independent check. An error of the compiler and not of the program |
 | E218 | malformed integer literal |
+| E239 | malformed escape in a byte literal, or a byte literal that is not closed on its line |
+| E240 | byte literal bound by `let mut` |
 | E219 / E220 | unknown field or variant, construction without a field |
 | E221 | unsupported type declaration or use: empty, recursive, a storage field other than `own T[]`, a signed or `bool` backing type, a struct or enum element, an owning struct declared without a value |
 | E222 | duplicate discriminant |
@@ -51,7 +53,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 
 E205 also covers a name that a module does not have, and E202 such a type. E207 also covers a duplicate type, field or variant name. E104 covers a path that reaches the closing brace without a result in a function that returns one elsewhere or by its declaration, and a discriminant that is not a number. E211 is unassigned.
 
-E208 points at the operator or builtin name for a wrong operand, at the `.` of a field read of something that is no struct, and at the first token of the expression for a wrong condition, initializer, assigned value, argument, field value or result. E219 points at the unknown name and E220 at the struct name of the construction. E218 spans the number up to its first wrong character. E209, E210, E213, E215 and E216 point at the name, or at the token that starts a misplaced storage initializer. E214 points at the binding name and E217 at `alloc`. E212 points at the first unreachable token. E226 to E229 point at the name, which is the first word of a path such as `p.body`, and E226 at the word `move` when the next iteration would move the buffer again. A call that returns nothing where a value is needed is E208 at the call. A field read from an owner that no binding holds is E208 at the `.`. E013 spans the name of the first function concerned, has exit status 2 because the request is what cannot be met, and occurs only with `--schema 2` or `--schema 3`. Its message names the version that can state the signature. E223 and E225 point at the first token of the argument lent exclusively, the first such argument if there are several. E224 points at the `.` of a field read that fits several structs. Otherwise it points at the parameter name, or at the function name for a result, and is reported after the whole file has been read.
+E208 points at the operator or builtin name for a wrong operand, at the `.` of a field read of something that is no struct, and at the first token of the expression for a wrong condition, initializer, assigned value, argument, field value or result. E219 points at the unknown name and E220 at the struct name of the construction. E218 spans the number up to its first wrong character. E239 spans an escape in the same way, or a literal without its closing quote up to the end of the line. E203 for a number spans it with its `-`. E209, E210, E213, E215 and E216 point at the name, or at the token that starts a misplaced storage initializer. E214 and E240 point at the binding name and E217 at `alloc`. E212 points at the first unreachable token. E226 to E229 point at the name, which is the first word of a path such as `p.body`, and E226 at the word `move` when the next iteration would move the buffer again. A call that returns nothing where a value is needed is E208 at the call. A field read from an owner that no binding holds is E208 at the `.`. E013 spans the name of the first function concerned, has exit status 2 because the request is what cannot be met, and occurs only with `--schema 2` or `--schema 3`. Its message names the version that can state the signature. E223 and E225 point at the first token of the argument lent exclusively, the first such argument if there are several. E224 points at the `.` of a field read that fits several structs. Otherwise it points at the parameter name, at the function name for a result, or at a number with a `-` that no use decides, and is reported after the whole file has been read.
 
 Codes identify categories. Messages may improve. Emit only the first error. Future multiple diagnostics sort by logical path, start, end, code and message.
 
@@ -70,6 +72,22 @@ Access is not a type and is not unified. A function's body, read once, shows whi
 compiler/frontend/apart.c decides whether two slices of one storage made for the same call are [separate](../language/memory.md#disjoint-ranges). It takes the bounds apart as the instructions just emitted compute them. The validator [repeats the decision](ir.md#separation) with an implementation of its own, and both accept the same calls. A difference would show as E301.
 
 EryIR carries only decided types. The validator knows nothing of variables and rejects type 0.
+
+### Numbers in context
+
+A unit is a module, or one instance of a generic function. It is first read with every number without a suffix as a `u64`. `Parser.plain` records that there was one. If the reading fails with E208 and there was, `Parser.mismatch` is set, and `program` or `specialize` reads the unit again with `Parser.contextual`. That parser never sets the mark, so there is no third reading.
+
+`Mark` in program.h is the state of the program that a reading may have changed: the counts of every table of EryIR, of the items of the module, of generics and instances, and of fixed elements. `rewind_to` goes back to one. A module goes back to its start. An instance goes back to the start of its own function and keeps the instances made for it, which stand before it. Interned names stay, since the same source names the same things.
+
+In a contextual reading each number is a variable after those of the signatures. The parser of a unit is allocated with the cells for them, one for every two bytes of the module or for the 1,024 atoms of an instance, and with a list of the instructions that hold the numbers. In the other reading there are none. A variable of a number starts with all integer types and a flag that it prefers `u64`, or after a `-` with the signed ones. When variables join, the representative keeps the flag of either.
+
+`preferred` settles a class by its flag. That happens to the arguments that decide an instance, to earlier signatures when a generic function is declared, and to all numbers when the unit has been read. All preferences come before any check, so their order does not matter. Then each number is compared with the range of its type, E203, and one without a type is E224 there, unless a parameter or result represents its class and is reported itself. Only then are the types written forward through the instructions.
+
+### Storage that is lent by its name
+
+`argument` in call.c asks whether the parameter is a slice or may be one, and whether the argument is a name or a path of fields and nothing else, which it reads from the bytes without taking a token. If so `Parser.whole` lets that name stand for its storage, and access.c emits the CONSTANT, LEN and SLICE of `x[..]`, all at the name. Any other name of storage is E213 as before. From there on nothing differs from a slice that is written out.
+
+storage.c lowers a byte literal to the instructions of an array literal, with the span of the literal for the array and its stores and that of each character for its number. As an argument it is followed by the same three instructions, and its slice is not marked as one that can be lent exclusively.
 
 Opt-in polymorphism uses bounded static monomorphization: `generic fn` declarations are skipped until called, then re-parsed per canonical concrete argument key with `instance_body` in compiler/frontend/function.c ([modules and generic functions](../language/modules.md#generic-functions)). Ordinary functions retain one monomorphic signature per module.
 

@@ -180,6 +180,34 @@ static void composed(void) {
   release(p);
   REQUIRE(!outstanding);
 }
+/* A module and an instance that are both read twice, because their numbers take
+   their types from their uses, with a byte literal and storage lent whole. */
+static void contextual(void) {
+  const char *s = "generic fn low(x){x&15}"
+                  "fn at(x:u8[],n:u64)->u8{let y:u8=200 x[n]^(y&low(1u8))}"
+                  "fn main()->u64{let a=b\"\\x02A\" let n:u8=3 "
+                  "cast(u64,low(n)+at(a,0)+at(b\"\\x05\",0))}";
+  Error e;
+  Program *p = NULL;
+  unsigned failures = 0;
+  for (unsigned k = 1; !p; k++) {
+    countdown = k;
+    made = 0;
+    p = compile((const unsigned char *)s, strlen(s), &e);
+    if (!p) {
+      REQUIRE(made >= k && e.code == 4 && !outstanding);
+      failures++;
+    }
+    REQUIRE(k < 64);
+  }
+  countdown = 0;
+  uint64_t value = 0;
+  /* One parser for each of the two readings of the module and of the two of
+     its instance, beside the tables. */
+  REQUIRE(failures >= 6 && evaluate(p, &value, &e) && value == 10);
+  release(p);
+  REQUIRE(!outstanding);
+}
 /* The native backend: every allocation fails once, those that grow the text
    among them, and no object is left. The interpreter is not run here. */
 static void direct(void) {
@@ -229,6 +257,7 @@ int main(void) {
   owned();
   composed();
   direct();
+  contextual();
   const char *s = "fn f(x:u64[])->u64{x[0]} fn w(x,n){x[0]=n f(x)}"
                   "fn main()->u64{let a=[3] let mut n=0 while n<2{region{"
                   "let mut b=alloc(4) b[n]=a[0] n=n+w(b[n..],3)-2}} n}";

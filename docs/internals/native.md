@@ -50,7 +50,7 @@ Functions go through the first six one at a time. The workspace is one allocatio
 
 Functions follow System V AMD64 for integers: six arguments in registers, the rest on the stack from the first, the result in `rax`, `rbx`, `rbp` and `r12` to `r15` preserved, the stack aligned to 16 bytes at each call. The whole register holds the canonical form of [EryIR](ir.md), so a narrow value is extended by whoever makes it. That is stricter than the convention asks, so a caller from outside must extend its arguments. No red zone is used, and no frame pointer.
 
-A frame is taken after the registers are saved, at most a page at a time, and each page is touched before the next is taken, so a stack that is too small ends at its guard page.
+A frame is taken after the registers are saved, at most a page at a time, and each page is touched before the next is taken, so a stack that is too small ends at its guard page. See [below](#the-stack-and-its-guard).
 
 The code of a trap stands after the last block of its function. It puts `start | code << 20` in `edi` and `end | (module + 1) << 20` in `esi`, with 0 for the root module, and calls the trap routine, which does not return.
 
@@ -76,9 +76,22 @@ Terms are equal if they are built alike, and by a short list of rules in check/t
 * the terms rules, the account of each instruction and of each operation, and the decoder, which are trusted;
 * the 223 bytes of the runtime, which are compared but not interpreted;
 * what else lies in the file on the first and last page of the text. The system maps whole pages, so such bytes can be executable, but no checked instruction leads to them and the runtime ends the process;
-* the stack below a frame of whole pages: up to 4,104 bytes can lie between two touched words, which is safe with the gap of many pages that Linux keeps below a stack and would not be with one of a single page;
 * termination and time, and the depth of the stack, which validation bounds by calls and by names;
 * the kernel's loader, the processor and the file after it is published.
+
+## The stack and its guard
+
+No path writes below a guard page of 4,096 bytes without a fault in it. Every write of the machine code is one aligned word of 8 bytes. A write that lies at most 4,096 bytes below the lowest word written before cannot land under a page that lies between them. So it is enough that no first write to a new depth goes further than that, and the witness checks it for each function:
+
+* `gap` is the distance from the lowest word written so far down to `rsp`. A function begins with 0, because the call has just written its return address there.
+* A push writes the word that `rsp` comes to be at. The gap stays 0.
+* A step of `sub rsp` is at most 4,096 bytes and allowed only while the gap is 0. The write to `[rsp]` after it makes it 0 again.
+* What is left at the end of the prologue may be at most 4,088 bytes. The body moves `rsp` only by a call, to a function or to the trap routine, which writes one word below it, at most 4,096 bytes below the lowest one. A function that calls nothing writes only within its frame.
+* The epilogue only goes up, and a later call starts from a depth that has been written or passed in this way.
+
+The runtime's own steps are at most 72 bytes. Up to version 0.7.0 the witness allowed 4,096 bytes at the end, so that a call could write 4,104 bytes below the last word. The frames that its generator made never held more than 4,088 there, since a frame that large saves all six registers and has an odd number of words. Now both sides state the rule.
+
+This assumes that `rsp` is aligned to 8 bytes at the start and that the kernel, which writes signal frames, keeps the stack of the process above its guard. Erydan installs no signal handler. The suite `guard` runs frames of every size around a page on a stack of its own, with one page without access below it, from every distance to that page.
 
 ## Bounds
 

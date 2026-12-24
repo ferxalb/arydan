@@ -31,9 +31,55 @@ full:;
                     f->scope[root].source};
   return false;
 }
-/* A parser at the start of a module's source. */
-Parser *new_parser(Frontend *f, unsigned module) {
-  Parser *p = malloc(sizeof *p);
+Mark mark(const Frontend *f, unsigned module) {
+  const IR *r = f->ir;
+  return (Mark){.nf = r->nf,
+                .count = r->count,
+                .nb = r->nb,
+                .ns = r->ns,
+                .nr = r->nr,
+                .main_id = r->main_id,
+                .terms = r->terms,
+                .nt = r->nt,
+                .nfields = r->nfields,
+                .nvariants = r->nvariants,
+                .noperands = r->noperands,
+                .items = f->scope[module].count,
+                .ngeneric = f->ngeneric,
+                .ninstance = f->ninstance,
+                .members = f->members,
+                .cells = f->cells};
+}
+void rewind_to(Frontend *f, unsigned module, const Mark *m) {
+  IR *r = f->ir;
+  r->nf = m->nf;
+  r->count = m->count;
+  r->nb = m->nb;
+  r->ns = m->ns;
+  r->nr = m->nr;
+  r->main_id = m->main_id;
+  r->terms = m->terms;
+  r->nt = m->nt;
+  r->nfields = m->nfields;
+  r->nvariants = m->nvariants;
+  r->noperands = m->noperands;
+  f->scope[module].count = m->items;
+  f->ngeneric = m->ngeneric;
+  f->ninstance = m->ninstance;
+  f->members = m->members;
+  f->cells = m->cells;
+}
+bool read_again(const Parser *p) {
+  if (p->mismatch)
+    *p->err = (Error){0};
+  return p->mismatch;
+}
+/* A parser at the start of a module's source. The cells of its variables follow
+   it in one allocation, and in a contextual reading those of the numbers and
+   their instructions. */
+Parser *new_parser(Frontend *f, unsigned module, unsigned numbers) {
+  Parser *p =
+      malloc(sizeof *p + (VARIABLES + 2 * (size_t)numbers) * sizeof *p->cells);
   if (!p) {
     *f->err = (Error){4, {0, 0}, "allocation failed", 0};
     return NULL;
@@ -41,6 +87,11 @@ Parser *new_parser(Frontend *f, unsigned module) {
   memset(p, 0, offsetof(Parser, names));
   memset(p->index, 0, sizeof p->index);
   p->types.used = false;
+  p->types.cell = p->cells;
+  p->types.numeral = p->cells + VARIABLES + numbers;
+  p->types.numerals = 0;
+  p->types.room = numbers;
+  p->contextual = numbers;
   p->types.ir = p->ir = f->ir;
   p->types.layout = &p->layout;
   p->front = f;
@@ -109,6 +160,17 @@ static bool has_main(Frontend *f) {
                     "missing main", s->source};
   return false;
 }
+/* Every type that was open is written into the first `n` functions. */
+bool elaborated(Parser *p, unsigned n) {
+  Span at;
+  unsigned code = 0;
+  if (p->contextual && !settle_numerals(&p->types, p->ir, &code, &at))
+    return fail(p, code, at,
+                code == 203 ? "literal outside its type"
+                            : "type cannot be inferred");
+  return elaborate(&p->types, p->ir, p->functions, n, &at) ||
+         fail(p, 224, at, "type cannot be inferred");
+}
 static bool module_body(Parser *p) {
   if (!utf8(p))
     return false;
@@ -128,19 +190,28 @@ static bool module_body(Parser *p) {
   /* A missing main is reported before what is left open. */
   if (p->module + 1 == module_count(p->ir) && !has_main(p->front))
     return false;
-  Span open;
-  if (!elaborate(&p->types, p->ir, p->functions, p->ordinal, &open))
-    return fail(p, 224, open, "type cannot be inferred");
+  if (!elaborated(p, p->ordinal))
+    return false;
   p->front->open |= p->types.used;
   return interface(p);
 }
 static bool program(Frontend *f) {
   for (unsigned m = 0; m < module_count(f->ir); m++) {
-    Parser *p = new_parser(f, m);
-    if (!p)
-      return false;
-    bool ok = module_body(p) && !f->err->code;
-    free(p);
+    const Mark start = mark(f, m);
+    unsigned numbers = 0;
+    bool ok, again;
+    do {
+      Parser *p = new_parser(f, m, numbers);
+      if (!p)
+        return false;
+      ok = module_body(p) && !f->err->code;
+      again = !ok && read_again(p);
+      numbers = p->length / 2 + 1;
+      free(p);
+      /* No module waits for this one, so all it made can go, instances too. */
+      if (again)
+        rewind_to(f, m, &start);
+    } while (again);
     if (!ok)
       return false;
   }

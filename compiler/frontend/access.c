@@ -62,6 +62,40 @@ static bool index_(Parser *p, uint32_t *out, unsigned depth) {
   *out = v.reg;
   return true;
 }
+/* The storage of a binding, or the buffer that a path names in it. */
+static Access reach(const Parser *p, const Bind *b, const Path *path_,
+                    Span at) {
+  Access a = {.base = b->index, .at = at, .elem = b->elem};
+  a.root = b->type == OWN || b->owner ? b->index : b->root;
+  a.lend = b->type == OWN ? b->mut : b->mut || b->lend;
+  if (path_) {
+    unsigned leaf, part;
+    locate(p, path_, &leaf, &part);
+    a.elem = path_->type[path_->n] - BUFFER;
+    a.root = origin_of(b->index, part);
+    a.part = (uint16_t)part;
+  }
+  return a;
+}
+static bool bound_low(Parser *p, Access *a) {
+  return push(p, (Inst){.op = CONSTANT, .type = U64, .at = a->at}, &a->index);
+}
+static bool bound_high(Parser *p, Access *a) {
+  Inst i = {.op = LEN, .type = U64, .at = a->at, .n = 1, .target = a->part};
+  i.arg[0] = a->base;
+  return push(p, i, &a->high);
+}
+bool all_of(Parser *p, Access *a, Span at, Value *out) {
+  a->slice = true;
+  return bound_low(p, a) && bound_high(p, a) && element(p, a, at, out);
+}
+bool whole(Parser *p, unsigned id, Span at, const Path *path_, Value *out) {
+  Bind b = p->bind[id];
+  if (moved_away(p, &b, at))
+    return false;
+  Access a = reach(p, &b, path_, at);
+  return all_of(p, &a, at, out);
+}
 /* '[' is the current token. Emits the operands only, so the caller can still
    decide between a read and a store. */
 bool subscript(Parser *p, unsigned id, Span at, const Path *path_, Access *a,
@@ -73,17 +107,7 @@ bool subscript(Parser *p, unsigned id, Span at, const Path *path_, Access *a,
     return fail(p, 208, at, "type mismatch");
   if (moved_away(p, &b, at))
     return false;
-  *a = (Access){.base = b.index, .at = p->tok, .elem = b.elem};
-  a->root = b.type == OWN || b.owner ? b.index : b.root;
-  a->lend = b.type == OWN ? b.mut : b.mut || b.lend;
-  unsigned part = 0;
-  if (path_) {
-    unsigned leaf;
-    locate(p, path_, &leaf, &part);
-    a->elem = path_->type[path_->n] - BUFFER;
-    a->root = origin_of(b.index, part);
-    a->part = (uint16_t)part;
-  }
+  *a = reach(p, &b, path_, p->tok);
   advance(p);
   bool low = p->kind != TK_DOTS;
   if (low && !index_(p, &a->index, depth))
@@ -92,15 +116,11 @@ bool subscript(Parser *p, unsigned id, Span at, const Path *path_, Access *a,
     return need(p, ']') && !moved_away(p, &b, at);
   a->slice = true;
   a->at = p->tok;
-  if (!low &&
-      !push(p, (Inst){.op = CONSTANT, .type = U64, .at = a->at}, &a->index))
+  if (!low && !bound_low(p, a))
     return false;
   advance(p);
   if (p->kind == ']') {
-    Inst i = {
-        .op = LEN, .type = U64, .at = a->at, .n = 1, .target = (uint16_t)part};
-    i.arg[0] = a->base;
-    if (!push(p, i, &a->high))
+    if (!bound_high(p, a))
       return false;
   } else if (!index_(p, &a->high, depth))
     return false;
@@ -184,6 +204,8 @@ bool path_value(Parser *p, unsigned id, Span at, const Path *path_,
   if (b.owner) {
     unsigned leaf, part;
     unsigned char member_ = path_->type[path_->n];
+    if (member_ >= BUFFER && p->whole)
+      return whole(p, id, at, path_, out);
     if (member_ >= BUFFER || owns(&p->types, member_))
       return fail(p, 213, at, "owning storage cannot be copied or passed");
     locate(p, path_, &leaf, &part);

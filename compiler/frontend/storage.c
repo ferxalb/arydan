@@ -48,6 +48,39 @@ static bool literal(Parser *p, uint32_t *out, uint16_t *elem) {
   } while (take(p, ','));
   return need(p, ']');
 }
+/* b"...": the array that a literal of its bytes would make. */
+static bool bytes(Parser *p, uint32_t *out, uint16_t *elem) {
+  Span at = p->tok;
+  *elem = U8;
+  if (!push(p, (Inst){.op = ARRAY, .type = OWN, .elem = U8, .at = at}, out))
+    return false;
+  uint64_t n = 0;
+  unsigned char value;
+  for (unsigned s = at.start + 2, w; s < at.end - 1; s += w) {
+    Inst i = {.op = SET, .elem = U8, .at = at, .n = 3};
+    i.arg[0] = *out;
+    w = literal_byte(p, s, &value);
+    if (!cells(p, 1, at) || !constant(p, n, at, &i.arg[1]) ||
+        !push(p,
+              (Inst){
+                  .op = CONSTANT, .type = U8, .at = {s, s + w}, .value = value},
+              &i.arg[2]) ||
+        !push(p, i, NULL))
+      return false;
+    p->ir->ins[*out].value = ++n;
+    p->front->cells++;
+  }
+  advance(p);
+  return true;
+}
+bool byte_argument(Parser *p, Value *out) {
+  Access a = {.at = p->tok};
+  Span at = p->tok;
+  if (!counted(p, at) || !bytes(p, &a.base, &a.elem))
+    return false;
+  a.root = a.base;
+  return all_of(p, &a, at, out);
+}
 /* The optional `T,` of array(T, n) and alloc(T, n). A name that spells a type
    is an element type only when a comma follows, so alloc(n) keeps its meaning.
  */
@@ -148,6 +181,7 @@ bool new_storage(Parser *p, unsigned id, bool mut, unsigned char declared_) {
   bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index, &b.elem)
             : p->kind == TK_ARRAY ? zeroed(p, &b.index, &b.elem)
             : p->kind == TK_COPY  ? copied(p, &b.index, &b.elem)
+            : p->kind == TK_BYTES ? bytes(p, &b.index, &b.elem)
                                   : literal(p, &b.index, &b.elem);
   if (ok)
     declare(p, id, b);

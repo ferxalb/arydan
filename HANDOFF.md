@@ -1,10 +1,56 @@
-# Erydan Native Execution Core · 2026-12-24
+# Erydan Pure Syntax & Safety Core · 2026-12-24
 
 The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-config POSIX generator or follow README.md. CMake 4.5+, a C17 compiler and Git are the only tools the gates need. A Clang sanitizer build also needs Clang's compiler runtime package.
 
-## Last change: Native Execution Core, version 0.7.0
+## Last change: Pure Syntax & Safety Core, version 0.7.1
 
-Work on top of `937d612`. Decisions are in docs/adr/019-native-backend.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions.
+Work on top of `b3f3f8a`. Decisions are in docs/adr/020-context.md. Where older sections below disagree with this one, they describe earlier versions. EryIR stays at version 8, and no public function or schema changed.
+
+Implemented:
+
+* **Numbers without a suffix take the type of their use.** The old reading comes first. Only if it ends in E208 is the module or instance read once more with such numbers as unknowns. Rules: docs/language/semantics.md.
+* **A name lends all of its storage** where the parameter is a slice: `f(x)` is `f(x[..])`, shared or exclusive as the callee needs. `move` stays explicit.
+* **Byte literals**, `b"..."`, for a `let` and as an argument that is lent for reading. New codes E239 for a malformed escape or an open literal and E240 for one in a `let mut`.
+* **`starts_with`** in Erydan, examples/modules/text.ery, with a user of it beside it.
+* **The stack rule of native code** in the generator and, for itself, in the witness, with its proof in docs/internals/native.md.
+
+What the audit of the stack gap found: 0.7.0 documented that 4,104 bytes could lie between two touched words. Its witness accepted such a function, and tests/conformance/forged.c shows it with a function by hand that the old witness passes. Its generator never made one, because a frame with that remainder has an odd number of words. So no program built with 0.7.0 was affected. Both sides now state and enforce the rule, and a source cannot tell the difference: every native program compared has the same bytes.
+
+Expectations that changed in existing tests, because the language now accepts what they refused: 4 in tests/conformance/infer.c, 1 in memory.c and 8 in types.c. The rule that each stood for is still tested, with the suffix `u64` written out or the name in parentheses. No test was removed, skipped or weakened.
+
+File size review: the largest changed files of the compiler are lexer.c (582 lines), statement.c (551) and expr.c (536). Of the changed test files two pass 700 lines, infer.c (945) and types.c (925). Both got no lines, only changed ones, and each keeps to one subject. The new tests are in files of their own, with their common part in spelled.h. tests/differential/typed.c (1,448) was not touched.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 35 suites in each of the four builds, no suite over its limit.
+* Against the exact 0.7.0 build, 6,000,000 mutated sources: 1,041,742 were accepted by 0.7.0, and each has the same resolved types and EryIR, result, first trap with its span, place where a smaller budget ends, and emitted C. 490 more are accepted now. All had ended in E208 or E213. 1,000,000 mutated EryIR programs, 209,853 of them valid, behave the same. After a last change to the lexer the comparison was repeated with other counts and with both compilers: 3,000,000 sources, 520,750 accepted, and 500,000 EryIR programs, 104,026 valid, again without a difference.
+* 20,000 generated pairs of a full and an abbreviated source per run, 200,000 in one longer run, have equal EryIR but for spans, results, traps, and the same C and native code. The default run also compares the smallest budget that lets a program end.
+* The 201 planted defects of tests/defects.cmake, 30 of them new, are each noticed by a suite, in one complete run on the final sources.
+* The suite `guard` entered native functions 51,357 times at every distance from a guard page. 20,070 runs were stopped by that page and none wrote below it.
+* Four longer campaigns of `mutant_test` on the changed witness tried 25.1 million changes of code and linked files. 5,101 changes of code were still accepted, and all of them ran as the interpreter does.
+* A separate review used models that share nothing with the suites. 1,590,000 mutated sources with suffixes taken away: the 0.7.0 build accepts each of the 305,774 compared sources that only the second reading accepts once their types are written out as suffixes, with the same EryIR and result, so no other error was hidden. 400,000 random byte literals agree with a second decoder in bytes, code and span. 3,580 failed allocations in 180 sources were each reported as E004 with nothing left. Of 20,000,000 random beginnings of functions the witness accepts none in which a write, a call included, passes a page by a model of addresses. By the same model the witness of 0.7.0 accepts 20,521. The review found one fault, a new use of E214, which became E240.
+* Speed, allocations and memory are in benchmarks/results.md. No existing path is more than 5% slower. The parser executes 0.3% to 2.1% more instructions. A program of 95,881 lines builds natively in 0.22 s.
+
+Limits and unsupported cases:
+
+* `let a = -5` that nothing else uses is E224 and `f(-5)` for a generic `f` is E232. A number that decides an instance is a `u64` unless something before it decided it.
+* A source with several errors may report a later one than 0.7.0 did.
+* A byte literal costs three instructions for each byte, so a function holds at most 1,023 bytes of them. It cannot be `let mut`, a field, a result or an element, and `len(b"...")` is refused.
+* Native code stays scalar. Byte storage, and so `starts_with`, is refused there with E504, before any file is made, and never falls back to C.
+* The proof of the stack rule is an argument on paper about a model: pages of 4 KiB, an aligned stack pointer and no signal handler. The witness enforces its premises for each function. It is tested and not verified.
+
+Trusted as before: the validator, the witness with its account of x86-64, the runtime's bytes, the C compiler that built Erydan, the kernel and the processor. For the C backend the emitter and the C compiler too. The solver and the second reading are not trusted for safety, since the validator checks their result, but an error in them could give a number a type that the source did not mean.
+
+Hosted CI builds and tests each commit on Ubuntu 24 x86_64 and macOS 15 arm64, as before. `guard` has nothing to run on macOS and says so. Not run for this version: arm64 Linux.
+
+Status: GO within the limits above for a commit whose hosted CI has passed. Merging, a tag and a release are for a maintainer to decide.
+
+Next: a memory model in the witness and storage in the native profile, as before.
+
+## Earlier change: Native Execution Core, version 0.7.0
+
+Work on top of `937d612`, part of `b3f3f8a`.
+Decisions are in docs/adr/019-native-backend.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions.
 
 Implemented:
 

@@ -298,9 +298,9 @@ static void elements(void) {
   AT(401, "fn f(a){a[0]=a[0]", "+", "200u8 0}" M "let mut x=[100u8] f(x[..])}");
   AT(224, "fn f(", "a", "){len(a)}" M "0}");
   AT(224, "fn f(x:u8[],", "a", "){let s=a[..] len(s)}" M "0}");
-  AT(208, "fn f(a){let x=a[0]+1u8 a[0]", "+", "1}" M "0}");
-  AT(208, "fn f(a){a[0]=1u8 a[0]=", "1", " 0}" M "0}");
-  AT(208, "fn f(a){len(a)}" M "let x=[1u8] let y=[1] f(x[..])+f(", "y",
+  AT(208, "fn f(a){let x=a[0]+1u8 a[0]", "+", "1u64}" M "0}");
+  AT(208, "fn f(a){a[0]=1u8 a[0]=", "1u64", " 0}" M "0}");
+  AT(208, "fn f(a){len(a)}" M "let x=[1u8] let y=[1u64] f(x[..])+f(", "y",
      "[..])}");
   AT(208, "fn f(a:u8[]){len(a)} fn g(b){let n=f(b) f(b)}" M "let y=[1i8] g(",
      "y", "[..])}");
@@ -498,7 +498,7 @@ static void rejected(void) {
   AT(208, "fn f(a){let n=a+1 ", "a", "[0]=1 0}" M "0}");
   AT(102, "fn f(a){a[0..1]", "=", "1 0}" M "0}");
   /* Loans cannot be named, stored or returned, and owners do not move. */
-  AT(213, W M "let mut x=[1] w(", "x", ")}");
+  AT(213, W M "let mut x=[1] w((", "x", "))}");
   AT(208, "fn f(a){a[0]=1 ", "a", "}" M "0}");
   AT(208, "fn f(a){a[0]=1 ", "a", "[..]}" M "0}");
   AT(208, "fn f(a){a[0]=1 let mut n=0 n=", "a", " n}" M "0}");

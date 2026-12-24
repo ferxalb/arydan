@@ -20,8 +20,12 @@ enum {
   ELEMENT, /* plus a parameter's position */
   RESULT_ELEMENT = ELEMENT + ARGS,
   POSITIONS,
-  VARIABLES = FUNCS * POSITIONS
+  VARIABLES = FUNCS * POSITIONS,
+  /* Two numbers never touch, so half the bytes of a source bound them. */
+  NUMERALS = BYTES / 2 + 1
 };
+_Static_assert(OPEN + VARIABLES + NUMERALS <= UINT16_MAX,
+               "a term fits 16 bits");
 /* Sets of types, 1 << type for each primitive and for VIEW. Declared types are
    not listed one by one: a set holds all structs or none, and all enums of one
    backing type or none. The bits of types that are never candidates serve. */
@@ -48,14 +52,31 @@ typedef struct {
   bool used;
   /* A representative holds its candidates above CANDIDATES. Any other cell is a
      term: the type it was decided to be, or a variable nearer to its
-     representative. */
-  uint32_t cell[VARIABLES];
+     representative. The array belongs to whoever reads the source and has
+     VARIABLES cells, then `room` more for the numbers without a suffix. */
+  uint32_t *cell;
+  /* Only for a contextual reading, which gives each number without a suffix a
+     variable of its own: the instruction that makes it, twice, plus one if a
+     minus belongs to it. */
+  uint32_t *numeral;
+  unsigned numerals, room;
 } Types;
 /* Opens a variable for a position: a parameter, RESULT, ELEMENT + parameter or
    RESULT_ELEMENT. */
 uint16_t variable(Types *, unsigned function, unsigned position,
                   unsigned candidates);
 uint16_t term_of(unsigned function, unsigned position);
+/* Opens a variable for a number that instruction `at` makes. It may become any
+   integer type, or any signed one after a minus. If nothing decides it, it is a
+   u64: a preference, which no constraint has to respect. False without room. */
+bool numeral_variable(Types *, unsigned at, bool negative, uint16_t *term);
+/* The type if it is decided, or would be by that preference, which then holds
+   from here on. Otherwise 0. */
+unsigned char preferred(Types *, uint16_t term);
+/* Writes the types of all such numbers into the IR once the source has been
+   read. False, with the number, if its type stays open (224) or cannot hold it
+   (203). */
+bool settle_numerals(Types *, IR *, unsigned *code, Span *);
 /* The set a type belongs to. */
 unsigned set_of(const Types *, unsigned type);
 /* The enums a value of this integer type converts to and from. */

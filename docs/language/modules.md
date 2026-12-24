@@ -46,7 +46,7 @@ fn main() {
 
 `generic` before `fn` makes a function whose parameters without a type are decided by each call, where an ordinary function has one signature. A generic function needs at least one such parameter and is not `main`.
 
-* Each call decides the types of its arguments for those parameters. They must be decided where the call stands, without looking further on (E232). A number without a suffix is `u64`.
+* Each call decides the types of its arguments for those parameters. They must be decided where the call stands, without looking further on (E232). A [number without a suffix](semantics.md#numbers-without-a-suffix) that nothing before the call has decided is `u64`, and one with a `-` is not decided. Within the body such numbers take their types for each instance apart.
 * The generic and these types, with the element type of a slice or buffer, make one **instance**, an ordinary function. Calls with the same types share it, from any module. The body is read for each instance, with the parameters' types known, and everything else about it is inferred as usual. Widths, checks, ownership, moves, loans and release are those of the concrete types.
 * Parameters with a written type keep it and are not part of the identity. Access, meaning shared, exclusive or moved, follows from the body as for any parameter without a type.
 * A generic body sees what stands before the generic in its module. It may call an earlier ordinary function of the module only if that function's types are all decided where the generic is declared (E232).

@@ -273,6 +273,30 @@ static void rejected(const char *dir) {
   length -= strlen(" n\n}\n");
   say(" missing\n}\n");
 }
+/* Functions of numbers without a suffix and one use at the end: as u64 with a
+   suffix there, as u8 without one, which has all of the source read again, and
+   with a mismatch that the second reading does not accept either. */
+static void numbers(const char *rest) {
+  for (unsigned f = 0; f < 40; f++) {
+    say("fn f%u(a: u64, b: u64) -> u64 {\n let mut x = 1\n", f);
+    for (unsigned j = 0; j < 20; j++)
+      say(" x = wrapping_add(x ^ %u, a & %u)\n", j, 7 * j);
+    say(" if x < 9 { return b / 3 }\n b\n}\n");
+  }
+  say("fn main() -> u64 {%s 0 }\n", rest);
+}
+static void suffixed(const char *dir) {
+  (void)dir;
+  numbers(" let a: u8 = 1u8");
+}
+static void contextual(const char *dir) {
+  (void)dir;
+  numbers(" let a: u8 = 1");
+}
+static void mismatched(const char *dir) {
+  (void)dir;
+  numbers(" let a: u8 = 1 let b: u16 = a");
+}
 static const struct {
   const char *name;
   void (*build)(const char *);
@@ -305,6 +329,9 @@ static const struct {
     {"ranges", ranges, "parse validate compile emit eval"},
     {"parcel", parcel, "eval"},
     {"split", split, "eval"},
+    {"suffixed", suffixed, "parse compile"},
+    {"contextual", contextual, "parse compile"},
+    {"mismatched", mismatched, "reject"},
 };
 
 /* Hostile EryIR that no frontend emits: a chain of blocks laid out against the

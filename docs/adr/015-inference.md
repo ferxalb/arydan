@@ -6,7 +6,7 @@ Extends [ADR 013](013-memory.md), whose "no mutable slices" now means no named o
 
 **Candidate sets with unification.** There are 9 primitive types, slices of them and at most 64 declared types, and at most 1,088 unknowns, so a set of candidates per unknown and a table of representatives is enough. It runs inside the existing single pass. A separate typed tree would cost memory and a second walk with nothing yet to use it.
 
-**Numbers do not take a type from context.** A number without a suffix is `u64`, as ADR 014 decided, so it is evidence and never an unknown. A function over `u8` writes `1u8`. Letting numbers adapt would change which programs trap when a distant line changes.
+**Numbers do not take a type from context.** [ADR 020](020-context.md) changed this for sources that this rule refuses. A number without a suffix is `u64`, as ADR 014 decided, so it is evidence and never an unknown. A function over `u8` writes `1u8`. Letting numbers adapt would change which programs trap when a distant line changes.
 
 **Structs and enums by name.** A structural match would conflict with nominal identity, so operators never decide a declared type. A field read must know its struct to give its own type. Waiting for later evidence would need a second pass or a list of pending reads. Instead the read decides if one declared struct has the field, and is E224 if several do.
 
@@ -18,7 +18,7 @@ Extends [ADR 013](013-memory.md), whose "no mutable slices" now means no named o
 
 **Access is inferred from the body and never from callers.** A signature that writes says so in the inspection output and in EryIR, however it is used. A caller cannot make a function's access stronger.
 
-**Lending looks like slicing.** `f(a[..])` already marks at the call that `f` reaches the elements. A second mark for exclusive access would repeat what the signature states, and an inferred signature would then force edits at every caller. The rules that protect the caller do not depend on the mark: `let mut`, no overlap, no named slice. An owner's bare name remains an error as an argument, so passing storage is never silent.
+**Lending looks like slicing.** Since [ADR 020](020-context.md) a name alone stands for the whole slice. `f(a[..])` already marks at the call that `f` reaches the elements. A second mark for exclusive access would repeat what the signature states, and an inferred signature would then force edits at every caller. The rules that protect the caller do not depend on the mark: `let mut`, no overlap, no named slice. An owner's bare name remains E213 where the parameter takes ownership, so storage is never given away without `move(x)`.
 
 **Loans are typed.** A loan has the element type of its storage and the validator compares it at BORROW, SET and CALL. A store through a loan of another width would write past or beside the element.
 

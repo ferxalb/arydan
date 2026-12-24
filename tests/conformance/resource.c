@@ -388,7 +388,8 @@ static void limits(void) {
   /* Nested blocks and joins to the nesting limit, each with an owner. */
   strcpy(s, END M "let b=own(1) ");
   for (unsigned j = 0; j < NEST; j++)
-    sprintf(s + strlen(s), "if len(b)==1{let c%u=own(%u) ", j, j);
+    snprintf(s + strlen(s), sizeof s - strlen(s),
+             "if len(b)==1{let c%u=own(%u) ", j, j);
   strcat(s, "end(move(b))");
   for (unsigned j = 0; j < NEST; j++)
     strcat(s, "}");

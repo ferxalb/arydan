@@ -56,7 +56,7 @@ static bool let(Parser *p) {
   Value v = {0};
   bool value = take(p, '=');
   if (value && b.mut && p->kind == TK_BYTES)
-    return fail(p, 214, at, "a byte literal cannot be mutable");
+    return fail(p, 240, at, "a byte literal cannot be mutable");
   if (value && (p->kind == TK_ALLOC || p->kind == TK_ARRAY ||
                 p->kind == TK_COPY || p->kind == '[' || p->kind == TK_BYTES))
     return new_storage(p, id, b.mut, declared_);

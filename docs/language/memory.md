@@ -17,7 +17,7 @@ The element type is `T` in `array(T, n)`, `alloc(T, n)` and `own(T, n)`, `u64` i
 
 ### Byte literals
 
-`let x = b"GET "` declares a fixed array that is the same in every respect as `let x = [71u8, 69u8, 84u8, 32u8]`: its elements count against the same [limits](grammar.md#limits), it lives until the end of its block and it can be read, sliced, measured, copied and lent for reading. It cannot be `let mut` (E214 at the name). `copy(x)` makes an array that can.
+`let x = b"GET "` declares a fixed array that is the same in every respect as `let x = [71u8, 69u8, 84u8, 32u8]`: its elements count against the same [limits](grammar.md#limits), it lives until the end of its block and it can be read, sliced, measured, copied and lent for reading. It cannot be `let mut` (E240 at the name). `copy(x)` makes an array that can.
 
 As an argument for a `u8[]` parameter, as in `starts_with(x, b"GET ")`, the literal makes such an array in place, in the order of the arguments, and lends all of it for reading. No name holds it and no value can, so nothing can reach it after the call. Lending it exclusively is E225. Each evaluation makes it again and counts as such in the interpreter's budget. It takes room in the frame of the function for as long as that runs and no allocation.
 

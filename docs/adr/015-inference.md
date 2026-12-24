@@ -18,7 +18,7 @@ Extends [ADR 013](013-memory.md), whose "no mutable slices" now means no named o
 
 **Access is inferred from the body and never from callers.** A signature that writes says so in the inspection output and in EryIR, however it is used. A caller cannot make a function's access stronger.
 
-**Lending looks like slicing.** Since [ADR 020](020-context.md) a name alone stands for the whole slice. `f(a[..])` already marks at the call that `f` reaches the elements. A second mark for exclusive access would repeat what the signature states, and an inferred signature would then force edits at every caller. The rules that protect the caller do not depend on the mark: `let mut`, no overlap, no named slice. An owner's bare name remains an error as an argument, so passing storage is never silent.
+**Lending looks like slicing.** Since [ADR 020](020-context.md) a name alone stands for the whole slice. `f(a[..])` already marks at the call that `f` reaches the elements. A second mark for exclusive access would repeat what the signature states, and an inferred signature would then force edits at every caller. The rules that protect the caller do not depend on the mark: `let mut`, no overlap, no named slice. An owner's bare name remains E213 where the parameter takes ownership, so storage is never given away without `move(x)`.
 
 **Loans are typed.** A loan has the element type of its storage and the validator compares it at BORROW, SET and CALL. A store through a loan of another width would write past or beside the element.
 

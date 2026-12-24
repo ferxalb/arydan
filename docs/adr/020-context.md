@@ -18,7 +18,7 @@ Code over bytes carried a suffix on almost every number, `[..]` on almost every 
 
 **Fit is checked at the end, at the number.** The range of a number is known only with its type. Nothing folds: an operator on two numbers is an operation at run time with its traps.
 
-**A bare name lends, and only that.** The parameter says whether it is a slice and how it is lent, and an exclusive loan was already invisible at the call. What a reader must see is that a buffer is given away, and `move` still says so. The name counts only as a whole argument, since a storage in an operator or a `let` would raise the question of a copy. The frontend emits the instructions of `x[..]`, so loans, separation, stale slices and the validator have no new case.
+**A name or a path to a buffer lends, and only as a whole argument.** The parameter says whether it is a slice and how it is lent, and an exclusive loan was already invisible at the call. What a reader must see is that a buffer is given away, and `move` still says so. It must be the whole argument, since a storage in an operator or a `let` would raise the question of a copy. The frontend emits the instructions of `x[..]`, so loans, separation, stale slices and the validator have no new case.
 
 **A byte literal is an array.** An own kind of storage, or bytes in the text of the program, would need an instruction, a lifetime without an owner and an account in the validator. As an array it has all of these. The price is three instructions for each byte and a store when it runs, which bounds a literal to what a function may hold. As an argument it is an array without a name. Its slice is marked read-only where it is made, so it cannot be lent exclusively, and no other expression accepts it, so nothing can hold it.
 

@@ -286,8 +286,8 @@ unsigned numeral(Parser *p, unsigned a, unsigned b) {
     fail(p, 218, (Span){a, b + 1}, "malformed integer literal");
   return b;
 }
-/* The byte literal at s[a] becomes the token. External like numeral. */
-void byte_token(Parser *p, unsigned a) {
+/* The byte literal at s[a] becomes the token. */
+static OUTLINE void byte_token(Parser *p, unsigned a) {
   Error e;
   unsigned b = scan_bytes(p->src, p->length, a, &e);
   if (!b)

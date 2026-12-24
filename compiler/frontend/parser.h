@@ -173,7 +173,6 @@ bool utf8(Parser *);
 bool word(Parser *, const char *);
 void advance(Parser *);
 unsigned numeral(Parser *, unsigned start, unsigned letter);
-void byte_token(Parser *, unsigned start);
 bool take(Parser *, unsigned);
 bool need(Parser *, unsigned);
 bool name(Parser *, unsigned *);

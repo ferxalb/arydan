@@ -10,7 +10,7 @@ Implemented:
 
 * **Numbers without a suffix take the type of their use.** The old reading comes first. Only if it ends in E208 is the module or instance read once more with such numbers as unknowns. Rules: docs/language/semantics.md.
 * **A name lends all of its storage** where the parameter is a slice: `f(x)` is `f(x[..])`, shared or exclusive as the callee needs. `move` stays explicit.
-* **Byte literals**, `b"..."`, for a `let` and as an argument that is lent for reading. New code E239 for a malformed escape or an open literal.
+* **Byte literals**, `b"..."`, for a `let` and as an argument that is lent for reading. New codes E239 for a malformed escape or an open literal and E240 for one in a `let mut`.
 * **`starts_with`** in Erydan, examples/modules/text.ery, with a user of it beside it.
 * **The stack rule of native code** in the generator and, for itself, in the witness, with its proof in docs/internals/native.md.
 
@@ -28,6 +28,7 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 * The 201 planted defects of tests/defects.cmake, 30 of them new, are each noticed by a suite, in one complete run on the final sources.
 * The suite `guard` entered native functions 51,357 times at every distance from a guard page. 20,070 runs were stopped by that page and none wrote below it.
 * Four longer campaigns of `mutant_test` on the changed witness tried 25.1 million changes of code and linked files. 5,101 changes of code were still accepted, and all of them ran as the interpreter does.
+* A separate review used models that share nothing with the suites. 1,590,000 mutated sources with suffixes taken away: the 0.7.0 build accepts each of the 305,774 compared sources that only the second reading accepts once their types are written out as suffixes, with the same EryIR and result, so no other error was hidden. 400,000 random byte literals agree with a second decoder in bytes, code and span. 3,580 failed allocations in 180 sources were each reported as E004 with nothing left. Of 20,000,000 random beginnings of functions the witness accepts none in which a write, a call included, passes a page by a model of addresses. By the same model the witness of 0.7.0 accepts 20,521. The review found one fault, a new use of E214, which became E240.
 * Speed, allocations and memory are in benchmarks/results.md. No existing path is more than 5% slower. The parser executes 0.3% to 2.1% more instructions. A program of 95,881 lines builds natively in 0.22 s.
 
 Limits and unsupported cases:
@@ -40,9 +41,9 @@ Limits and unsupported cases:
 
 Trusted as before: the validator, the witness with its account of x86-64, the runtime's bytes, the C compiler that built Erydan, the kernel and the processor. For the C backend the emitter and the C compiler too. The solver and the second reading are not trusted for safety, since the validator checks their result, but an error in them could give a number a type that the source did not mean.
 
-Not run for this version: macOS, arm64 Linux, hosted CI and any host but the one above. The new suites `context` and `whole` are portable C and should run there. `guard` reports that it did not run on any other target.
+Hosted CI builds and tests each commit on Ubuntu 24 x86_64 and macOS 15 arm64, as before. `guard` has nothing to run on macOS and says so. Not run for this version: arm64 Linux.
 
-Status: GO for Linux x86_64 within the limits above. NO-GO for a release until hosted CI has passed on macOS 15 arm64 and a maintainer has reviewed the change.
+Status: GO within the limits above for a commit whose hosted CI has passed. Merging, a tag and a release are for a maintainer to decide.
 
 Next: a memory model in the witness and storage in the native profile, as before.
 

@@ -281,7 +281,7 @@ static void byte_literals(void) {
 
   /* It is storage: it is bound by an immutable let or passed as a read-only
      slice, and nothing can keep it. */
-  REJECTS(214, "fn main()->u64{let mut $a$=b\"A\" 0}");
+  REJECTS(240, "fn main()->u64{let mut $a$=b\"A\" 0}");
   REJECTS(209, "fn main()->u64{let a=b\"A\" $a$[0]=1u8 0}");
   REJECTS(213, "fn main()->u64{let a=b\"A\" let c=$a$ 0}");
   REJECTS(227, "fn main()->u64{let a=b\"A\" let c=move($a$) 0}");

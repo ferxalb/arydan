@@ -2,11 +2,14 @@
 #include <stdlib.h>
 #include <string.h>
 static bool inside(Span s, unsigned n) { return s.start < s.end && s.end <= n; }
-static bool reference(unsigned t) { return t - OWN <= VIEW - OWN || t == LOAN; }
+static bool reference(unsigned t) {
+  return t - OWN <= VIEW - OWN || t - LOAN <= HEAP - LOAN;
+}
 /* Storage that can be written: an owner, or a parameter that is a loan. Loans
    made for a call are not named by anything but that call. */
 static bool writable(const Inst *i) {
-  return i->type == OWN || (i->type == LOAN && i->op == PARAM);
+  return i->type == OWN || i->type == HEAP ||
+         (i->type == LOAN && i->op == PARAM);
 }
 static bool local(const Function *f, unsigned r) {
   return r >= f->first && r < f->end;
@@ -37,6 +40,10 @@ static bool argument(const IR *p, const Function *f, unsigned r,
 }
 static bool owned(const IR *p, const Function *f, unsigned r, unsigned k) {
   return local(f, r) && r < k && p->ins[r].type == OWN;
+}
+/* An earlier register that can hold a buffer of its own. */
+static bool place(const IR *p, const Function *f, unsigned r, unsigned k) {
+  return local(f, r) && r < k && p->ins[r].type == HEAP;
 }
 static bool slot(const Function *f, unsigned s) {
   return s >= f->slot && s < f->slot_end;
@@ -75,6 +82,18 @@ static bool memory(const IR *p, const Function *f, unsigned at, const Inst *i) {
     return i->n == 3 && i->type == LOAN && written_to(p, f, i->arg[0], at) &&
            i->elem == p->ins[i->arg[0]].elem && reg(p, f, i->arg[1], U64) &&
            reg(p, f, i->arg[2], U64);
+  case NEW:
+    return i->n == 1 && i->type == HEAP && is_primitive(i->elem) &&
+           reg(p, f, i->arg[0], U64);
+  case MOVE:
+    return i->n == 1 && i->type == HEAP && place(p, f, i->arg[0], at) &&
+           i->elem == p->ins[i->arg[0]].elem;
+  case REFILL:
+    return i->n == 2 && !i->type && place(p, f, i->arg[0], at) &&
+           place(p, f, i->arg[1], at) && i->elem == p->ins[i->arg[0]].elem &&
+           i->elem == p->ins[i->arg[1]].elem;
+  case DROP:
+    return i->n == 1 && !i->type && !i->elem && place(p, f, i->arg[0], at);
   default:
     return false;
   }
@@ -134,7 +153,7 @@ static bool instruction(const IR *p, const Function *f, unsigned k, unsigned at,
   unsigned in = i->type, out = i->type, count = 2;
   switch (i->op) {
   case PARAM:
-    return !i->n && (i->type == VIEW || i->type == LOAN
+    return !i->n && (i->type == VIEW || i->type == LOAN || i->type == HEAP
                          ? is_primitive(i->elem)
                          : !i->elem && is_value(p, i->type));
   case CONSTANT:
@@ -205,10 +224,10 @@ static bool instruction(const IR *p, const Function *f, unsigned k, unsigned at,
            i->elem == p->slots[i->target] &&
            reg(p, f, i->arg[0], p->slots[i->target]);
   case CALL: {
-    if (i->target >= k || i->elem)
+    if (i->target >= k)
       return false;
     const Function *g = &p->f[i->target];
-    if (i->n != g->arity || i->type != g->returns)
+    if (i->n != g->arity || i->type != g->returns || i->elem != g->elem)
       return false;
     for (unsigned j = 0; j < i->n; j++)
       if (!argument(p, f, i->arg[j], &p->ins[g->first + j]))
@@ -228,6 +247,13 @@ static bool instruction(const IR *p, const Function *f, unsigned k, unsigned at,
 static bool target(const Function *f, unsigned b) {
   return b > f->block && b < f->block_end;
 }
+/* What a function returns: a value, a buffer that the caller then owns, or
+   nothing. */
+static bool returns(const IR *p, const Function *f) {
+  return f->returns == HEAP
+             ? is_primitive(f->elem)
+             : !f->elem && (f->returns == UNIT || is_value(p, f->returns));
+}
 static bool terminator(const IR *p, const Function *f, const Block *b) {
   switch (b->term) {
   case JUMP:
@@ -235,7 +261,10 @@ static bool terminator(const IR *p, const Function *f, const Block *b) {
   case BRANCH:
     return reg(p, f, b->value, BOOL) && target(f, b->to) && target(f, b->other);
   case RETURN:
-    return reg(p, f, b->value, f->returns);
+    if (f->returns == UNIT)
+      return !b->value;
+    return reg(p, f, b->value, f->returns) &&
+           (f->returns != HEAP || p->ins[b->value].elem == f->elem);
   default:
     return false;
   }
@@ -255,8 +284,9 @@ enum { NONE = UINT16_MAX };
 
    A function's dataflow state is `facts` words (one bit per register, then one
    per slot, both counted from the function's first: defined and live on every
-   path) followed by `stale` words (one bit per register: a window that may have
-   seen a write since it was made). */
+   path, where a buffer is live while its register owns it) followed by `stale`
+   words (one bit per register: a window that may have seen a write since it was
+   made). */
 typedef struct {
   const IR *p;
   const Function *f;
@@ -273,14 +303,16 @@ typedef struct {
   uint16_t parent[REGIONS + 1];
   unsigned slots; /* bit of the function's first slot */
   unsigned facts, stale;
-  bool loans; /* the function makes or passes on an exclusive loan */
+  bool loans;  /* the function makes or passes on an exclusive loan, or gives a
+                  buffer away */
+  bool owners; /* it has registers that can own a buffer */
 } Flow;
 /* Where each storage register comes from, fixed by the instruction order. */
 static void origins(Flow *o) {
   const IR *p = o->p;
   const Function *f = o->f;
   bool views = false;
-  o->loans = false;
+  o->loans = o->owners = false;
   for (unsigned r = 0; r <= REGIONS; r++)
     o->region_head[r] = NONE;
   for (unsigned j = f->first; j < f->end; j++) {
@@ -290,8 +322,9 @@ static void origins(Flow *o) {
     o->view_head[j] = NONE;
     unsigned root = i->op == SLICE || i->op == BORROW ? o->root[i->arg[0]] : j;
     o->root[j] = (uint16_t)root;
-    views |= i->type != OWN;
-    o->loans |= i->type == LOAN;
+    views |= i->type != OWN && i->type != HEAP;
+    o->owners |= i->type == HEAP;
+    o->loans |= i->type == LOAN || i->type == HEAP;
     if (root != j) {
       o->view_next[j] = o->view_head[root];
       o->view_head[root] = (uint16_t)j;
@@ -313,20 +346,29 @@ static void written(const Flow *o, uint64_t *stale, unsigned root) {
   for (unsigned r = o->view_head[root]; r != NONE; r = o->view_next[r])
     add(stale, r - o->f->first);
 }
-/* A call that is given loans. While it runs, storage reached through a loan is
-   reached through nothing else, so no other argument may come from the same
-   owner or parameter. The callee may write through each loan, and every loan
-   ends with it. */
-static bool lent(const Flow *o, uint64_t *stale, const Inst *i) {
+/* Takes the buffer a register owns. Its windows go with it. That it owns one is
+   what makes it usable, which every operand has to be. */
+static void give(const Flow *o, uint64_t *set, unsigned r) {
+  drop(set, r - o->f->first);
+  written(o, set + o->facts, r);
+}
+/* A call that is given loans or buffers. While it runs, storage reached through
+   either is reached through nothing else, so no other argument may come from
+   the same owner or parameter. The callee may write through each loan, and
+   every loan ends with it. A buffer never comes back. */
+static bool lent(const Flow *o, uint64_t *set, const Inst *i) {
   const Inst *parameter = &o->p->ins[o->p->f[i->target].first];
   for (unsigned a = 0; a < i->n; a++) {
-    if (parameter[a].type != LOAN)
+    if (parameter[a].type != LOAN && parameter[a].type != HEAP)
       continue;
     unsigned root = o->root[i->arg[a]];
     for (unsigned b = 0; b < i->n; b++)
       if (b != a && reference(parameter[b].type) && o->root[i->arg[b]] == root)
         return false;
-    written(o, stale, root);
+    if (parameter[a].type == LOAN)
+      written(o, set + o->facts, root);
+    else
+      give(o, set, root);
   }
   return true;
 }
@@ -367,12 +409,27 @@ static bool step(Flow *o, uint64_t *set, uint16_t *open, unsigned j) {
     drop(set + o->facts, j - first);
     break;
   case CALL:
-    if (o->loans && !lent(o, set + o->facts, i))
+    if (o->loans && !lent(o, set, i))
       return false;
     break;
+  case MOVE:
+  case DROP:
+    give(o, set, i->arg[0]);
+    if (i->op == DROP)
+      return true;
+    break;
+  case REFILL:
+    if (has(set, i->arg[0] - first))
+      return false;
+    give(o, set, i->arg[1]);
+    add(set, i->arg[0] - first);
+    return true;
   default:
     break;
   }
+  /* A buffer that is still owned would be lost. */
+  if (i->type == HEAP && has(set, j - first))
+    return false;
   add(set, j - first);
   return true;
 }
@@ -441,9 +498,10 @@ static bool walk(Flow *o, const Block *b, uint64_t *set, uint16_t *open,
       if (!has(set, o->slots + (i->target - f->slot)))
         return false;
     } else if (i->op != MAKE) {
-      /* n is zero wherever the union holds a value instead. */
+      /* n is zero wherever the union holds a value instead. The first operand
+         of a REFILL must own nothing, which step checks. */
       for (unsigned a = 0; a < i->n; a++)
-        if (!usable(o, set, i->arg[a]))
+        if (!usable(o, set, i->arg[a]) && (a || i->op != REFILL))
           return false;
     } else {
       /* A MAKE names its operands in the pool. */
@@ -452,19 +510,47 @@ static bool walk(Flow *o, const Block *b, uint64_t *set, uint16_t *open,
           return false;
     }
     /* Most instructions only define their register. */
-    if (i->op < STORE || (i->op > SLICE && i->op != BORROW))
+    if (i->op < STORE || (i->op > SLICE && i->op < BORROW))
       add(set, j - f->first);
     else if (!step(o, set, open, j))
       return false;
   }
-  return !check || b->term == JUMP || has(set, b->value - f->first);
+  return !check || b->term == JUMP ||
+         (b->term == RETURN && f->returns == UNIT) ||
+         has(set, b->value - f->first);
+}
+/* The registers of a function that can own a buffer, as dataflow bits. */
+static void owners(const Flow *o, uint64_t *mask) {
+  memset(mask, 0, o->facts * sizeof *mask);
+  for (unsigned j = o->f->first; j < o->f->end; j++)
+    if (o->p->ins[j].type == HEAP)
+      add(mask, j - o->f->first);
+}
+/* Whether two states own the same buffers. */
+static bool agree(const Flow *o, const uint64_t *mask, const uint64_t *a,
+                  const uint64_t *b) {
+  uint64_t differ = 0;
+  for (unsigned w = 0; w < o->facts; w++)
+    differ |= (a[w] ^ b[w]) & mask[w];
+  return !differ;
+}
+/* Whether a function that returns this register owns nothing else. */
+static bool settled(const Flow *o, const uint64_t *mask, uint64_t *set,
+                    unsigned value) {
+  if (o->f->returns == HEAP)
+    give(o, set, value);
+  uint64_t left = 0;
+  for (unsigned w = 0; w < o->facts; w++)
+    left |= set[w] & mask[w];
+  return !left;
 }
 enum { PENDING = 1, REACHED = 2 };
 /* Every block is reachable, every use follows a definition on all paths into
-   storage that is still live, and each block has one region state. Structure
-   and target ranges must already be checked. The facts form a gen and kill
-   problem with one greatest fixed point; only blocks whose entry facts changed
-   are visited again. */
+   storage that is still live, and each block has one region state and one set
+   of owned buffers, whichever way it is reached. No return leaves one.
+   Structure and target ranges must already be checked. The facts form a gen and
+   kill problem with one greatest fixed point; only blocks whose entry facts
+   changed are visited again. */
 static bool flow(Flow *o, uint64_t *scratch) {
   const IR *p = o->p;
   const Function *f = o->f;
@@ -475,7 +561,9 @@ static bool flow(Flow *o, uint64_t *scratch) {
   o->mark[0] = PENDING | REACHED;
   o->open[0] = 0;
   memset(scratch, 0, width * sizeof *scratch);
-  uint64_t out[FLOW];
+  uint64_t out[FLOW], owned_[FLOW]; /* the second only with owners */
+  if (o->owners)
+    owners(o, owned_);
   for (bool again = true; again;) {
     again = false;
     for (unsigned k = 0; k < n; k++) {
@@ -488,7 +576,8 @@ static bool flow(Flow *o, uint64_t *scratch) {
       memcpy(out, scratch + (size_t)x * width, width * sizeof *out);
       if (!walk(o, b, out, &state, false))
         return false;
-      if (b->term == RETURN && state)
+      if (b->term == RETURN &&
+          (state || (o->owners && !settled(o, owned_, out, b->value))))
         return false;
       unsigned next[2], edges = successors(f, b, next);
       for (unsigned e = 0; e < edges; e++) {
@@ -497,7 +586,8 @@ static bool flow(Flow *o, uint64_t *scratch) {
         if (!(o->mark[y] & REACHED)) {
           o->open[y] = state;
           memcpy(in, out, width * sizeof *in);
-        } else if (o->open[y] != state)
+        } else if (o->open[y] != state ||
+                   (o->owners && !agree(o, owned_, in, out)))
           return false;
         else if (!meet(o, in, out))
           continue;
@@ -584,7 +674,7 @@ static bool structure(const IR *p, Flow *o) {
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
     if (!inside(f->name, p->bytes) || resolve(p, f->symbol) != (int)k ||
-        !is_value(p, f->returns) || f->first != next || f->end < next ||
+        !returns(p, f) || f->first != next || f->end < next ||
         f->end > p->count || f->block != block || f->block_end <= block ||
         f->block_end > p->nb || f->slot != cell || f->slot_end < cell ||
         f->slot_end > p->ns || f->arity > ARGS ||

@@ -7,17 +7,20 @@ struct    = "struct", id, "{", field, { ",", field }, [ "," ], "}" ;
 field     = id, ":", type ;
 enum      = "enum", id, ":", unsigned, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant   = id, "=", number ;
-function  = "fn", id, "(", [ param, { ",", param } ], ")", [ "->", type ], body ;
-param     = id, [ ":", ( type | [ "mut" ], primitive, "[", "]" ) ] ;
+function  = "fn", id, "(", [ param, { ",", param } ], ")", [ "->", ( type | owned ) ], body ;
+param     = id, [ ":", ( type | [ "mut" ], primitive, "[", "]" | owned ) ] ;
+owned     = "own", primitive, "[", "]" ;
 type      = primitive | id ;
 primitive = integer | "bool" ;
 integer   = unsigned | "i8" | "i16" | "i32" | "i64" ;
 unsigned  = "u8" | "u16" | "u32" | "u64" ;
-body      = "{", { statement }, [ expr ], "}" ;
+body      = "{", { statement }, [ expr | buffer ], "}" ;
 block     = "{", { statement }, "}" ;
-statement = let | assign | store | member | if | while | return | region ;
+statement = let | assign | store | member | call | if | while | return | region ;
+call      = id, "(", [ arg, { ",", arg } ], ")" ;
+arg       = expr | buffer ;
 region    = "region", block ;
-let       = "let", [ "mut" ], id, "=", storage
+let       = "let", [ "mut" ], id, "=", ( storage | buffer )
           | "let", id, [ ":", type ], "=", expr
           | "let", "mut", id, ":", type, [ "=", expr ]
           | "let", "mut", id, "=", expr ;
@@ -25,12 +28,13 @@ storage   = "[", [ expr, { ",", expr } ], "]"
           | "array", "(", [ primitive, "," ], number, ")"
           | "copy", "(", id, ")"
           | "alloc", "(", [ primitive, "," ], expr, ")" ;
-assign    = id, "=", expr ;
+buffer    = "own", "(", [ primitive, "," ], expr, ")" | "move", "(", id, ")" | call ;
+assign    = id, "=", ( expr | buffer ) ;
 store     = id, "[", expr, "]", "=", expr ;
 member    = id, ".", id, { ".", id }, "=", expr ;
 if        = "if", expr, block, [ "else", ( if | block ) ] ;
 while     = "while", expr, block ;
-return    = "return", expr ;
+return    = "return", [ expr | buffer ] ;
 expr      = and, { "||", and } ;
 and       = compare, { "&&", compare } ;
 compare   = bitor, [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ), bitor ] ;
@@ -49,7 +53,7 @@ primary   = number | "true" | "false" | "(", expr, ")"
           | "cast", "(", type, ",", expr, ")"
           | ( "sizeof" | "alignof" ), "(", type, ")"
           | ( "wrapping_add" | "wrapping_sub" | "wrapping_mul" ), "(", expr, ",", expr, ")"
-          | id, [ "(", [ expr, { ",", expr } ], ")" | access ] ;
+          | call | id, [ access ] ;
 access    = "[", expr, "]"
           | "[", [ expr ], "..", [ expr ], "]" ;
 number    = ( digit, { digit } | "0x", hex, { hex } | "0b", bit, { bit } ), [ integer ] ;
@@ -61,8 +65,9 @@ Maximal ASCII tokens in UTF-8. Reserved words: `fn let mut if else while return 
 ## Words that are not reserved
 
 * `struct` and `enum` begin a declaration only where an item may start.
-* The primitive type names are types only where a type is expected. In `array(T, n)` and `alloc(T, n)` a type name is an element type only when a comma follows it.
-* `cast`, `sizeof`, `alignof` and the `wrapping_` names are builtins only when no earlier function has that name.
+* The primitive type names are types only where a type is expected. In `array(T, n)`, `alloc(T, n)` and `own(T, n)` a type name is an element type only when a comma follows it.
+* `cast`, `sizeof`, `alignof`, `own`, `move` and the `wrapping_` names are builtins only when no earlier function has that name.
+* In a parameter or result type `own` is part of the type only when another word follows it. A type may still be named `own`.
 * A declared type name cannot also name a function, parameter or binding.
 
 ## Numbers
@@ -75,11 +80,13 @@ A `-` written before a number is part of the literal, so `-128i8` is valid. It r
 
 ## Statements
 
-A statement ends where its expression cannot continue. An identifier followed by `(` is always a call and one followed by `[` is always an access. `-` after an expression is subtraction. So a tail expression that starts with `(` or `-` must not follow an expression it could continue. An identifier followed by `=` starts an assignment. A tail expression is allowed only as the last item of a function body, never in a `block`. Comparisons do not associate: `a < b < c` is rejected.
+A statement ends where its expression cannot continue. A `call` statement ends at its `)`. An identifier followed by `(` is always a call and one followed by `[` is always an access. `-` after an expression is subtraction. So a tail expression that starts with `(` or `-` must not follow an expression it could continue. An identifier followed by `=` starts an assignment. A tail expression is allowed only as the last item of a function body, never in a `block`. Comparisons do not associate: `a < b < c` is rejected.
 
-`storage` appears only as a `let` initializer. `len` applies to a name or to an access that is a slice.
+`storage` appears only as a `let` initializer. A `buffer` is an [owned buffer](memory.md#owned-buffers) and appears only where the rules above name it: a call is one when its function returns one. A `call` is a statement when its function returns nothing, and only then. A `return` without an expression stands directly before the `}` that ends its block, in a function that returns nothing.
 
-A parameter type and a result type may be left out. [Inference](semantics.md#inference) then decides them. `let mut x` without an initializer still needs its type.
+`len` applies to a name or to an access that is a slice.
+
+A parameter type and a result type may be left out. [Inference](semantics.md#inference) then decides them. `let mut x` without an initializer still needs its type. There is no spelling for the result type of a function that returns nothing: leave it out.
 
 Require exactly one nullary `main` returning `u64`. Functions are unique and calls resolve only to earlier functions of matching arity and parameter types. A type is declared before its first use. Function and value namespaces are separate. There is no recursion, of calls or of types.
 

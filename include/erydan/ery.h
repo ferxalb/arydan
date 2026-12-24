@@ -15,8 +15,8 @@ enum {
   NEST = 32,
   REGIONS = 64,         /* region blocks per file */
   ARRAY_CELLS = 4096,   /* fixed array elements per file */
-  HEAP_CELLS = 1 << 20, /* live region elements, part of program meaning */
-  ALLOCS = 4096,        /* live region allocations, part of program meaning */
+  HEAP_CELLS = 1 << 20, /* live buffer elements, part of program meaning */
+  ALLOCS = 4096,        /* live buffer allocations, part of program meaning */
   FUEL = 10000000,      /* interpreter only, not part of program meaning */
   TYPES = 64,           /* struct and enum declarations per file */
   FIELDS = 256,         /* struct fields per file */
@@ -41,14 +41,21 @@ void release(Program *);
 Span entry(const Program *);
 unsigned terms(const Program *);
 /* How a call uses an argument. Scalars are copied. A slice is a loan of the
-   caller's elements for the length of the call. */
-typedef enum { ACCESS_COPY, ACCESS_SHARED, ACCESS_EXCLUSIVE } AccessMode;
+   caller's elements for the length of the call. An owned buffer is given to the
+   callee for good. */
+typedef enum {
+  ACCESS_COPY,
+  ACCESS_SHARED,
+  ACCESS_EXCLUSIVE,
+  ACCESS_MOVE
+} AccessMode;
 /* A type as the source spells it: a built-in name, or the span of the name of
-   a declared type. */
+   a declared type. The result of a function that returns nothing is "()", which
+   no source can spell. */
 typedef struct {
   const char *builtin; /* NULL for a declared type */
   Span declared;
-  bool slice; /* of elements of this type */
+  bool slice; /* elements of this type: a window, or an owned buffer */
 } TypeName;
 typedef struct {
   Span name;

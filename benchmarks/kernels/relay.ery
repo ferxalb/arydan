@@ -1,0 +1,27 @@
+fn fresh(i) {
+    let mut b = own(64)
+    b[i % 64] = i
+    move(b)
+}
+fn stamp(b, at, value) {
+    b[at] = b[at] + value
+    move(b)
+}
+fn kernel(n, seed) {
+    let mut total = 0
+    let mut held = fresh(seed)
+    let mut i = 0
+    while i < n {
+        let at = (i * seed) % 64
+        held = stamp(move(held), at, i)
+        if i % 4 == 0 {
+            total = (total + held[at] + held[63 - at]) % 1000000007
+            held = fresh(i)
+        }
+        i = i + 1
+    }
+    total + held[0]
+}
+fn main() {
+    kernel(9, 1)
+}

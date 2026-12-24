@@ -222,6 +222,18 @@ static void loans(const char *dir) {
 static void lend(const char *dir) {
   kernel(dir, "benchmarks/kernels/lend.ery", 20, 7);
 }
+/* Owned buffers that pass through a call on one side of many branches. */
+static void owners(const char *dir) {
+  (void)dir;
+  say("fn hand(b) { b[0] = b[0] + 1 move(b) }\n"
+      "fn main() { let mut a = own(1) let mut t = 0\n");
+  for (unsigned j = 0; j < 100; j++)
+    say(" if t < %u { a = hand(move(a)) t = t + 1 }\n", j);
+  say(" t + a[0] }\n");
+}
+static void relay(const char *dir) {
+  kernel(dir, "benchmarks/kernels/relay.ery", 20000, 7);
+}
 static void rejected(const char *dir) {
   cfg(dir);
   length -= strlen(" n\n}\n");
@@ -253,6 +265,8 @@ static const struct {
     {"churn", churn, "eval"},
     {"copies", copies, "eval"},
     {"lend", lend, "eval"},
+    {"owners", owners, "parse validate compile emit eval"},
+    {"relay", relay, "eval"},
 };
 
 /* Hostile EryIR that no frontend emits: a chain of blocks laid out against the

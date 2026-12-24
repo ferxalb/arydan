@@ -10,11 +10,18 @@ typedef struct {
   FILE *out;
   const IR *p;
   const Layout *layout;
+  unsigned owners;      /* registers that can own a buffer */
+  const uint16_t *root; /* the root of each, from 1 */
+  const char *unwind;   /* what a trap releases first */
 } Unit;
-static bool reference(unsigned t) { return t == OWN || t == VIEW || t == LOAN; }
+/* The root of a buffer on its way from a RETURN to the caller. */
+enum { TRANSIT = 0 };
+static bool reference(unsigned t) {
+  return t == OWN || t == VIEW || t == LOAN || t == HEAP;
+}
 static void trap(const Unit *u, unsigned code, Span at) {
-  fprintf(u->out, "{%sputs(\"E%u %u %u\");exit(1);}\n",
-          u->p->nr ? "ery_release(0);" : "", code, at.start, at.end);
+  fprintf(u->out, "{%sputs(\"E%u %u %u\");exit(1);}\n", u->unwind, code,
+          at.start, at.end);
 }
 static const char *infix(unsigned op) {
   static const char *const text[] = {
@@ -61,6 +68,15 @@ static void stored(const Unit *u, unsigned type, unsigned from) {
     fprintf(u->out, "v%u;\n", from);
   else
     fprintf(u->out, "(%s)v%u;\n", narrow(u, type), from);
+}
+/* Hands the root of one register's buffer to another. */
+static void hand(const Unit *u, unsigned to, unsigned from) {
+  fprintf(u->out, "ery_root[%u]=ery_root[%u];ery_root[%u]=0;\n", to, from,
+          from);
+}
+/* A register that gave its buffer away has no elements left to reach. */
+static void forget(const Unit *u, unsigned r) {
+  fprintf(u->out, "n%u=0;\n", r);
 }
 static bool memory(const Unit *u, const Inst *i, unsigned j) {
   FILE *out = u->out;
@@ -118,6 +134,23 @@ static bool memory(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "if(v%u>v%u||v%u>n%u)", b, c, c, a);
     trap(u, 404, i->at);
     fprintf(out, "p%u=p%u+v%u;n%u=v%u-v%u;\n", j, a, b, j, c, b);
+    return true;
+  case NEW:
+    fprintf(out, "p%u=ery_new(v%u,%u,%u,%u,%u);n%u=v%u;\n", j, a,
+            type_bytes(i->elem), (unsigned)u->root[j], i->at.start, i->at.end,
+            j, a);
+    return true;
+  case MOVE:
+  case REFILL: {
+    unsigned to = i->op == MOVE ? j : a, from = i->op == MOVE ? a : b;
+    fprintf(out, "p%u=p%u;n%u=n%u;\n", to, from, to, from);
+    hand(u, u->root[to], u->root[from]);
+    forget(u, from);
+    return true;
+  }
+  case DROP:
+    fprintf(out, "ery_drop(%u,n%u);\n", (unsigned)u->root[a], a);
+    forget(u, a);
     return true;
   default:
     return false;
@@ -279,6 +312,34 @@ static void aggregate(const Unit *u, const Inst *i, unsigned j) {
       stored(u, type, from);
   }
 }
+static void call(const Unit *u, const Inst *i, unsigned j) {
+  FILE *out = u->out;
+  const Function *g = &u->p->f[i->target];
+  const Inst *parameter = &u->p->ins[g->first];
+  for (unsigned x = 0; x < i->n; x++)
+    if (parameter[x].type == HEAP)
+      hand(u, u->root[g->first + x], u->root[i->arg[x]]);
+  if (i->type == HEAP)
+    fputs("{const ery_own o=", out);
+  else if (i->type != UNIT)
+    fprintf(out, "v%u=", j);
+  fprintf(out, "f%u(", (unsigned)i->target);
+  for (unsigned x = 0; x < i->n; x++) {
+    unsigned r = i->arg[x];
+    if (reference(parameter[x].type))
+      fprintf(out, "%sp%u,n%u", x ? "," : "", r, r);
+    else
+      fprintf(out, "%sv%u", x ? "," : "", r);
+  }
+  fputs(");\n", out);
+  if (i->type == HEAP) {
+    fprintf(out, "p%u=o.p;n%u=o.n;}\n", j, j);
+    hand(u, u->root[j], TRANSIT);
+  }
+  for (unsigned x = 0; x < i->n; x++)
+    if (parameter[x].type == HEAP)
+      forget(u, i->arg[x]);
+}
 static bool instruction(const Unit *u, const Inst *i, unsigned j) {
   FILE *out = u->out;
   unsigned a = 0, b = 0;
@@ -376,19 +437,9 @@ static bool instruction(const Unit *u, const Inst *i, unsigned j) {
   case STORE:
     fprintf(out, "s%u=v%u;\n", (unsigned)i->target, (unsigned)i->arg[0]);
     return true;
-  case CALL: {
-    const Function *g = &u->p->f[i->target];
-    fprintf(out, "v%u=f%u(", j, (unsigned)i->target);
-    for (unsigned x = 0; x < i->n; x++) {
-      unsigned r = i->arg[x];
-      if (reference(u->p->ins[g->first + x].type))
-        fprintf(out, "%sp%u,n%u", x ? "," : "", r, r);
-      else
-        fprintf(out, "%sv%u", x ? "," : "", r);
-    }
-    fputs(");\n", out);
+  case CALL:
+    call(u, i, j);
     return true;
-  }
   default:
     return memory(u, i, j);
   }
@@ -399,6 +450,10 @@ static bool instruction(const Unit *u, const Inst *i, unsigned j) {
 static void value_type(const Unit *u, unsigned t) {
   if (is_struct(u->p, t))
     fprintf(u->out, "t%u", t);
+  else if (t == HEAP)
+    fputs("ery_own", u->out);
+  else if (t == UNIT)
+    fputs("void", u->out);
   else
     fputs("uint64_t", u->out);
 }
@@ -429,7 +484,7 @@ static void declarations(const Unit *u, const Function *f) {
     if (reference(i->type))
       fprintf(u->out, "%s%s *p%u=0;uint64_t n%u=0;\n",
               i->type == VIEW ? "const " : "", narrow(u, i->elem), j, j);
-    else if (i->type)
+    else if (i->type && i->type != UNIT)
       variable(u, i->type, 'v', j);
   }
   for (unsigned s = f->slot; s < f->slot_end; s++)
@@ -475,7 +530,14 @@ static bool function(const Unit *u, unsigned k) {
               (unsigned)b->to, (unsigned)b->other);
       break;
     case RETURN:
-      fprintf(out, "return v%u;\n", (unsigned)b->value);
+      if (f->returns == HEAP) {
+        hand(u, TRANSIT, u->root[b->value]);
+        fprintf(out, "return (ery_own){p%u,n%u};\n", (unsigned)b->value,
+                (unsigned)b->value);
+      } else if (f->returns == UNIT)
+        fputs("return;\n", out);
+      else
+        fprintf(out, "return v%u;\n", (unsigned)b->value);
       break;
     default:
       return false;
@@ -484,45 +546,99 @@ static bool function(const Unit *u, unsigned k) {
   fputs("}\n", out);
   return true;
 }
-/* The region runtime: a bounded stack of live allocations. ERY_ALLOC and
-   ERY_FREE exist so that tests can inject failure and count releases. */
-static void runtime(FILE *out) {
-  fprintf(out,
-          "#ifndef ERY_ALLOC\n"
-          "#define ERY_ALLOC(n) calloc((n),sizeof(uint64_t))\n"
-          "#define ERY_FREE(p) free(p)\n"
-          "#endif\n"
-          "static uint64_t ery_empty[1];\n"
-          "static uint64_t *ery_held[%d];\n"
-          "static uint64_t ery_size[%d];\n"
-          "static size_t ery_top;\n"
-          "static uint64_t ery_live;\n",
-          ALLOCS, ALLOCS);
-  fputs("static void ery_release(size_t mark){\n"
-        "next:;\n"
-        "if(ery_top>mark){\n"
-        "--ery_top;\n"
-        "ery_live-=ery_size[ery_top];\n"
-        "if(ery_size[ery_top])ERY_FREE(ery_held[ery_top]);\n"
-        "goto next;\n"
-        "}\n"
-        "}\n"
-        "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
-        "ery_release(0);\n"
-        "printf(\"E%u %u %u\\n\",code,start,end);\n"
-        "exit(1);\n"
-        "}\n",
+/* The buffer runtime. Regions have a bounded stack of live allocations. An
+   owned buffer is known by the root of the register that owns it, so a trap can
+   release it. ERY_ALLOC and ERY_FREE exist so that tests can inject failure and
+   count releases. */
+static void runtime(const Unit *u) {
+  FILE *out = u->out;
+  fputs("#ifndef ERY_ALLOC\n"
+        "#define ERY_ALLOC(n) calloc((n),sizeof(uint64_t))\n"
+        "#define ERY_FREE(p) free(p)\n"
+        "#endif\n"
+        "static uint64_t ery_empty[1];\n",
         out);
+  if (u->p->nr)
+    fprintf(out,
+            "static uint64_t *ery_held[%d];\n"
+            "static uint64_t ery_size[%d];\n"
+            "static size_t ery_top;\n",
+            ALLOCS, ALLOCS);
+  fputs("static uint64_t ery_live;\n", out);
+  if (u->owners)
+    fprintf(out,
+            "typedef struct{void *p;uint64_t n;}ery_own;\n"
+            "static size_t ery_owned;\n"
+            "static void *ery_root[%u];\n",
+            u->owners + 1);
+  if (u->p->nr)
+    fputs("static void ery_release(size_t mark){\n"
+          "next:;\n"
+          "if(ery_top>mark){\n"
+          "--ery_top;\n"
+          "ery_live-=ery_size[ery_top];\n"
+          "if(ery_size[ery_top])ERY_FREE(ery_held[ery_top]);\n"
+          "goto next;\n"
+          "}\n"
+          "}\n",
+          out);
+  if (u->owners)
+    fprintf(out,
+            "static void ery_unwind(void){\n"
+            "size_t k=0;\n"
+            "%s"
+            "next:;\n"
+            "if(ery_root[k])ERY_FREE(ery_root[k]);\n"
+            "ery_root[k]=0;\n"
+            "if(++k<%u)goto next;\n"
+            "}\n",
+            u->p->nr ? "ery_release(0);\n" : "", u->owners + 1);
+  fprintf(out,
+          "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
+          "%s\n"
+          "printf(\"E%%u %%u %%u\\n\",code,start,end);\n"
+          "exit(1);\n"
+          "}\n",
+          u->unwind);
+}
+/* Making and releasing owned buffers. The budget is the one regions use. The C
+   compiler cannot see that ery_fail never returns, so the size is bounded again
+   where it is used. */
+static void owned(const Unit *u) {
+  fprintf(u->out,
+          "static void *ery_new(uint64_t n,unsigned width,size_t root,"
+          "unsigned start,unsigned end){\n"
+          "uint64_t *p=ery_empty;\n"
+          "if(n>UINT64_C(%d)-ery_live||%sery_owned==%d)"
+          "ery_fail(405,start,end);\n"
+          "if(n){\n"
+          "p=n>UINT64_C(%d)?0:ERY_ALLOC((size_t)((n*width+7)/8));\n"
+          "if(!p)ery_fail(406,start,end);\n"
+          "ery_root[root]=p;\n"
+          "}\n"
+          "++ery_owned;\n"
+          "ery_live+=n;\n"
+          "return p;\n"
+          "}\n"
+          "static void ery_drop(size_t root,uint64_t n){\n"
+          "--ery_owned;\n"
+          "ery_live-=n;\n"
+          "if(n)ERY_FREE(ery_root[root]);\n"
+          "ery_root[root]=0;\n"
+          "}\n",
+          HEAP_CELLS, u->p->nr ? "ery_top+" : "", ALLOCS, HEAP_CELLS);
 }
 /* The budget counts elements. Storage is whole 64-bit words, so narrow
    elements pack and ERY_ALLOC keeps one unit. */
-static void allocators(FILE *out, bool words, bool typed) {
+static void allocators(const Unit *u, bool words, bool typed) {
+  FILE *out = u->out;
+  const char *records = u->owners ? "ery_top+ery_owned" : "ery_top";
   if (words)
     fprintf(
         out,
         "static uint64_t *ery_alloc(uint64_t n,unsigned start,unsigned end){\n"
         "uint64_t *p=ery_empty;\n"
-        "if(n>UINT64_C(%d)-ery_live||ery_top==%d)ery_fail(405,start,end);\n"
+        "if(n>UINT64_C(%d)-ery_live||%s==%d)ery_fail(405,start,end);\n"
         "if(n){\n"
         "p=n>SIZE_MAX/sizeof *p?0:ERY_ALLOC((size_t)n);\n"
         "if(!p)ery_fail(406,start,end);\n"
@@ -533,13 +649,13 @@ static void allocators(FILE *out, bool words, bool typed) {
         "ery_live+=n;\n"
         "return p;\n"
         "}\n",
-        HEAP_CELLS, ALLOCS);
+        HEAP_CELLS, records, ALLOCS);
   if (typed)
     fprintf(out,
             "static void *ery_typed(uint64_t n,unsigned width,unsigned start,"
             "unsigned end){\n"
             "uint64_t *p=ery_empty;\n"
-            "if(n>UINT64_C(%d)-ery_live||ery_top==%d)ery_fail(405,start,end);\n"
+            "if(n>UINT64_C(%d)-ery_live||%s==%d)ery_fail(405,start,end);\n"
             "if(n){\n"
             "p=ERY_ALLOC((size_t)((n*width+7)/8));\n"
             "if(!p)ery_fail(406,start,end);\n"
@@ -550,7 +666,7 @@ static void allocators(FILE *out, bool words, bool typed) {
             "ery_live+=n;\n"
             "return p;\n"
             "}\n",
-            HEAP_CELLS, ALLOCS);
+            HEAP_CELLS, records, ALLOCS);
 }
 /* Structs in declaration order, each checked against the computed layout, and
    one membership test per enum. */
@@ -614,26 +730,35 @@ bool emit_c(const Program *program, FILE *out) {
   Layout layout;
   if (p->nt)
     layout_all(p, &layout);
-  Unit u = {out, p, &layout};
+  /* Written only if a register can own a buffer, and then for each. */
+  uint16_t root[OPS];
+  unsigned owners = 0;
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
     structs |= p->types[k].kind == STRUCT;
   for (unsigned j = 0; j < p->count; j++) {
     const Inst *i = &p->ins[j];
+    if (i->type == HEAP)
+      root[j] = (uint16_t)++owners;
     words |= i->op == ALLOC && i->elem == U64;
     typed |= i->op == ALLOC && i->elem != U64;
     signs |=
         is_signed(i->type) && (i->op == MUL || i->op == DIV || i->op == REM);
   }
+  Unit u = {out,     p,
+            &layout, owners,
+            root,    owners ? "ery_unwind();" : p->nr ? "ery_release(0);" : ""};
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
         "#include <string.h>\n",
         out);
   if (structs)
     fputs("#include <stddef.h>\n", out);
-  if (p->nr) {
-    runtime(out);
-    allocators(out, words || !typed, typed);
-  }
+  if (p->nr || owners)
+    runtime(&u);
+  if (p->nr)
+    allocators(&u, words || !typed, typed);
+  if (owners)
+    owned(&u);
   if (signs)
     helpers(out);
   declared_types(&u);

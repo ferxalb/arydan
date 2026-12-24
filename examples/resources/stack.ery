@@ -1,0 +1,32 @@
+fn grown(items) {
+    let mut wider = own(len(items) * 2)
+    let mut k = 0
+    while k < len(items) {
+        wider[k] = items[k]
+        k = k + 1
+    }
+    move(wider)
+}
+fn push(items, used, value) {
+    if used < len(items) {
+        items[used] = value
+        return move(items)
+    }
+    let mut wider = grown(items[..])
+    wider[used] = value
+    move(wider)
+}
+fn main() {
+    let mut items = own(1)
+    let mut used = 0
+    while used < 100 {
+        items = push(move(items), used, (used + 1) * (used + 1))
+        used = used + 1
+    }
+    let mut sum = 0
+    while used > 0 {
+        used = used - 1
+        sum = sum + items[used]
+    }
+    sum * 1000 + len(items)
+}

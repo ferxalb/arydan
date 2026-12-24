@@ -38,6 +38,7 @@ typedef struct {
   Ref *held; /* live allocations; only a program with a region has any */
   uint64_t empty[1]; /* storage for every zero-length buffer */
   unsigned top, mark[REGIONS + 1];
+  unsigned owned; /* buffers that registers own */
 } Machine;
 static bool stop(Machine *m, unsigned code, Span at, const char *message) {
   *m->e = (Error){code, at, message};
@@ -67,10 +68,12 @@ static uint64_t words(uint64_t n, unsigned type) {
   return (n * type_bytes(type) + 7) / 8;
 }
 /* The logical budget is part of the program's meaning and is checked first. A
-   host that cannot supply the memory reports a different code. */
-static bool allocate(Machine *m, uint64_t n, unsigned type, Span at, Ref *out) {
-  if (n > HEAP_CELLS - m->live || m->top == ALLOCS)
-    return stop(m, 405, at, "region memory budget exhausted");
+   host that cannot supply the memory reports a different code. The caller
+   records the buffer. */
+static bool claim(Machine *m, uint64_t n, unsigned type, Span at,
+                  const char *exceeded, Ref *out) {
+  if (n > HEAP_CELLS - m->live || m->top + m->owned == ALLOCS)
+    return stop(m, 405, at, exceeded);
   if (!spend(m, n, at))
     return false;
   void *cells = m->empty;
@@ -86,11 +89,37 @@ static bool allocate(Machine *m, uint64_t n, unsigned type, Span at, Ref *out) {
       return stop(m, 406, at, "host allocation failed");
     }
   }
-  m->held[m->top] = (Ref){cells, n};
-  m->top++;
   m->live += n;
   *out = (Ref){cells, n};
   return true;
+}
+static bool allocate(Machine *m, uint64_t n, unsigned type, Span at, Ref *out) {
+  if (!claim(m, n, type, at, "region memory budget exhausted", out))
+    return false;
+  m->held[m->top++] = *out;
+  return true;
+}
+/* A register that owns a buffer holds its cells. One that has given it up holds
+   none, so the registers are the only record there is. */
+static Ref give(Ref *from) {
+  Ref taken = *from;
+  *from = (Ref){0};
+  return taken;
+}
+static void discard(Machine *m, Ref *from) {
+  Ref gone = give(from);
+  m->owned--;
+  m->live -= gone.n;
+  if (gone.n) {
+    free(gone.cells);
+    m->run->releases++;
+  }
+}
+/* After a trap, whatever any pending function still owns. */
+static void reclaim(Machine *m) {
+  for (unsigned j = 0; m->owned && j < m->p->count; j++)
+    if (m->p->ins[j].type == HEAP && m->r[j].cells)
+      discard(m, &m->r[j]);
 }
 /* Region and storage-creating instructions, which are not on the hot path. */
 static bool storage(Machine *m, const Inst *i, unsigned j) {
@@ -127,6 +156,21 @@ static bool storage(Machine *m, const Inst *i, unsigned j) {
         (Ref){(unsigned char *)a.cells + low * type_bytes(i->elem), high - low};
     return true;
   }
+  case NEW:
+    if (!claim(m, m->v[i->arg[0]], i->elem, i->at,
+               "buffer memory budget exhausted", &m->r[j]))
+      return false;
+    m->owned++;
+    return true;
+  case MOVE:
+    m->r[j] = give(&m->r[i->arg[0]]);
+    return true;
+  case REFILL:
+    m->r[i->arg[0]] = give(&m->r[i->arg[1]]);
+    return true;
+  case DROP:
+    discard(m, &m->r[i->arg[0]]);
+    return true;
   default:
     return stop(m, 301, i->at, "invalid instruction");
   }
@@ -413,9 +457,16 @@ static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
 }
 /* Past every opcode, so the dispatch loop takes its default. */
 enum { RARE = UCHAR_MAX };
-/* A struct argument, copied into the callee's parameter. */
+/* An argument or result that the dispatch loop does not copy itself: a struct
+   is copied, a buffer changes hands and nothing stays nothing. */
 static OUTLINE bool pass(Machine *m, unsigned to, unsigned from, unsigned type,
                          Span at) {
+  if (type == UNIT)
+    return true;
+  if (type == HEAP) {
+    m->r[to] = give(&m->r[from]);
+    return true;
+  }
   unsigned n = members_of(m, type);
   if (n)
     return move(m, m->members + m->offset[to], m->members + m->offset[from], n,
@@ -532,7 +583,7 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
           unsigned type = p->ins[g->first + a].type;
           if (type == VIEW || type == LOAN)
             r[g->first + a] = r[i->arg[a]];
-          else if (type < TYPE_FIRST)
+          else if (type < HEAP)
             v[g->first + a] = v[i->arg[a]];
           else {
             m->fuel = fuel;
@@ -575,7 +626,7 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
       }
       depth--;
       j = pending[depth].call;
-      if (p->ins[j].type < TYPE_FIRST)
+      if (p->ins[j].type < HEAP)
         v[j] = v[b->value];
       else {
         m->fuel = fuel;
@@ -689,6 +740,9 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
     memcpy(m->slot_offset, slot_offset, slots * sizeof *slot_offset);
   m->layout = &layout;
   bool ok = call(m, p->main_id, result);
+  if (ok)
+    run->abandoned = m->owned;
+  reclaim(m);
   unwind(m, 0);
   free(m);
   return ok;

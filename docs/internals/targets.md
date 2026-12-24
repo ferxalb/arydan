@@ -4,11 +4,11 @@ Host means where erydan runs. Target means where its artifact runs. The current 
 
 | Intended target | ABI and artifact | Evidence |
 | --- | --- | --- |
-| macOS x86_64 | Darwin C ABI, Mach-O, hosted libSystem | built and executed before version 0.3 |
+| macOS x86_64 | Darwin C ABI, Mach-O, hosted libSystem | built and executed before version 0.3. No CI job |
 | Linux x86_64 | SysV, ELF, selected libc | built and executed |
 | Linux arm64 | AAPCS64, ELF, selected libc | cross-compiled and executed under user-mode emulation, not on hardware |
 | Windows x64 | Microsoft x64, COFF to PE, UCRT | cross-compiled and linked with the MinGW ABI before version 0.3, not executed, no CI job, native driver unavailable |
-| macOS arm64 | Darwin arm64, Mach-O, libSystem | built and executed by hosted CI before the Type & Data Core, CI configured |
+| macOS arm64 | Darwin arm64, Mach-O, libSystem | version 0.3 built and executed by hosted CI in Release and with sanitizers. Version 0.4 has not run there yet |
 | wasm32 | Wasm module, explicit imports or WASI | design only |
 | Freestanding | board-specific calling convention, image and entry | design only |
 

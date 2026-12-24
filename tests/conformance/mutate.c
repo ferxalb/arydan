@@ -48,6 +48,11 @@ static const char *const pieces[] = {" ",
                                      "alignof",
                                      "array",
                                      "alloc",
+                                     "own",
+                                     "move(",
+                                     "own(2)",
+                                     "own u8[]",
+                                     "return }",
                                      "wrapping_add",
                                      "::",
                                      ".",
@@ -162,7 +167,8 @@ static void edit(IR *r, const IR *was) {
     break;
   }
   case 14:
-    f->returns = (unsigned char)small(TYPE_FIRST + r->nt);
+    *(pick(2) ? &f->returns : &f->elem) =
+        (unsigned char)small(TYPE_FIRST + r->nt);
     break;
   case 15:
     f->arity = small(ARGS);

@@ -1,6 +1,7 @@
 #ifndef PARSER_H
 #define PARSER_H
 #include "semantic/infer.h"
+#include <string.h>
 enum {
   TK_ID = 256,
   TK_NUM,
@@ -31,7 +32,9 @@ enum {
   TK_PATH, /* :: */
   TK_BAD,
   SYMS = 2048,
-  INDEXED = 2 * SYMS /* a power of two, so the index is at most half full */
+  INDEXED = 2 * SYMS, /* a power of two, so the index is at most half full */
+  /* Owned buffers visible at once. Every one but a parameter costs an atom. */
+  OWNERS = TERMS + ARGS
 };
 /* A visible name. type == 0 means unbound, and may be an open term, as may
    elem. index is a register, or a slot. nominal is the declared type this name
@@ -39,11 +42,17 @@ enum {
 typedef struct {
   uint16_t type, elem;
   uint16_t index; /* register or slot */
-  uint16_t root;  /* for a slice, the register whose storage it reads */
+  uint16_t root;  /* for a slice, the register whose storage it reads. For an
+                     owned buffer, its position among the owners */
   unsigned char nominal;
   bool mut : 1;
   bool lend : 1; /* a parameter that may be lent exclusively or written */
 } Bind;
+/* Owned buffers that still hold their storage on the current path, by position.
+ */
+typedef struct {
+  uint64_t bits[(OWNERS + 63) / 64];
+} Kept;
 /* Slots definitely initialized on the current path. */
 typedef struct {
   uint64_t bits[SLOTS / 64];
@@ -52,7 +61,8 @@ typedef struct {
   uint16_t reg;
   uint16_t type, elem;
   uint16_t root;    /* meaningful for a slice */
-  bool lend, fresh; /* for a slice: of writable storage, made here */
+  bool lend, fresh; /* for a slice: of writable storage, made here. For an owned
+                       buffer: no binding held it */
   Span at;          /* first token of the expression */
 } Value;
 typedef struct {
@@ -79,7 +89,15 @@ typedef struct {
   unsigned nheld;
   uint16_t held[(NEST + 1) * ARGS];
   unsigned exclusive; /* parameters this function writes or lends, by bit */
-  uint16_t returns;   /* result of the current function, which may be open */
+  /* Parameters without a type that the body moves, by bit. The body is read
+     again once one is found. */
+  unsigned owned;
+  bool again;
+  unsigned nowners;
+  Kept kept;
+  enum { NOTHING_YET, NO_VALUE, A_VALUE } result; /* what returns carry */
+  uint16_t returns; /* result of the current function, which may be open */
+  uint16_t returns_elem;
   unsigned nopen;
   /* Large arrays last: parse clears only what precedes them. names and bind
      are written when a name is first seen, before any read, and a layout when
@@ -90,6 +108,8 @@ typedef struct {
   Types types;             /* cells are written when a variable opens */
   uint16_t index[INDEXED]; /* by name hash: symbol plus one, 0 empty */
   Layout layout;
+  uint16_t owner[OWNERS]; /* the register of each visible owner */
+  uint16_t moved[OWNERS]; /* where the last "move" of it starts */
 } Parser;
 /* name[index] or name[low..high], with the name already consumed. */
 typedef struct {
@@ -145,6 +165,38 @@ static inline bool within(Parser *p, const Value *v, unsigned set) {
   return v->type < PRIMITIVES ? 1u << v->type & set
                               : constrain(&p->types, v->type, set);
 }
+/* owner.c: which buffers the current path still owns, and their release. */
+static inline bool keeps(const Parser *p, unsigned owner) {
+  return p->kept.bits[owner / 64] >> (owner % 64) & 1;
+}
+static inline size_t kept_bytes(const Parser *p) {
+  return (p->nowners + 63) / 64 * sizeof(uint64_t);
+}
+static inline void save_owners(const Parser *p, Kept *k) {
+  if (p->nowners)
+    memcpy(k->bits, p->kept.bits, kept_bytes(p));
+}
+static inline void restore_owners(Parser *p, const Kept *k) {
+  if (p->nowners)
+    memcpy(p->kept.bits, k->bits, kept_bytes(p));
+}
+/* Whether the current path owns a buffer that the other has given up. */
+static inline bool keeps_more(const Parser *p, const Kept *other) {
+  uint64_t more = 0;
+  for (unsigned w = 0; w < (p->nowners + 63) / 64; w++)
+    more |= p->kept.bits[w] & ~other->bits[w];
+  return more;
+}
+uint16_t enroll(Parser *, uint16_t reg);
+bool take_owner(Parser *, const Value *, uint16_t *reg);
+bool refill(Parser *, const Bind *, Span, const Value *);
+bool drop_owners(Parser *, unsigned from, Span);
+void forget_owners(Parser *, unsigned from);
+bool drop_except(Parser *, const Kept *, Span);
+bool transfer(Parser *, Span at, Value *);
+bool moved_away(Parser *, const Bind *, Span);
+bool element_type(Parser *, uint16_t *);
+bool unit_call(Parser *, unsigned id, Span);
 void written(Parser *, unsigned root);
 bool viewed(Parser *, unsigned root);
 bool expression(Parser *, Value *, unsigned depth);

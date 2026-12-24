@@ -1,5 +1,150 @@
 # Recorded results
 
+## Resource core
+
+Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit 0dfe707, version 0.3. Each figure is the median of 31 fresh processes per side, alternated and pinned to one processor, and "ratio" is new over old, the median of paired ratios. One build measured against itself gave 0.998 to 1.004. The speed of the machine changes between workloads, so compare within a row only. See [how to reproduce](README.md).
+
+### End to end, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/compile | 0.8 / 0.9 | 1.04 | 0.6 / 0.6 | 1.02 |
+| small/eval | 0.07 / 0.07 | 1.01 | 0.04 / 0.04 | 0.95 |
+| nested/compile | 5.6 / 5.7 | 1.02 | 5.9 / 5.8 | 1.00 |
+| nested/eval | 50.1 / 51.6 | 1.03 | 48.6 / 49.2 | 1.01 |
+| terms/compile | 42.2 / 43.0 | 1.03 | 50.1 / 48.2 | 0.97 |
+| literal/compile | 60.1 / 58.8 | 0.98 | 59.5 / 58.0 | 0.97 |
+| literal/eval | 7.1 / 7.3 | 1.00 | 6.7 / 6.7 | 1.00 |
+| names/compile | 155.6 / 161.1 | 1.04 | 100.7 / 101.8 | 1.01 |
+| deep/compile | 113.7 / 115.6 | 1.01 | 104.8 / 106.7 | 0.99 |
+| cfg/compile | 124.6 / 129.7 | 1.03 | 180.0 / 181.0 | 1.00 |
+| open/compile | 158.4 / 163.8 | 1.03 | 151.6 / 151.5 | 1.00 |
+| loans/compile | 151.9 / 151.3 | 1.00 | 220.0 / 222.5 | 1.01 |
+| loans/eval | 5.7 / 5.7 | 0.99 | 9.1 / 9.1 | 1.00 |
+| rejected/reject | 59.8 / 59.3 | 1.00 | 84.6 / 87.7 | 1.04 |
+| arith/eval | 5068.6 / 5011.4 | 0.99 | 7208.8 / 7215.6 | 1.00 |
+| gcd/eval | 1823.0 / 1847.6 | 1.01 | 2827.5 / 2796.9 | 0.99 |
+| primes/eval | 4489.5 / 4324.6 | 0.98 | 8385.9 / 8325.1 | 0.99 |
+| collatz/eval | 7595.3 / 7916.1 | 1.03 | 11164.9 / 11061.0 | 1.00 |
+| calls/eval | 3786.2 / 3792.2 | 1.01 | 4018.7 / 4068.1 | 1.01 |
+| scan/eval | 4715.1 / 4798.3 | 1.02 | 4834.5 / 4803.1 | 0.99 |
+| stencil/eval | 4543.6 / 4572.1 | 1.01 | 2932.5 / 2973.1 | 1.01 |
+| churn/eval | 2327.8 / 2381.6 | 1.02 | 1401.2 / 1375.0 | 0.98 |
+| copies/eval | 535.7 / 540.2 | 1.01 | 352.0 / 352.1 | 1.00 |
+| lend/eval | 2000.5 / 2034.4 | 1.02 | 1317.2 / 1285.4 | 0.98 |
+
+No ratio exceeds 1.04.
+
+### Command line, milliseconds (old / new), 21 runs
+
+| Command | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| cli/version | 0.81 / 0.81 | 1.00 | 0.78 / 0.79 | 1.02 |
+| cli/check | 0.84 / 0.85 | 1.01 | 0.90 / 0.91 | 1.00 |
+| cli/run | 0.94 / 0.92 | 0.98 | 0.92 / 0.95 | 1.02 |
+| cli/build-O0 | 45.74 / 48.81 | 1.01 | 69.58 / 69.52 | 0.99 |
+| cli/build-O2 | 80.04 / 76.01 | 0.98 | 82.34 / 84.02 | 1.02 |
+
+### Stages, microseconds (old / new)
+
+| Workload | GCC | ratio | Clang | ratio |
+| --- | --- | --- | --- | --- |
+| small/lex | 0.1 / 0.1 | 0.98 | 0.2 / 0.2 | 0.98 |
+| small/parse | 2.8 / 2.8 | 1.00 | 3.0 / 3.0 | 1.01 |
+| small/validate | 0.1 / 0.2 | 1.09 | 0.1 / 0.1 | 0.99 |
+| small/emit | 1.3 / 1.3 | 1.00 | 1.2 / 1.2 | 1.00 |
+| nested/lex | 1.3 / 1.3 | 0.99 | 2.0 / 1.8 | 0.93 |
+| nested/parse | 5.9 / 6.0 | 1.02 | 6.6 / 6.7 | 0.99 |
+| nested/validate | 1.5 / 1.5 | 0.98 | 1.6 / 1.5 | 0.96 |
+| nested/emit | 19.2 / 19.5 | 1.01 | 19.3 / 19.5 | 1.00 |
+| terms/lex | 7.5 / 7.7 | 0.99 | 5.3 / 5.6 | 1.04 |
+| terms/parse | 27.8 / 27.9 | 1.00 | 31.4 / 31.4 | 1.00 |
+| terms/validate | 14.8 / 16.8 | 1.14 | 18.1 / 16.9 | 0.93 |
+| terms/emit | 382.2 / 382.5 | 1.00 | 548.3 / 549.7 | 0.99 |
+| literal/parse | 36.8 / 35.7 | 0.97 | 34.5 / 33.9 | 1.00 |
+| literal/validate | 24.6 / 24.9 | 1.01 | 27.8 / 25.5 | 0.92 |
+| literal/emit | 444.7 / 462.0 | 1.01 | 426.0 / 428.9 | 1.01 |
+| names/lex | 30.6 / 30.8 | 1.01 | 39.5 / 37.1 | 0.94 |
+| names/parse | 140.7 / 145.9 | 1.04 | 90.7 / 91.9 | 1.01 |
+| names/validate | 16.1 / 16.7 | 1.03 | 11.6 / 12.4 | 1.00 |
+| names/emit | 154.9 / 155.9 | 1.01 | 98.8 / 101.4 | 1.02 |
+| deep/lex | 15.9 / 15.9 | 1.00 | 10.6 / 10.5 | 0.99 |
+| deep/parse | 70.5 / 70.6 | 1.00 | 40.4 / 41.4 | 1.02 |
+| deep/validate | 44.6 / 46.6 | 1.04 | 31.4 / 30.5 | 0.97 |
+| deep/emit | 204.6 / 204.7 | 1.00 | 203.3 / 205.7 | 1.01 |
+| cfg/lex | 14.6 / 14.6 | 1.01 | 17.3 / 17.1 | 0.99 |
+| cfg/parse | 64.7 / 64.4 | 0.99 | 53.5 / 54.0 | 1.01 |
+| cfg/validate | 42.7 / 42.7 | 1.02 | 43.8 / 43.8 | 1.00 |
+| cfg/emit | 221.6 / 222.7 | 1.00 | 330.5 / 331.3 | 1.00 |
+| open/parse | 144.0 / 147.9 | 1.02 | 136.5 / 136.6 | 1.00 |
+| open/validate | 16.4 / 16.8 | 1.03 | 16.3 / 16.3 | 0.99 |
+| open/emit | 114.0 / 119.4 | 1.01 | 150.4 / 152.5 | 1.02 |
+| loans/parse | 59.6 / 60.3 | 1.01 | 93.7 / 94.5 | 1.01 |
+| loans/validate | 94.0 / 93.2 | 0.99 | 123.5 / 124.5 | 1.01 |
+| loans/emit | 275.2 / 278.2 | 1.01 | 414.4 / 423.1 | 1.02 |
+| hostile/validate | 43.6 / 44.7 | 1.02 | 71.2 / 69.0 | 0.98 |
+
+### What moved by more than 5%
+
+Two validator stages with GCC. Neither moves the compile time of its file by more than 4%.
+
+| Workload | ratio | aligned | instructions |
+| --- | --- | --- | --- |
+| terms/validate | 1.14 | 1.07 | 1.03 |
+| small/validate | 1.09 | 1.04 | 1.00 |
+
+"Aligned" repeats the comparison with functions and loops aligned to 64 bytes in both builds. The added instructions are the tests for a fourth storage type and for registers that can own a buffer. Placement of the code explains about half of the rest. What remains of `terms/validate`, below 1 microsecond, was not attributed. The whole difference is 2 microseconds for the largest expression a file can hold. Clang is faster than before on the same input.
+
+An earlier state of this change was slower and was corrected: the validator tested every instruction for REFILL, and the parser compared sets of owners at the end of each block even when a file has none. `cfg/parse` and `rejected/reject` then executed 4% to 5% more instructions with Clang. They now execute 2% more, and no more than before with GCC.
+
+### New workloads, microseconds
+
+`owners` passes a buffer through a call on one side of each of 100 branches. `relay` interprets the kernel of that name.
+
+| Workload | GCC | Clang |
+| --- | --- | --- |
+| owners/parse | 35.7 | 37.3 |
+| owners/validate | 24.0 | 16.0 |
+| owners/compile | 80.4 | 50.2 |
+| owners/emit | 176.2 | 180.1 |
+| owners/eval | 4.1 | 4.7 |
+| relay/eval | 1338.4 | 1576.5 |
+
+### Memory and size
+
+| Measure | Old | New |
+| --- | --- | --- |
+| Allocations of any stage of an existing workload | unchanged | unchanged |
+| Peak heap of one `compile`, small program | 193,240 B | 197,656 B |
+| Peak heap of one `compile`, about 900 blocks | 349,336 B | 349,336 B |
+| Peak heap of the parse step alone | 53,992 B | 58,408 B |
+| Peak heap of one `evaluate`, `scan` | 595,992 B | 595,992 B |
+| Peak heap of one `evaluate`, `lend` | 18,856 B | 18,872 B |
+| `erydan` binary, stripped, GCC | 116,952 B | 125,144 B |
+| `erydan` binary, stripped, Clang | 105,032 B | 113,224 B |
+| Code section, GCC | 103,647 B | 116,710 B |
+| Code section, Clang | 92,487 B | 104,160 B |
+
+The parser holds a fixed table of owners, bounded by the atom limit.
+
+### Native execution, milliseconds
+
+The emitted C is byte identical to that of 0dfe707 for all 35 earlier examples and kernels, so their native execution did not change. Medians of 11 runs at `-O2`, Erydan / C / C without index checks:
+
+| Kernel | GCC | Clang |
+| --- | --- | --- |
+| mix | 131.1 / 132.6 / – | 140.0 / 146.6 / – |
+| gcd | 99.5 / 99.1 / – | 84.1 / 85.4 / – |
+| primes | 240.0 / 240.0 / – | 293.6 / 292.2 / – |
+| collatz | 57.5 / 57.6 / – | 60.7 / 59.7 / – |
+| scan | 352.1 / 347.8 / 349.7 | 355.9 / 355.7 / 355.8 |
+| stencil | 229.0 / 228.9 / 229.2 | 312.8 / 314.8 / 313.1 |
+| churn | 81.9 / 71.9 / 81.0 | 62.2 / 58.4 / 58.4 |
+| lend | 63.0 / 66.0 / 66.5 | 54.6 / 55.2 / 54.8 |
+| relay | 76.2 / 63.9 / 75.2 | 74.2 / 65.3 / 64.1 |
+
+`relay` moves a buffer into a function and back on every iteration. It was repeated with 41 alternating runs of 40 million iterations. Its counterpart in C passes a struct of pointer and length and keeps no record of who owns what. The paired ratio is 1.20 with GCC and 1.16 with Clang, with 14% and 8% more instructions, about 1 nanosecond for each iteration. The difference is the table through which a trap finds the buffers it must release, and the count of live elements and allocations that the budget needs.
+
 ## Inference and ownership
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is the Type & Data Core, version 0.2, before inference and loans. Each figure is the median of 31 fresh processes per side, alternated and pinned to one processor. "Ratio" is new over old, the median of paired ratios. The machine was noisy: single medians moved by up to 40% between sessions and running one build against itself gave ratios from 0.94 to 1.05. See [how to reproduce](README.md).

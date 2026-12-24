@@ -71,13 +71,15 @@ Each missing parameter or result type starts as the set of types it could have: 
 * `x[..]`, `x[i]`, `len(x)` and `x[i] = v` require a slice, whose element type is decided separately in the same way;
 * `x.field` requires a struct, and `cast(T, x)` a type that converts to `T`;
 * a `let mut` initializer and a result cannot be a slice;
+* `move(x)` makes a parameter without a type an owner, whose element type is decided like that of a slice;
+* returning an [owned buffer](memory.md#owned-buffers) makes the result one, and returning no value on any path makes it nothing;
 * a call makes each argument and its parameter, and the call and the callee's result, one type.
 
-A function has one signature in the whole file, shared by all its calls. `fn id(x) { x }` may serve `u8` or `bool`, not both. Uses are taken in source order and may come after the function, so a caller can decide the type of an earlier function. The first use that leaves no candidate is rejected with E208 at that use. When the file ends, a position with more than one candidate is rejected with E224 at its parameter name, or at the function name for a result. This includes a slice whose element type is open. There is no default type: `x + 1` makes `x` a `u64` because `1` is one, but `x + y` leaves every integer type. So a function that is never called needs annotations or uses that decide its types.
+A function has one signature in the whole file, shared by all its calls. `fn id(x) { x }` may serve `u8` or `bool`, not both. Uses are taken in source order and may come after the function, so a caller can decide the type of an earlier function. The first use that leaves no candidate is rejected with E208 at that use. When the file ends, a position with more than one candidate is rejected with E224 at its parameter name, or at the function name for a result. This includes a slice whose element type is open. There is no default type: `x + 1` makes `x` a `u64` because `1` is one, but `x + y` leaves every integer type. So a parameter that its function never uses gets its type from a caller, and a function that is never called needs annotations or uses that decide its types.
 
 A field is read from a known struct. If `x` in `x.field` is still undecided, the read decides it when exactly one struct declared so far has that field. With several the read is rejected with E224 at the `.`, even if a later use would have decided `x`. With none it is E219 at the field name.
 
-An inferred slice parameter also has an inferred access: exclusive if the function stores through it or passes it to an exclusive parameter, otherwise shared. See [memory](memory.md#exclusive-loans). `erydan inspect FILE --json --schema 2` prints every signature as decided.
+An inferred slice parameter also has an inferred access: exclusive if the function stores through it or passes it to an exclusive parameter, otherwise shared. See [memory](memory.md#exclusive-loans). A parameter that takes ownership moves its argument, which is seen from the body alone and never from a caller. `erydan inspect FILE --json --schema 3` prints every signature as decided.
 
 ## Definite initialization
 
@@ -91,18 +93,24 @@ A struct binding is initialized only as a whole. Condition values are never used
 
 ## Control flow and returns
 
-A condition must be `bool`. `while` evaluates its condition before every iteration. `return e` ends the current function with `e`. The final expression of a function body is equivalent to `return`. Every path must end in one of the two: control that reaches the closing brace is rejected. A `while` is assumed able to exit, even `while true`, so a result is required after it. A statement or expression that no path can reach is rejected.
+A condition must be `bool`. `while` evaluates its condition before every iteration. `return e` ends the current function with `e`. The final expression of a function body is equivalent to `return`. In a function that returns a value every path must end in one of the two: control that reaches the closing brace is rejected. A `while` is assumed able to exit, even `while true`, so such a function needs a result after it. A statement or expression that no path can reach is rejected.
+
+## Functions that return nothing
+
+A function without a result type returns nothing when no path of it returns a value: control reaches the closing brace, or `return` stands without an expression directly before a `}`. If any path returns a value every path must (E104). `main` always returns `u64`.
+
+A call of such a function is a statement and only that: it has no value, so it cannot be bound, passed, compared or returned (E208). A call that has a result is never a statement, so no result is dropped unnoticed. `inspect` prints the result type as `()`, which the source cannot write.
 
 ## Arguments and calls
 
-Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings. It can change the elements of storage lent to it exclusively, and only until it returns.
+Arguments are evaluated left to right before the callee starts with fresh parameters and locals. A callee cannot read or change caller bindings. It can change the elements of storage lent to it exclusively, and only until it returns. An owned buffer given to it is its own from then on.
 
 ## Termination and interpreter budget
 
-Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, passed or returned. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, passed or returned. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
 ## Compatibility
 
-Every accepted program of the Memory Core and of the Type & Data Core keeps its meaning, result, traps, interpreter cost and emitted C. Header types became optional, so a source that lacks one may be valid, or be rejected at a later point or with a different code than before. The other changes came with the Type & Data Core. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
+Every program accepted by an earlier version keeps its meaning, result, traps, interpreter cost and emitted C. Functions that return nothing, statement calls and owned buffers only accept sources that were rejected before, some of which now report a later error than the missing result. `own` and `move` are not reserved: a function of that name hides the builtin, and bindings and types may use them. Header types became optional, so a source that lacks one may be valid, or be rejected at a later point or with a different code than before. The other changes came with the Type & Data Core. No name became reserved. `& | ^ ~ . << >> ::` are new tokens and suffixed, hexadecimal and binary numbers are new literals, so some previously rejected sources are now valid and some are rejected with a different code or at a later byte. The message of E202 changed. A number written directly before a name is the one place where the new literals could change an accepted program, and the [number rule](grammar.md#numbers) keeps the earlier reading there.
 
 **Provisional.** Transparent aliases expand to their referent. Recoverable errors travel as tagged results with explicit early propagation and cleanup. Traps end execution with no resumable continuation. Require decreases evidence for totality claims. No concurrency until a memory model, transfer rules and synchronization effects exist. Floating point, unwinding and cross-thread destruction remain open.

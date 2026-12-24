@@ -10,7 +10,7 @@ static int report(Error e) {
          "\"ok\":false,\"repairs\":[],\"span\":{\"end\":%u,\"start\":%u},"
          "\"version\":1}\n",
          e.code, e.message, e.at.end, e.at.start);
-  return e.code == 10 || e.code == 12 ? 2 : 1;
+  return e.code == 10 || e.code == 12 || e.code == 13 ? 2 : 1;
 }
 static void span(Span s) {
   printf("\"span\":{\"end\":%u,\"start\":%u}", s.end, s.start);
@@ -28,11 +28,28 @@ static void type(const unsigned char *source, TypeName t) {
   fputs(t.slice ? "[]\"" : "\"", stdout);
 }
 static const char *truth(bool b) { return b ? "true" : "false"; }
-/* Inspection version 2: every signature as resolved, in source order. */
-static void signatures(const Program *p, const unsigned char *source) {
+/* Whether inspection version 2 can state a signature. It has no owned buffer
+   and no function without a result. */
+static bool stated(const Signature *f) {
+  bool ok = !f->returns.slice &&
+            !(f->returns.builtin && f->returns.builtin[0] == '(');
+  for (unsigned x = 0; x < f->arity; x++)
+    ok &= f->parameters[x].access != ACCESS_MOVE;
+  return ok;
+}
+/* Inspection versions 2 and 3: every signature as resolved, in source order. */
+static int signatures(const Program *p, const unsigned char *source,
+                      unsigned version) {
   static const char *const access[] = {[ACCESS_COPY] = "copy",
                                        [ACCESS_SHARED] = "shared",
-                                       [ACCESS_EXCLUSIVE] = "exclusive"};
+                                       [ACCESS_EXCLUSIVE] = "exclusive",
+                                       [ACCESS_MOVE] = "move"};
+  for (unsigned k = 0; version == 2 && k < functions(p); k++) {
+    Signature f = signature(p, k);
+    if (!stated(&f))
+      return report(
+          (Error){13, f.name, "signature needs inspection version 3"});
+  }
   printf("{\"effects\":[],\"entry\":\"root::main\",\"functions\":[");
   for (unsigned k = 0; k < functions(p); k++) {
     Signature f = signature(p, k);
@@ -56,8 +73,9 @@ static void signatures(const Program *p, const unsigned char *source) {
     spell(source, f.name);
     printf("\"}");
   }
-  printf("],\"kind\":\"inspect\",\"ok\":true,\"terms\":%u,\"version\":2}\n",
-         terms(p));
+  printf("],\"kind\":\"inspect\",\"ok\":true,\"terms\":%u,\"version\":%u}\n",
+         terms(p), version);
+  return 0;
 }
 typedef struct {
   const char *out; /* NULL unless building */
@@ -83,7 +101,7 @@ static bool options(int argc, char **argv, Build *b) {
   return true;
 }
 static int execute(const Program *p, const char *cmd, const Build *b,
-                   const unsigned char *source) {
+                   const unsigned char *source, unsigned version) {
   if (b->out) {
 #ifdef HOST_CC
     if (native(p, b->out, b->level)) {
@@ -108,8 +126,8 @@ static int execute(const Program *p, const char *cmd, const Build *b,
     printf("{\"backend\":\"interpreter\",\"kind\":\"run\",\"ok\":true,"
            "\"value\":\"%" PRIu64 "\",\"version\":1}\n",
            value);
-  } else if (!strcmp(cmd, "inspect") && source) {
-    signatures(p, source);
+  } else if (!strcmp(cmd, "inspect") && version > 1) {
+    return signatures(p, source, version);
   } else if (!strcmp(cmd, "inspect")) {
     Span s = entry(p);
     printf("{\"effects\":[],\"kind\":\"inspect\",\"ok\":true,\"returns\":"
@@ -122,17 +140,17 @@ static int execute(const Program *p, const char *cmd, const Build *b,
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.3.0");
+    puts("erydan 0.4.0");
     return 0;
   }
   Build how = {.level = "-O2"};
   bool build = argc >= 7 && !strcmp(argv[1], "build") &&
                !strcmp(argv[3], "--backend") && !strcmp(argv[4], "c") &&
                !strcmp(argv[5], "--out") && options(argc, argv, &how);
-  /* Inspection stays at version 1 unless a caller asks for the next one. */
+  /* Inspection stays at version 1 unless a caller asks for a later one. */
   bool detailed = argc == 6 && !strcmp(argv[1], "inspect") &&
                   !strcmp(argv[3], "--json") && !strcmp(argv[4], "--schema") &&
-                  !strcmp(argv[5], "2");
+                  (!strcmp(argv[5], "2") || !strcmp(argv[5], "3"));
   if (!build && !detailed &&
       !(argc == 4 && !strcmp(argv[3], "--json") &&
         (!strcmp(argv[1], "check") || !strcmp(argv[1], "inspect") ||
@@ -162,7 +180,8 @@ int main(int argc, char **argv) {
     return report(e);
   if (build)
     how.out = argv[6];
-  int status = execute(p, argv[1], &how, detailed ? buf : NULL);
+  int status = execute(p, argv[1], &how, buf,
+                       detailed ? (unsigned)(argv[5][0] - '0') : 1);
   release(p);
   return status;
 }

@@ -37,23 +37,29 @@ static TypeName spelling(const IR *p, unsigned type) {
       [U16] = "u16", [U32] = "u32",   [I8] = "i8",
       [I16] = "i16", [I32] = "i32",   [I64] = "i64"};
   const Type *d = declared(p, type);
-  return (TypeName){.builtin = d ? NULL : text[type],
+  return (TypeName){.builtin = d                   ? NULL
+                               : type < PRIMITIVES ? text[type]
+                                                   : NULL,
                     .declared = d ? d->name : (Span){0}};
 }
 Signature signature(const Program *p, unsigned k) {
   const Function *f = &p->ir.f[k];
   Signature s = {.name = f->name,
                  .arity = f->arity,
-                 .returns = spelling(&p->ir, f->returns),
+                 .returns = spelling(&p->ir, f->elem ? f->elem : f->returns),
                  .returns_inferred = f->inferred >> ARGS & 1};
+  s.returns.slice = f->elem;
+  if (f->returns == UNIT)
+    s.returns.builtin = "()";
   for (unsigned x = 0; x < f->arity; x++) {
     const Inst *i = &p->ir.ins[f->first + x];
-    bool slice = i->type == VIEW || i->type == LOAN;
+    bool slice = i->type == VIEW || i->type == LOAN || i->type == HEAP;
     Parameter *a = &s.parameters[x];
     *a = (Parameter){.name = i->at,
                      .type = spelling(&p->ir, slice ? i->elem : i->type),
                      .access = i->type == LOAN   ? ACCESS_EXCLUSIVE
                                : i->type == VIEW ? ACCESS_SHARED
+                               : i->type == HEAP ? ACCESS_MOVE
                                                  : ACCESS_COPY,
                      .inferred = f->inferred >> x & 1};
     a->type.slice = slice;

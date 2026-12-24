@@ -1,0 +1,39 @@
+fn send(batch, total) {
+    let done = move(batch)
+    let mut k = 0
+    while k < len(done) {
+        total[0] = total[0] + cast(u64, done[k])
+        k = k + 1
+    }
+    total[1] = total[1] + 1
+}
+fn deliver(bytes, size, total) {
+    if size == 0 { return }
+    let mut batch = own(u8, size)
+    let mut filled = 0
+    let mut k = 0
+    while k < len(bytes) {
+        batch[filled] = bytes[k]
+        filled = filled + 1
+        if filled == size {
+            send(move(batch), total)
+            batch = own(u8, size)
+            filled = 0
+        }
+        k = k + 1
+    }
+    if filled > 0 { send(move(batch), total) }
+}
+fn main() {
+    let mut total = [0, 0]
+    let mut bytes = array(u8, 100)
+    let mut k = 0
+    while k < 100 {
+        bytes[k] = cast(u8, k)
+        k = k + 1
+    }
+    deliver(bytes[..], 0, total[..])
+    deliver(bytes[..], 16, total[..])
+    deliver(bytes[..], 25, total[..])
+    total[0] * 100 + total[1]
+}

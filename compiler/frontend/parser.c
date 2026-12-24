@@ -18,10 +18,15 @@ static bool block(Parser *p, unsigned depth) {
     return fail(p, 2, p->tok, "nesting limit");
   if (!need(p, '{'))
     return false;
-  unsigned mark = p->nscope;
+  unsigned mark = p->nscope, owners = p->nowners;
   while (p->kind != '}')
     if (!statement(p, depth))
       return false;
+  if (p->nowners > owners) {
+    if (p->live && !drop_owners(p, owners, p->tok))
+      return false;
+    forget_owners(p, owners);
+  }
   while (p->nscope > mark)
     p->bind[p->scope[--p->nscope]].type = 0;
   advance(p);
@@ -77,7 +82,7 @@ static bool literal(Parser *p, uint16_t *out, uint16_t *elem) {
 /* The optional `T,` of array(T, n) and alloc(T, n). A name that spells a type
    is an element type only when a comma follows, so alloc(n) keeps its meaning.
  */
-static bool element_type(Parser *p, uint16_t *out) {
+bool element_type(Parser *p, uint16_t *out) {
   unsigned t = type_here(p);
   *out = U64;
   if (!t)
@@ -178,6 +183,15 @@ static bool owner(Parser *p, unsigned id, bool mut, unsigned char declared_) {
     declare(p, id, b);
   return ok;
 }
+/* Binds a buffer that the value owns. */
+static bool adopt(Parser *p, unsigned id, bool mut, const Value *v) {
+  Bind b = {.type = HEAP, .elem = v->elem, .mut = mut};
+  if (!take_owner(p, v, &b.index))
+    return false;
+  b.root = enroll(p, b.index);
+  declare(p, id, b);
+  return true;
+}
 /* A value type annotation is never followed by a bracket. */
 static bool annotation(Parser *p, unsigned char *out) {
   return type(p, out) &&
@@ -209,6 +223,10 @@ static bool let(Parser *p) {
     if (declared_ && !is(p, &v, declared_))
       return fail(p, 208, v.at, "type mismatch");
   }
+  if (v.type == UNIT)
+    return fail(p, 208, v.at, "type mismatch");
+  if (v.type == HEAP)
+    return adopt(p, id, b.mut, &v);
   b.type = declared_ ? declared_ : v.type;
   b.elem = v.elem;
   b.index = v.reg;
@@ -242,6 +260,11 @@ static bool assignment(Parser *p, unsigned id, Span at) {
     return false;
   if (!is(p, &v, b.type))
     return fail(p, 208, v.at, "type mismatch");
+  if (b.type == HEAP) {
+    if (!unify(&p->types, v.elem, b.elem))
+      return fail(p, 208, v.at, "type mismatch");
+    return refill(p, &b, at, &v);
+  }
   if (!store(p, b.index, v.reg, at))
     return false;
   initialize(p, b.index);
@@ -292,7 +315,8 @@ static bool field_store(Parser *p, unsigned id, Span at, const Path *path_) {
    storage it reads until the end of its block. */
 static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
   Bind b = p->bind[id];
-  bool owner_ = b.type == OWN;
+  /* A parameter that owns its buffer may be written like one that borrows. */
+  bool owner_ = b.type == OWN || (b.type == HEAP && !b.lend);
   if (!owner_ && !b.lend)
     return fail(p, 215, at, "cannot write through a read-only view");
   if (owner_ && !b.mut)
@@ -308,6 +332,8 @@ static bool element_store(Parser *p, unsigned id, Span at, const Access *a) {
     return false;
   if (!is(p, &v, b.elem))
     return fail(p, 208, v.at, "type mismatch");
+  if (moved_away(p, &b, at))
+    return false;
   Inst i = {.op = SET, .at = a->at, .elem = fixed(p, b.elem), .n = 3};
   i.arg[0] = b.index;
   i.arg[1] = a->index;
@@ -349,16 +375,24 @@ static bool conditional(Parser *p, unsigned depth) {
   unsigned head = p->block;
   close_block(p, BRANCH, c.reg, at);
   Init before = p->init;
+  Kept owned, kept;
+  save_owners(p, &owned);
   if (!open_block(p, at))
     return false;
   p->ir->blocks[head].to = (uint16_t)p->block;
   if (!block(p, depth + 1))
     return false;
+  /* Without an else the other path owns what it did before. */
+  if (p->nowners && p->live && p->kind != TK_ELSE &&
+      !drop_except(p, &owned, at))
+    return false;
   /* Block 0 is the first entry, so it can never end a branch. */
   unsigned yes = leave(p, at), no = 0;
   Init after = p->init;
+  save_owners(p, &kept);
   bool yes_live = p->live, no_live = true, other = false;
   p->init = before;
+  restore_owners(p, &owned);
   p->live = true;
   if (take(p, TK_ELSE)) {
     other = true;
@@ -373,8 +407,37 @@ static bool conditional(Parser *p, unsigned depth) {
     } else if (!block(p, depth + 1))
       return false;
     no_live = p->live;
+    if (p->nowners && no_live && yes_live && !drop_except(p, &kept, at))
+      return false;
     no = leave(p, at);
   }
+  if (!other && yes_live && keeps_more(p, &kept)) {
+    /* The path around the block releases what the block moved. */
+    if (!open_block(p, at))
+      return false;
+    p->ir->blocks[head].other = (uint16_t)p->block;
+    if (!drop_except(p, &kept, at))
+      return false;
+    other = true;
+    no = leave(p, at);
+  }
+  /* The first branch has ended, so a block of its own releases the rest. */
+  if (other && yes_live && no_live) {
+    Kept both;
+    save_owners(p, &both);
+    restore_owners(p, &kept);
+    if (keeps_more(p, &both)) {
+      if (!open_block(p, at))
+        return false;
+      p->ir->blocks[yes].to = (uint16_t)p->block;
+      if (!drop_except(p, &both, at))
+        return false;
+      p->live = true;
+      yes = leave(p, at);
+    }
+  }
+  if (yes_live && !no_live)
+    restore_owners(p, &kept);
   p->live = yes_live || no_live;
   if (!p->live)
     return true;
@@ -404,36 +467,84 @@ static bool loop(Parser *p, unsigned depth) {
     return false;
   unsigned header = p->block;
   p->ir->blocks[before_loop].to = (uint16_t)header;
+  Kept entry, exit;
+  save_owners(p, &entry);
   Value c;
   if (!condition(p, &c))
     return false;
   unsigned head = p->block;
   close_block(p, BRANCH, c.reg, at);
   Init before = p->init;
+  save_owners(p, &exit);
   if (!open_block(p, at))
     return false;
   p->ir->blocks[head].to = (uint16_t)p->block;
   if (!block(p, depth + 1))
     return false;
+  if (p->live) {
+    /* The next iteration must find what the first one did. */
+    for (unsigned k = 0; k < p->nowners; k++)
+      if (entry.bits[k / 64] >> (k % 64) & 1 && !keeps(p, k))
+        return fail(p, 226, (Span){p->moved[k], p->moved[k] + 4u},
+                    "moved again by the next iteration");
+    if (p->nowners && !drop_except(p, &entry, at))
+      return false;
+  }
   unsigned back = leave(p, at);
   if (back)
     p->ir->blocks[back].to = (uint16_t)header;
   p->init = before;
+  restore_owners(p, &exit);
   p->live = true;
   if (!open_block(p, at))
     return false;
   p->ir->blocks[head].other = (uint16_t)p->block;
   return true;
 }
-static bool result(Parser *p, const Value *v, Span at) {
-  if (!is(p, v, p->returns))
-    return fail(p, 208, v->at, "type mismatch");
+/* Leaves the function: the owners that are left, then the open regions. */
+static bool finish(Parser *p, unsigned value, Span at) {
+  if (p->nowners && !drop_owners(p, 0, at))
+    return false;
   for (unsigned r = p->nopen; r > 0; r--)
     if (!region_mark(p, REGION_EXIT, p->open[r - 1], at))
       return false;
-  close_block(p, RETURN, v->reg, at);
+  close_block(p, RETURN, value, at);
   p->live = false;
   return true;
+}
+/* The first owned buffer returned by a function without a result type settles
+   that it returns one. Later results must agree. */
+static bool owned_result(Parser *p, const Value *v) {
+  Function *f = p->fn;
+  if (p->result == NOTHING_YET) {
+    p->returns = f->returns = HEAP;
+    p->returns_elem = v->elem;
+    f->elem = fixed(p, v->elem);
+    if (!f->elem) {
+      p->returns_elem =
+          variable(&p->types, p->ir->nf, RESULT_ELEMENT, PRIMITIVE);
+      return unify(&p->types, v->elem, p->returns_elem);
+    }
+    return true;
+  }
+  return p->returns == HEAP && unify(&p->types, v->elem, p->returns_elem);
+}
+static bool result(Parser *p, const Value *v, Span at) {
+  if (p->result == NO_VALUE ||
+      !(v->type == HEAP ? owned_result(p, v) : is(p, v, p->returns)))
+    return fail(p, 208, v->at, "type mismatch");
+  p->result = A_VALUE;
+  return finish(p, v->reg, at);
+}
+/* The end of a path that computes nothing: a return without a value, or the
+   closing brace. Only a function that has no result type and returns no value
+   elsewhere may have one, and it then has no result. */
+static bool nothing(Parser *p, Span at) {
+  if (p->result == A_VALUE)
+    return fail(p, 104, p->tok, "expected expression");
+  p->result = NO_VALUE;
+  p->returns = p->fn->returns = UNIT;
+  return finish(p, 0, at);
 }
 static bool reachable(Parser *p) {
   if (p->live)
@@ -457,6 +568,8 @@ static bool statement(Parser *p, unsigned depth) {
   case TK_RETURN: {
     Span at = p->tok;
     advance(p);
+    if (p->kind == '}' && p->result != A_VALUE)
+      return nothing(p, at);
     Value v;
     return expression(p, &v, 0) && result(p, &v, at);
   }
@@ -481,6 +594,8 @@ static bool statement(Parser *p, unsigned depth) {
         return fail(p, 102, at, "unexpected token");
       return field_store(p, id, at, &path_);
     }
+    if (p->kind == '(')
+      return unit_call(p, id, at);
     if (p->kind != '=')
       return fail(p, 102, at, "unexpected token");
     return assignment(p, id, at);
@@ -549,19 +664,44 @@ static bool body(Parser *p) {
       }
     }
     Value v;
-    if (!expression(p, &v, 0) || !result(p, &v, v.at))
+    if (!expression(p, &v, 0))
+      return false;
+    /* A call without a result is a statement. */
+    if (v.type == UNIT)
+      continue;
+    if (!result(p, &v, v.at))
       return false;
     if (!take(p, '}'))
       return fail(p, 105, p->tok, "expected operator or }");
     return true;
   }
-  if (p->live)
-    return fail(p, 104, p->tok, "expected expression");
+  if (p->live && !nothing(p, p->tok))
+    return false;
   advance(p);
   return true;
 }
-/* name, name: type, name: T[] or name: mut T[]. Without a type the uses of the
-   parameter and its callers decide both type and access. */
+/* The word `own` before a type. It is an ordinary name anywhere else, also
+   where a declared type has it. */
+static bool own_word(Parser *p) {
+  if (p->kind != TK_ID || !word(p, "own"))
+    return false;
+  Span at = p->tok;
+  advance(p);
+  if (p->kind == TK_ID)
+    return true;
+  p->tok = at;
+  p->kind = TK_ID;
+  return false;
+}
+/* T[] after `mut` or `own`. */
+static bool elements(Parser *p, unsigned char *elem) {
+  Span where = p->tok;
+  if (!type(p, elem) || !need(p, '[') || !need(p, ']'))
+    return false;
+  return is_primitive(*elem) || fail(p, 221, where, "unsupported element type");
+}
+/* name, name: type, name: T[], name: mut T[] or name: own T[]. Without a type
+   the uses of the parameter and its callers decide both type and access. */
 static bool parameter(Parser *p) {
   Span at = p->tok;
   unsigned id, position = p->fn->arity;
@@ -572,20 +712,30 @@ static bool parameter(Parser *p) {
   if (p->bind[id].type || p->bind[id].nominal)
     return fail(p, 207, at, "duplicate binding");
   if (p->kind == ',' || p->kind == ')') {
-    b.type = variable(&p->types, p->ir->nf, position, ANY);
+    if (p->owned >> position & 1)
+      b.type = i.type = HEAP;
+    else
+      b.type = variable(&p->types, p->ir->nf, position, ANY);
     b.elem = variable(&p->types, p->ir->nf, ELEMENT + position, PRIMITIVE);
     b.lend = true;
     p->fn->inferred |= (uint16_t)(1u << position);
   } else {
     if (!need(p, ':'))
       return false;
-    b.lend = take(p, TK_MUT);
+    bool own = own_word(p);
+    b.lend = !own && take(p, TK_MUT);
     Span where = p->tok;
-    if (!type(p, &i.type))
+    if (own) {
+      if (!elements(p, &i.elem))
+        return false;
+      b.elem = i.elem;
+      i.type = HEAP;
+      b.lend = true;
+    } else if (!type(p, &i.type))
       return false;
-    if (b.lend && p->kind != '[')
+    else if (b.lend && p->kind != '[')
       return need(p, '[');
-    if (take(p, '[')) {
+    else if (take(p, '[')) {
       if (!need(p, ']'))
         return false;
       if (!is_primitive(i.type))
@@ -597,14 +747,14 @@ static bool parameter(Parser *p) {
   }
   if (!push(p, i, &b.index))
     return false;
-  b.root = b.index;
+  b.root = b.type == HEAP ? enroll(p, b.index) : b.index;
   declare(p, id, b);
   return true;
 }
 /* The body has shown which parameters are written or lent on. */
 static void access_modes(Parser *p) {
   for (unsigned x = 0; x < p->fn->arity; x++)
-    if (p->exclusive >> x & 1)
+    if (p->exclusive >> x & 1 && p->ir->ins[p->fn->first + x].type != HEAP)
       p->ir->ins[p->fn->first + x].type = LOAN;
 }
 /* Struct values whose type was open when they were made could not be counted
@@ -745,6 +895,91 @@ static bool declaration(Parser *p) {
   p->bind[id].nominal = (unsigned char)(TYPE_FIRST + k);
   return true;
 }
+/* The parameters, the result type and the body, from just after the name. */
+static bool definition(Parser *p, bool main_name) {
+  IR *r = p->ir;
+  Function *f = p->fn;
+  if (!need(p, '('))
+    return false;
+  while (p->nscope)
+    p->bind[p->scope[--p->nscope]].type = 0;
+  memset(&p->init, 0, sizeof p->init);
+  forget_owners(p, 0);
+  p->nopen = 0;
+  p->live = true;
+  if (!open_block(p, f->name))
+    return false;
+  if (!take(p, ')')) {
+    do {
+      if (f->arity == ARGS)
+        return fail(p, 206, p->tok, "parameter limit");
+      if (!parameter(p))
+        return false;
+      f->arity++;
+    } while (take(p, ','));
+    if (!need(p, ')'))
+      return false;
+  }
+  if (main_name && f->arity)
+    return fail(p, 206, f->name, "main takes no arguments");
+  p->result = A_VALUE;
+  if (take(p, TK_ARROW)) {
+    Span returns = p->tok;
+    bool own = own_word(p);
+    if (own ? !elements(p, &f->elem) : !annotation(p, &f->returns))
+      return false;
+    if (own)
+      f->returns = HEAP;
+    if (main_name && f->returns != U64)
+      return fail(p, 202, returns, "expected u64");
+    p->returns = f->returns;
+    p->returns_elem = f->elem;
+  } else {
+    f->inferred |= 1u << RESULT;
+    if (main_name)
+      p->returns = f->returns = U64;
+    else {
+      p->returns = variable(&p->types, r->nf, RESULT, VALUES);
+      p->result = NOTHING_YET;
+    }
+  }
+  p->exclusive = 0;
+  return body(p);
+}
+/* Reads a definition again each time it turns out to move a parameter that has
+   no type, now as an owner. Every reading finds another one, so there are at
+   most ARGS + 1. What a reading left in the IR is undone. What it settled about
+   earlier functions stays, because the next reading adds the same constraints
+   again, and an earlier function's variable never names a later one's. */
+static bool settled(Parser *p, bool main_name) {
+  IR *r = p->ir;
+  const Function f = *p->fn;
+  const Span tok = p->tok;
+  const unsigned kind = p->kind, terms = r->terms, regions = r->nr,
+                 operands = r->noperands, members = p->members;
+  const uint64_t cells_ = p->cells;
+  p->owned = 0;
+  while (!definition(p, main_name)) {
+    if (!p->again)
+      return false;
+    p->again = false;
+    *p->fn = f;
+    p->tok = tok;
+    p->kind = kind;
+    r->count = f.first;
+    r->nb = f.block;
+    r->ns = f.slot;
+    r->terms = terms;
+    r->nr = regions;
+    r->noperands = operands;
+    p->members = members;
+    p->cells = cells_;
+    p->nheld = 0;
+    p->naming = 0;
+    p->pending = p->parsed = false;
+  }
+  return true;
+}
 static bool function(Parser *p, bool *main_seen) {
   IR *r = p->ir;
   if (r->nf == FUNCS)
@@ -766,48 +1001,11 @@ static bool function(Parser *p, bool *main_seen) {
     return false;
   if (resolve(r, f->symbol) >= 0 || p->bind[f->symbol].nominal)
     return fail(p, 207, f->name, "duplicate function");
-  if (!need(p, '('))
-    return false;
-  while (p->nscope)
-    p->bind[p->scope[--p->nscope]].type = 0;
-  memset(&p->init, 0, sizeof p->init);
-  p->nopen = 0;
-  p->live = true;
-  if (!open_block(p, f->name))
-    return false;
-  if (!take(p, ')')) {
-    do {
-      if (f->arity == ARGS)
-        return fail(p, 206, p->tok, "parameter limit");
-      if (!parameter(p))
-        return false;
-      f->arity++;
-    } while (take(p, ','));
-    if (!need(p, ')'))
-      return false;
-  }
   if (main_name) {
-    if (f->arity)
-      return fail(p, 206, f->name, "main takes no arguments");
     *main_seen = true;
     r->main_id = r->nf;
   }
-  if (take(p, TK_ARROW)) {
-    Span returns = p->tok;
-    if (!annotation(p, &f->returns))
-      return false;
-    if (main_name && f->returns != U64)
-      return fail(p, 202, returns, "expected u64");
-    p->returns = f->returns;
-  } else {
-    f->inferred |= 1u << RESULT;
-    if (main_name)
-      p->returns = f->returns = U64;
-    else
-      p->returns = variable(&p->types, r->nf, RESULT, VALUES);
-  }
-  p->exclusive = 0;
-  if (!body(p))
+  if (!settled(p, main_name))
     return false;
   access_modes(p);
   f->end = r->count;

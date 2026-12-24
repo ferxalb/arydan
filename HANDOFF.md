@@ -38,12 +38,14 @@ For this change:
 
 * Host and target Ubuntu 24 x86_64, GCC and Clang: `cmake -P tooling/gates.cmake` passed in fresh trees with both. Publication check, then fifteen suites in Release and in Debug with ASan, UBSan and leak detection.
 * Differential: 60,000 generated programs with owned buffers agreed between an independent evaluator with its own ownership rules and the interpreter: 30,861 values, 4,752 traps, 24,387 refused for a use after a move or a move during a loan, and 243,542 injected allocation failures. The suite repeats 10,000 and runs 24 natively at `-O0` and `-O2`.
-* Ownership model: the validator agreed with the path-state model on 600,000 random graphs. In the 200,000 of the default run 59,525 are valid, 17,256 of them with an owned buffer. Of about twenty planted defects in the ownership rules, one for each check, all but one were caught by the model or the resource suite. The one that was not only repeats work and changes no verdict.
+* Ownership model: the validator agreed with the path-state model on 1,800,000 random graphs. In the 200,000 of the default run 59,525 are valid, 17,256 of them with an owned buffer. Of about twenty planted defects in the ownership rules, one for each check, all but one were caught by the model or the resource suite. The one that was not only repeats work and changes no verdict.
 * Old against new, compared with 0dfe707: 400,000 source mutations and 400,000 mutations of EryIR over all earlier examples and kernels. All 153,591 cases the old build accepted gave the same result, trap span and C. No verdict on EryIR changed. 1,379 rejected sources report another code or place, all but one of them where a missing result was the first error before.
 * Memcheck: 3,000 mutations, 2,000 flow graphs and 200 generated programs with 768 allocation failures, no error and no leak.
 * Host Ubuntu 24 x86_64, target Linux arm64 under user-mode emulation, not on hardware: core, control, memory, resource, infer, types, flow, mutate (16,000 cases), oom when linked dynamically, and 4,000 generated programs in the interpreter. 60 generated programs and the five resource examples, cross-compiled at `-O2`, matched their expectations. The driver, the CLI script and the native suites were not run there.
-* Performance against 0dfe707: benchmarks/results.md.
-* Not run: macOS on either architecture, Linux arm64 hardware, Windows, coverage-guided fuzzing, model checking.
+* Performance against 0dfe707: benchmarks/results.md. Compilation, interpretation and commands are within 4%. Two validator stages with GCC exceed 5%, one of them partly without explanation. A buffer passed through a call and back costs about 1 nanosecond more than in handwritten C.
+* Review after the change: ownership transfer, release, cleanup after traps and the EryIR 6 rules were read again and probed with 24 further sources in a sanitizer build, eight native traps with counted releases at `-O0` and `-O2`, and 400,000 further EryIR mutations of the resource examples with Clang's sanitizers. No defect was found.
+* Hosted CI runs Ubuntu 24 x86_64 and macOS 15 arm64, each in Release and with sanitizers. The jobs of the commit are the record of what ran there.
+* Not run: macOS x86_64, for which no hosted job exists, Linux arm64 hardware, Windows, coverage-guided fuzzing, model checking.
 
 For version 0.3 and not repeated since:
 
@@ -65,7 +67,7 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 
 ## Dependency-ordered backlog
 
-1. **Recommended next task**: run hosted CI for this change and read its macOS 15 arm64 result, in Release and with sanitizers. Decide whether macOS x86_64 needs a job or leaves the list of primary targets.
+1. **Recommended next task**: decide whether macOS x86_64 and Linux arm64 hardware need hosted jobs or leave the list of primary targets. Neither has evidence for this version beyond emulation of the second.
 2. Close the interpreter regressions of the Type & Data Core: frame setup classifies each instruction on every run, and calls test for struct values.
 3. Move the checkout action to a release that runs on the current action runtime, since the pinned one draws a deprecation warning.
 4. Allow disjoint parts of one storage in one call, through a splitting operation the validator can prove.

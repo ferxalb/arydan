@@ -145,6 +145,13 @@ The emitted C is byte identical to that of 0dfe707 for all 35 earlier examples a
 
 `relay` moves a buffer into a function and back on every iteration. It was repeated with 41 alternating runs of 40 million iterations. Its counterpart in C passes a struct of pointer and length and keeps no record of who owns what. The paired ratio is 1.20 with GCC and 1.16 with Clang, with 14% and 8% more instructions, about 1 nanosecond for each iteration. The difference is the table through which a trap finds the buffers it must release, and the count of live elements and allocations that the budget needs.
 
+### Remaining deviations
+
+* `terms/validate` with GCC is 1.14 times the old time. Three points are added instructions, about half of the rest is placement, and the remainder, below 1 microsecond, has no explanation yet. The file as a whole compiles within 3%.
+* `small/validate` with GCC is 1.09 with equal instruction counts, about 10 nanoseconds.
+* `relay` costs 1.20 (GCC) and 1.16 (Clang) times its counterpart in C, for the reasons above.
+* `churn` with GCC took 1.14 times its counterpart, and as long as the counterpart without index checks. Version 0.3 recorded 1.08 in a repeated measurement. The emitted C is the same as then, so this is not a change of this version. It was not repeated here.
+
 ## Inference and ownership
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is the Type & Data Core, version 0.2, before inference and loans. Each figure is the median of 31 fresh processes per side, alternated and pinned to one processor. "Ratio" is new over old, the median of paired ratios. The machine was noisy: single medians moved by up to 40% between sessions and running one build against itself gave ratios from 0.94 to 1.05. See [how to reproduce](README.md).

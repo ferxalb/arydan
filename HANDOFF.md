@@ -4,7 +4,7 @@ The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-con
 
 ## Last change: Native Execution Core, version 0.7.0
 
-Uncommitted work on top of `937d612`. Decisions are in docs/adr/019-native-backend.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions.
+Work on top of `937d612`. Decisions are in docs/adr/019-native-backend.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions.
 
 Implemented:
 
@@ -30,7 +30,7 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 * The 171 planted defects of tests/defects.cmake are each noticed by a suite, in one complete run on the final sources. Earlier runs had missed a first step of the stack pointer beyond a page and an address of a segment beyond the limit, for want of a test. Both tests were added.
 * Object bytes are the same from GCC, Clang and an arm64 build of Erydan. For the largest program of `bench_scale` the witness's decoder finds the same 964,217 instruction boundaries as a disassembler that shares no code with it.
 * The C backend writes the same bytes and the interpreter gives the same results as 937d612 for all 54 programs in the repository, and 160,000 mutated inputs get the same answer.
-* Speed, size and memory are in benchmarks/results.md. No median of an existing path differs by 5%.
+* Speed, size and memory are in benchmarks/results.md. No median of an existing path differs by 5%. `check` built with GCC is about 3% slower, 0.03 ms for each start, for a reason not found.
 
 Found and fixed by the audit: the check of the linked file accepted segments that the system cannot map, or that share the last page of the code. Such a program would have been published and would have crashed at its start. No wrong code could run. Segments must now lie as docs/internals/native.md says.
 
@@ -38,7 +38,7 @@ Not covered by changed code: changes that need three or more edits at once, func
 
 Found and fixed while qualifying: an addition of zero to a null pointer in native.c, seen only by Clang's UBSan, and three faults that stopped the tests from building or passing on a host that cannot run the target.
 
-Not run: hosted CI, macOS and arm64 hardware. Erydan was cross-compiled for arm64 Linux and the suites `core`, `control`, `native_code`, `witness` and `forged` passed under user-mode emulation. There `erydan build --backend native` refuses with E503 and leaves no file. The suite `oom` passes there when it is linked dynamically. It cannot be linked with `-static`, on x86_64 either and at 937d612 too: it fails at its first program.
+Hosted CI builds and tests each commit on Ubuntu 24 x86_64 and macOS 15 arm64. The macOS jobs run every suite that needs neither the target nor its linker tools and refuse native builds. Not run: arm64 Linux hardware. Erydan was cross-compiled for arm64 Linux and the suites `core`, `control`, `native_code`, `witness` and `forged` passed under user-mode emulation. There `erydan build --backend native` refuses with E503 and leaves no file. The suite `oom` passes there when it is linked dynamically. It cannot be linked with `-static`, on x86_64 either and at 937d612 too: it fails at its first program.
 
 What is trusted, what is not shown and the bounds are listed in docs/internals/native.md and docs/security-model.md. In short: the witness is tested and not verified, its acceptance is a structural check and no proof, and the validator, the account of x86-64 in the witness, the runtime's bytes, the C compiler that built Erydan, the kernel and the processor are trusted.
 

@@ -16,7 +16,7 @@ The sources of the frontend, the validator, the interpreter and the C emitter ar
 | cli/build-O0 | 40.95 / 40.67 | 0.998 (0.990 to 1.003) | 66.98 / 67.58 | 1.007 (0.993 to 1.023) |
 | cli/build-O2 | 73.12 / 73.06 | 1.004 (0.999 to 1.011) | 95.59 / 94.31 | 0.999 (0.976 to 1.015) |
 
-No median differs by 5%. For `check` built with GCC the interval reaches 5.9%, so the GCC rows were measured again with 51 samples: `check` gave 1.005 (0.984 to 1.016) and no command more than that. The first value was noise. Of the 76 in-process stages of `core_bench`, lexing to interpretation, the ratios lie between 0.989 and 1.005 with GCC and between 0.989 and 1.007 with Clang.
+No median differs by 5%. `check` built with GCC is about 3% slower, 0.03 ms for each start: 1.035 (1.025 to 1.059) with 21 samples and 1.031 (1.017 to 1.037) with 41 on the audited sources. A run with 51 samples between them gave 1.005 (0.984 to 1.016). The cause was not found. The stages of `core_bench` do not show it, and Clang builds do not either. On the audited sources the other commands lay between 0.982 and 1.024. Of the 76 in-process stages of `core_bench`, lexing to interpretation, the ratios lie between 0.989 and 1.005 with GCC and between 0.989 and 1.007 with Clang.
 
 The size of `erydan`, not stripped, grew from 198,328 to 275,832 bytes with GCC (39%) and from 182,384 to 263,936 with Clang (45%). That is the native backend with its witness.
 

@@ -84,6 +84,10 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 6. Add bounded evidence replay before removing any check.
 7. Use the snapshot service for lossless body edits, atomic conflict checks and crash recovery.
 
+## Native platform design
+
+docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Nothing in it is implemented or accepted. It changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for it.
+
 ## Experimental AMD64 lowering
 
 See [backend limits](docs/internals/backend.md#experimental-amd64-leaf).

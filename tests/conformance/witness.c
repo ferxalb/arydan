@@ -577,6 +577,44 @@ static void object_file(const Program *p) {
     put(image + 64 + 16, over[k], 8);
     REQUIRE(!matches_object(&o, image, size));
   }
+  /* Files that hold the right code and that no system could start: a segment
+     elsewhere in its page than in the file, at address 0, on the lowest pages,
+     before one that comes earlier in memory, where the stack is, across that
+     limit, or on the last page of the code. */
+  static const uint64_t lost[] = {BASE + 8, 0, 0x1000, UINT64_C(1) << 31};
+  for (unsigned k = 0; k < 4; k++) {
+    put(image + 64 + 16, lost[k], 8);
+    REQUIRE(!matches_object(&o, image, size));
+  }
+  put(image + 64 + 16, BASE, 8);
+  {
+    unsigned char first[56], *a = image + 64, *b = a + 56;
+    memcpy(first, a, 56);
+    memcpy(a, b, 56);
+    memcpy(b, first, 56);
+    REQUIRE(!matches_object(&o, image, size)); /* not in order */
+    uint64_t past = (whole.size + 15) & ~UINT64_C(15);
+    put(b + 8, past, 8);
+    put(b + 16, BASE + AT + past, 8);
+    put(b + 32, 16, 8);
+    put(b + 40, 16, 8);
+    REQUIRE(past % 4096 < 4000 && !matches_object(&o, image, size));
+    put(b + 16, BASE + 2 * AT + past, 8);
+    REQUIRE(matches_object(&o, image, size));
+    static const uint64_t top = UINT64_C(1) << 32;
+    put(b + 8, 0, 8);
+    put(b + 16, top - 4096, 8);
+    REQUIRE(matches_object(&o, image, size));
+    put(b + 16, top, 8);
+    REQUIRE(!matches_object(&o, image, size));
+    put(b + 16, UINT64_C(1) << 46, 8);
+    REQUIRE(!matches_object(&o, image, size));
+    put(b + 8, 4096 - 8, 8);
+    put(b + 16, top - 8, 8);
+    REQUIRE(!matches_object(&o, image, size));
+    memcpy(b, a, 56);
+    memcpy(a, first, 56);
+  }
   put(image + 64 + 16, BASE, 8);
   REQUIRE(matches_object(&o, image, size));
   /* int3 to the end of the page, and nothing else. */

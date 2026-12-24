@@ -65,7 +65,7 @@ The witness shares no code, table or conclusion with the generator. It reads the
 3. **Edges.** A value that a block expects must be in its claimed place on every way in. A branch goes to the start of the block that EryIR names, or to a trap with the code, span and module of the check at hand.
 4. **Convention.** Registers of the caller are changed only if saved, and are restored in order. Nothing survives a call but what the convention preserves. The stack is aligned, taken in touched steps and released whole.
 5. **Object.** The file holds exactly the text that was checked, one relocation for each call with the right target, no symbol from outside and no section that is writable or executable besides. The relocation field was 0 when checked.
-6. **Image.** The linked file is a static executable whose one executable segment is that text with every link resolved, followed at most by `int3`. No segment is writable, the stack is not executable, there is no interpreter and the entry is the runtime's. What is published is a copy of the bytes that passed and not the linker's file.
+6. **Image.** The linked file is a static executable whose one executable segment is that text with every link resolved, followed at most by `int3`. No segment is writable, the stack is not executable, there is no interpreter and the entry is the runtime's. Segments lie as a loader needs them: in ascending order, at the same distance into a page in file and memory, on no page of another segment, above the lowest 64 KiB and below 4 GiB. What is published is a copy of the bytes that passed and not the linker's file.
 
 Terms are equal if they are built alike, and by a short list of rules in check/term.c: operands of commutative operations in any order, the negation of a condition, a power of two as a shift or mask, a remainder as `a - a / b * b`, and a multiplication that stands for a division. The last is accepted only after the witness has worked out the divisor from the multiplier in full width and found the error small enough.
 
@@ -75,6 +75,8 @@ Terms are equal if they are built alike, and by a short list of rules in check/t
 
 * the terms rules, the account of each instruction and of each operation, and the decoder, which are trusted;
 * the 223 bytes of the runtime, which are compared but not interpreted;
+* what else lies in the file on the first and last page of the text. The system maps whole pages, so such bytes can be executable, but no checked instruction leads to them and the runtime ends the process;
+* the stack below a frame of whole pages: up to 4,104 bytes can lie between two touched words, which is safe with the gap of many pages that Linux keeps below a stack and would not be with one of a single page;
 * termination and time, and the depth of the stack, which validation bounds by calls and by names;
 * the kernel's loader, the processor and the file after it is published.
 

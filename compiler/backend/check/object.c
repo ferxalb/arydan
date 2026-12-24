@@ -200,6 +200,21 @@ static bool filled(const File *f, uint64_t at, uint64_t n) {
       return false;
   return true;
 }
+/* Whether the system can map a segment as it stands. It maps whole pages, so
+   the file and the memory must agree on where in a page the segment starts, and
+   one that shared a page with an earlier segment would replace its bytes.
+   `past` is the end of the last segment. */
+static bool mappable(uint64_t offset, uint64_t address, uint64_t taken,
+                     uint64_t *past) {
+  enum { PAGE = 4096, FIRST = 1 << 16 };  /* no process gets the lowest pages */
+  const uint64_t top = UINT64_C(1) << 32; /* well below stack and libraries */
+  uint64_t page = address & ~(uint64_t)(PAGE - 1);
+  if (offset % PAGE != address % PAGE || page < FIRST || page < *past ||
+      address >= top || taken > top - address)
+    return false;
+  *past = address + taken;
+  return true;
+}
 bool witness_image(const unsigned char *object, size_t object_size,
                    const unsigned char *bytes, size_t size) {
   enum { SEGMENT = 1, NOTE = 4, TABLE = 6 };
@@ -213,8 +228,8 @@ bool witness_image(const unsigned char *object, size_t object_size,
            entry = get(&f, 24, 8);
   if (!count || count > SEGMENTS || !within(&f, table, count * PHDR))
     return false;
-  uint64_t low[SEGMENTS], high[SEGMENTS], code = 0;
-  unsigned loads = 0, running = 0, stacks = 0;
+  uint64_t past = 0, code = 0;
+  unsigned running = 0, stacks = 0;
   for (unsigned k = 0; k < count; k++) {
     uint64_t at = table + (uint64_t)k * PHDR, type = get(&f, at, 4),
              flags = get(&f, at + 4, 4), offset = get(&f, at + 8, 8),
@@ -231,14 +246,9 @@ bool witness_image(const unsigned char *object, size_t object_size,
     if (type == NOTE || type == TABLE || type == UINT32_C(0x6474e553))
       continue;
     if (type != SEGMENT || !within(&f, offset, stored) || stored != taken ||
-        address > UINT64_MAX - taken ||
+        !mappable(offset, address, taken, &past) ||
         (flags | PT_RUNS) != (PT_READ | PT_RUNS))
       return false;
-    for (unsigned j = 0; j < loads; j++)
-      if (address < high[j] && low[j] < address + taken)
-        return false;
-    low[loads] = address;
-    high[loads++] = address + taken;
     if (!(flags & PT_RUNS))
       continue;
     if (taken < o.text.size || entry < address || entry - address != begin ||

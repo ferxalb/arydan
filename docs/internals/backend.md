@@ -42,6 +42,14 @@ The generated hosted main invokes the entry, prints the full result with PRIu64 
 
 A backend takes validated EryIR, an explicit target and an output. Compare candidates on matched trap cases and cold builds before adoption.
 
+## Experimental AMD64 leaf
+
+`emit_x64_body` takes a validated Program and a caller-owned stream. It writes AT&T assembly for a single parameterless main with one return block. The caller supplies the text section and symbol. The result is in RAX under the System V AMD64 calling convention. Each definition gets a distinct caller-saved register, up to nine. There are no calls or stack slots.
+
+Only u64 literals, wrapping addition, subtraction and multiplication, and binary AND, OR and XOR qualify. Unsupported programs return false before output. Discard output on a false return or a stream flush or close error.
+
+It stays because include/erydan/ery.h has declared it since version 0.5. No command uses it, no witness checks its text and the native backend shares nothing with it. New code should call `emit_native`. Only a maintainer may withdraw it.
+
 ## The other backend
 
 [Native backend](native.md) describes the emitter of machine code for scalar programs. It shares nothing with this one but EryIR.

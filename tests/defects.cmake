@@ -26,9 +26,9 @@ function(step)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
 set(direct compose hostile separate flow modules)
-set(code forged witness native_code oom direct driver)
+set(code forged witness native_code oom direct driver mutants)
 set(targets compose_test hostile_test separate_test flow_test modules_test
-  compose_generated generated_tool native_test witness_test forged_test driver_test
+  compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test erydan)
 file(MAKE_DIRECTORY "${work}/cases")
 # Sets `failed` to the first suite that fails, or to nothing. The suites are those
@@ -317,7 +317,10 @@ plant(${f} "if (flags & PT_RUNS)
         return false;" "")
 plant(${f} "stored != taken" "false")
 plant(${f} "(flags | PT_RUNS) != (PT_READ | PT_RUNS)" "false")
-plant(${f} "address < high[j] && low[j] < address + taken" "address == high[j] && !low[j]")
+plant(${f} "offset % PAGE != address % PAGE" "offset % PAGE > address % PAGE")
+plant(${f} "page < FIRST" "false")
+plant(${f} "page < *past" "address < *past")
+plant(${f} "address >= top || taken > top - address" "(address >= top && taken > top - address)")
 plant(${f} "entry - address != begin" "false")
 plant(${f} "if (running != 1 || stacks != 1)" "if (running != 1)")
 plant(${f} "!same(&o, &f, code, done, at)" "false")

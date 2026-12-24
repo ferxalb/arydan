@@ -113,6 +113,8 @@ unsigned functions(const Program *);
 Signature signature(const Program *, unsigned function); /* in call order */
 bool evaluate(const Program *, uint64_t *, Error *);
 bool emit_c(const Program *, FILE *);
+/* Experimental System V AMD64 assembly body for a validated main. */
+bool emit_x64_body(const Program *, FILE *);
 /* A machine that native code can be made for. Every part is stated, and nothing
    is taken from the host. */
 typedef enum { ISA_X86_64 = 1, ISA_AARCH64 } Isa;

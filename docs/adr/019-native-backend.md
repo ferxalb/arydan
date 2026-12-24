@@ -36,4 +36,4 @@ The code is slower than that of an optimizing C compiler. Measurements are in [r
 
 The witness and the generator must both learn each new operation. Storage, owned buffers and structs need a memory model in the witness before they can be generated, which is the next step and larger than this one.
 
-The experimental emitter of assembly text, which handled one block of wrapping `u64` arithmetic, is removed. Its cases are compiled and run by the new suites.
+The experimental emitter of assembly text, which handled one block of wrapping `u64` arithmetic, stays as `emit_x64_body`, because the public header declares it. It is not part of this backend and nothing builds on it.

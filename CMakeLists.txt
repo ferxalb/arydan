@@ -32,6 +32,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c
   interpreter/eval.c interpreter/owning.c compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
+  compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/term.c
   compiler/backend/check/machine.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
@@ -166,6 +167,14 @@ if(BUILD_TESTING)
     target_compile_definitions(driver_test PRIVATE
       HOST_CC="$<TARGET_FILE:driver_test>" TOOL_DEADLINE_MS=1000)
     if(direct)
+      add_executable(mutant_test tests/conformance/mutant.c)
+      target_link_libraries(mutant_test PRIVATE ery)
+      target_include_directories(mutant_test PRIVATE compiler)
+      add_test(NAME mutants COMMAND mutant_test $<TARGET_FILE:erydan>
+        ${CMAKE_CURRENT_BINARY_DIR})
+      set_tests_properties(mutants PROPERTIES TIMEOUT 170)
+    endif()
+    if(direct)
       # The stand-in for the linker starts the real one. Its writes can be cut.
       target_compile_definitions(driver_test PRIVATE
         HOST_LD="$<TARGET_FILE:driver_test>" REAL_LD="${CMAKE_LINKER}" WRAPS_WRITE=1)
@@ -274,5 +283,19 @@ if(BUILD_TESTING)
     add_executable(bench_scale benchmarks/scale.c)
     target_link_libraries(bench_scale PRIVATE ery)
     target_include_directories(bench_scale PRIVATE compiler)
+  endif()
+endif()
+
+if(BUILD_TESTING)
+  add_executable(x64_test tests/conformance/x64.c)
+  target_link_libraries(x64_test PRIVATE ery)
+  add_test(NAME x64_selection COMMAND x64_test)
+  set_tests_properties(x64_selection PROPERTIES TIMEOUT 5)
+  if(native AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND
+     CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+    add_test(NAME x64_native COMMAND ${CMAKE_COMMAND}
+      -Dgenerator=$<TARGET_FILE:x64_test> -Dcc=${CMAKE_C_COMPILER}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/x64.cmake)
+    set_tests_properties(x64_native PROPERTIES TIMEOUT 50)
   endif()
 endif()

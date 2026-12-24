@@ -22,6 +22,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | validator, in compiler/ir | dataflow states and origins (`Flow`) | validator | one call of `validate` | validator.h, `validate` in internal.h |
 | interpreter | registers, slots, buffers and fuel of a run (`Machine`) | interpreter | one run | machine.h, `evaluate` |
 | compiler/backend/c | nothing beyond its position in the output (`Unit`) | backend | one call of `emit_c` | emitter.h, `emit_c` |
+| compiler/backend/x64.c | register selection for a leaf | backend | one call of `emit_x64_body` | `emit_x64_body` |
 | compiler/backend/native | the targets; places, frames and machine instructions of one function (`Work`, `Selection`); text, links and object of a program (`Code`, `Object`) | native backend. The object is the caller's once it is returned | one function, one call of `emit_native`; the object until `free_object` | native.h, `emit_native`, `find_target` |
 | compiler/backend/native/x64 | encodings and the runtime of x86-64 | its files | as above | x64.h, and the functions that native.h declares for it |
 | compiler/backend/check | terms, machine state and the verdict on code, object and image (`Witness`) | witness | one call of `emit_native` or `matches_object` | check.h |
@@ -72,6 +73,7 @@ driver -> include/erydan/ery.h
 compile.c -> frontend -> semantic -> ir
 compile.c -> interpreter -> ir
 driver -> backend/c, backend/native (through ery.h) -> ir
+backend/x64.c -> ir
 backend/native -> backend/check -> ir
 ```
 

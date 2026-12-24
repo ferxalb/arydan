@@ -12,23 +12,29 @@ Implemented:
 * The scalar profile: all integer widths, `bool`, all their operations, slots, control flow, functions of up to eight scalars or without a result, modules and generic instances. Every other program is refused as a whole with E504, every other target with E503.
 * compiler/backend/native: profile, liveness, linear scan, selection, encoding, a runtime of 223 bytes, the object writer. compiler/backend/check: the witness, which decodes the final bytes, follows them beside EryIR and checks the object and the linked file. A refusal is E505 and publishes nothing. The driver publishes a copy of the bytes that passed.
 * The build record version 2 (schemas/build.v2.json). Version 1 is unchanged.
-* Suites `native_code`, `witness`, `forged`, `direct` and `scalar_native_0` to `3`, and more in `driver`, `oom` and tests/defects.cmake. `bench_native` and the option `native` of `bench_scale`.
+* Suites `native_code`, `witness`, `forged`, `mutants`, `direct` and `scalar_native_0` to `3`, and more in `driver`, `oom` and tests/defects.cmake. `bench_native` and the option `native` of `bench_scale`.
 
-Removed: the experimental emitter of AMD64 assembly text (`emit_x64_body`) and its three tests. The new suites cover its cases.
+Kept: `emit_x64_body`, the experimental emitter of AMD64 assembly text, with its tests, because the public header declares it. An earlier state of this change had removed it. The native design planned to drop it once a backend covers its cases, which is now so. That is for a maintainer to decide.
 
-The CI job limit went from 12 to 20 minutes, because each job runs four more long suites. No limit of the product or of a suite was raised.
+The CI job limit went from 12 to 20 minutes, because each job runs more long suites. No limit of the product or of a suite was raised.
 
-File size review: of the changed and new C files only tests/differential/scalar.c (896 lines) passes 700. It has one responsibility, a generator with its own evaluator, and its helpers for running native code are in run.h. The largest new file of the compiler is x64/select.c with 597 lines.
+File size review: of the changed and new C files two pass 700 lines. tests/differential/scalar.c (896) has one responsibility, a generator with its own evaluator, and its helpers for running native code are in run.h. tests/conformance/witness.c (722) has one too, false code, claims and files that the witness must refuse. Runs of what it accepts are in mutant.c. The largest new file of the compiler is x64/select.c with 597 lines.
 
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
-* `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 29 suites in each of the four builds, no suite over its limit.
+* `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 32 suites in each of the four builds, no suite over its limit.
 * 100,000 generated scalar programs in each Release build agree between the evaluator of the test, the interpreter, the C backend and native code, trap codes, spans and modules included. 1,000 of them, 250 per suite, go through complete `erydan build` runs. Sanitizer builds do 20,000 and 200.
-* 5,345,682 direct calls at the limits of every type agree. 573,124 changed programs were offered to the witness. It accepted 18,064, which are changes without an effect it tracks, and the 50 of those that were run behaved the same. The rest of the accepted were not run.
-* The 168 planted defects of tests/defects.cmake are each noticed by a suite. In the complete run 167 were. The other one, a first step of the stack pointer beyond a page, showed a missing test of the witness. The test was added and that defect was run again alone.
+* 5,345,682 direct calls at the limits of every type agree. 573,124 changed programs were offered to the witness. It accepted 17,764: 50 changes of code, all run and all without effect, and otherwise changes of claims, which leave the code as it is, and of parts of files that a loader ignores.
+* An audit of the witness ran every accepted change apart and against the interpreter. The suite `mutants` tries 2.9 million changes. Four longer campaigns tried 270 million: about 24,900 accepted changes of code and all 58,834 accepted values of header bytes behaved as they must. So did 38,158 of a file from the LLVM linker, and 2,637 accepted changes of an object that the GNU linker still linked.
+* The decoder agreed with an outside disassembler on operation, operands and constants of 2,000,000 random instructions. The equalities of terms held for 42 million built terms with concrete values.
+* The 171 planted defects of tests/defects.cmake are each noticed by a suite, in one complete run on the final sources. Earlier runs had missed a first step of the stack pointer beyond a page and an address of a segment beyond the limit, for want of a test. Both tests were added.
 * Object bytes are the same from GCC, Clang and an arm64 build of Erydan. For the largest program of `bench_scale` the witness's decoder finds the same 964,217 instruction boundaries as a disassembler that shares no code with it.
 * The C backend writes the same bytes and the interpreter gives the same results as 937d612 for all 54 programs in the repository, and 160,000 mutated inputs get the same answer.
 * Speed, size and memory are in benchmarks/results.md. No median of an existing path differs by 5%.
+
+Found and fixed by the audit: the check of the linked file accepted segments that the system cannot map, or that share the last page of the code. Such a program would have been published and would have crashed at its start. No wrong code could run. Segments must now lie as docs/internals/native.md says.
+
+Not covered by changed code: changes that need three or more edits at once, functions beyond those of the suites, more than 48 inputs for each, and other processors than the one at hand. The bytes of the runtime are fixed by comparison and not by such runs.
 
 Found and fixed while qualifying: an addition of zero to a null pointer in native.c, seen only by Clang's UBSan, and three faults that stopped the tests from building or passing on a host that cannot run the target.
 

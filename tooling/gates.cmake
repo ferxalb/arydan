@@ -13,9 +13,9 @@ foreach(mode release sanitizer)
   gate("${CMAKE_COMMAND}" --build "${dir}" --parallel 4)
   # The longest suites are steps of their own so that each fits the step limit.
   gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure
-    -E "^(memory_native|resource_native|compose_native|typed_native|modules_native|mutate|native_code|witness|scalar_native_[0-3])$")
+    -E "^(memory_native|resource_native|compose_native|typed_native|modules_native|mutate|mutants|native_code|witness|scalar_native_[0-3])$")
   foreach(suite memory_native resource_native compose_native typed_native modules_native
-      mutate native_code witness scalar_native_0 scalar_native_1 scalar_native_2 scalar_native_3)
+      mutate mutants native_code witness scalar_native_0 scalar_native_1 scalar_native_2 scalar_native_3)
     gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure -R "^${suite}$")
   endforeach()
 endforeach()

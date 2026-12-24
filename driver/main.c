@@ -8,20 +8,27 @@
 #include "modules.h"
 #endif
 #ifdef HOST_CC
-bool native(const Program *, const char *, char *level);
+#include "build.h"
+#endif
+#ifdef HOST_LD
+#include "sha256.h"
 #endif
 typedef struct {
-  const char *out; /* NULL unless building */
-  char *level;     /* the optimization flag given to the C compiler */
-  bool record;     /* print the build record */
+  const char *out;    /* NULL unless building */
+  char *level;        /* the optimization flag given to the C compiler */
+  bool record;        /* print the build record */
+  bool direct;        /* machine code instead of C */
+  const char *target; /* its name, as given */
 } Build;
-/* Options after `build FILE --backend c --out PATH`, each at most once. */
+/* Options after the output of a build, each at most once. Only the C compiler
+   has levels. */
 static bool options(int argc, char **argv, Build *b) {
   bool chosen = false;
-  for (int k = 7; k < argc; k++) {
+  for (int k = b->direct ? 9 : 7; k < argc; k++) {
     if (!strcmp(argv[k], "--json") && !b->record)
       b->record = true;
-    else if (!strcmp(argv[k], "--opt") && !chosen && k + 1 < argc) {
+    else if (!strcmp(argv[k], "--opt") && !b->direct && !chosen &&
+             k + 1 < argc) {
       chosen = true;
       ++k;
       if (!strcmp(argv[k], "0"))
@@ -33,8 +40,42 @@ static bool options(int argc, char **argv, Build *b) {
   }
   return true;
 }
+/* Machine code, linked for this host. Nothing exists at the output unless every
+   step and check succeeded. */
+static int build_direct(const Program *p, const Build *b,
+                        const Source *sources) {
+  Error e = {503, {0, 0}, "native target is unknown", 0};
+  const Target *t = find_target(b->target);
+  Object o;
+  if (!t || !emit_native(p, t, &o, &e))
+    return report(e, sources);
+#ifdef HOST_LD
+  Linked linked = link_native(&o, b->out);
+  if (linked == LINK_DONE && b->record) {
+    char digest[65];
+    sha256_hex(o.bytes, o.size, digest);
+    printf(
+        "{\"backend\":\"native\",\"kind\":\"build\",\"object\":{\"bytes\":%zu,"
+        "\"sha256\":\"%s\"},\"ok\":true,\"target\":\"%s\",\"version\":2}\n",
+        o.size, digest, t->name);
+  }
+  free_object(&o);
+  if (linked == LINK_DONE)
+    return 0;
+  if (linked == LINK_REFUSED)
+    e = (Error){505, {0, 0}, "linked program failed its independent check", 0};
+  else
+    e = (Error){501, {0, 0}, "native build failed or destination exists", 0};
+#else
+  free_object(&o);
+  e = (Error){503, {0, 0}, "no linker for this native target on this host", 0};
+#endif
+  return report(e, sources);
+}
 static int execute(const Program *p, const char *cmd, const Build *b,
                    const Source *sources, unsigned version) {
+  if (b->out && b->direct)
+    return build_direct(p, b, sources);
   if (b->out) {
 #ifdef HOST_CC
     if (native(p, b->out, b->level)) {
@@ -75,13 +116,17 @@ static int execute(const Program *p, const char *cmd, const Build *b,
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.6.0");
+    puts("erydan 0.7.0");
     return 0;
   }
   Build how = {.level = "-O2"};
-  bool build = argc >= 7 && !strcmp(argv[1], "build") &&
-               !strcmp(argv[3], "--backend") && !strcmp(argv[4], "c") &&
-               !strcmp(argv[5], "--out") && options(argc, argv, &how);
+  how.direct = argc >= 5 && !strcmp(argv[4], "native");
+  bool build =
+      argc >= 7 && !strcmp(argv[1], "build") && !strcmp(argv[3], "--backend") &&
+      (how.direct ? argc >= 9 && !strcmp(argv[5], "--target") &&
+                        !strcmp(argv[7], "--out")
+                  : !strcmp(argv[4], "c") && !strcmp(argv[5], "--out")) &&
+      options(argc, argv, &how);
   /* Inspection stays at version 1 unless a caller asks for a later one. */
   bool detailed = argc == 6 && !strcmp(argv[1], "inspect") &&
                   !strcmp(argv[3], "--json") && !strcmp(argv[4], "--schema") &&
@@ -110,8 +155,10 @@ int main(int argc, char **argv) {
   int bad = ferror(in);
   if (fclose(in) || bad)
     return report(e, NULL);
-  if (build)
-    how.out = argv[6];
+  if (build) {
+    how.out = argv[how.direct ? 8 : 6];
+    how.target = argv[6];
+  }
   unsigned version = detailed ? (unsigned)(argv[5][0] - '0') : 1;
   /* A file that imports nothing is compiled as it is. One whose head cannot be
      read is too, and the compiler reports why. */
@@ -151,7 +198,7 @@ int main(int argc, char **argv) {
   free(l);
   return status;
 #else
-  return report((Error){14, at[0], "module loading unsupported on this host", 0},
-                &one);
+  return report(
+      (Error){14, at[0], "module loading unsupported on this host", 0}, &one);
 #endif
 }

@@ -1,0 +1,211 @@
+/* Validated EryIR to a relocatable object. Each function is analyzed, placed,
+   selected and encoded, and then read back by the witness before the next one
+   starts, so the workspace is that of the largest function. Nothing leaves here
+   that the witness refused. */
+#include "backend/native/native.h"
+#include <stdlib.h>
+#include <string.h>
+enum { ALIGN = 16, FILL = 0xcc };
+bool code_reserve(Code *c, uint32_t bytes, uint32_t links) {
+  /* Both counts of what is there are far below 2^31. */
+  uint64_t need = (uint64_t)c->size + bytes + ALIGN,
+           link_need = (uint64_t)c->nlinks + links;
+  if (need > TEXT_MOST) {
+    c->full = true;
+    return false;
+  }
+  if (need > c->room) {
+    uint64_t room = c->room ? (uint64_t)c->room * 2 : 4096;
+    room = room < need ? need : room > TEXT_MOST ? TEXT_MOST : room;
+    unsigned char *grown = realloc(c->text, (size_t)room);
+    if (!grown)
+      return false;
+    c->text = grown;
+    c->room = (uint32_t)room;
+  }
+  if (link_need > c->link_room) {
+    /* A link takes 5 bytes of text, so this stays below TEXT_MOST too. */
+    uint64_t room = c->link_room ? (uint64_t)c->link_room * 2 : 256;
+    room = room < link_need ? link_need : room;
+    Link *grown = realloc(c->links, (size_t)room * sizeof *grown);
+    if (!grown)
+      return false;
+    c->links = grown;
+    c->link_room = (uint32_t)room;
+  }
+  return true;
+}
+/* One allocation for the arrays of Work, sized to the largest function. */
+static void *workspace(Work *w) {
+  const IR *p = w->p;
+  size_t registers = 0, values = 0, blocks = 0, slots = 0, rows = 0;
+  for (unsigned k = 0; k < p->nf; k++) {
+    const Function *f = &p->f[k];
+    size_t n = f->end - f->first, s = f->slot_end - f->slot,
+           b = f->block_end - f->block, row = b * ((n + s + 63) / 64);
+    registers = n > registers ? n : registers;
+    slots = s > slots ? s : slots;
+    values = n + s > values ? n + s : values;
+    blocks = b > blocks ? b : blocks;
+    rows = row > rows ? row : rows;
+  }
+  enum { BY_VALUE = 13 };
+  size_t words = BY_VALUE * values + slots + (registers + 1) +
+                 (2 * registers + 3) + 2 * (blocks + 1);
+  /* The limits of a function keep this below 16 MiB. */
+  uint64_t *space = malloc(2 * rows * sizeof(uint64_t) +
+                           words * sizeof(uint32_t) + values + 1);
+  if (!space)
+    return NULL;
+  w->live = space;
+  w->kill = space + rows;
+  uint32_t *at = (uint32_t *)(void *)(w->kill + rows);
+  uint32_t **by_value[BY_VALUE] = {
+      &w->uses,   &w->last,  &w->home, &w->same, &w->dense, &w->from,  &w->to,
+      &w->weight, &w->place, &w->hint, &w->near, &w->next,  &w->global};
+  for (unsigned k = 0; k < BY_VALUE; k++, at += values)
+    *by_value[k] = at;
+  w->seen = at;
+  w->calls = w->seen + slots;
+  w->head = w->calls + registers + 1;
+  w->nest = w->head + 2 * registers + 3;
+  w->offset = w->nest + blocks + 1;
+  w->role = (unsigned char *)(w->offset + blocks + 1);
+  return space;
+}
+static void begin(const Observer *o, Stage stage) {
+  if (o && o->begin)
+    o->begin(o->context, stage);
+}
+static bool function(Work *w, Selection *s, Witness *witness, Code *c,
+                     unsigned k, Observer *o, Error *e) {
+  begin(o, STAGE_ANALYZE);
+  analyze(w, k);
+  begin(o, STAGE_ALLOCATE);
+  allocate(w, &x64_registers);
+  begin(o, STAGE_SELECT);
+  if (!x64_select(s, w)) {
+    e->code = 505;
+    return false;
+  }
+  begin(o, STAGE_ENCODE);
+  uint32_t start = c->start[k] = c->size, first = c->nlinks;
+  if (!x64_encode(s, w, c))
+    return false;
+  begin(o, STAGE_CHECK);
+  uint32_t nlinks = c->nlinks - first;
+  for (uint32_t n = first; n < c->nlinks; n++)
+    c->links[n].at -= start;
+  Claim claim = {.code = c->text + start,
+                 .size = c->size - start,
+                 .links = c->links + first,
+                 .nlinks = nlinks,
+                 .block = w->offset,
+                 .place = w->place,
+                 .global = w->global,
+                 .nglobal = w->nglobal,
+                 .live = w->live,
+                 .words = w->words};
+  if (o) {
+    for (unsigned v = 0; v < w->values; v++)
+      o->values += w->role[v] == ROLE_PLACE;
+    o->spilled += w->spills;
+    if (o->claimed)
+      o->claimed(o->context, k, &claim);
+  }
+  if (!witness_function(witness, k, &claim)) {
+    if (o)
+      o->reason = witness_reason(witness);
+    *e = (Error){505, w->f->name, "native code failed its independent check",
+                 w->f->module};
+    return false;
+  }
+  for (uint32_t n = first; n < c->nlinks; n++)
+    c->links[n].at += start;
+  c->end[k] = c->size;
+  while (c->size % ALIGN) /* there is room: see code_reserve */
+    c->text[c->size++] = FILL;
+  return true;
+}
+static bool finish(const IR *p, Code *c, Object *out, Observer *o, Error *e) {
+  Text t = {
+      .start = c->start, .end = c->end, .nf = p->nf, .main_id = p->main_id};
+  begin(o, STAGE_OBJECT);
+  if (!x64_runtime(c, p->main_id, &t.entry, &t.trap))
+    return false;
+  t.text = c->text;
+  t.size = c->size;
+  t.links = c->links;
+  t.nlinks = c->nlinks;
+  if (!write_elf(&t, &out->bytes, &out->size))
+    return false;
+  begin(o, STAGE_CHECK);
+  if (!witness_object(&t, out->bytes, out->size)) {
+    e->code = 505;
+    return false;
+  }
+  return true;
+}
+bool emit_observed(const Program *program, const Target *target, Object *out,
+                   Error *e, Observer *o) {
+  const IR *p = &program->ir;
+  *out = (Object){0};
+  *e = (Error){0};
+  if (!target || !target->supported || target->isa != ISA_X86_64 ||
+      target->abi != ABI_SYSV_AMD64 || target->system != OS_LINUX ||
+      target->object != OBJECT_ELF64 ||
+      target->features != FEATURE_X86_64_BASELINE ||
+      target->runtime != RUNTIME_LINUX_PROCESS) {
+    *e = (Error){503, {0, 0}, "native target is not supported", 0};
+    return false;
+  }
+  if (!in_profile(program, e))
+    return false;
+  Layout layout;
+  layout_all(p, &layout);
+  Work w = {.p = p, .layout = &layout};
+  Code c = {0};
+  void *space = workspace(&w);
+  Selection *s = selection_open(p);
+  Witness *witness = witness_open(p, &layout);
+  c.start = malloc(2 * (size_t)p->nf * sizeof *c.start);
+  /* Both parts of `c` exist from here on, though the first functions may add no
+     links. */
+  bool ok = space && s && witness && c.start && code_reserve(&c, 0, 1);
+  if (ok)
+    c.end = c.start + p->nf;
+  for (unsigned k = 0; ok && k < p->nf; k++)
+    ok = function(&w, s, witness, &c, k, o, e);
+  ok = ok && finish(p, &c, out, o, e);
+  begin(o, STAGES);
+  if (!ok) {
+    free(out->bytes);
+    *out = (Object){0};
+    if (e->code == 505)
+      *e = (Error){505, e->at, "native code failed its independent check",
+                   e->at.end ? module_source(program, e->source) : 0};
+    else if (c.full)
+      *e = (Error){504, {0, 0}, "native code exceeds its size limit", 0};
+    else
+      *e = (Error){4, {0, 0}, "allocation failed", 0};
+  }
+  free(space);
+  selection_close(s);
+  witness_close(witness);
+  free(c.text);
+  free(c.links);
+  free(c.start);
+  return ok;
+}
+bool emit_native(const Program *program, const Target *target, Object *out,
+                 Error *e) {
+  return emit_observed(program, target, out, e, NULL);
+}
+bool matches_object(const Object *object, const unsigned char *image,
+                    size_t size) {
+  return witness_image(object->bytes, object->size, image, size);
+}
+void free_object(Object *object) {
+  free(object->bytes);
+  *object = (Object){0};
+}

@@ -1,6 +1,6 @@
 # Evidence policy
 
-Only syntax, entry/type checking, EryIR structure and dynamic evaluation exist. A successful check produces no proof record.
+Only syntax, entry/type checking, EryIR structure, the structural check of native code and dynamic evaluation exist. A successful check produces no proof record.
 
 | Independent gate | Scope and evidence required in future profiles |
 | --- | --- |
@@ -16,4 +16,4 @@ The planned [validation schema](../../schemas/validation.v1.json) binds revision
 
 Future obligations use explicit fixed-width operations and trap paths. Bounds on loops, heap or inputs restrict claims to those bounds. Record model, solver and options, query digest, limits, result and certificate or replay witness. Distrust hints until checked. Check satisfiability of assumptions and reject vacuous claims. A solver without an independent certificate checker enters the trusted base.
 
-A possible native pilot accepts one relocation-free x86-64 leaf of at most 128 bytes with register-only arithmetic, no calls, no memory, no indirect transfers except the specified return, and no cycles. Independently decode all bytes, reject unknown instructions and alternate entries, check return and preserved registers, and compare modeled value/trap behavior to EryIR. Bind to the final byte range and entry ABI. This leaves loader, surrounding code, timing and hardware outside the claim.
+The [witness of the native backend](native.md#witness) covers part of the last row. It decodes the final bytes of every function, checks instructions, memory, convention and control flow, and compares values and traps with EryIR in terms. It reads the object and the linked file back. Its verdict is a condition of the build and is not recorded as evidence: it names no assumptions, has no certificate and is not PROVED in the sense above. The loader, the runtime's bytes, timing and hardware are outside its claim.

@@ -1,6 +1,8 @@
 # Host and target
 
-Host means where erydan runs. Target means where its artifact runs. The current C driver selects the configured compiler's default native target. It forwards no cross flags. No target selector exists. Disable native invocation for CMake cross builds. A future descriptor must independently name ISA and features, OS, byte order, pointer width, ABI, object format, linker, SDK and runtime/import profile.
+Host means where erydan runs. Target means where its artifact runs. The C backend uses the configured compiler's default target and takes no `--target`. The native backend always states its target. Disable native invocation for CMake cross builds.
+
+## C backend
 
 | Intended target | ABI and artifact | Evidence |
 | --- | --- | --- |
@@ -11,5 +13,21 @@ Host means where erydan runs. Target means where its artifact runs. The current 
 | macOS arm64 | Darwin arm64, Mach-O, libSystem | hosted CI job in Release and with sanitizers, both passed for version 0.3. For later versions see the jobs of the commit |
 | wasm32 | Wasm module, explicit imports or WASI | design only |
 | Freestanding | board-specific calling convention, image and entry | design only |
+
+## Native backend
+
+A target of `--backend native` names architecture, convention, system, object format, processor features and runtime together. The pointer width is 64 bits and the byte order little-endian in all of them.
+
+| `--target` | Convention, object, runtime | State |
+| --- | --- | --- |
+| `x86_64-linux` | System V AMD64, ELF64, baseline features, `write` and `exit_group` | supported for the [scalar profile](native.md#scalar-profile). Built and executed on Linux x86_64 of its own architecture, without emulation |
+| `aarch64-linux` | AAPCS64, ELF64 | named, refused with E503 |
+| `x86_64-macos` | System V AMD64, Mach-O | named, refused with E503 |
+| `aarch64-macos` | AAPCS64 of Darwin, Mach-O | named, refused with E503 |
+| any other name | | unknown, refused with E503 |
+
+The object for a target is the same on every host, and the library emits it on all of them. Linking needs a host that is the target, so a driver built for another host refuses `x86_64-linux` too, with E503. No emulator is part of any evidence for this backend.
+
+## Requirements of others
 
 Windows needs wide paths, explicit argument quoting, job limits and atomic output publication. Wasm needs explicit checked add and trap imports. Freestanding requires a specified result sink and startup code. None inherits hosted stdout by default.

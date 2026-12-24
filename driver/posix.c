@@ -2,17 +2,18 @@
 #define _DARWIN_C_SOURCE
 #endif
 #define _POSIX_C_SOURCE 200809L
-#include "erydan/ery.h"
+#include "build.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-/* The driver test builds with a short deadline and a stand-in compiler. */
+/* The driver test builds with a short deadline and a stand-in for each tool. */
 #ifndef TOOL_DEADLINE_MS
 #define TOOL_DEADLINE_MS 30000
 #endif
@@ -21,7 +22,7 @@ static long long milliseconds(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
-/* Waits for the compiler until the deadline. The child and its descendants hold
+/* Waits for a tool until the deadline. The child and its descendants hold
    the write end of a pipe, so the last of them to exit wakes poll at once. A
    descendant that stays behind cannot delay the result: the child is checked at
    least every 10 ms. After end of file, or without a pipe, the checks back off
@@ -59,7 +60,8 @@ static bool await(pid_t child, int wake) {
   }
   return false;
 }
-static bool tool(const char *dir, char *level) {
+/* Starts a tool in the scratch directory with these arguments and no more. */
+static bool tool(const char *dir, char **args) {
   /* Kept above the standard streams, so that nothing writes to it by
      accident. Without it the wait still works. */
   int ends[2], wake = -1, held = -1;
@@ -80,11 +82,8 @@ static bool tool(const char *dir, char *level) {
   if (!child) {
     if (setpgid(0, 0) || chdir(dir))
       _exit(126);
-    /* These are the flags the build record reports. */
-    char *args[] = {HOST_CC, "-std=c17", level, "unit.c",
-                    "-o",    "program",  NULL};
     char *env[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", "TMPDIR=.", NULL};
-    execve(HOST_CC, args, env);
+    execve(args[0], args, env);
     _exit(127);
   }
   if (held >= 0)
@@ -95,29 +94,121 @@ static bool tool(const char *dir, char *level) {
   }
   return await(child, wake);
 }
-bool native(const Program *p, const char *out, char *level) {
-  char dir[4096], src[4120], exe[4120];
+/* A private directory beside the output, on the same file system so that a link
+   can publish the result, and the files that a build makes in it. */
+typedef struct {
+  char dir[4096], unit[4120], program[4120], image[4120];
+} Scratch;
+static bool scratch_open(Scratch *s, const char *out, const char *unit) {
   const char *slash = strrchr(out, '/');
   size_t n = slash ? (size_t)(slash - out) + 1 : 0;
-  if (n > sizeof dir - sizeof ".ery-XXXXXX")
+  if (n > sizeof s->dir - sizeof ".ery-XXXXXX")
     return false;
-  memcpy(dir, out, n);
-  strcpy(dir + n, ".ery-XXXXXX");
-  if (!mkdtemp(dir))
+  memcpy(s->dir, out, n);
+  strcpy(s->dir + n, ".ery-XXXXXX");
+  if (!mkdtemp(s->dir))
     return false;
-  snprintf(src, sizeof src, "%s/unit.c", dir);
-  snprintf(exe, sizeof exe, "%s/program", dir);
-  FILE *f = fopen(src, "wx");
+  snprintf(s->unit, sizeof s->unit, "%s/%s", s->dir, unit);
+  snprintf(s->program, sizeof s->program, "%s/program", s->dir);
+  snprintf(s->image, sizeof s->image, "%s/image", s->dir);
+  return true;
+}
+static void scratch_close(const Scratch *s) {
+  unlink(s->unit);
+  unlink(s->program);
+  unlink(s->image);
+  rmdir(s->dir);
+}
+bool native(const Program *p, const char *out, char *level) {
+  Scratch s;
+  if (!scratch_open(&s, out, "unit.c"))
+    return false;
+  FILE *f = fopen(s.unit, "wx");
   bool ok = false;
   if (f) {
     ok = emit_c(p, f);
     if (fclose(f))
       ok = false;
-    if (ok)
-      ok = tool(dir, level) && link(exe, out) == 0;
+    /* These are the flags the build record reports. */
+    char *args[] = {HOST_CC, "-std=c17", level, "unit.c",
+                    "-o",    "program",  NULL};
+    ok = ok && tool(s.dir, args) && link(s.program, out) == 0;
   }
-  unlink(src);
-  unlink(exe);
-  rmdir(dir);
+  scratch_close(&s);
   return ok;
 }
+#ifdef HOST_LD
+/* A new file with exactly these bytes. */
+static bool save(const char *path, mode_t mode, const unsigned char *bytes,
+                 size_t n) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+  if (fd < 0)
+    return false;
+  while (n) {
+    ssize_t done = write(fd, bytes, n);
+    if (done < 0 && errno == EINTR)
+      continue;
+    if (done <= 0)
+      break;
+    bytes += done;
+    n -= (size_t)done;
+  }
+  return !close(fd) && !n;
+}
+/* A regular file of at most `most` bytes, or NULL. */
+static unsigned char *load(const char *path, size_t most, size_t *n) {
+  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0)
+    return NULL;
+  struct stat st;
+  unsigned char *bytes = NULL;
+  size_t size = 0, have = 0;
+  if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
+      (uintmax_t)st.st_size <= most) {
+    size = (size_t)st.st_size;
+    bytes = malloc(size);
+  }
+  while (bytes && have < size) {
+    ssize_t got = read(fd, bytes + have, size - have);
+    if (got < 0 && errno == EINTR)
+      continue;
+    if (got <= 0)
+      break;
+    have += (size_t)got;
+  }
+  close(fd);
+  if (have < size) {
+    free(bytes);
+    return NULL;
+  }
+  *n = size;
+  return bytes;
+}
+/* Links an object into a static program. The linker is not believed: its output
+   is read back and compared with the object, and what is published is a copy of
+   the bytes that passed. */
+Linked link_native(const Object *o, const char *out) {
+  enum { HEADERS = 1 << 20 }; /* what a linker may add: headers and symbols */
+  Scratch s;
+  if (!scratch_open(&s, out, "unit.o"))
+    return LINK_FAILED;
+  Linked result = LINK_FAILED;
+  char *args[] = {
+      HOST_LD, "-m",          "elf_x86_64", "-static",       "-nostdlib",
+      "-z",    "noexecstack", "-z",         "separate-code", "--build-id=none",
+      "-e",    "_start",      "-o",         "program",       "unit.o",
+      NULL};
+  size_t n;
+  unsigned char *image = NULL;
+  if (save(s.unit, 0600, o->bytes, o->size) && tool(s.dir, args) &&
+      (image = load(s.program, o->size + HEADERS, &n))) {
+    if (!matches_object(o, image, n))
+      result = LINK_REFUSED;
+    else if (save(s.image, 0777, image, n) && link(s.image, out) == 0)
+      result = LINK_DONE;
+  }
+  free(image);
+  scratch_close(&s);
+  return result;
+}
+#endif

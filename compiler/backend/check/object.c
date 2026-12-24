@@ -1,0 +1,262 @@
+/* The files around the code: the relocatable object,
+   and the executable that a linker made of it. Both are read as hostile bytes,
+   with every offset checked, by a reader that shares nothing with the writer.
+ */
+#include "backend/check/check.h"
+#include <string.h>
+enum {
+  EHDR = 64,
+  SHDR = 64,
+  PHDR = 56,
+  RELA = 24,
+  SYM = 24,
+  SECTIONS = 16, /* the most that either file is allowed */
+  SEGMENTS = 16,
+  X86_64 = 62,
+  RELOCATABLE = 1,
+  EXECUTABLE = 2,
+  PLT32 = 4
+};
+enum { PROGBITS = 1, SYMTAB = 2, STRTAB = 3, RELOCATIONS = 4 };
+enum { WRITABLE = 1, ALLOCATED = 2, RUNS = 4, INFO_LINK = 0x40 };
+enum { PT_RUNS = 1, PT_READ = 4 };
+typedef struct {
+  const unsigned char *at;
+  size_t n;
+} File;
+static uint64_t get(const File *f, uint64_t at, unsigned bytes) {
+  uint64_t v = 0;
+  for (unsigned k = 0; k < bytes; k++)
+    v |= (uint64_t)f->at[at + k] << (8 * k);
+  return v;
+}
+/* Whether `n` bytes from `at` lie in the file. */
+static bool within(const File *f, uint64_t at, uint64_t n) {
+  return at <= f->n && n <= f->n - at;
+}
+static bool header(const File *f, unsigned type) {
+  static const unsigned char ident[16] = {0x7f, 'E', 'L', 'F', 2, 1, 1};
+  return f->n >= EHDR && !memcmp(f->at, ident, sizeof ident) &&
+         get(f, 16, 2) == type && get(f, 18, 2) == X86_64 &&
+         get(f, 20, 4) == 1 && !get(f, 48, 4) && get(f, 52, 2) == EHDR;
+}
+typedef struct {
+  uint64_t name, type, flags, address, offset, size, link, info, align, entry;
+} Section;
+static Section section(const File *f, uint64_t table, unsigned k) {
+  uint64_t at = table + (uint64_t)k * SHDR;
+  return (Section){get(f, at, 4),      get(f, at + 4, 4),  get(f, at + 8, 8),
+                   get(f, at + 16, 8), get(f, at + 24, 8), get(f, at + 32, 8),
+                   get(f, at + 40, 4), get(f, at + 44, 4), get(f, at + 48, 8),
+                   get(f, at + 56, 8)};
+}
+/* The parts of the object that matter, found and bounded. */
+typedef struct {
+  File f;
+  Section text, links, symbols;
+  uint32_t text_index;
+} Relocatable;
+static bool named(const File *f, const Section *names, uint64_t at,
+                  const char *want) {
+  size_t n = strlen(want) + 1;
+  return at <= names->size && n <= names->size - at &&
+         !memcmp(f->at + names->offset + at, want, n);
+}
+static bool open_object(Relocatable *o, const unsigned char *bytes,
+                        size_t size) {
+  *o = (Relocatable){.f = {bytes, size}};
+  const File *f = &o->f;
+  if (!header(f, RELOCATABLE) || get(f, 24, 8) || get(f, 32, 8) ||
+      get(f, 54, 2) || get(f, 56, 2) || get(f, 58, 2) != SHDR)
+    return false;
+  uint64_t table = get(f, 40, 8), count = get(f, 60, 2), names = get(f, 62, 2);
+  if (!count || count > SECTIONS || !within(f, table, count * SHDR) ||
+      names >= count)
+    return false;
+  Section strings = section(f, table, (unsigned)names), all[SECTIONS];
+  if (strings.type != STRTAB || !within(f, strings.offset, strings.size))
+    return false;
+  bool stack = false;
+  unsigned texts = 0, tables = 0, relocations = 0, symbols = 0;
+  for (unsigned k = 0; k < count; k++) {
+    Section s = all[k] = section(f, table, k);
+    if (!k) {
+      if (s.type || s.flags || s.size)
+        return false;
+      continue;
+    }
+    if (!within(f, s.offset, s.size) || s.address)
+      return false;
+    if (s.flags & RUNS) {
+      if (s.type != PROGBITS || s.flags != (ALLOCATED | RUNS) || s.align != 16)
+        return false;
+      o->text = s;
+      o->text_index = k;
+      texts++;
+    } else if (s.type == PROGBITS) {
+      /* An empty note that says the stack does not run. */
+      if (s.flags || s.size || !named(f, &strings, s.name, ".note.GNU-stack"))
+        return false;
+      stack = true;
+    } else if (s.type == RELOCATIONS) {
+      if (s.flags != INFO_LINK || s.entry != RELA || s.size % RELA)
+        return false;
+      o->links = s;
+      relocations = k;
+      tables++;
+    } else if (s.type == SYMTAB) {
+      if (s.flags || s.entry != SYM || s.size % SYM || symbols)
+        return false;
+      o->symbols = s;
+      symbols = k;
+    } else if (s.type != STRTAB || s.flags)
+      return false;
+  }
+  return stack && texts == 1 && tables == 1 && symbols && relocations &&
+         o->links.link == symbols && o->links.info == o->text_index &&
+         o->symbols.link < count && all[o->symbols.link].type == STRTAB;
+}
+/* Where a symbol of the text lies. The first symbol is empty and no other may
+   be undefined, so nothing from outside can be linked in. */
+static bool symbol(const Relocatable *o, uint64_t k, uint64_t *value) {
+  if (!k || k >= o->symbols.size / SYM)
+    return false;
+  uint64_t at = o->symbols.offset + k * SYM;
+  *value = get(&o->f, at + 8, 8);
+  return get(&o->f, at + 6, 2) == o->text_index && *value < o->text.size;
+}
+/* The one global symbol. */
+static bool start(const Relocatable *o, uint64_t *value) {
+  uint64_t n = o->symbols.size / SYM;
+  if (n < 2 || o->symbols.info != n - 1)
+    return false;
+  for (uint64_t k = 1; k < n; k++) {
+    unsigned info = (unsigned)get(&o->f, o->symbols.offset + k * SYM + 4, 1);
+    /* A function, local but for the last. */
+    if (info != (k + 1 < n ? 0x02u : 0x12u) || !symbol(o, k, value))
+      return false;
+  }
+  return true;
+}
+/* The k-th relocation: a call, whose field is filled with S - P - 4. */
+static bool relocation(const Relocatable *o, uint64_t k, uint64_t *at,
+                       uint64_t *target) {
+  uint64_t r = o->links.offset + k * RELA;
+  *at = get(&o->f, r, 8);
+  return get(&o->f, r + 8, 4) == PLT32 &&
+         get(&o->f, r + 16, 8) == UINT64_MAX - 3 &&
+         symbol(o, get(&o->f, r + 12, 4), target) && *at < o->text.size &&
+         o->text.size - *at >= 4;
+}
+bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
+  Relocatable o;
+  uint64_t entry, at, target;
+  if (!open_object(&o, bytes, size) || o.text.size != t->size ||
+      memcmp(bytes + o.text.offset, t->text, t->size) ||
+      o.links.size / RELA != t->nlinks || !start(&o, &entry) ||
+      entry != t->entry)
+    return false;
+  /* Functions follow one another with only int3 between them, and the runtime
+     follows them. */
+  uint32_t past = 0;
+  for (uint32_t k = 0; k <= t->nf; k++) {
+    uint32_t next = k < t->nf ? t->start[k] : t->entry;
+    if (next < past || next - past >= 16 || next % 16 || next > t->size)
+      return false;
+    for (; past < next; past++)
+      if (t->text[past] != 0xcc)
+        return false;
+    if (k < t->nf)
+      past = t->end[k];
+  }
+  /* The runtime calls main and nothing else. */
+  if (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||
+      t->links[t->nlinks - 1].at < t->entry ||
+      (t->nlinks > 1 && t->links[t->nlinks - 2].at >= t->entry))
+    return false;
+  for (uint32_t k = 0; k < t->nlinks; k++) {
+    const Link *l = &t->links[k];
+    if (l->target != LINK_TRAP && l->target >= t->nf)
+      return false;
+    if (!relocation(&o, k, &at, &target) || at != l->at ||
+        target != (l->target == LINK_TRAP ? t->trap : t->start[l->target]))
+      return false;
+  }
+  return true;
+}
+/* The bytes from `from` to `to` of the text are unchanged. */
+static bool same(const Relocatable *o, const File *image, uint64_t base,
+                 uint64_t from, uint64_t to) {
+  return from <= to && !memcmp(o->f.at + o->text.offset + from,
+                               image->at + base + from, (size_t)(to - from));
+}
+/* What a linker may put after the text to end its page: int3, which nothing in
+   the text leads to. */
+static bool filled(const File *f, uint64_t at, uint64_t n) {
+  if (n >= 4096)
+    return false;
+  while (n--)
+    if (get(f, at++, 1) != 0xcc)
+      return false;
+  return true;
+}
+bool witness_image(const unsigned char *object, size_t object_size,
+                   const unsigned char *bytes, size_t size) {
+  enum { SEGMENT = 1, NOTE = 4, TABLE = 6 };
+  Relocatable o;
+  File f = {bytes, size};
+  uint64_t begin;
+  if (!open_object(&o, object, object_size) || !start(&o, &begin) ||
+      !header(&f, EXECUTABLE) || get(&f, 54, 2) != PHDR)
+    return false;
+  uint64_t table = get(&f, 32, 8), count = get(&f, 56, 2),
+           entry = get(&f, 24, 8);
+  if (!count || count > SEGMENTS || !within(&f, table, count * PHDR))
+    return false;
+  uint64_t low[SEGMENTS], high[SEGMENTS], code = 0;
+  unsigned loads = 0, running = 0, stacks = 0;
+  for (unsigned k = 0; k < count; k++) {
+    uint64_t at = table + (uint64_t)k * PHDR, type = get(&f, at, 4),
+             flags = get(&f, at + 4, 4), offset = get(&f, at + 8, 8),
+             address = get(&f, at + 16, 8), stored = get(&f, at + 32, 8),
+             taken = get(&f, at + 40, 8);
+    if (type == UINT32_C(0x6474e551)) { /* PT_GNU_STACK */
+      if (flags & PT_RUNS)
+        return false;
+      stacks++;
+      continue;
+    }
+    /* Notes and the table itself tell the kernel nothing that matters here. An
+       interpreter, dynamic linking or thread storage would. */
+    if (type == NOTE || type == TABLE || type == UINT32_C(0x6474e553))
+      continue;
+    if (type != SEGMENT || !within(&f, offset, stored) || stored != taken ||
+        address > UINT64_MAX - taken ||
+        (flags | PT_RUNS) != (PT_READ | PT_RUNS))
+      return false;
+    for (unsigned j = 0; j < loads; j++)
+      if (address < high[j] && low[j] < address + taken)
+        return false;
+    low[loads] = address;
+    high[loads++] = address + taken;
+    if (!(flags & PT_RUNS))
+      continue;
+    if (taken < o.text.size || entry < address || entry - address != begin ||
+        !filled(&f, offset + o.text.size, taken - o.text.size))
+      return false;
+    code = offset;
+    running++;
+  }
+  if (running != 1 || stacks != 1)
+    return false;
+  uint64_t done = 0, at, target;
+  for (uint64_t k = 0; k < o.links.size / RELA; k++) {
+    if (!relocation(&o, k, &at, &target) || at < done ||
+        !same(&o, &f, code, done, at) ||
+        get(&f, code + at, 4) != ((target - at - 4) & UINT32_MAX))
+      return false;
+    /* A text below 2 GiB keeps every distance in range. */
+    done = at + 4;
+  }
+  return o.text.size <= INT32_MAX && same(&o, &f, code, done, o.text.size);
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.6.0 LANGUAGES C)
+project(erydan VERSION 0.7.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -32,7 +32,14 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c
   interpreter/eval.c interpreter/owning.c compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
-  compiler/backend/x64.c)
+  compiler/backend/check/decode.c compiler/backend/check/term.c
+  compiler/backend/check/machine.c compiler/backend/check/meaning.c
+  compiler/backend/check/witness.c compiler/backend/check/object.c
+  compiler/backend/native/target.c compiler/backend/native/profile.c
+  compiler/backend/native/live.c compiler/backend/native/allocate.c
+  compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
+  compiler/backend/native/x64/runtime.c compiler/backend/native/elf.c
+  compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
@@ -43,6 +50,13 @@ endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
   target_sources(erydan PRIVATE driver/posix.c)
   target_compile_definitions(erydan PRIVATE HOST_CC="${CMAKE_C_COMPILER}")
+  # The native backend needs only a linker, and only for the target that is here.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_LINKER AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
+     CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(direct ON)
+    target_compile_definitions(erydan PRIVATE HOST_LD="${CMAKE_LINKER}")
+  endif()
   set(native ON)
 endif()
 include(CTest)
@@ -84,10 +98,23 @@ if(BUILD_TESTING)
   target_include_directories(separate_test PRIVATE compiler)
   add_test(NAME separate COMMAND separate_test 100000)
   set_tests_properties(separate PROPERTIES TIMEOUT 120)
+  add_executable(native_test tests/conformance/native.c)
+  target_link_libraries(native_test PRIVATE ery)
+  target_include_directories(native_test PRIVATE compiler)
+  add_test(NAME native_code COMMAND native_test)
+  add_executable(witness_test tests/conformance/witness.c)
+  target_link_libraries(witness_test PRIVATE ery)
+  target_include_directories(witness_test PRIVATE compiler)
+  add_test(NAME witness COMMAND witness_test)
+  add_executable(forged_test tests/conformance/forged.c)
+  target_link_libraries(forged_test PRIVATE ery)
+  target_include_directories(forged_test PRIVATE compiler)
+  add_test(NAME forged COMMAND forged_test)
+  set_tests_properties(native_code witness PROPERTIES TIMEOUT 170)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(oom_test tests/conformance/oom.c)
     target_link_libraries(oom_test PRIVATE ery
-      "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free")
+      "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
     target_include_directories(oom_test PRIVATE compiler)
     add_test(NAME oom COMMAND oom_test)
     set_tests_properties(oom PROPERTIES TIMEOUT 120)
@@ -138,6 +165,12 @@ if(BUILD_TESTING)
     target_link_libraries(driver_test PRIVATE ery)
     target_compile_definitions(driver_test PRIVATE
       HOST_CC="$<TARGET_FILE:driver_test>" TOOL_DEADLINE_MS=1000)
+    if(direct)
+      # The stand-in for the linker starts the real one. Its writes can be cut.
+      target_compile_definitions(driver_test PRIVATE
+        HOST_LD="$<TARGET_FILE:driver_test>" REAL_LD="${CMAKE_LINKER}" WRAPS_WRITE=1)
+      target_link_options(driver_test PRIVATE "-Wl,--wrap=write")
+    endif()
     add_test(NAME driver COMMAND driver_test)
     set_tests_properties(driver PROPERTIES TIMEOUT 60)
   endif()
@@ -196,6 +229,29 @@ if(BUILD_TESTING)
     "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/typed.cmake)
   set_tests_properties(typed_native PROPERTIES TIMEOUT 170)
+  add_test(NAME direct COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${direct}
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/direct.cmake)
+  set_tests_properties(direct PROPERTIES TIMEOUT 120)
+  add_executable(scalar_generated tests/differential/scalar.c)
+  target_link_libraries(scalar_generated PRIVATE ery)
+  # Sanitizers slow the generator, the C and the builds, so they get a part.
+  if(SANITIZE)
+    set(scalar_programs 20000)
+    set(scalar_hosted 50)
+  else()
+    set(scalar_programs 100000)
+    set(scalar_hosted 250)
+  endif()
+  foreach(shard RANGE 3)
+    add_test(NAME scalar_native_${shard} COMMAND ${CMAKE_COMMAND}
+      -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:scalar_generated>
+      -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} -Ddirect=${direct}
+      -Dshard=${shard} -Dshards=4 -Dcount=${scalar_programs} -Dunits=8
+      -Dhosted=${scalar_hosted}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/scalar.cmake)
+    set_tests_properties(scalar_native_${shard} PROPERTIES TIMEOUT 170)
+  endforeach()
   if(native)
     add_executable(bench_runner benchmarks/bench.c)
     target_link_libraries(bench_runner PRIVATE ery)
@@ -210,22 +266,13 @@ if(BUILD_TESTING)
         "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
       target_include_directories(core_bench PRIVATE compiler)
     endif()
+    if(direct)
+      add_executable(bench_native benchmarks/native.c)
+      target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
+    endif()
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)
     target_link_libraries(bench_scale PRIVATE ery)
-  endif()
-endif()
-
-if(BUILD_TESTING)
-  add_executable(x64_test tests/conformance/x64.c)
-  target_link_libraries(x64_test PRIVATE ery)
-  add_test(NAME x64_selection COMMAND x64_test)
-  set_tests_properties(x64_selection PROPERTIES TIMEOUT 5)
-  if(native AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND
-     CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
-    add_test(NAME x64_native COMMAND ${CMAKE_COMMAND}
-      -Dgenerator=$<TARGET_FILE:x64_test> -Dcc=${CMAKE_C_COMPILER}
-      -P ${PROJECT_SOURCE_DIR}/tests/differential/x64.cmake)
-    set_tests_properties(x64_native PROPERTIES TIMEOUT 50)
+    target_include_directories(bench_scale PRIVATE compiler)
   endif()
 endif()

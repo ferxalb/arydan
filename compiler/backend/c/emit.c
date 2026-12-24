@@ -291,15 +291,10 @@ bool emit_c(const Program *program, FILE *out) {
   Layout layout;
   if (p->nt)
     layout_all(p, &layout);
-  /* Written only if a register can own a buffer, and then for each. The count
-     is bounded: a struct register has fewer buffers than scalar members. */
-  uint32_t *root = malloc((size_t)p->count * sizeof *root);
-  if (!root)
-    return false;
   Unit u = {.out = out,
             .p = p,
             .layout = &layout,
-            .root = root,
+            .root = NULL,
             .transit = 1,
             .modules = module_count(p)};
   bool structs = false, words = false, typed = false, signs = false;
@@ -314,14 +309,27 @@ bool emit_c(const Program *program, FILE *out) {
     }
   for (unsigned j = 0; j < p->count; j++) {
     const Inst *i = &p->ins[j];
-    if (i->type == HEAP || (u.handles && owned_by(&u, i->type))) {
-      root[j] = u.transit + u.owners;
+    if (i->type == HEAP || (u.handles && owned_by(&u, i->type)))
       u.owners += owned_by(&u, i->type);
-    }
     words |= i->op == ALLOC && i->elem == U64;
     typed |= i->op == ALLOC && i->elem != U64;
     signs |=
         is_signed(i->type) && (i->op == MUL || i->op == DIV || i->op == REM);
+  }
+  uint32_t *root = NULL;
+  if (u.owners) {
+    root = malloc((size_t)p->count * sizeof *root);
+    if (!root)
+      return false;
+    unsigned place = 0;
+    for (unsigned j = 0; j < p->count; j++) {
+      const Inst *i = &p->ins[j];
+      if (i->type == HEAP || (u.handles && owned_by(&u, i->type))) {
+        root[j] = u.transit + place;
+        place += owned_by(&u, i->type);
+      }
+    }
+    u.root = root;
   }
   u.unwind = u.owners ? "ery_unwind();" : p->nr ? "ery_release(0);" : "";
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"

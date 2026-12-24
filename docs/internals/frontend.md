@@ -68,7 +68,7 @@ compiler/frontend/apart.c decides whether two slices of one storage made for the
 
 EryIR carries only decided types. The validator knows nothing of variables and rejects type 0.
 
-A later polymorphic design would keep a function's undecided variables as its scheme when its body ends and give each call fresh copies. `call_function` in compiler/frontend/call.c is the one place where a call obtains a callee's terms. Neither exists today.
+Opt-in polymorphism uses bounded static monomorphization: `generic fn` declarations are skipped until called, then re-parsed per canonical concrete argument key with `instance_body` in compiler/frontend/function.c ([modules and generic functions](../language/modules.md#generic-functions)). Ordinary functions retain one monomorphic signature per module.
 
 ## Owners and functions that return nothing
 

@@ -36,6 +36,8 @@ static bool same_types(const IR *p, const Function *a, const Function *b) {
 /* A name of a module is one type, one function, or one generic with its
    instances. Parameters are checked before this. */
 Verdict valid_identities(const IR *p) {
+  if (p->nt + p->nf <= 1)
+    return IR_VALID;
   unsigned slots = 16;
   while (slots < 2 * (p->nf + p->nt))
     slots *= 2;
@@ -45,10 +47,15 @@ Verdict valid_identities(const IR *p) {
   if (!table)
     return IR_NO_MEMORY;
   uint32_t *chain = table + slots;
+  unsigned specialized = 0;
   Verdict verdict = IR_VALID;
   for (unsigned n = 0; n < p->nt + p->nf && verdict == IR_VALID; n++) {
     bool type = n < p->nt;
     unsigned k = type ? n : n - p->nt;
+    if (!type && p->f[k].specialized && ++specialized > SPECIALIZATIONS) {
+      verdict = IR_INVALID;
+      break;
+    }
     uint32_t module = type ? p->types[k].module : p->f[k].module,
              symbol = type ? p->types[k].symbol : p->f[k].symbol;
     uint32_t at = ((module << 16 ^ symbol) * UINT32_C(2654435761) >> 12) &

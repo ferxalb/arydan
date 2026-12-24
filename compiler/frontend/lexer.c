@@ -9,16 +9,16 @@ bool fail(Parser *p, unsigned code, Span at, const char *msg) {
 static unsigned width(unsigned c) {
   return c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
 }
-bool utf8(Parser *p) {
-  for (unsigned i = 0; i < p->length;) {
-    unsigned c = p->src[i], w = width(c), j = 1;
+static bool utf8_bytes(const unsigned char *src, unsigned length, Error *err) {
+  for (unsigned i = 0; i < length;) {
+    unsigned c = src[i], w = width(c), j = 1;
     if (c < 128) {
       i++;
       continue;
     }
     if (c >= 194 && c <= 244) {
-      while (j < w && i + j < p->length) {
-        unsigned d = p->src[i + j];
+      while (j < w && i + j < length) {
+        unsigned d = src[i + j];
         if (d < 128 || d > 191 ||
             (j == 1 && ((c == 224 && d < 160) || (c == 237 && d >= 160) ||
                         (c == 240 && d < 144) || (c == 244 && d >= 144))))
@@ -26,11 +26,20 @@ bool utf8(Parser *p) {
         j++;
       }
     }
-    if (j != w)
-      return fail(p, 11, (Span){i, i + j}, "invalid UTF-8");
+    if (j != w) {
+      if (!err->code)
+        *err = (Error){11, {i, i + j}, "invalid UTF-8", 0};
+      return false;
+    }
     i += w;
   }
   return true;
+}
+bool utf8(Parser *p) {
+  bool ok = utf8_bytes(p->src, p->length, p->err);
+  if (!ok && p->front)
+    p->err->source = p->front->scope[p->module].source;
+  return ok;
 }
 static bool letter(unsigned c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -40,7 +49,7 @@ bool word(Parser *p, const char *s) {
   return strlen(s) == p->tok.end - p->tok.start &&
          !memcmp(p->src + p->tok.start, s, strlen(s));
 }
-static unsigned keyword(const Parser *p) {
+static unsigned keyword_id(const unsigned char *s, unsigned n) {
   static const struct {
     char text[7];
     unsigned char length;
@@ -51,12 +60,13 @@ static unsigned keyword(const Parser *p) {
       {"return", 6, TK_RETURN}, {"true", 4, TK_TRUE},   {"false", 5, TK_FALSE},
       {"region", 6, TK_REGION}, {"alloc", 5, TK_ALLOC}, {"array", 5, TK_ARRAY},
       {"len", 3, TK_LEN},       {"copy", 4, TK_COPY}};
-  const unsigned char *s = p->src + p->tok.start;
-  unsigned n = p->tok.end - p->tok.start;
   for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
     if (words[i].length == n && !memcmp(s, words[i].text, n))
       return words[i].kind;
   return TK_ID;
+}
+static unsigned keyword(const Parser *p) {
+  return keyword_id(p->src + p->tok.start, p->tok.end - p->tok.start);
 }
 static unsigned pair(unsigned a, unsigned b) {
   switch (a) {
@@ -166,15 +176,11 @@ static bool separate(const Parser *p, unsigned b) {
   return id && (id == p->naming || p->bind[id - 1].type ||
                 here(p, id - 1, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC));
 }
-/* External so that this rare path stays out of the token loop. The end of the
-   number at s[a], whose leading digits stop at the letter s[b].
- */
-unsigned numeral(Parser *p, unsigned a, unsigned b) {
-  const unsigned char *s = p->src;
-  unsigned n = p->length, w = 0;
+static unsigned scan_numeral(const unsigned char *s, unsigned n, unsigned a,
+                             unsigned b, bool *bad) {
+  unsigned w = 0;
   bool prefixed = false;
-  if (separate(p, b))
-    return b;
+  *bad = false;
   if (s[a] == '0' && b == a + 1 && b + 1 < n &&
       ((s[b] == 'x' && hex(s[b + 1])) ||
        (s[b] == 'b' && (s[b + 1] == '0' || s[b + 1] == '1')))) {
@@ -187,6 +193,18 @@ unsigned numeral(Parser *p, unsigned a, unsigned b) {
   if (suffix_at(s, n, b, &w))
     return b + w;
   if (prefixed && b < n && (letter(s[b]) || digit(s[b])))
+    *bad = true;
+  return b;
+}
+/* External so that this rare path stays out of the token loop. The end of the
+   number at s[a], whose leading digits stop at the letter s[b].
+ */
+unsigned numeral(Parser *p, unsigned a, unsigned b) {
+  if (separate(p, b))
+    return b;
+  bool bad;
+  b = scan_numeral(p->src, p->length, a, b, &bad);
+  if (bad)
     fail(p, 218, (Span){a, b + 1}, "malformed integer literal");
   return b;
 }
@@ -365,6 +383,54 @@ bool type(Parser *p, unsigned char *out) {
   advance(p);
   return true;
 }
+/* A single token at the head of a source, matching advance() without a Parser. */
+static bool head_token(const unsigned char *s, unsigned n, unsigned *pos,
+                       unsigned *kind, Span *tok, Error *error) {
+  unsigned a = *pos;
+  while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
+                   s[a] == '\r' || s[a] == '\f'))
+    a++;
+  *tok = (Span){a, a};
+  *kind = 0;
+  if (a == n) {
+    *pos = a;
+    return true;
+  }
+  unsigned c = s[a], b = a + 1, two = 0;
+  if (letter(c)) {
+    while (b < n && (letter(s[b]) || digit(s[b])))
+      b++;
+    *kind = keyword_id(s + a, b - a);
+  } else if (digit(c)) {
+    while (b < n && digit(s[b]))
+      b++;
+    if (b < n && letter(s[b])) {
+      bool bad;
+      b = scan_numeral(s, n, a, b, &bad);
+      if (bad) {
+        *tok = (Span){a, b + 1};
+        *pos = b + 1;
+        *error = (Error){218, *tok, "malformed integer literal", 0};
+        return false;
+      }
+    }
+    *kind = TK_NUM;
+  } else if (b < n && (two = pair(c, s[b])) != 0) {
+    b++;
+    *kind = two;
+  } else if (single(c)) {
+    *kind = c;
+  } else {
+    b = a + width(c);
+    *tok = (Span){a, b};
+    *pos = b;
+    *error = (Error){101, *tok, "unsupported character", 0};
+    return false;
+  }
+  *tok = (Span){a, b};
+  *pos = b;
+  return true;
+}
 /* The names after "import" at the head of a source. "import" is a word only
    there, so it remains an ordinary name everywhere else. */
 bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
@@ -375,31 +441,29 @@ bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
     *error = (Error){1, {0, 0}, "source too large", 0};
     return false;
   }
-  /* No name is interned and nothing is in scope here. */
-  Parser *p = calloc(1, sizeof *p);
-  if (!p) {
-    *error = (Error){4, {0, 0}, "allocation failed", 0};
+  if (!utf8_bytes(source, (unsigned)bytes, error))
     return false;
-  }
-  IR none = {0};
-  p->ir = &none;
-  p->src = source;
-  p->length = (unsigned)bytes;
-  p->err = error;
-  if (utf8(p)) {
-    advance(p);
-    while (!error->code && p->kind == TK_ID && word(p, "import")) {
-      advance(p);
-      if (p->kind != TK_ID)
-        fail(p, 103, p->tok, "expected identifier");
-      else if (*count == MODULES)
-        fail(p, 2, p->tok, "module limit");
-      else {
-        names[(*count)++] = p->tok;
-        advance(p);
-      }
+  unsigned n = (unsigned)bytes, pos = 0;
+  for (;;) {
+    unsigned kind = 0;
+    Span w;
+    if (!head_token(source, n, &pos, &kind, &w, error))
+      return false;
+    if (kind != TK_ID || w.end - w.start != 6 ||
+        memcmp(source + w.start, "import", 6) != 0)
+      break;
+    Span id;
+    if (!head_token(source, n, &pos, &kind, &id, error))
+      return false;
+    if (kind != TK_ID) {
+      *error = (Error){103, id, "expected identifier", 0};
+      return false;
     }
+    if (*count == MODULES) {
+      *error = (Error){2, id, "module limit", 0};
+      return false;
+    }
+    names[(*count)++] = id;
   }
-  free(p);
-  return !error->code;
+  return true;
 }

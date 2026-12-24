@@ -2,19 +2,16 @@
 #include "ir/validator.h"
 #include <stdlib.h>
 #include <string.h>
-/* The type table: contiguous members, earlier field types, unique names and
-   discriminants, and layouts within their limits. Recomputed here, so nothing
-   is trusted from the frontend. */
+/* The type table: contiguous members, earlier field types, unique member names
+   and discriminants, and layouts within their limits. Recomputed here, so
+   nothing is trusted from the frontend. graph.c checks the names of the types
+   themselves. */
 static bool types(const IR *p, Layout *layout) {
   unsigned fields = 0, variants = 0;
   for (unsigned k = 0; k < p->nt; k++) {
     const Type *t = &p->types[k];
-    if (!inside(t->name, p->bytes))
-      return false;
-    for (unsigned j = 0; j < k; j++)
-      if (p->types[j].symbol == t->symbol)
-        return false;
-    if (resolve(p, t->symbol) >= 0 || !t->count)
+    if (t->module >= module_count(p) ||
+        !inside(t->name, module_bytes(p, t->module)) || !t->count)
       return false;
     if (t->kind == STRUCT) {
       if (t->backing || t->first != fields || t->count > MEMBERS ||
@@ -64,26 +61,32 @@ static bool members_fit(const IR *p, const Layout *layout) {
 static bool structure(const IR *p, Flow *o, Layout *layout) {
   if (!types(p, layout))
     return false;
-  unsigned cost[FUNCS], next = 0, block = 0, cell = 0, used = 0;
+  /* By function: instructions it expands to, and the most functions active
+     while it runs. */
+  uint32_t *cost = o->cost, *depth = o->depth;
+  unsigned next = 0, block = 0, cell = 0, used = 0;
   uint64_t elements = 0;
   bool entered[REGIONS + 1] = {false};
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
-    if (!inside(f->name, p->bytes) || resolve(p, f->symbol) != (int)k ||
-        !valid_result(p, f) || f->first != next || f->end < next ||
-        f->end > p->count || f->block != block || f->block_end <= block ||
-        f->block_end > p->nb || f->slot != cell || f->slot_end < cell ||
-        f->slot_end > p->ns || f->arity > ARGS ||
+    if (f->module >= module_count(p))
+      return false;
+    unsigned bytes = module_bytes(p, f->module), operands = used;
+    if (!inside(f->name, bytes) || !valid_result(p, f) || f->first != next ||
+        f->end < next || f->end > p->count || f->end - next > OPS ||
+        f->block != block || f->block_end <= block || f->block_end > p->nb ||
+        f->block_end - block > BLOCKS || f->slot != cell || f->slot_end < cell ||
+        f->slot_end > p->ns || f->slot_end - cell > SLOTS || f->arity > ARGS ||
         f->inferred & ~(((1u << f->arity) - 1) | 1u << ARGS) ||
         f->arity > p->blocks[block].end - next)
       return false;
     for (; cell < f->slot_end; cell++)
       if (!is_value(p, p->slots[cell]) || is_owner(p, layout, p->slots[cell]))
         return false;
-    cost[k] = 1;
+    cost[k] = depth[k] = 1;
     for (; block < f->block_end; block++) {
       const Block *b = &p->blocks[block];
-      if (!inside(b->at, p->bytes) || b->first != next || b->end < next ||
+      if (!inside(b->at, bytes) || b->first != next || b->end < next ||
           b->end > f->end || !valid_block(p, layout, k, b, &used))
         return false;
       for (; next < b->end; next++) {
@@ -91,6 +94,10 @@ static bool structure(const IR *p, Flow *o, Layout *layout) {
         switch (i->op) {
         case CALL:
           cost[k] += cost[i->target];
+          if (depth[i->target] >= depth[k])
+            depth[k] = depth[i->target] + 1;
+          if (depth[k] > CALL_DEPTH)
+            return false;
           break;
         case ARRAY:
         case COPY: {
@@ -99,7 +106,7 @@ static bool structure(const IR *p, Flow *o, Layout *layout) {
           elements += size;
           if (elements > ARRAY_CELLS)
             return false;
-          o->extent[next] = (uint16_t)size;
+          o->extent[next] = (uint32_t)size;
           break;
         }
         case PARAM:
@@ -108,7 +115,7 @@ static bool structure(const IR *p, Flow *o, Layout *layout) {
           /* fallthrough */
         case SLICE:
         case BORROW:
-          o->windows |= UINT64_C(1) << k;
+          o->windows[k] = 1;
           break;
         case REGION_ENTER:
           if (entered[i->target])
@@ -118,11 +125,12 @@ static bool structure(const IR *p, Flow *o, Layout *layout) {
         default:
           break;
         }
+        /* Both terms are at most WORK before the addition. */
         if (++cost[k] > WORK)
           return false;
       }
     }
-    if (next != f->end)
+    if (next != f->end || used - operands > OPERANDS)
       return false;
   }
   for (unsigned r = 1; r <= p->nr; r++)
@@ -131,14 +139,23 @@ static bool structure(const IR *p, Flow *o, Layout *layout) {
   return next == p->count && block == p->nb && cell == p->ns &&
          used == p->noperands && (!p->nt || members_fit(p, layout));
 }
-/* The header bounds every later loop and both workspace sizes. */
+/* The header bounds every later loop and every workspace, and keeps each count
+   inside the room that its table has. */
 static bool header(const IR *p) {
-  return p->bytes <= BYTES && p->nf <= FUNCS && p->main_id < p->nf &&
-         p->count <= OPS && p->nb <= BLOCKS && p->ns <= SLOTS &&
-         p->nr <= REGIONS && p->terms && p->terms <= TERMS && p->nt <= TYPES &&
-         p->nfields <= FIELDS && p->nvariants <= VARIANTS &&
-         p->noperands <= OPERANDS && !p->f[p->main_id].arity &&
-         p->f[p->main_id].returns == U64;
+  if (p->bytes > BYTES || p->nm > MODULES || p->nf > PROGRAM_FUNCS ||
+      p->nf > p->cap.f || p->main_id >= p->nf || p->count > PROGRAM_OPS ||
+      p->count > p->cap.ins || p->nb > PROGRAM_BLOCKS || p->nb > p->cap.blocks ||
+      p->ns > PROGRAM_SLOTS || p->ns > p->cap.slots || p->nr > REGIONS ||
+      p->noperands > PROGRAM_OPERANDS || p->noperands > p->cap.operands ||
+      p->nt > TYPES || p->nfields > FIELDS || p->nvariants > VARIANTS)
+    return false;
+  /* An atom takes at least a byte of source. */
+  uint64_t bytes = 0;
+  for (unsigned m = 0; m < module_count(p); m++)
+    bytes += module_bytes(p, m);
+  return p->terms && p->terms <= bytes && p->terms <= (uint64_t)p->nf * TERMS &&
+         !p->f[p->main_id].arity && p->f[p->main_id].returns == U64 &&
+         valid_modules(p);
 }
 static Verdict check(const IR *p, Flow *o) {
   Layout layout;
@@ -152,15 +169,15 @@ static Verdict check(const IR *p, Flow *o) {
   for (unsigned k = 0; k < p->nf; k++) {
     o->f = &p->f[k];
     set_widths(o);
-    size_t need =
-        (size_t)(o->f->block_end - o->f->block) * (o->facts + o->stale);
+    size_t need = (size_t)(o->f->block_end - o->f->block) *
+                  (o->facts + o->stale);
     if (need > words)
       words = need;
   }
   uint64_t *scratch = malloc(words * sizeof *scratch);
   if (!scratch)
     return IR_NO_MEMORY;
-  Verdict verdict = IR_VALID;
+  Verdict verdict = valid_identities(p);
   for (unsigned k = 0; k < p->nf && verdict == IR_VALID; k++) {
     o->f = &p->f[k];
     set_widths(o);
@@ -174,10 +191,11 @@ static Verdict check(const IR *p, Flow *o) {
 Verdict check_ir(const IR *p) {
   if (!header(p))
     return IR_INVALID;
-  size_t ops = p->count, blocks = p->nb;
+  size_t ops = p->count, blocks = p->nb, functions = p->nf;
   Flow o = {.p = p};
-  uint16_t *space =
-      calloc(1, (5 * ops + 3 * blocks) * sizeof *space + blocks + 1);
+  uint32_t *space =
+      calloc(1, (5 * ops + 3 * blocks + 2 * functions) * sizeof *space + blocks +
+                    functions + 1);
   if (!space)
     return IR_NO_MEMORY;
   o.root = space;
@@ -188,7 +206,10 @@ Verdict check_ir(const IR *p) {
   o.open = o.extent + ops;
   o.order = o.open + blocks;
   o.stack = o.order + blocks;
-  o.mark = (unsigned char *)(o.stack + blocks);
+  o.cost = o.stack + blocks;
+  o.depth = o.cost + functions;
+  o.mark = (unsigned char *)(o.depth + functions);
+  o.windows = o.mark + blocks;
   Verdict verdict = check(p, &o);
   free(space);
   return verdict;

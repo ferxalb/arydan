@@ -1,5 +1,6 @@
 #ifndef PARSER_H
 #define PARSER_H
+#include "frontend/program.h"
 #include "semantic/infer.h"
 #include <string.h>
 enum {
@@ -41,8 +42,8 @@ enum {
    spells, which no value may reuse. */
 typedef struct {
   uint16_t type, elem;
-  uint16_t index; /* register or slot */
-  uint16_t root;  /* for a slice, the origin it reads. For an owner, its
+  uint32_t index; /* register or slot */
+  uint32_t root;  /* for a slice, the origin it reads. For an owner, its
                      position among the owners */
   unsigned char nominal;
   bool mut : 1;
@@ -59,9 +60,9 @@ typedef struct {
   uint64_t bits[SLOTS / 64];
 } Init;
 typedef struct {
-  uint16_t reg;
+  uint32_t reg;
   uint16_t type, elem;
-  uint16_t root;    /* meaningful for a slice */
+  uint32_t root;    /* meaningful for a slice */
   bool lend, fresh; /* for a slice: of writable storage, made here. For an
                        owner: no binding held it */
   bool owner;       /* whoever receives it has to keep or release it */
@@ -69,13 +70,24 @@ typedef struct {
 } Value;
 typedef struct {
   IR *ir;
+  Frontend *front;
   const unsigned char *src;
+  unsigned length; /* of src */
+  unsigned module;
+  unsigned limit; /* items of the module in reach */
+  unsigned declared; /* functions and generics of the module so far */
+  unsigned ordinal; /* of the current function, which numbers its variables */
+  uint32_t functions[FUNCS]; /* by ordinal */
+  unsigned terms_base, operands_base; /* where the current function began */
+  const Instance *as; /* the instance being read, or NULL */
+  unsigned preset;    /* parameters whose types it gives, by bit */
+  bool wanted;        /* the reading stopped for an instance to be made */
+  Instance want;
+  Span want_at;
   Error *err;
   Span tok;
   unsigned ns, kind;
   unsigned nscope;
-  unsigned members; /* scalar members of struct registers and slots */
-  uint64_t cells;   /* fixed array elements made so far */
   Init init;
   Function *fn;
   unsigned block;
@@ -90,7 +102,7 @@ typedef struct {
   uint16_t open[NEST + 2]; /* regions around the current point */
   /* Storage read by the finished arguments of calls still being parsed. */
   unsigned nheld;
-  uint16_t held[(NEST + 1) * ARGS];
+  uint32_t held[(NEST + 1) * ARGS];
   unsigned exclusive; /* parameters this function writes or lends, by bit */
   unsigned takes;     /* parameters that are owners, by bit */
   /* Parameters without a type that turned out to be owners, by bit. The body is
@@ -109,19 +121,20 @@ typedef struct {
   Span names[SYMS];
   Bind bind[SYMS];
   uint16_t scope[SYMS];    /* names in declaration order */
+  uint16_t global[SYMS];   /* each name's identity in the program */
   Types types;             /* cells are written when a variable opens */
   uint16_t index[INDEXED]; /* by name hash: symbol plus one, 0 empty */
   Layout layout;
-  uint16_t owner[OWNERS]; /* the register of each visible owner */
+  uint32_t owner[OWNERS]; /* the register of each visible owner */
   uint16_t moved[OWNERS]; /* where the last "move" of it starts */
 } Parser;
 /* name[index] or name[low..high], with the name already consumed. */
 typedef struct {
-  uint16_t base, index, high;
+  uint32_t base, index, high;
   bool slice, lend; /* lend: the storage is writable */
   uint16_t elem;
   uint16_t part; /* which buffer of an owning struct, otherwise 0 */
-  uint16_t root; /* the origin */
+  uint32_t root; /* the origin */
   Span at;       /* '[' for an index, '..' for a slice */
 } Access;
 /* name.field.field, with the name already consumed. */
@@ -133,9 +146,11 @@ typedef struct {
 /* An origin names the storage a slice reads: the register of an array, buffer
    or parameter, or of an owning struct with the index of one of its buffers.
    Two origins never share an element. */
-enum { ORIGIN_SHIFT = 12 };
-static inline uint16_t origin_of(unsigned reg, unsigned part) {
-  return (uint16_t)(reg | part << ORIGIN_SHIFT);
+enum { ORIGIN_SHIFT = 24 };
+_Static_assert(PROGRAM_OPS <= 1 << ORIGIN_SHIFT && AGG_BYTES / 16 <= 1 << 8,
+               "an origin fits 32 bits");
+static inline uint32_t origin_of(unsigned reg, unsigned part) {
+  return reg | part << ORIGIN_SHIFT;
 }
 static inline unsigned origin_reg(unsigned origin) {
   return origin & ((1u << ORIGIN_SHIFT) - 1);
@@ -171,13 +186,13 @@ bool member_value(Parser *, unsigned id, Span, const Path *, Value *,
 bool path_opens(const Parser *, const Path *);
 /* The first leaf and the first buffer of the member that a path names. */
 void locate(const Parser *, const Path *, unsigned *leaf, unsigned *part);
-bool push(Parser *, Inst, uint16_t *);
+bool push(Parser *, Inst, uint32_t *);
 bool open_block(Parser *, Span);
 void close_block(Parser *, unsigned term, unsigned value, Span);
 bool initialized(const Parser *, unsigned);
 void initialize(Parser *, unsigned);
-bool new_slot(Parser *, unsigned char type, Span, uint16_t *);
-bool store(Parser *, uint16_t slot, uint16_t value, Span);
+bool new_slot(Parser *, unsigned char type, Span, uint32_t *);
+bool store(Parser *, uint32_t slot, uint32_t value, Span);
 /* The type of a term as an instruction holds it: 0 while it is open, which
    elaborate fills in later. */
 static inline unsigned char fixed(Parser *p, uint16_t term) {
@@ -214,8 +229,8 @@ static inline bool keeps_more(const Parser *p, const Kept *other) {
     more |= p->kept.bits[w] & ~other->bits[w];
   return more;
 }
-uint16_t enroll(Parser *, uint16_t reg);
-bool take_owner(Parser *, const Value *, uint16_t *reg);
+uint16_t enroll(Parser *, uint32_t reg);
+bool take_owner(Parser *, const Value *, uint32_t *reg);
 bool refill(Parser *, const Bind *, Span, const Value *);
 bool replace(Parser *, const Bind *, Span, const Path *, const Value *);
 bool drop_owners(Parser *, unsigned from, Span);
@@ -256,13 +271,17 @@ static inline bool emit_open(Parser *p, Inst i, uint16_t term, Value *out) {
   made(out, term, 0);
   return push(p, i, &out->reg);
 }
-static inline bool load_slot(Parser *p, uint16_t slot, uint16_t term, Span at,
+static inline bool load_slot(Parser *p, uint32_t slot, uint16_t term, Span at,
                              Value *out) {
   return emit_open(p, (Inst){.op = LOAD, .at = at, .target = slot}, term, out);
 }
-/* One more atom or member access. */
+/* `n` more atoms and member accesses, within the budget of one function. */
+static inline bool terms_fit(const Parser *p, unsigned n) {
+  return p->ir->terms - p->terms_base + n <= TERMS;
+}
 static inline bool counted(Parser *p, Span at) {
-  return ++p->ir->terms <= TERMS || fail(p, 2, at, "too many terms");
+  p->ir->terms++;
+  return terms_fit(p, 0) || fail(p, 2, at, "too many terms");
 }
 /* expr.c: what a name stands for, with the name already consumed. */
 bool named(Parser *, unsigned id, Span, Value *, unsigned depth);
@@ -272,17 +291,34 @@ bool length_of(Parser *, Value *, unsigned depth);
 bool reads(Parser *, Value *);
 /* call.c */
 bool new_owner(Parser *, Inst, uint16_t type, uint16_t elem, Value *);
-bool call_function(Parser *, int callee, Span, Value *, unsigned depth);
+/* A call of a function or generic function, with '(' consumed. */
+bool call_function(Parser *, const Item *callee, unsigned module, Span, Value *,
+                   unsigned depth);
 /* types.c */
 bool annotation(Parser *, unsigned char *);
 bool own_word(Parser *);
 bool elements(Parser *, unsigned char *elem);
-bool declaration(Parser *);
+bool declaration(Parser *, bool shared);
 /* storage.c: binds what a fixed array or region buffer initializer makes. */
 bool new_storage(Parser *, unsigned id, bool mut, unsigned char declared_);
 /* statement.c */
 void declare(Parser *, unsigned id, Bind);
 bool body(Parser *);
 /* function.c */
-bool function(Parser *, bool *main_seen);
+bool function(Parser *, bool shared);
+bool instance_body(Parser *, const Generic *);
+/* generic.c */
+bool generic_declaration(Parser *, bool shared);
+bool specialize(Frontend *, const Instance *, Span at, unsigned source);
+/* parser.c */
+Parser *new_parser(Frontend *, unsigned module);
+/* scope.c: names as this point of the module sees them. */
+const Item *here(const Parser *, unsigned id, unsigned kinds);
+bool declare_item(Parser *, Item, unsigned id);
+bool add_name(Parser *, Span, unsigned *id);
+/* With '::' the current token after the name of an imported module: the public
+   item of one of these kinds that follows, and where its name is. */
+const Item *qualified(Parser *, const Item *import, unsigned kinds,
+                      unsigned missing, Span *where);
+bool sees_type(const Parser *, unsigned k);
 #endif

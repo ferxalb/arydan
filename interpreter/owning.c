@@ -122,12 +122,12 @@ bool owning(Machine *m, const Inst *i, unsigned j) {
    for its buffers. Returns how many places there are: at most the scalar
    members that validation bounds, since each is one of those too. */
 unsigned owning_places(const IR *p, const Layout *l, unsigned char *code,
-                       unsigned char mark, uint16_t *first) {
+                       unsigned char mark, uint32_t *first) {
   unsigned parts = 0;
   for (unsigned j = 0; j < p->count; j++) {
     const Inst *i = &p->ins[j];
     unsigned n = buffers_in(p, l, i->type);
-    first[j] = (uint16_t)parts;
+    first[j] = parts;
     parts += n;
     if (i->op == MAKE)
       code[j] = n ? mark : code[j];

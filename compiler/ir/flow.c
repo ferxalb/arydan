@@ -31,18 +31,18 @@ void trace_origins(Flow *o) {
         origin |= (unsigned)i->target << ORIGIN_BITS;
     }
     unsigned root = origin & ORIGIN_REG;
-    o->root[j] = (uint16_t)origin;
+    o->root[j] = origin;
     o->owners |= owner;
     o->loans |= owner || i->type == LOAN;
     if (root != j) {
       o->view_next[j] = o->view_head[root];
-      o->view_head[root] = (uint16_t)j;
+      o->view_head[root] = j;
     }
     /* A root comes first, so its own home is already decided. */
     const Inst *from = &p->ins[root];
     if (from->op == ALLOC && region(p, from->target)) {
       o->region_next[j] = o->region_head[from->target];
-      o->region_head[from->target] = (uint16_t)j;
+      o->region_head[from->target] = j;
     }
   }
 }
@@ -51,7 +51,7 @@ void set_widths(Flow *o) {
   unsigned registers = f->end - f->first;
   o->slots = registers;
   o->facts = (registers + (f->slot_end - f->slot) + 63) / 64;
-  o->stale = o->windows >> (f - o->p->f) & 1 ? (registers + 63) / 64 : 0;
+  o->stale = o->windows[f - o->p->f] ? (registers + 63) / 64 : 0;
 }
 /* A write to storage makes every window made from it unusable until remade. The
    other buffers of the same struct are other storage. */
@@ -106,7 +106,7 @@ static OUTLINE void replaced(const Flow *o, uint64_t *set, const Inst *i) {
     written(o, set + o->facts, base | k << ORIGIN_BITS);
 }
 /* Applies one instruction to the facts and the innermost open region. */
-static bool step(Flow *o, uint64_t *set, uint16_t *open, unsigned j) {
+static bool step(Flow *o, uint64_t *set, uint32_t *open, unsigned j) {
   const Inst *i = &o->p->ins[j];
   unsigned first = o->f->first;
   switch (i->op) {
@@ -199,9 +199,9 @@ static bool order(Flow *o) {
       e++;
     if (e < edges) {
       o->mark[next[e]] = 1;
-      o->stack[top++] = (uint16_t)next[e];
+      o->stack[top++] = next[e];
     } else {
-      o->order[--left] = (uint16_t)x;
+      o->order[--left] = x;
       top--;
     }
   }
@@ -234,7 +234,7 @@ static inline bool ready(const Flow *o, const uint64_t *set,
     a = 1;
   /* A MAKE names its operands in the pool. n is zero wherever the union holds a
      value instead. */
-  const uint16_t *arg = i->op == MAKE ? &o->p->operands[i->arg[0]] : i->arg;
+  const uint32_t *arg = i->op == MAKE ? &o->p->operands[i->arg[0]] : i->arg;
   for (; a < i->n; a++)
     if (!has(set, arg[a] - first) || (stale && has(stale, arg[a] - first)))
       return false;
@@ -242,7 +242,7 @@ static inline bool ready(const Flow *o, const uint64_t *set,
 }
 /* Runs one block over a state, in which every operand must be usable where it
    is used. */
-static bool walk(Flow *o, const Block *b, uint64_t *set, uint16_t *open) {
+static bool walk(Flow *o, const Block *b, uint64_t *set, uint32_t *open) {
   const Function *f = o->f;
   const Inst *ins = o->p->ins;
   const uint64_t *stale = o->stale ? set + o->facts : NULL;
@@ -316,7 +316,7 @@ bool valid_paths(Flow *o, uint64_t *scratch) {
         continue;
       o->mark[x] = REACHED;
       const Block *b = &p->blocks[f->block + x];
-      uint16_t state = o->open[x];
+      uint32_t state = o->open[x];
       memcpy(out, scratch + (size_t)x * width, width * sizeof *out);
       if (!walk(o, b, out, &state))
         return false;

@@ -1,6 +1,18 @@
-/* Functions: parameters, signatures and the repeated reading of a definition
-   whose body shows that a parameter without a type is an owner. */
+/* Functions: parameters, signatures and the repeated reading of a definition,
+   either because its body shows that a parameter without a type is an owner or
+   because it calls an instance of a generic that does not exist yet. */
 #include "frontend/parser.h"
+/* A parameter whose type the instance gives. It is read like one without a type
+   whose type is known from the start. */
+static void preset(Parser *p, unsigned x, Inst *i, Bind *b) {
+  i->type = p->as->type[x];
+  i->elem = p->as->elem[x];
+  b->type = i->type;
+  b->elem = i->elem;
+  b->owner = owns(&p->types, b->type);
+  b->lend = true;
+  p->fn->inferred |= (uint16_t)(1u << x);
+}
 /* name, name: type, name: T[], name: mut T[] or name: own T[]. Without a type
    the uses of the parameter and its callers decide both type and access. */
 static bool parameter(Parser *p) {
@@ -12,16 +24,19 @@ static bool parameter(Parser *p) {
     return false;
   if (p->bind[id].type || p->bind[id].nominal)
     return fail(p, 207, at, "duplicate binding");
-  if (p->kind == ',' || p->kind == ')') {
+  if ((p->kind == ',' || p->kind == ')') && p->preset >> position & 1)
+    preset(p, position, &i, &b);
+  else if (p->kind == ',' || p->kind == ')') {
     b.owner = p->owned >> position & 1;
     if (b.owner && !p->owning)
       b.type = i.type = HEAP;
     else
-      b.type = variable(&p->types, p->ir->nf, position,
+      b.type = variable(&p->types, p->ordinal, position,
                         b.owner     ? OWNED
                         : p->owning ? ANY | OWNING
                                     : ANY);
-    b.elem = variable(&p->types, p->ir->nf, ELEMENT + position, PRIMITIVE);
+    b.elem =
+        variable(&p->types, p->ordinal, ELEMENT + position, PRIMITIVE);
     b.lend = true;
     p->fn->inferred |= (uint16_t)(1u << position);
   } else {
@@ -67,7 +82,6 @@ static void access_modes(Parser *p) {
 }
 /* The parameters, the result type and the body, from just after the name. */
 static bool definition(Parser *p, bool main_name) {
-  IR *r = p->ir;
   Function *f = p->fn;
   if (!need(p, '('))
     return false;
@@ -110,7 +124,7 @@ static bool definition(Parser *p, bool main_name) {
     if (main_name)
       p->returns = f->returns = U64;
     else {
-      p->returns = variable(&p->types, r->nf, RESULT, VALUES);
+      p->returns = variable(&p->types, p->ordinal, RESULT, VALUES);
       p->result = NOTHING_YET;
     }
   }
@@ -125,8 +139,8 @@ static bool found_owners(Parser *p, bool complete) {
   if (!p->owning)
     return false;
   for (unsigned x = 0; x < p->fn->arity; x++)
-    if ((p->fn->inferred & ~p->owned) >> x & 1) {
-      uint16_t term = term_of(p->ir->nf, x);
+    if ((p->fn->inferred & ~p->owned & ~p->preset) >> x & 1) {
+      uint16_t term = term_of(p->ordinal, x);
       if (owns(&p->types, term))
         p->owned |= 1u << x;
       else if (complete)
@@ -134,73 +148,130 @@ static bool found_owners(Parser *p, bool complete) {
     }
   return p->owned != before;
 }
-/* Reads a definition again each time it turns out that a parameter without a
-   type is an owner, now as one. What the last reading reported does not count.
-   Every reading finds another one, so there are at most ARGS + 1. What a
-   reading left in the IR is undone. What it settled about earlier functions
-   stays, because the next reading adds the same constraints again, and an
-   earlier function's variable never names a later one's. */
-static bool settled(Parser *p, bool main_name) {
+/* Puts the function that is about to be read after those there are. */
+static bool place(Parser *p, const Function *proto) {
   IR *r = p->ir;
-  const Function f = *p->fn;
+  if (r->nf >= PROGRAM_FUNCS)
+    return fail(p, 2, proto->name, "program function limit");
+  if (!ir_grow((void **)&r->f, &r->cap.f, r->nf + 1, sizeof *r->f))
+    return fail(p, 4, proto->name, "allocation failed");
+  p->fn = &r->f[r->nf];
+  *p->fn = *proto;
+  p->fn->first = r->count;
+  p->fn->block = r->nb;
+  p->fn->slot = r->ns;
+  p->terms_base = r->terms;
+  p->operands_base = r->noperands;
+  return true;
+}
+/* Reads a definition again each time it turns out that a parameter without a
+   type is an owner, now as one, or that it calls an instance that is missing,
+   once that is made. What the last reading reported does not count. There are
+   at most ARGS readings of the first kind and SPECIALIZATIONS of the second.
+   What a reading left in the IR is undone. What it settled about earlier
+   functions stays, because the next reading adds the same constraints again,
+   and an earlier function's variable never names a later one's. */
+static bool settled(Parser *p, const Function *proto, bool main_name) {
+  IR *r = p->ir;
   const Span tok = p->tok;
-  const unsigned kind = p->kind, terms = r->terms, regions = r->nr,
-                 operands = r->noperands, members = p->members;
-  const uint64_t cells_ = p->cells;
+  const unsigned kind = p->kind;
   p->owned = 0;
   for (;;) {
+    if (!place(p, proto))
+      return false;
+    const unsigned count = r->count, nb = r->nb, ns = r->ns, terms = r->terms,
+                   regions = r->nr, operands = r->noperands,
+                   members = p->front->members;
+    const uint64_t cells_ = p->front->cells;
     bool complete = definition(p, main_name);
-    if (!found_owners(p, complete) && !p->again)
+    bool wanted = p->wanted;
+    if (!wanted && !found_owners(p, complete) && !p->again)
       return complete;
-    p->again = false;
+    p->again = p->wanted = false;
     *p->err = (Error){0};
-    *p->fn = f;
     p->tok = tok;
     p->kind = kind;
-    r->count = f.first;
-    r->nb = f.block;
-    r->ns = f.slot;
+    r->count = count;
+    r->nb = nb;
+    r->ns = ns;
     r->terms = terms;
     r->nr = regions;
     r->noperands = operands;
-    p->members = members;
-    p->cells = cells_;
+    p->front->members = members;
+    p->front->cells = cells_;
     p->nheld = 0;
     p->naming = 0;
     p->pending = p->parsed = false;
+    /* The instance comes before its caller, which starts again after it. */
+    if (wanted && !specialize(p->front, &p->want, p->want_at,
+                              p->front->scope[p->module].source))
+      return false;
   }
 }
-bool function(Parser *p, bool *main_seen) {
+static bool add(Parser *p, const Function *proto, bool main_name) {
   IR *r = p->ir;
-  if (r->nf == FUNCS)
-    return fail(p, 2, p->tok, "function limit");
-  Span start = p->tok;
-  if (!need(p, TK_FN))
-    return false;
-  if (r->nf && !p->kind)
-    return fail(p, 102, start, "incomplete declaration");
-  Function *f = &r->f[r->nf];
-  *f = (Function){0};
-  f->name = p->tok;
-  f->first = r->count;
-  f->block = r->nb;
-  f->slot = r->ns;
-  p->fn = f;
-  bool main_name = word(p, "main");
-  if (!name(p, &f->symbol))
-    return false;
-  if (resolve(r, f->symbol) >= 0 || p->bind[f->symbol].nominal)
-    return fail(p, 207, f->name, "duplicate function");
-  if (main_name) {
-    *main_seen = true;
-    r->main_id = r->nf;
-  }
-  if (!settled(p, main_name))
+  if (!settled(p, proto, main_name))
     return false;
   access_modes(p);
+  Function *f = p->fn;
   f->end = r->count;
   f->block_end = r->nb;
   f->slot_end = r->ns;
   r->nf++;
   return true;
+}
+bool function(Parser *p, bool shared) {
+  IR *r = p->ir;
+  if (p->declared == FUNCS)
+    return fail(p, 2, p->tok, "function limit");
+  Span start = p->tok;
+  if (!need(p, TK_FN))
+    return false;
+  if (p->declared && !p->kind)
+    return fail(p, 102, start, "incomplete declaration");
+  Function f = {.name = p->tok,
+                .module = (uint16_t)p->module,
+                .shared = shared};
+  bool main_name = word(p, "main");
+  unsigned id;
+  if (!name(p, &id))
+    return false;
+  if (here(p, id, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC) ||
+      p->bind[id].nominal)
+    return fail(p, 207, f.name, "duplicate function");
+  if (main_name && p->module + 1 != module_count(r))
+    return fail(p, 230, f.name, "main belongs to the root module");
+  f.symbol = p->global[id];
+  if (!add(p, &f, main_name))
+    return false;
+  unsigned k = r->nf - 1;
+  if (main_name)
+    r->main_id = k;
+  Item item = {.at = f.name,
+               .index = k,
+               .kind = ITEM_FUNCTION,
+               .ordinal = (unsigned char)p->ordinal,
+               .shared = shared};
+  p->functions[p->ordinal++] = k;
+  p->declared++;
+  return declare_item(p, item, id);
+}
+/* The one function that an instance adds, after any it needs in turn. */
+bool instance_body(Parser *p, const Generic *g) {
+  p->tok = (Span){g->name.start, g->name.start};
+  advance(p);
+  Function f = {.name = p->tok,
+                .module = (uint16_t)p->module,
+                .shared = g->shared,
+                .specialized = true};
+  unsigned id;
+  if (!name(p, &id))
+    return false;
+  f.symbol = p->global[id];
+  if (!add(p, &f, false))
+    return false;
+  p->functions[0] = p->ir->nf - 1;
+  Span open;
+  return elaborate(&p->types, p->ir, p->functions, 1, &open) ||
+         fail(p, 224, open, "type cannot be inferred");
 }

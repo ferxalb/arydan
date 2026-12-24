@@ -10,6 +10,7 @@
    return nothing. Half of those have a struct with two buffers as well.
 
    flow_test [GRAPHS] [SEED] */
+#include "../ir_tables.h"
 #include "ir/internal.h"
 #include <inttypes.h>
 #include <stdlib.h>
@@ -424,7 +425,7 @@ static void generate(IR *p, unsigned mode) {
   bool owners = mode;
   /* The type of a result or parameter that is an owner. */
   unsigned taken = mode == 2 && pick(2) ? RECORD_ : HEAP;
-  memset(p, 0, sizeof *p);
+  ir_blank(p, OPS, 4, BLOCKS, 64, 64);
   p->bytes = 4;
   p->terms = 1;
   p->nf = 3;
@@ -715,7 +716,7 @@ static void generate(IR *p, unsigned mode) {
   for (unsigned k = 0; k < nmeet; k++) {
     Inst *first = &p->ins[meet[k].a], *second = &p->ins[meet[k].b];
     bool swap = pick(2);
-    uint16_t high = swap ? second->arg[2] : first->arg[2];
+    uint32_t high = swap ? second->arg[2] : first->arg[2];
     for (unsigned j = FIRST; j < meet[k].b; j++)
       if (p->ins[j].op == ADD && p->ins[j].arg[0] == high && pick(2))
         high = (uint16_t)j;
@@ -775,7 +776,7 @@ static void generate(IR *p, unsigned mode) {
 /* A chain of blocks laid out against the direction of control, with a value
    defined in the entry and used everywhere. */
 static void reversed(IR *p, bool defined) {
-  memset(p, 0, sizeof *p);
+  ir_blank(p, OPS, 4, BLOCKS, 64, 64);
   p->bytes = 4;
   p->terms = 1;
   p->nf = 1;

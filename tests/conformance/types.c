@@ -2,6 +2,7 @@
    both sides, layout, exhaustive 8-bit operations, every width's boundaries,
    hostile EryIR and host allocation failure. Expected numbers come from
    tests/differential/wide.h or are written out by hand. */
+#include "../ir_tables.h"
 #include "../differential/wide.h"
 #include "ir/internal.h"
 #include "tables.h"
@@ -681,7 +682,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
 }
 #define BAD(field, val)                                                        \
   do {                                                                         \
-    *bad = *good;                                                              \
+    ir_copy(bad, good);                                                              \
     bad->field = (val);                                                        \
     if (validate(bad)) {                                                       \
       fprintf(stderr, "accepted mutation at line %d\n", __LINE__);             \
@@ -704,7 +705,7 @@ static void malformed_ir(void) {
   REQUIRE(p);
   clear_unused(&p->ir);
   const IR *good = &p->ir;
-  IR *bad = malloc(sizeof *bad);
+  IR *bad = calloc(1, sizeof *bad);
   REQUIRE(bad && validate(good) && good->nt == 4);
   /* The type table. */
   BAD(nt, 3);
@@ -832,13 +833,14 @@ static void malformed_ir(void) {
   BAD(ins[load].type, U64);
   BAD(slots[good->ins[store].target], TYPE_FIRST + 2);
   BAD(slots[good->ins[store].target], VIEW);
+  ir_discard(bad);
   free(bad);
   release(p);
 }
 /* The pool and member bounds, which source cannot reach directly. */
 static void limit_ir(void) {
   static IR r;
-  memset(&r, 0, sizeof r);
+  ir_blank(&r, OPS, 1, 1, 1, OPERANDS + 1);
   Span span = {0, 1};
   r.bytes = 4;
   r.terms = 1;

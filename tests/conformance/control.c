@@ -1,5 +1,6 @@
 /* Computational Core: diagnostics, semantics, limits and hostile EryIR. Spans
    are stated by splitting each source around the expected token. */
+#include "../ir_tables.h"
 #include "ir/internal.h"
 #include <inttypes.h>
 #include <stdlib.h>
@@ -329,7 +330,7 @@ static unsigned branch(const IR *r, unsigned function) {
 }
 #define BAD(field, val)                                                        \
   do {                                                                         \
-    *bad = *good;                                                              \
+    ir_copy(bad, good);                                                              \
     bad->field = (val);                                                        \
     if (validate(bad)) {                                                       \
       fprintf(stderr, "accepted mutation at line %d\n", __LINE__);             \
@@ -341,7 +342,7 @@ static void malformed_ir(void) {
   Program *p = build(shape, &e);
   REQUIRE(p);
   const IR *good = &p->ir;
-  IR *bad = malloc(sizeof *bad);
+  IR *bad = calloc(1, sizeof *bad);
   REQUIRE(bad && validate(good));
   const Function *m = &good->f[1];
   unsigned br = branch(good, 1), entry_block = m->block;
@@ -418,6 +419,7 @@ static void malformed_ir(void) {
   BAD(count, OPS + 1);
   BAD(terms, 0);
   BAD(terms, TERMS + 1);
+  ir_discard(bad);
   free(bad);
   release(p);
 }
@@ -431,12 +433,12 @@ static unsigned pick(unsigned n) {
 static void random_ir(void) {
   Error e;
   Program *p = build(shape, &e);
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   FILE *sink = tmpfile();
   REQUIRE(p && q && sink);
   unsigned accepted = 0;
   for (unsigned n = 0; n < 20000; n++) {
-    *q = *p;
+    ir_copy(&q->ir, &p->ir);
     IR *r = &q->ir;
     for (unsigned edits = 1 + pick(3); edits; edits--) {
       Inst *i = &r->ins[pick(r->count)];
@@ -491,6 +493,7 @@ static void random_ir(void) {
   }
   REQUIRE(accepted > 0 && accepted < 20000);
   REQUIRE(!fclose(sink));
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }

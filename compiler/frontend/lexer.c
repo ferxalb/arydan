@@ -1,22 +1,23 @@
 #include "frontend/parser.h"
+#include <stdlib.h>
 #include <string.h>
 bool fail(Parser *p, unsigned code, Span at, const char *msg) {
   if (!p->err->code)
-    *p->err = (Error){code, at, msg};
+    *p->err = (Error){code, at, msg, p->front ? p->front->scope[p->module].source : 0};
   return false;
 }
 static unsigned width(unsigned c) {
   return c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
 }
 bool utf8(Parser *p) {
-  for (unsigned i = 0; i < p->ir->bytes;) {
+  for (unsigned i = 0; i < p->length;) {
     unsigned c = p->src[i], w = width(c), j = 1;
     if (c < 128) {
       i++;
       continue;
     }
     if (c >= 194 && c <= 244) {
-      while (j < w && i + j < p->ir->bytes) {
+      while (j < w && i + j < p->length) {
         unsigned d = p->src[i + j];
         if (d < 128 || d > 191 ||
             (j == 1 && ((c == 224 && d < 160) || (c == 237 && d >= 160) ||
@@ -159,18 +160,18 @@ static unsigned interned(const Parser *p, unsigned start, unsigned n) {
    exactly these keeps every earlier program. */
 static bool separate(const Parser *p, unsigned b) {
   unsigned end = b;
-  while (end < p->ir->bytes && (letter(p->src[end]) || digit(p->src[end])))
+  while (end < p->length && (letter(p->src[end]) || digit(p->src[end])))
     end++;
   unsigned id = interned(p, b, end - b);
   return id && (id == p->naming || p->bind[id - 1].type ||
-                resolve(p->ir, id - 1) >= 0);
+                here(p, id - 1, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC));
 }
 /* External so that this rare path stays out of the token loop. The end of the
    number at s[a], whose leading digits stop at the letter s[b].
  */
 unsigned numeral(Parser *p, unsigned a, unsigned b) {
   const unsigned char *s = p->src;
-  unsigned n = p->ir->bytes, w = 0;
+  unsigned n = p->length, w = 0;
   bool prefixed = false;
   if (separate(p, b))
     return b;
@@ -234,7 +235,7 @@ bool number_value(const Parser *p, Span at, uint64_t *out,
 }
 void advance(Parser *p) {
   const unsigned char *s = p->src;
-  unsigned n = p->ir->bytes, a = p->tok.end;
+  unsigned n = p->length, a = p->tok.end;
   while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
                    s[a] == '\r' || s[a] == '\f'))
     a++;
@@ -276,10 +277,7 @@ bool take(Parser *p, unsigned k) {
 bool need(Parser *p, unsigned k) {
   return take(p, k) || fail(p, 102, p->tok, "unexpected token");
 }
-bool name(Parser *p, unsigned *id) {
-  Span t = p->tok;
-  if (!take(p, TK_ID))
-    return fail(p, 103, t, "expected identifier");
+bool add_name(Parser *p, Span t, unsigned *id) {
   unsigned n = t.end - t.start;
   unsigned at = hash(p->src + t.start, n) % INDEXED;
   for (; p->index[at]; at = (at + 1) % INDEXED) {
@@ -292,11 +290,22 @@ bool name(Parser *p, unsigned *id) {
   }
   if (p->ns == SYMS)
     return fail(p, 2, t, "symbol limit");
+  unsigned global;
+  bool full;
+  if (!intern(&p->front->names, p->src + t.start, n, &global, &full))
+    return fail(p, full ? 2 : 4, t, full ? "symbol limit" : "allocation failed");
+  p->global[p->ns] = (uint16_t)global;
   *id = p->ns;
   p->bind[p->ns] = (Bind){0};
   p->names[p->ns++] = t;
   p->index[at] = (uint16_t)p->ns;
   return true;
+}
+bool name(Parser *p, unsigned *id) {
+  Span t = p->tok;
+  if (!take(p, TK_ID))
+    return fail(p, 103, t, "expected identifier");
+  return add_name(p, t, id);
 }
 unsigned type_here(Parser *p) {
   static const struct {
@@ -315,12 +324,82 @@ unsigned type_here(Parser *p) {
   return id ? p->bind[id - 1].nominal : 0;
 }
 /* A type held by value. Storage and view types are spelled separately. */
+/* Whether "::" is what comes after the current token. It lexes nothing, so an
+   error further on is not reported ahead of one here. */
+static bool path_follows(const Parser *p) {
+  const unsigned char *s = p->src;
+  unsigned n = p->length, a = p->tok.end;
+  while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
+                   s[a] == '\r' || s[a] == '\f'))
+    a++;
+  return n - a > 1 && s[a] == ':' && s[a + 1] == ':';
+}
+/* module::Name, if that is what stands here. Sets *found if so. */
+static bool imported_type(Parser *p, unsigned char *out, bool *found) {
+  *found = false;
+  unsigned known = interned(p, p->tok.start, p->tok.end - p->tok.start);
+  const Item *m = known ? here(p, known - 1, 1u << ITEM_IMPORT) : NULL;
+  if (!path_follows(p))
+    return true;
+  *found = true;
+  if (!m)
+    return fail(p, 234, p->tok, "unknown module");
+  advance(p);
+  Span where;
+  const Item *t = qualified(p, m, 1u << ITEM_TYPE, 202, &where);
+  if (t)
+    *out = (unsigned char)t->index;
+  return t != NULL;
+}
 bool type(Parser *p, unsigned char *out) {
   if (p->kind != TK_ID)
     return fail(p, 103, p->tok, "expected identifier");
+  bool found;
+  if (!imported_type(p, out, &found))
+    return false;
+  if (found)
+    return true;
   *out = (unsigned char)type_here(p);
   if (!*out)
     return fail(p, 202, p->tok, "expected a type name");
   advance(p);
   return true;
+}
+/* The names after "import" at the head of a source. "import" is a word only
+   there, so it remains an ordinary name everywhere else. */
+bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
+             unsigned *count, Error *error) {
+  *error = (Error){0};
+  *count = 0;
+  if (bytes > BYTES) {
+    *error = (Error){1, {0, 0}, "source too large", 0};
+    return false;
+  }
+  /* No name is interned and nothing is in scope here. */
+  Parser *p = calloc(1, sizeof *p);
+  if (!p) {
+    *error = (Error){4, {0, 0}, "allocation failed", 0};
+    return false;
+  }
+  IR none = {0};
+  p->ir = &none;
+  p->src = source;
+  p->length = (unsigned)bytes;
+  p->err = error;
+  if (utf8(p)) {
+    advance(p);
+    while (!error->code && p->kind == TK_ID && word(p, "import")) {
+      advance(p);
+      if (p->kind != TK_ID)
+        fail(p, 103, p->tok, "expected identifier");
+      else if (*count == MODULES)
+        fail(p, 2, p->tok, "module limit");
+      else {
+        names[(*count)++] = p->tok;
+        advance(p);
+      }
+    }
+  }
+  free(p);
+  return !error->code;
 }

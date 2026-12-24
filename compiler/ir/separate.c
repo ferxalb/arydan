@@ -14,26 +14,27 @@
    there is none. A slot changes only by STORE, and a block runs in one go. */
 static void name_loads(const Flow *o) {
   const IR *p = o->p;
-  uint16_t last[SLOTS];
-  for (unsigned s = o->f->slot; s < o->f->slot_end; s++)
+  uint32_t last[SLOTS]; /* by the function's own slot */
+  for (unsigned s = 0; s < o->f->slot_end - o->f->slot; s++)
     last[s] = NONE;
   for (unsigned b = o->f->block; b < o->f->block_end; b++)
     for (unsigned j = p->blocks[b].first; j < p->blocks[b].end; j++) {
       const Inst *i = &p->ins[j];
       if (i->op == STORE)
-        last[i->target] = NONE;
+        last[i->target - o->f->slot] = NONE;
       else if (i->op == LOAD) {
         /* Another block's LOAD does not count. */
-        if (last[i->target] == NONE || last[i->target] < p->blocks[b].first)
-          last[i->target] = (uint16_t)j;
-        o->extent[j] = last[i->target];
+        uint32_t *first = &last[i->target - o->f->slot];
+        if (*first == NONE || *first < p->blocks[b].first)
+          *first = j;
+        o->extent[j] = *first;
       }
     }
 }
 /* A sum of registers, each counted with a sign, and a number. */
 typedef struct {
   unsigned n;
-  uint16_t reg[2 * BOUND_TERMS];
+  uint32_t reg[2 * BOUND_TERMS];
   int count[2 * BOUND_TERMS];
   int64_t number;
 } Sum;
@@ -42,7 +43,7 @@ static void collect(Sum *s, unsigned reg, int sign) {
   while (k < s->n && s->reg[k] != reg)
     k++;
   if (k == s->n) {
-    s->reg[s->n] = (uint16_t)reg;
+    s->reg[s->n] = reg;
     s->count[s->n++] = 0;
   }
   s->count[k] += sign;
@@ -53,9 +54,9 @@ static void collect(Sum *s, unsigned reg, int sign) {
    other. */
 static bool expand(const Flow *o, Sum *s, unsigned bound, int sign) {
   struct {
-    uint16_t reg;
+    uint32_t reg;
     int sign;
-  } part[BOUND_TERMS] = {{(uint16_t)bound, sign}};
+  } part[BOUND_TERMS] = {{bound, sign}};
   for (unsigned n = 1, k = 0; k < n;) {
     const Inst *i = &o->p->ins[part[k].reg];
     if ((i->op == ADD || i->op == SUB) && i->type == U64) {

@@ -1,5 +1,6 @@
 /* Memory Core: diagnostics, semantics, limits, hostile EryIR, host allocation
    failure and bounded fuzzing. */
+#include "../ir_tables.h"
 #include "ir/internal.h"
 #include <inttypes.h>
 #include <stdlib.h>
@@ -285,7 +286,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
 }
 #define BAD(field, val)                                                        \
   do {                                                                         \
-    *bad = *good;                                                              \
+    ir_copy(bad, good);                                                              \
     bad->field = (val);                                                        \
     if (validate(bad)) {                                                       \
       fprintf(stderr, "accepted mutation at line %d\n", __LINE__);             \
@@ -297,7 +298,7 @@ static void malformed_ir(void) {
   Program *p = build(shape, &e);
   REQUIRE(p);
   const IR *good = &p->ir;
-  IR *bad = malloc(sizeof *bad);
+  IR *bad = calloc(1, sizeof *bad);
   REQUIRE(bad && validate(good) && good->nr == 3);
   unsigned array = find(good, ARRAY, 0), copy = find(good, COPY, 0),
            b = find(good, ALLOC, 0), d = find(good, ALLOC, 1),
@@ -354,12 +355,13 @@ static void malformed_ir(void) {
   /* Use after release: keep the region balanced but move an access past it. */
   BAD(ins[find(good, ADD, 3)].arg[0], (uint16_t)d);
   /* A missing exit reaches a return, or disagrees with the other path. */
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[outer] = bad->ins[number];
   REQUIRE(!validate(bad));
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[find(good, REGION_EXIT, 2)] = bad->ins[number];
   REQUIRE(!validate(bad));
+  ir_discard(bad);
   free(bad);
   release(p);
 }
@@ -402,12 +404,12 @@ static bool expected(unsigned code) {
 static void random_ir(void) {
   Error e;
   Program *p = build(shape, &e);
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   FILE *sink = tmpfile();
   REQUIRE(p && q && sink);
   unsigned accepted = 0;
   for (unsigned n = 0; n < 40000; n++) {
-    *q = *p;
+    ir_copy(&q->ir, &p->ir);
     IR *r = &q->ir;
     for (unsigned edits = 1 + pick(3); edits; edits--) {
       Inst *i = &r->ins[pick(r->count)];
@@ -456,6 +458,7 @@ static void random_ir(void) {
   }
   REQUIRE(accepted > 100 && accepted < 40000);
   REQUIRE(!fclose(sink));
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }

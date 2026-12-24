@@ -23,6 +23,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E217 | `alloc` outside a region |
 | E403 / E404 | index out of bounds, slice range out of bounds |
 | E405 / E406 | buffer memory budget exhausted, by region or owned buffers, host allocation failure |
+| E014 | a module's file is missing, is not an ordinary file of its own or is spelled differently |
 | E501 / E502 | build failure, unsupported native driver |
 | E218 | malformed integer literal |
 | E219 / E220 | unknown field or variant, construction without a field |
@@ -34,9 +35,18 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E227 | `move` of storage without an owner of its own: a fixed array, a region buffer or a slice |
 | E228 | move or replacement of a buffer that a named slice or an argument already evaluated can reach |
 | E229 | `move` of a part of an owner |
+| E230 | `main` outside the root module |
+| E231 | item private to its module |
+| E232 | a type needed for an instance is not decided: an argument of a generic function, or a function that a generic body calls |
+| E233 | private type in a public signature, field or instance |
+| E234 | unknown module, or a qualifier that names no imported module |
+| E235 | import cycle |
+| E236 | duplicate import, or a module name that cannot be one |
+| E237 | generic declaration that is not supported: `main`, or no parameter without a type |
+| E238 | a source that no import reaches, only through the library interface |
 | E407 / E408 / E409 | value not representable in the type, shift count out of range, invalid enum discriminant |
 
-E207 also covers a duplicate type, field or variant name. E104 covers a path that reaches the closing brace without a result in a function that returns one elsewhere or by its declaration, and a discriminant that is not a number. E211 is unassigned.
+E205 also covers a name that a module does not have, and E202 such a type. E207 also covers a duplicate type, field or variant name. E104 covers a path that reaches the closing brace without a result in a function that returns one elsewhere or by its declaration, and a discriminant that is not a number. E211 is unassigned.
 
 E208 points at the operator or builtin name for a wrong operand, at the `.` of a field read of something that is no struct, and at the first token of the expression for a wrong condition, initializer, assigned value, argument, field value or result. E219 points at the unknown name and E220 at the struct name of the construction. E218 spans the number up to its first wrong character. E209, E210, E213, E215 and E216 point at the name, or at the token that starts a misplaced storage initializer. E214 points at the binding name and E217 at `alloc`. E212 points at the first unreachable token. E226 to E229 point at the name, which is the first word of a path such as `p.body`, and E226 at the word `move` when the next iteration would move the buffer again. A call that returns nothing where a value is needed is E208 at the call. A field read from an owner that no binding holds is E208 at the `.`. E013 spans the name of the first function concerned, has exit status 2 because the request is what cannot be met, and occurs only with `--schema 2` or `--schema 3`. Its message names the version that can state the signature. E223 and E225 point at the first token of the argument lent exclusively, the first such argument if there are several. E224 points at the `.` of a field read that fits several structs. Otherwise it points at the parameter name, or at the function name for a result, and is reported after the whole file has been read.
 

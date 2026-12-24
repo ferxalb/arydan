@@ -369,8 +369,11 @@ static OUTLINE bool pass(Machine *m, unsigned to, unsigned from, unsigned type,
   m->v[to] = m->v[from];
   return true;
 }
+static unsigned source_of(const IR *p, const Function *f) {
+  return module_count(p) > 1 ? p->mod[f->module].source : 0;
+}
 /* Calls target earlier functions, so a function never re-enters: each owns a
-   disjoint register and slot interval and at most FUNCS - 1 calls are pending.
+   disjoint register and slot interval, and validation bounds the calls pending.
    Fuel stays in a local, which no store to the frame can alias, and is written
    back around everything else that spends. */
 static bool call(Machine *m, unsigned k, uint64_t *result) {
@@ -380,7 +383,8 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
   const unsigned char *code = m->code;
   struct {
     unsigned block, call; /* where the caller resumes, and its CALL */
-  } pending[FUNCS];
+    unsigned source;      /* the file a trap of the caller is in */
+  } pending[CALL_DEPTH];
   unsigned depth = 0, next = p->f[k].block;
   /* PARAMs lead the entry block, hold their values already and cost nothing. */
   unsigned j = p->blocks[next].first + p->f[k].arity;
@@ -489,7 +493,9 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
         }
         pending[depth].block = next;
         pending[depth].call = j;
+        pending[depth].source = m->source;
         depth++;
+        m->source = source_of(p, g);
         next = g->block;
         j = p->blocks[next].first + g->arity;
         goto resume;
@@ -530,6 +536,7 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
           return false;
         fuel = m->fuel;
       }
+      m->source = pending[depth].source;
       next = pending[depth].block;
       j++;
       break;
@@ -547,10 +554,18 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
     layout_all(p, &layout);
   /* Validation bounds the sum of all array extents and struct members. */
   unsigned used = 0, members = 0;
-  uint16_t extent[OPS], offset[OPS], slot_offset[SLOTS];
+  /* By instruction, then by slot. Only this function uses them. */
+  uint32_t *extent = malloc(((size_t)3 * p->count + p->ns) * sizeof *extent +
+                            p->count);
+  if (!extent) {
+    *e = (Error){4, {0, 0}, "allocation failed", 0};
+    return false;
+  }
+  uint32_t *offset = extent + p->count, *first = offset + p->count,
+           *slot_offset = first + p->count;
   /* The loop's own cases are the u64 and bool forms; every other type, and
      every struct value, goes to rare(). */
-  unsigned char code[OPS];
+  unsigned char *code = (unsigned char *)(slot_offset + p->ns);
   /* A store to code may alias anything, so the loop's bounds are copied. */
   const unsigned count = p->count, types = p->nt;
   for (unsigned j = 0; j < count; j++) {
@@ -588,29 +603,28 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
       break;
     case ARRAY:
     case COPY:
-      extent[j] = i->op == ARRAY ? (uint16_t)i->value : extent[i->arg[0]];
-      offset[j] = (uint16_t)used;
+      extent[j] = i->op == ARRAY ? (uint32_t)i->value : extent[i->arg[0]];
+      offset[j] = used;
       used += (unsigned)words(extent[j], i->elem);
       continue;
     default:
       break;
     }
     if (types && is_struct(p, i->type)) {
-      offset[j] = (uint16_t)members;
+      offset[j] = members;
       members += layout.type[i->type - TYPE_FIRST].leaves;
     }
   }
   for (unsigned k = 0; p->nt && k < p->ns; k++) {
     slot_offset[k] = 0;
     if (is_struct(p, p->slots[k])) {
-      slot_offset[k] = (uint16_t)members;
+      slot_offset[k] = members;
       members += layout.type[p->slots[k] - TYPE_FIRST].leaves;
     }
   }
   bool structs = false;
   for (unsigned k = 0; k < p->nt; k++)
     structs |= p->types[k].kind == STRUCT && layout.type[k].buffers;
-  uint16_t first[OPS];
   unsigned parts = structs ? owning_places(p, &layout, code, OWNING, first) : 0;
   /* One allocation: the machine, its zeroed registers, slots and arrays, then
      parts that are written before they are read. Counts are validated, so none
@@ -620,9 +634,10 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
          held = p->nr ? ALLOCS * sizeof(Ref) : 0, slots = p->nt ? p->ns : 0,
          owners = parts ? ops : 0;
   Machine *m = malloc(sizeof *m + zeroed + held +
-                      (ops + slots + owners) * sizeof(uint16_t) + ops);
+                      (ops + slots + owners) * sizeof(uint32_t) + ops);
   if (!m) {
-    *e = (Error){4, {0, 0}, "allocation failed"};
+    free(extent);
+    *e = (Error){4, {0, 0}, "allocation failed", 0};
     return false;
   }
   *m = (Machine){.p = p, .e = e, .run = run, .fuel = run->fuel};
@@ -635,7 +650,7 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
   m->array = m->s + p->ns;
   m->members = m->array + used;
   m->held = (Ref *)(void *)(m->members + members);
-  m->offset = (uint16_t *)(void *)((unsigned char *)m->held + held);
+  m->offset = (uint32_t *)(void *)((unsigned char *)m->held + held);
   memcpy(m->offset, offset, ops * sizeof *offset);
   m->slot_offset = m->offset + ops;
   m->first = m->slot_offset + slots;
@@ -645,7 +660,9 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
   memcpy(m->code, code, ops);
   if (slots)
     memcpy(m->slot_offset, slot_offset, slots * sizeof *slot_offset);
+  free(extent);
   m->layout = &layout;
+  m->source = source_of(p, &p->f[p->main_id]);
   bool ok = call(m, p->main_id, result);
   if (ok)
     run->abandoned = m->owned;

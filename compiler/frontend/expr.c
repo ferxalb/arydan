@@ -10,7 +10,7 @@ static bool construction(Parser *p, unsigned t, Span at, Value *out,
   const Type *d = declared(p->ir, t);
   if (!d || d->kind != STRUCT)
     return fail(p, 208, at, "type mismatch");
-  uint16_t value[MEMBERS];
+  uint32_t value[MEMBERS];
   bool given[MEMBERS] = {false};
   advance(p);
   while (p->kind != '}') {
@@ -38,14 +38,20 @@ static bool construction(Parser *p, unsigned t, Span at, Value *out,
   for (unsigned k = 0; k < d->count; k++)
     if (!given[k])
       return fail(p, 220, at, "missing field");
-  if (p->ir->noperands + d->count > OPERANDS)
+  if (p->ir->noperands - p->operands_base + d->count > OPERANDS)
     return fail(p, 2, at, "operand limit");
   Inst i = {.op = MAKE,
             .type = (unsigned char)t,
             .at = at,
             .n = (unsigned char)d->count};
-  i.arg[0] = (uint16_t)p->ir->noperands;
-  memcpy(p->ir->operands + p->ir->noperands, value, d->count * sizeof *value);
+  i.arg[0] = p->ir->noperands;
+  IR *r = p->ir;
+  if (r->noperands + d->count > PROGRAM_OPERANDS)
+    return fail(p, 2, at, "operand limit");
+  if (!ir_grow((void **)&r->operands, &r->cap.operands, r->noperands + d->count,
+               sizeof *r->operands))
+    return fail(p, 4, at, "allocation failed");
+  memcpy(r->operands + r->noperands, value, d->count * sizeof *value);
   p->ir->noperands += d->count;
   return p->owning && owns(&p->types, (uint16_t)t)
              ? new_owner(p, i, (uint16_t)t, 0, out)
@@ -134,18 +140,43 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
   i.arg[1] = right.reg;
   return emit_open(p, i, left.type, out);
 }
+/* module::name: a function, a construction or a variant of that module. */
+static bool imported_value(Parser *p, const Item *import, Value *out,
+                           unsigned depth) {
+  unsigned module = import->index;
+  Span at;
+  const Item *found = qualified(
+      p, import, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC | 1u << ITEM_TYPE,
+      205, &at);
+  if (!found)
+    return false;
+  if (found->kind != ITEM_TYPE)
+    return need(p, '(') && call_function(p, found, module, at, out, depth);
+  unsigned t = found->index;
+  if (p->kind == '{')
+    return construction(p, t, at, out, depth);
+  return p->kind == TK_PATH ? variant(p, t, at, out)
+                            : fail(p, 208, at, "type mismatch");
+}
 bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   if (take(p, '(')) {
-    int k = resolve(p->ir, id);
-    if (k < 0) {
+    const Item *f = here(p, id, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC);
+    if (!f) {
       bool known = false;
       bool ok = builtin(p, id, at, out, depth, &known);
       if (known)
         return ok;
     }
-    return call_function(p, k, at, out, depth);
+    return call_function(p, f, p->module, at, out, depth);
+  }
+  if (p->kind == TK_PATH) {
+    const Item *m = here(p, id, 1u << ITEM_IMPORT);
+    if (m)
+      return imported_value(p, m, out, depth);
   }
   Bind b = p->bind[id];
+  if (p->kind == TK_PATH && !b.nominal)
+    return fail(p, 234, at, "unknown module");
   if (b.nominal) {
     if (p->kind == '{')
       return construction(p, b.nominal, at, out, depth);
@@ -163,7 +194,7 @@ bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     if (!path(p, id, at, &path_))
       return false;
     p->ir->terms += path_.n;
-    if (p->ir->terms > TERMS)
+    if (!terms_fit(p, 0))
       return fail(p, 2, at, "too many terms");
     return member_value(p, id, at, &path_, out, depth);
   }
@@ -352,7 +383,7 @@ static bool arithmetic(Parser *, Value *, unsigned min, unsigned depth);
 static bool binary(Parser *p, unsigned op, Value *left, unsigned min,
                    unsigned depth) {
   Span at = p->tok;
-  if (p->ir->terms == TERMS)
+  if (!terms_fit(p, 1))
     return fail(p, 2, at, "too many terms");
   advance(p);
   Value right;
@@ -417,8 +448,8 @@ static bool compare(Parser *p, Value *out, unsigned depth) {
 static bool logical(Parser *p, bool conjunction, Value *left,
                     bool (*side)(Parser *, Value *, unsigned), unsigned depth) {
   Span at = p->tok;
-  uint16_t slot;
-  if (p->ir->terms == TERMS)
+  uint32_t slot;
+  if (!terms_fit(p, 1))
     return fail(p, 2, at, "too many terms");
   if (!require(p, left, BOOL, at) || !new_slot(p, BOOL, at, &slot))
     return false;
@@ -453,11 +484,11 @@ static bool logical(Parser *p, bool conjunction, Value *left,
   Block *b = p->ir->blocks;
   /* Block 0 is the first entry, so it is never on such a path. */
   unsigned around = skip ? skip : p->block;
-  b[head].to = (uint16_t)(conjunction ? rest : around);
-  b[head].other = (uint16_t)(conjunction ? around : rest);
-  b[tail].to = (uint16_t)p->block;
+  b[head].to = (conjunction ? rest : around);
+  b[head].other = (conjunction ? around : rest);
+  b[tail].to = p->block;
   if (skip)
-    b[skip].to = (uint16_t)p->block;
+    b[skip].to = p->block;
   return load_slot(p, slot, BOOL, at, left);
 }
 static bool conjunct(Parser *p, Value *out, unsigned depth) {

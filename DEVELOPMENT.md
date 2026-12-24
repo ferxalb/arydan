@@ -1,6 +1,6 @@
 # Development
 
-Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and at least 32-bit unsigned int. Use the README commands for a single build. On macOS or Linux with a single-configuration generator run `cmake -P tooling/gates.cmake` from the root. It runs the publication check, then builds Release and Debug with ASan + UBSan in separate trees, limits each step to 180 seconds and stops on failure. The native memory, native resource, native composition, native typed and mutation suites each run as their own step. Use fresh directories for qualification. Format C and headers with clang-format (LLVM style). No package installation step in CMake.
+Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and at least 32-bit unsigned int. Use the README commands for a single build. On macOS or Linux with a single-configuration generator run `cmake -P tooling/gates.cmake` from the root. It runs the publication check, then builds Release and Debug with ASan + UBSan in separate trees, limits each step to 180 seconds and stops on failure. The native memory, native resource, native composition, native typed, native module and mutation suites each run as their own step. Use fresh directories for qualification. Format C and headers with clang-format (LLVM style). No package installation step in CMake.
 
 Hosted CI runner images carry an older CMake, so .github/workflows/ci.yml fetches one pinned Kitware release of CMake 4.5 per host with the preinstalled GitHub CLI and checks its SHA-256 before unpacking it. CMake is distributed under the BSD 3-Clause license. It is a build tool only and no part of it is stored in this repository. To change the release, update the file names and all three digests together from the published checksum list.
 
@@ -10,7 +10,7 @@ Fuzz compile(bytes,length,&error) with a valid byte buffer and release each retu
 
 ## Planted defects
 
-A test that cannot fail proves nothing. `cmake -Dwork=DIR -P tests/defects.cmake` copies the sources to DIR, which must not exist, breaks one rule at a time and requires a suite to fail. Four processes with `-Dparts=4` and `-Dpart=0` to `3`, each with its own directory, take a few minutes. Run it after a change to a rule for owners or loans, in the validator or elsewhere, and add the defect that the change makes possible. It is not a gate, because it tests the tests.
+A test that cannot fail proves nothing. `cmake -Dwork=DIR -P tests/defects.cmake` copies the sources to DIR, which must not exist, breaks one rule at a time and requires a suite to fail. Four processes with `-Dparts=4` and `-Dpart=0` to `3`, each with its own directory, take a few minutes. Run it after a change to a rule for owners, loans, modules or instances, in the validator or elsewhere, and add the defect that the change makes possible. It is not a gate, because it tests the tests.
 
 ## Comparing two builds
 

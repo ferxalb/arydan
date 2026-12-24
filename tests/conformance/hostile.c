@@ -1,6 +1,7 @@
 /* Hostile EryIR and mutated sources around structs that own buffers and loans
    of separate ranges. Nothing the validator accepts may lose, copy or forge a
    buffer, or lend an element twice. */
+#include "../ir_tables.h"
 #include "compose.h"
 /* Hostile EryIR. */
 static const char *const shape = Q
@@ -26,7 +27,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
 }
 #define BAD(field, val)                                                        \
   do {                                                                         \
-    *bad = *good;                                                              \
+    ir_copy(bad, good);                                                              \
     bad->field = (val);                                                        \
     if (validate(bad)) {                                                       \
       fprintf(stderr, "accepted mutation at line %d\n", __LINE__);             \
@@ -36,7 +37,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
 static void malformed_ir(void) {
   Error e;
   uint64_t v;
-  Program *p = build(plain, &e), *q = malloc(sizeof *q);
+  Program *p = build(plain, &e), *q = calloc(1, sizeof *q);
   REQUIRE(p && q && balanced(p, &(Run){.fuel = FUEL}, &v, &e) && v == 10);
   const IR *good = &p->ir;
   IR *bad = &q->ir;
@@ -58,7 +59,7 @@ static void malformed_ir(void) {
   REQUIRE(good->ins[number].elem == U64 && good->ins[record].elem == TP &&
           good->ins[buffer].elem == BUFFER + U64);
   /* Construction: every member from what it is made of, and each owner once. */
-  const uint16_t *pool = good->operands;
+  const uint32_t *pool = good->operands;
   unsigned first = good->ins[make].arg[0], pair = first + 2;
   BAD(ins[make].type, TT);
   BAD(ins[make].n, 1);
@@ -148,12 +149,13 @@ static void malformed_ir(void) {
       BAD(ins[j + 1], good->ins[j]);
   }
   /* A window of one member outlives the replacement of the other alone. */
+  ir_discard(&q->ir);
   free(q);
   release(p);
   p = build(T M "let mut t=" NEWT " let s=t.c[..] let u=own(3) t.a=move(u) "
                 "s[0]}",
             &e);
-  q = malloc(sizeof *q);
+  q = calloc(1, sizeof *q);
   REQUIRE(p && q && validate(&p->ir));
   good = &p->ir;
   bad = &q->ir;
@@ -168,7 +170,7 @@ static void malformed_ir(void) {
   REQUIRE(p && validate(&p->ir));
   good = &p->ir;
   BAD(ins[find(good, EXTRACT, 0)].op, FIELD);
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[find(good, REPLACE, 0)] = (Inst){
       .op = INSERT, .type = TP, .at = good->ins[0].at, .n = 2, .arg = {0}};
   bad->ins[find(good, REPLACE, 0)].arg[0] =
@@ -185,7 +187,7 @@ static void malformed_ir(void) {
   good = &p->ir;
   unsigned twice = find(good, EXTRACT, 0);
   REQUIRE(good->ins[twice].target == 0 && good->ins[twice + 1].op == CONSTANT);
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[twice].type = TP;
   bad->ins[twice + 1] = (Inst){.op = DROP, .at = good->ins[0].at, .n = 1};
   bad->ins[twice + 1].arg[0] = (uint16_t)twice;
@@ -202,13 +204,14 @@ static void malformed_ir(void) {
   BAD(field_type[1], UINT8_MAX);
   BAD(field_type[1], HEAP);
   BAD(field_type[1], TYPE_FIRST);
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }
 /* The proof that two ranges are apart is in the bounds and nowhere else. */
 static void ranges_ir(void) {
   Error e;
-  Program *p = build(plain, &e), *q = malloc(sizeof *q);
+  Program *p = build(plain, &e), *q = calloc(1, sizeof *q);
   REQUIRE(p && q);
   const IR *good = &p->ir;
   IR *bad = &q->ir;
@@ -224,9 +227,10 @@ static void ranges_ir(void) {
   BAD(ins[to].arg[2], good->ins[from].arg[2]);
   BAD(ins[from].arg[1], (uint16_t)find(good, CONSTANT, 0));
   /* Either side may be moved further away, never closer. */
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[to].arg[2] = bad->ins[to].arg[1];
   REQUIRE(validate(bad));
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }
@@ -238,7 +242,7 @@ static void bounds_ir(void) {
                      "let mut a=array(9) let mut n=2 let mut z=5 z=6 "
                      "w(a[..n],a[n+1..]) n}",
                      &e);
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   REQUIRE(p && q && validate(&p->ir));
   const IR *good = &p->ir;
   IR *bad = &q->ir;
@@ -256,7 +260,7 @@ static void bounds_ir(void) {
   BAD(ins[sum].arg[0], (uint16_t)sum);
   BAD(ins[sum].arg[1], (uint16_t)sum);
   /* Exact up to 32 bits, and not a number to reason with above that. */
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[one].value = UINT32_MAX;
   REQUIRE(validate(bad));
   bad->ins[one].value = UINT64_C(1) << 32;
@@ -265,7 +269,7 @@ static void bounds_ir(void) {
   REQUIRE(validate(bad));
   /* A store of the same variable between the two reads, in place of the
      constant that opens the second window. */
-  *bad = *good;
+  ir_copy(bad, good);
   Inst store = good->ins[stored];
   store.target = good->ins[again].target;
   Inst swap = bad->ins[again];
@@ -278,6 +282,7 @@ static void bounds_ir(void) {
   REQUIRE(!validate(bad));
   bad->ins[again].target = 1;
   REQUIRE(validate(bad));
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }
@@ -287,7 +292,7 @@ static void bounds_ir(void) {
      b2: y = load s; r = window of the array or of q; w(p, r); return
      b3: store s; jump b2 */
 static void crafted_ir(void) {
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   REQUIRE(q);
   IR *r = &q->ir;
   enum {
@@ -345,6 +350,15 @@ static void crafted_ir(void) {
                 .arg = {LENT, OTHER}},
       [LATE] = {.op = STORE, .elem = U64, .at = {0, 1}, .n = 1, .arg = {ONE}}};
   *r = (IR){.bytes = 4, .terms = 1, .nf = 2, .nb = 5, .ns = 1, .main_id = 1};
+  r->cap.ins = r->cap.operands = sizeof code / sizeof *code;
+  r->cap.f = 2;
+  r->cap.blocks = 5;
+  r->cap.slots = 1;
+  r->ins = ir_table(r->cap.ins, sizeof *r->ins);
+  r->f = ir_table(r->cap.f, sizeof *r->f);
+  r->blocks = ir_table(r->cap.blocks, sizeof *r->blocks);
+  r->slots = ir_table(r->cap.slots, 1);
+  r->operands = ir_table(r->cap.operands, sizeof *r->operands);
   r->count = sizeof code / sizeof *code;
   memcpy(r->ins, code, sizeof code);
   r->slots[0] = U64;
@@ -385,6 +399,7 @@ static void crafted_ir(void) {
   REQUIRE(!validate(r));
   r->ins[OTHER].arg[0] = CELLS;
   REQUIRE(validate(r));
+  ir_discard(&q->ir);
   free(q);
 }
 static uint64_t seed = 53;
@@ -400,12 +415,12 @@ static bool expected(unsigned code) {
 static void random_ir(void) {
   Error e;
   Program *p = build(plain, &e);
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   FILE *sink = tmpfile();
   REQUIRE(p && q && sink);
   unsigned accepted = 0;
   for (unsigned n = 0; n < 60000; n++) {
-    *q = *p;
+    ir_copy(&q->ir, &p->ir);
     IR *r = &q->ir;
     for (unsigned edits = 1 + pick(3); edits; edits--) {
       Inst *i = &r->ins[pick(r->count)];
@@ -465,6 +480,7 @@ static void random_ir(void) {
   }
   REQUIRE(accepted > 100 && accepted < 60000);
   REQUIRE(!fclose(sink));
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }

@@ -1,36 +1,46 @@
 #include "ir/internal.h"
 #include <stdlib.h>
 Program *compile(const unsigned char *s, size_t n, Error *e) {
+  return compile_modules(&(Source){.text = s, .bytes = n}, 1, e);
+}
+Program *compile_modules(const Source *source, unsigned count, Error *e) {
   *e = (Error){0};
-  if (n > BYTES) {
-    *e = (Error){1, {0, 0}, "source too large"};
+  IR *built = calloc(1, sizeof *built);
+  if (!built) {
+    *e = (Error){4, {0, 0}, "allocation failed", 0};
     return NULL;
   }
-  /* Not cleared: parse sets the counts and writes every record below them, and
-     nothing reads past a count. */
-  Program *p = malloc(sizeof *p);
-  if (!p) {
-    *e = (Error){4, {0, 0}, "allocation failed"};
-    return NULL;
-  }
-  p->ir.bytes = (unsigned)n;
-  if (parse(&p->ir, s, e)) {
-    Verdict verdict = check_ir(&p->ir);
-    if (verdict == IR_VALID)
-      return p;
-    *e = verdict == IR_NO_MEMORY
-             ? (Error){4, {0, 0}, "allocation failed"}
-             : (Error){
-                   301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
+  Program *p = NULL;
+  Error rejected = {301, {0, 0}, "invalid EryIR or expanded work exceeds limit",
+                    0};
+  if (parse(built, source, count, e)) {
+    p = ir_compact(built);
+    Verdict verdict = p ? check_ir(&p->ir) : IR_NO_MEMORY;
+    if (verdict != IR_VALID) {
+      *e = verdict == IR_NO_MEMORY
+               ? (Error){4, {0, 0}, "allocation failed", 0}
+               : rejected;
+      free(p);
+      p = NULL;
+    }
   } else if (!e->code)
-    *e = (Error){301, {0, 0}, "invalid EryIR or expanded work exceeds limit"};
-  free(p);
-  return NULL;
+    *e = rejected;
+  ir_discard(built);
+  free(built);
+  return p;
 }
 void release(Program *p) { free(p); }
 Span entry(const Program *p) { return p->ir.f[p->ir.main_id].name; }
 unsigned terms(const Program *p) { return p->ir.terms; }
 unsigned functions(const Program *p) { return p->ir.nf; }
+unsigned modules(const Program *p) { return module_count(&p->ir); }
+unsigned module_source(const Program *p, unsigned m) {
+  return module_count(&p->ir) > 1 ? p->ir.mod[m].source : 0;
+}
+bool module_imports(const Program *p, unsigned m, unsigned other) {
+  unsigned n = module_count(&p->ir);
+  return n > 1 && m < n && other < n && imported(&p->ir, m, other);
+}
 static TypeName spelling(const IR *p, unsigned type) {
   static const char *const text[PRIMITIVES] = {
       [U64] = "u64", [BOOL] = "bool", [U8] = "u8",
@@ -40,13 +50,17 @@ static TypeName spelling(const IR *p, unsigned type) {
   return (TypeName){.builtin = d                   ? NULL
                                : type < PRIMITIVES ? text[type]
                                                    : NULL,
-                    .declared = d ? d->name : (Span){0}};
+                    .declared = d ? d->name : (Span){0},
+                    .module = d ? d->module : 0u};
 }
 Signature signature(const Program *p, unsigned k) {
   const Function *f = &p->ir.f[k];
   Layout layout;
   layout_all(&p->ir, &layout);
   Signature s = {.name = f->name,
+                 .module = f->module,
+                 .public = f->shared,
+                 .specialized = f->specialized,
                  .arity = f->arity,
                  .returns = spelling(&p->ir, f->elem ? f->elem : f->returns),
                  .returns_inferred = f->inferred >> ARGS & 1};

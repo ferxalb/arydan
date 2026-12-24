@@ -7,6 +7,7 @@
 
    Seed files are cycled through. Each source case applies random edits to one
    seed; each IR case mutates typed fields of one seed's validated EryIR. */
+#include "../ir_tables.h"
 #include "ir/internal.h"
 #include <inttypes.h>
 #include <stdlib.h>
@@ -210,12 +211,12 @@ int main(int argc, char **argv) {
     if (p)
       valid[m++] = p;
   }
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   if (!m || !q)
     die("no valid seed");
   for (unsigned long c = 0; c < irs; c++) {
     const Program *p = valid[c % m];
-    *q = *p;
+    ir_copy(&q->ir, &p->ir);
     IR *r = &q->ir;
     for (unsigned edits = 1 + pick(3); edits; edits--) {
       Inst *i = &r->ins[pick(r->count)];
@@ -270,6 +271,7 @@ int main(int argc, char **argv) {
     else
       putchar('\n');
   }
+  ir_discard(&q->ir);
   free(q);
   for (unsigned k = 0; k < m; k++)
     release(valid[k]);

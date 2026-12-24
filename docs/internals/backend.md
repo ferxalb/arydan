@@ -36,6 +36,8 @@ EXTRACT and REPLACE become one assignment to a member. A REPLACE of something th
 
 On native POSIX builds the driver creates a private sibling directory, switches the child into it and uses execve with the configured compiler path, the arguments `-std=c17`, `-O2` or `-O0`, and fixed file names, and a limited environment. The compiler and its children inherit the write end of a pipe, so the wait wakes as soon as the last of them exits. The child is still checked at least every 10 ms, and without the pipe the checks back off from 50 us to 10 ms. After 30 seconds of monotonic time, kill the process group and reap. Publish by hard link to a fresh path on the same filesystem. Clean known scratch files on return. Unavailable hard links, tool failures and existing destinations fail closed. With `--json` a successful build prints the [build record](../../schemas/build.v1.json), which names the flags. Compiler startup, SDK lookup and tool diagnostics remain host-dependent.
 
+A program of several files names the module in the trap line when it is not the root: `E401 start end m2`, where the number is the module's in EryIR and `inspect --schema 5`. The offsets are those of that module's source. The C carries only module numbers, never a name or a path. A program of one file is emitted as before.
+
 The generated hosted main invokes the entry, prints the full result with PRIu64 and a newline, then returns 0 on successful printing. No public Erydan ABI or external runtime library.
 
 Future backend contracts take validated EryIR, an explicit target descriptor and output sink. Object emission and artifact validation are separate gates. Compare candidate backends on matched trap cases and cold builds before adoption. No native encoder exists.

@@ -3,6 +3,7 @@
    predicts an outcome: the sanitizers and the release count judge it.
 
    mutate SOURCE_CASES IR_CASES SEED_FILE... */
+#include "../ir_tables.h"
 #include "ir/internal.h"
 #include "tables.h"
 #include <stdlib.h>
@@ -311,11 +312,11 @@ int main(int argc, char **argv) {
       die("malformed diagnostic");
   }
   unsigned long verified = 0;
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   if (!q)
     die("memory");
   for (unsigned long c = 0; c < irs; c++) {
-    *q = *valid[c % n];
+    ir_copy(&q->ir, &valid[c % n]->ir);
     for (unsigned edits = 1 + (pick(4) ? 0 : pick(3)); edits; edits--)
       edit(&q->ir, &valid[c % n]->ir);
     if (validate(&q->ir)) {
@@ -325,6 +326,7 @@ int main(int argc, char **argv) {
   }
   printf("source cases %lu, accepted %lu; EryIR cases %lu, accepted %lu\n",
          sources, accepted, irs, verified);
+  ir_discard(&q->ir);
   free(q);
   for (unsigned k = 0; k < n; k++) {
     release(valid[k]);

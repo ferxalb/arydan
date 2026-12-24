@@ -131,7 +131,7 @@ static bool field_store(Parser *p, unsigned id, Span at, const Path *path_) {
     return fail(p, 208, v.at, "type mismatch");
   if (b.owner)
     return !moved_away(p, &b, at) && replace(p, &b, at, path_, &v);
-  uint16_t holder[TYPE_NEST], value = v.reg;
+  uint32_t holder[TYPE_NEST], value = v.reg;
   Inst load = {.op = LOAD, .type = path_->type[0], .at = at, .target = b.index};
   if (!push(p, load, &holder[0]))
     return false;
@@ -230,7 +230,7 @@ static bool conditional(Parser *p, unsigned depth) {
   save_owners(p, &owned);
   if (!open_block(p, at))
     return false;
-  p->ir->blocks[head].to = (uint16_t)p->block;
+  p->ir->blocks[head].to = p->block;
   if (!block(p, depth + 1))
     return false;
   /* Without an else the other path owns what it did before. */
@@ -249,7 +249,7 @@ static bool conditional(Parser *p, unsigned depth) {
     other = true;
     if (!open_block(p, at))
       return false;
-    p->ir->blocks[head].other = (uint16_t)p->block;
+    p->ir->blocks[head].other = p->block;
     if (p->kind == TK_IF) {
       if (depth >= NEST)
         return fail(p, 2, p->tok, "nesting limit");
@@ -266,7 +266,7 @@ static bool conditional(Parser *p, unsigned depth) {
     /* The path around the block releases what the block moved. */
     if (!open_block(p, at))
       return false;
-    p->ir->blocks[head].other = (uint16_t)p->block;
+    p->ir->blocks[head].other = p->block;
     if (!drop_except(p, &kept, at))
       return false;
     other = true;
@@ -280,7 +280,7 @@ static bool conditional(Parser *p, unsigned depth) {
     if (keeps_more(p, &both)) {
       if (!open_block(p, at))
         return false;
-      p->ir->blocks[yes].to = (uint16_t)p->block;
+      p->ir->blocks[yes].to = p->block;
       if (!drop_except(p, &both, at))
         return false;
       p->live = true;
@@ -295,15 +295,15 @@ static bool conditional(Parser *p, unsigned depth) {
   if (!open_block(p, at))
     return false;
   if (!other)
-    p->ir->blocks[head].other = (uint16_t)p->block;
+    p->ir->blocks[head].other = p->block;
   if (yes)
-    p->ir->blocks[yes].to = (uint16_t)p->block;
+    p->ir->blocks[yes].to = p->block;
   if (no)
-    p->ir->blocks[no].to = (uint16_t)p->block;
+    p->ir->blocks[no].to = p->block;
   /* Join: intersect the branches that fall through. */
   if (yes_live && no_live)
     /* No slot past the last one made can be set in either branch. */
-    for (unsigned w = 0; w < (p->ir->ns + 63) / 64; w++)
+    for (unsigned w = 0; w < (p->ir->ns - p->fn->slot + 63) / 64; w++)
       p->init.bits[w] &= after.bits[w];
   else if (yes_live)
     p->init = after;
@@ -317,7 +317,7 @@ static bool loop(Parser *p, unsigned depth) {
   if (!open_block(p, at))
     return false;
   unsigned header = p->block;
-  p->ir->blocks[before_loop].to = (uint16_t)header;
+  p->ir->blocks[before_loop].to = header;
   Kept entry, exit;
   save_owners(p, &entry);
   Value c;
@@ -329,7 +329,7 @@ static bool loop(Parser *p, unsigned depth) {
   save_owners(p, &exit);
   if (!open_block(p, at))
     return false;
-  p->ir->blocks[head].to = (uint16_t)p->block;
+  p->ir->blocks[head].to = p->block;
   if (!block(p, depth + 1))
     return false;
   if (p->live) {
@@ -343,13 +343,13 @@ static bool loop(Parser *p, unsigned depth) {
   }
   unsigned back = leave(p, at);
   if (back)
-    p->ir->blocks[back].to = (uint16_t)header;
+    p->ir->blocks[back].to = header;
   p->init = before;
   restore_owners(p, &exit);
   p->live = true;
   if (!open_block(p, at))
     return false;
-  p->ir->blocks[head].other = (uint16_t)p->block;
+  p->ir->blocks[head].other = p->block;
   return true;
 }
 /* Leaves the function: the owners that are left, then the open regions. */
@@ -454,7 +454,7 @@ static bool statement(Parser *p, unsigned depth) {
       return opens ? element_store(p, id, at, &a)
                    : field_store(p, id, at, &path_);
     }
-    if (p->kind == '(')
+    if (p->kind == '(' || p->kind == TK_PATH)
       return unit_call(p, id, at);
     if (p->kind != '=')
       return fail(p, 102, at, "unexpected token");
@@ -497,7 +497,8 @@ bool body(Parser *p) {
             return false;
           continue;
         }
-        if (++p->ir->terms > TERMS)
+        p->ir->terms++;
+        if (!terms_fit(p, 0))
           return fail(p, 2, at, "too many terms");
         if (!element(p, &a, at, &p->parsed_value))
           return false;
@@ -517,7 +518,7 @@ bool body(Parser *p) {
           continue;
         }
         p->ir->terms += 1 + path_.n;
-        if (p->ir->terms > TERMS)
+        if (!terms_fit(p, 0))
           return fail(p, 2, at, "too many terms");
         if (!(opens ? element(p, &a, at, &p->parsed_value)
                     : path_value(p, id, at, &path_, &p->parsed_value)))

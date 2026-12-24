@@ -6,7 +6,7 @@ int member(const Parser *p, const Type *d, unsigned id) {
   const uint16_t *names =
       d->kind == STRUCT ? p->ir->field_name : p->ir->variant_name;
   for (unsigned j = 0; j < d->count; j++)
-    if (names[d->first + j] == id)
+    if (names[d->first + j] == p->global[id])
       return (int)j;
   return -1;
 }
@@ -28,7 +28,8 @@ static bool chosen(Parser *p, uint16_t term, unsigned *type_, unsigned *index,
   if (t >= OPEN) {
     unsigned found = 0;
     for (unsigned k = 0; k < r->nt; k++)
-      if (r->types[k].kind == STRUCT && member(p, &r->types[k], id) >= 0) {
+      if (r->types[k].kind == STRUCT && sees_type(p, k) &&
+          member(p, &r->types[k], id) >= 0) {
         if (found)
           return fail(p, 224, dot, "type cannot be inferred");
         found = TYPE_FIRST + k;
@@ -54,7 +55,7 @@ static bool storage(Parser *p, const Bind *b) {
          (b->type >= OPEN &&
           constrain(&p->types, b->type, b->owner ? BUFFERED : WINDOW));
 }
-static bool index_(Parser *p, uint16_t *out, unsigned depth) {
+static bool index_(Parser *p, uint32_t *out, unsigned depth) {
   Value v;
   if (!expression(p, &v, depth + 1) || !require(p, &v, U64, v.at))
     return false;
@@ -171,7 +172,7 @@ static bool field(Parser *p, unsigned base, unsigned k, unsigned type_, Span at,
             .at = at,
             .n = 1,
             .target = (uint16_t)k};
-  i.arg[0] = (uint16_t)base;
+  i.arg[0] = base;
   return emit(p, i, out);
 }
 /* The value of the binding, then of its fields. A member of an owner is copied
@@ -190,7 +191,7 @@ bool path_value(Parser *p, unsigned id, Span at, const Path *path_,
               .type = member_,
               .at = at,
               .n = 1,
-              .target = (uint16_t)leaf};
+              .target = leaf};
     i.arg[0] = b.index;
     return emit(p, i, out);
   }
@@ -225,7 +226,7 @@ bool length_of(Parser *p, Value *out, unsigned depth) {
   unsigned id;
   if (!name(p, &id))
     return false;
-  uint16_t base = p->bind[id].index;
+  uint32_t base = p->bind[id].index;
   unsigned leaf, part = 0;
   Path path_ = {0};
   const Bind *b = &p->bind[id];
@@ -236,7 +237,7 @@ bool length_of(Parser *p, Value *out, unsigned depth) {
     if (path_.type[path_.n] < BUFFER)
       return fail(p, 208, where, "type mismatch");
     p->ir->terms += path_.n;
-    if (p->ir->terms > TERMS)
+    if (!terms_fit(p, 0))
       return fail(p, 2, where, "too many terms");
     locate(p, &path_, &leaf, &part);
   }

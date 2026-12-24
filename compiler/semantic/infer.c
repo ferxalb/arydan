@@ -162,28 +162,36 @@ static void complete(IR *p, Inst *i) {
 static bool windowed(const Inst *i) {
   return i->type == VIEW || i->type == LOAN || i->type == HEAP;
 }
-bool elaborate(Types *t, IR *p, Span *open) {
-  if (!t->used)
-    return true;
-  for (unsigned k = 0; k < p->nf; k++) {
-    Function *f = &p->f[k];
-    for (unsigned x = 0; x < f->arity; x++) {
-      Inst *i = &p->ins[f->first + x];
-      if (!i->type)
-        i->type = decided(t, term_of(k, x));
-      if (!i->elem && windowed(i))
-        i->elem = decided(t, term_of(k, ELEMENT + x));
-      if (!i->type || (!i->elem && windowed(i))) {
-        *open = i->at;
-        return false;
-      }
-    }
-    if ((!f->returns && !(f->returns = decided(t, term_of(k, RESULT)))) ||
-        (f->returns == HEAP && !f->elem &&
-         !(f->elem = decided(t, term_of(k, RESULT_ELEMENT))))) {
-      *open = f->name;
+bool decide_signature(Types *t, IR *p, unsigned function, unsigned k,
+                      Span *open) {
+  Function *f = &p->f[function];
+  for (unsigned x = 0; x < f->arity; x++) {
+    Inst *i = &p->ins[f->first + x];
+    if (!i->type)
+      i->type = decided(t, term_of(k, x));
+    if (!i->elem && windowed(i))
+      i->elem = decided(t, term_of(k, ELEMENT + x));
+    if (!i->type || (!i->elem && windowed(i))) {
+      *open = i->at;
       return false;
     }
+  }
+  if ((!f->returns && !(f->returns = decided(t, term_of(k, RESULT)))) ||
+      (f->returns == HEAP && !f->elem &&
+       !(f->elem = decided(t, term_of(k, RESULT_ELEMENT))))) {
+    *open = f->name;
+    return false;
+  }
+  return true;
+}
+bool elaborate(Types *t, IR *p, const uint32_t *functions, unsigned n,
+               Span *open) {
+  if (!t->used)
+    return true;
+  for (unsigned k = 0; k < n; k++) {
+    if (!decide_signature(t, p, functions[k], k, open))
+      return false;
+    const Function *f = &p->f[functions[k]];
     for (unsigned j = f->first + f->arity; j < f->end; j++)
       complete(p, &p->ins[j]);
   }

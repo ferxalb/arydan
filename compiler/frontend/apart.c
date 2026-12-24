@@ -8,24 +8,24 @@
  */
 typedef struct {
   unsigned nplus, nminus;
-  uint16_t plus[BOUND_TERMS], minus[BOUND_TERMS];
+  uint32_t plus[BOUND_TERMS], minus[BOUND_TERMS];
   uint64_t add, less; /* the numbers, at most BOUND_TERMS of 32 bits each */
   unsigned parts;
 } Bound;
 /* The earliest read of this variable that must have given the same value: no
    store and no other path lies between. */
-static uint16_t same_read(const Parser *p, uint16_t reg) {
+static uint32_t same_read(const Parser *p, uint32_t reg) {
   const Inst *ins = p->ir->ins;
   unsigned b = p->block;
   while (p->ir->blocks[b].first > reg)
     b--;
-  uint16_t found = reg;
+  uint32_t found = reg;
   for (unsigned j = reg; j > p->ir->blocks[b].first; j--) {
     const Inst *i = &ins[j - 1];
     if (i->op == STORE && i->target == ins[reg].target)
       break;
     if (i->op == LOAD && i->target == ins[reg].target)
-      found = (uint16_t)(j - 1);
+      found = j - 1;
   }
   return found;
 }
@@ -41,7 +41,7 @@ static bool take_apart(const Parser *p, unsigned reg, bool negative,
     *(negative ? &out->less : &out->add) += i->value;
     return true;
   }
-  uint16_t name_ = i->op == LOAD ? same_read(p, (uint16_t)reg) : (uint16_t)reg;
+  uint32_t name_ = i->op == LOAD ? same_read(p, reg) : reg;
   if (negative)
     out->minus[out->nminus++] = name_;
   else
@@ -50,17 +50,17 @@ static bool take_apart(const Parser *p, unsigned reg, bool negative,
 }
 /* Whether each name in `need` can be paired with one in the two others. Pairs
    are used up. */
-static bool covered(const uint16_t *need, unsigned n, uint16_t *a, unsigned na,
-                    uint16_t *b, unsigned nb) {
+static bool covered(const uint32_t *need, unsigned n, uint32_t *a, unsigned na,
+                    uint32_t *b, unsigned nb) {
   for (unsigned k = 0; k < n; k++) {
-    uint16_t *found = NULL;
+    uint32_t *found = NULL;
     for (unsigned x = 0; x < na && !found; x++)
       found = a[x] == need[k] ? &a[x] : NULL;
     for (unsigned x = 0; x < nb && !found; x++)
       found = b[x] == need[k] ? &b[x] : NULL;
     if (!found)
       return false;
-    *found = UINT16_MAX;
+    *found = UINT32_MAX;
   }
   return true;
 }

@@ -1,5 +1,6 @@
 /* Resource Core: owned buffers, moves, functions without a result, their
    diagnostics and limits, hostile EryIR and host allocation failure. */
+#include "../ir_tables.h"
 #include "ir/internal.h"
 #include <inttypes.h>
 #include <stdlib.h>
@@ -440,7 +441,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
 }
 #define BAD(field, val)                                                        \
   do {                                                                         \
-    *bad = *good;                                                              \
+    ir_copy(bad, good);                                                              \
     bad->field = (val);                                                        \
     if (validate(bad)) {                                                       \
       fprintf(stderr, "accepted mutation at line %d\n", __LINE__);             \
@@ -450,7 +451,7 @@ static unsigned find(const IR *r, unsigned op, unsigned nth) {
 static void malformed_ir(void) {
   Error e;
   uint64_t v;
-  Program *p = build(shape, &e), *q = malloc(sizeof *q);
+  Program *p = build(shape, &e), *q = calloc(1, sizeof *q);
   REQUIRE(p && q && balanced(p, FUEL, 0, &v, &e, NULL) && v == 10);
   const IR *good = &p->ir;
   IR *bad = &q->ir;
@@ -536,6 +537,7 @@ static void malformed_ir(void) {
   /* The register that gave its buffer to d no longer has one. */
   BAD(ins[pass].arg[0], good->ins[moved].arg[0]);
   BAD(blocks[f->block_end - 1].value, (uint16_t)make);
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }
@@ -546,7 +548,7 @@ static void isolated_ir(void) {
   Program *p = build("fn f(){own(1)}" M
                      "let mut a=own(1) let b=move(a) a=own(2) let c=f() 0}",
                      &e);
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   REQUIRE(p && q && validate(&p->ir));
   const IR *good = &p->ir;
   IR *bad = &q->ir;
@@ -554,7 +556,7 @@ static void isolated_ir(void) {
   BAD(ins[moved].elem, U8);
   BAD(ins[find(good, NEW, 1)].elem, U8);
   BAD(ins[find(good, NEW, 2)].elem, U8);
-  *bad = *good;
+  ir_copy(bad, good);
   bad->ins[find(good, NEW, 1)].elem = U8;
   bad->ins[moved].elem = U8;
   REQUIRE(!validate(bad));
@@ -563,7 +565,7 @@ static void isolated_ir(void) {
   bad->ins[filled].elem = U8;
   REQUIRE(validate(bad));
   /* The callee's buffer and the call agree, and its RETURN does not. */
-  *bad = *good;
+  ir_copy(bad, good);
   bad->f[0].elem = bad->ins[find(good, CALL, 0)].elem = U8;
   REQUIRE(!validate(bad));
   bad->ins[find(good, NEW, 0)].elem = U8;
@@ -572,7 +574,11 @@ static void isolated_ir(void) {
   /* b0: n = 1, a = new; jump b2. b1: x = new; drop x; return n.
      b2: refill x from a; jump b1. The first NEW in b1 would lose a. */
   Span at = {0, 1};
-  *bad = (IR){.bytes = 4, .terms = 1, .nf = 1, .nb = 3, .count = 6};
+  ir_blank(bad, 6, 1, 3, 1, 1);
+  bad->bytes = 4;
+  bad->terms = bad->nf = 1;
+  bad->nb = 3;
+  bad->count = 6;
   bad->ins[0] = (Inst){.op = CONSTANT, .type = U64, .at = at, .value = 1};
   bad->ins[1] = bad->ins[2] =
       (Inst){.op = NEW, .type = HEAP, .elem = U64, .at = at, .n = 1};
@@ -591,6 +597,7 @@ static void isolated_ir(void) {
   REQUIRE(validate(bad));
   uint64_t v;
   REQUIRE(balanced(q, FUEL, 0, &v, &e, NULL) && v == 1);
+  ir_discard(&q->ir);
   free(q);
 }
 static uint64_t seed = 71;
@@ -606,12 +613,12 @@ static bool expected(unsigned code) {
 static void random_ir(void) {
   Error e;
   Program *p = build(shape, &e);
-  Program *q = malloc(sizeof *q);
+  Program *q = calloc(1, sizeof *q);
   FILE *sink = tmpfile();
   REQUIRE(p && q && sink);
   unsigned accepted = 0;
   for (unsigned n = 0; n < 40000; n++) {
-    *q = *p;
+    ir_copy(&q->ir, &p->ir);
     IR *r = &q->ir;
     for (unsigned edits = 1 + pick(3); edits; edits--) {
       Inst *i = &r->ins[pick(r->count)];
@@ -674,6 +681,7 @@ static void random_ir(void) {
   }
   REQUIRE(accepted > 100 && accepted < 40000);
   REQUIRE(!fclose(sink));
+  ir_discard(&q->ir);
   free(q);
   release(p);
 }

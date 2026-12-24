@@ -270,6 +270,11 @@ static inline bool instruction(const IR *p, const Layout *l, const Function *f,
     if (i->target >= k)
       return false;
     const Function *g = &p->f[i->target];
+    /* Across modules only a public function of an imported one. */
+    if (g->module != f->module &&
+        (!g->shared || module_count(p) < 2 || g->module >= module_count(p) ||
+         !imported(p, f->module, g->module)))
+      return false;
     if (i->n != g->arity || i->type != g->returns || i->elem != g->elem)
       return false;
     for (unsigned j = 0; j < i->n; j++)
@@ -319,7 +324,7 @@ bool valid_block(const IR *p, const Layout *l, unsigned k, const Block *b,
   for (unsigned at = b->first; at < b->end; at++) {
     const Inst *i = &p->ins[at];
     if ((i->n > ARGS && (i->op != MAKE || i->n > MEMBERS)) ||
-        !inside(i->at, p->bytes) || (i->op == PARAM) != (at < body) ||
+        !inside(i->at, module_bytes(p, f->module)) || (i->op == PARAM) != (at < body) ||
         !instruction(p, l, f, k, at, i, used))
       return false;
   }

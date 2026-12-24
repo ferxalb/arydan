@@ -22,28 +22,29 @@ typedef struct {
   Ref *r;
   /* First word of each fixed array, and first member of each struct register.
    */
-  uint16_t *offset;
+  uint32_t *offset;
   /* What the dispatch loop does with each instruction: its opcode where the
      loop handles it, otherwise RARE. Deciding once keeps type tests out of the
      loop. */
   unsigned char *code;
   /* Struct registers and slots, as 64-bit scalar members. */
   uint64_t *members;
-  uint16_t *slot_offset;
+  uint32_t *slot_offset;
   const Layout *layout;
   Ref *held; /* live allocations; only a program with a region has any */
   uint64_t empty[1]; /* storage for every zero-length buffer */
   unsigned top, mark[REGIONS + 1];
-  unsigned owned; /* buffers that registers own */
+  unsigned owned;  /* buffers that registers own */
+  unsigned source; /* of the function that is running */
   /* The buffers of owning struct registers, and the first of each register.
      Only a program that declares an owning struct has any. */
   Ref *part;
-  uint16_t *first;
+  uint32_t *first;
   unsigned parts;
 } Machine;
 static inline bool stop(Machine *m, unsigned code, Span at,
                         const char *message) {
-  *m->e = (Error){code, at, message};
+  *m->e = (Error){code, at, message, m->source};
   return false;
 }
 static inline bool exhausted(Machine *m, Span at) {
@@ -126,5 +127,5 @@ static inline bool move(Machine *m, uint64_t *to, const uint64_t *from,
 bool owning(Machine *, const Inst *, unsigned at);
 bool carry(Machine *, unsigned to, unsigned from, unsigned type, Span);
 unsigned owning_places(const IR *, const Layout *, unsigned char *code,
-                       unsigned char mark, uint16_t *first);
+                       unsigned char mark, uint32_t *first);
 #endif

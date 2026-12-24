@@ -1,6 +1,6 @@
 # Plants one defect at a time in a copy of the sources and requires a suite to
-# notice it. Each one breaks a rule about owning structs or separate loans in one
-# place. A defect whose text is no longer in the sources is an error too, so the
+# notice it. Each one breaks a rule about owning structs, separate loans,
+# modules or generic instances in one place. A defect whose text is no longer in the sources is an error too, so the
 # list follows the code. Run from the root, by hand:
 #
 #   cmake -Dwork=DIR [-Dpart=N -Dparts=M] -P tests/defects.cmake
@@ -24,15 +24,16 @@ function(step)
   execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct compose hostile separate flow)
-set(targets compose_test hostile_test separate_test flow_test compose_generated generated_tool erydan)
+set(direct compose hostile separate flow modules)
+set(targets compose_test hostile_test separate_test flow_test modules_test
+  compose_generated generated_tool erydan)
 file(MAKE_DIRECTORY "${work}/cases")
 # Sets `failed` to the first suite that fails, or to nothing.
 function(suites native)
   step("${CMAKE_COMMAND}" --build "${build}" --parallel 2 --target ${targets})
   set(failed "" PARENT_SCOPE)
   if(native)
-    set(direct compose_native)
+    set(direct compose_native modules_native)
   endif()
   foreach(suite IN LISTS direct)
     execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -R "^${suite}$"
@@ -78,7 +79,7 @@ function(plant file right wrong)
   string(SUBSTRING "${text}" 0 ${first} head)
   string(SUBSTRING "${text}" ${rest} -1 tail)
   file(WRITE "${work}/src/${file}" "${head}${wrong}${tail}")
-  if(file MATCHES "backend")
+  if(file MATCHES "backend|driver")
     suites(ON)
   else()
     suites(OFF)
@@ -99,9 +100,9 @@ plant(${f} "bool least = s.number >= 0" "bool least = true")
 plant(${f} "least &= s.count[k] >= 0" "least &= true")
 plant(${f} "i->op == ADD ? part[k].sign : -part[k].sign" "part[k].sign")
 plant(${f} "if (i->op == STORE)
-        last[i->target] = NONE" "if (i->op == STORE)
+        last[i->target - o->f->slot] = NONE" "if (i->op == STORE)
         (void)last")
-plant(${f} "last[i->target] < p->blocks[b].first" "false")
+plant(${f} "*first < p->blocks[b].first" "false")
 plant(${f} "i->arg[0] == (origin & ORIGIN_REG)" "true")
 plant(${f} "(origin & ORIGIN_REG) == (also & ORIGIN_REG)" "origin == also")
 plant(${f} "i->value <= UINT32_MAX" "true")
@@ -139,7 +140,7 @@ plant(${f} ".size = is_primitive(t - BUFFER) ? HANDLE_BYTES : 0" ".size = HANDLE
 # The language itself.
 set(f compiler/frontend/apart.c)
 plant(${f} "h.add + l.less > l.add + h.less" "false")
-plant(${f} "*found = UINT16_MAX" "(void)found")
+plant(${f} "*found = UINT32_MAX" "(void)found")
 plant(${f} "if (i->op == STORE && i->target == ins[reg].target)
       break;" "")
 set(f compiler/frontend/owner.c)
@@ -160,6 +161,32 @@ plant(${f} "for (unsigned k = first + n; k > first; k--)" "for (unsigned k = fir
 plant(${f} "release_parts(u, base, at.buffer, shape_of(u->p, u->layout, want).buffers)" "(void)release_parts")
 plant(${f} "u->root[base] + at.buffer" "u->root[base]")
 plant(${f} "ery_root[%u]=ery_root[%u];ery_root[%u]=0;" "ery_root[%u]=ery_root[%u];(void)ery_root[%u];")
+
+# Modules: who may call whom, and one identity for each name and instance.
+set(f compiler/ir/rules.c)
+plant(${f} "(!g->shared ||" "(false ||")
+plant(${f} "!imported(p, f->module, g->module)))" "false))")
+set(f compiler/ir/graph.c)
+plant(${f} "if (imported(p, m, other))" "if (false)")
+plant(${f} "if (same_types(p, &p->f[k], &p->f[j - 1]))" "if (false)")
+plant(${f} "!p->f[k].specialized ||" "false ||")
+set(f compiler/ir/validate.c)
+plant(${f} "if (depth[k] > CALL_DEPTH)" "if (false)")
+plant(${f} "p->count > p->cap.ins ||" "")
+set(f compiler/frontend/scope.c)
+plant(${f} "else if (!found->shared)" "else if (false)")
+set(f compiler/frontend/link.c)
+plant(${f} "if (open[j])" "if (false)")
+set(f compiler/frontend/call.c)
+plant(${f} "n->generic == generic &&" "false &&")
+plant(${f} "!(p->front->generic[p->as->generic].callable >> item.ordinal & 1)" "false")
+set(f compiler/frontend/parser.c)
+plant(${f} "if (declared(r, t) && hidden(p->front, t, (unsigned)g->module))" "if (false)")
+# The loader's confinement.
+set(f driver/modules.c)
+plant(${f} "O_RDONLY | O_NOFOLLOW |" "O_RDONLY |")
+plant(${f} "ok = seen[k].device != st.st_dev || seen[k].file != st.st_ino;" "ok = true;")
+plant(${f} "return matches == 1 && spelled;" "return true;")
 
 if(survivors)
   message(FATAL_ERROR "${survivors} defects were not noticed")

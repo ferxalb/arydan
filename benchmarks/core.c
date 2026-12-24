@@ -11,6 +11,7 @@
    resident KiB and a digest of the observed behavior. It uses only internal
    entry points that do not expose data layout beyond ir/internal.h. */
 #define _POSIX_C_SOURCE 200809L
+#include "../tests/ir_tables.h"
 #include "frontend/parser.h"
 #include <inttypes.h>
 #include <malloc.h>
@@ -310,7 +311,7 @@ static const struct {
    direction of control, so that a sweep in block order learns one block per
    pass. */
 static void reversed(IR *r) {
-  memset(r, 0, sizeof *r);
+  ir_blank(r, OPS, 1, BLOCKS, 1, 1);
   r->bytes = 16;
   r->terms = 1;
   r->nf = 1;
@@ -358,6 +359,7 @@ static uint64_t operation(void) {
     static Parser p;
     p.ir = &ir;
     p.src = (const unsigned char *)text;
+    p.length = (unsigned)length;
     p.err = &e;
     p.tok = (Span){0, 0};
     ir.bytes = (unsigned)length;
@@ -368,9 +370,11 @@ static uint64_t operation(void) {
     return h;
   }
   if (!strcmp(stage, "parse")) {
+    ir_discard(&ir);
     memset(&ir, 0, sizeof ir);
     ir.bytes = (unsigned)length;
-    bool ok = parse(&ir, (const unsigned char *)text, &e);
+    Source source = {.text = (const unsigned char *)text, .bytes = length};
+    bool ok = parse(&ir, &source, 1, &e);
     return mix(mix(mix(h, ok), ir.count), ir.nb);
   }
   if (!strcmp(stage, "validate"))
@@ -421,9 +425,11 @@ int main(int argc, char **argv) {
   if (!table[w].build)
     reversed(&ir);
   else if (!strcmp(stage, "validate")) {
+    ir_discard(&ir);
     memset(&ir, 0, sizeof ir);
     ir.bytes = (unsigned)length;
-    if (!parse(&ir, (const unsigned char *)text, &e))
+    Source source = {.text = (const unsigned char *)text, .bytes = length};
+    if (!parse(&ir, &source, 1, &e))
       die("rejected source");
   } else if (!strcmp(stage, "emit") || !strcmp(stage, "eval")) {
     program = compile((const unsigned char *)text, length, &e);

@@ -103,23 +103,26 @@ typedef struct {
      LEN, INDEX, SET, SLICE and BORROW on an owning struct, which of its buffers
      is meant.
    */
-  uint16_t target;
+  uint32_t target;
   union {
     uint64_t value;
-    uint16_t arg[ARGS];
+    uint32_t arg[ARGS];
   };
 } Inst;
 typedef struct {
   Span at;
   unsigned first, end;
   unsigned char term;
-  uint16_t value, to, other;
+  uint32_t value, to, other;
 } Block;
 typedef struct {
-  Span name;
+  Span name; /* in the source of its module */
   unsigned first, end, block, block_end, slot, slot_end, arity, symbol;
   unsigned char returns, elem; /* elem: of a HEAP result, otherwise 0 */
   uint16_t inferred; /* one bit per parameter, then the result at bit ARGS */
+  uint16_t module;
+  bool shared;      /* public: modules that import this one may call it */
+  bool specialized; /* an instance of a generic function */
 } Function;
 /* A declaration. A struct owns a contiguous range of fields and an enum a
    contiguous range of variants. No size or offset is stored: see layout.c. */
@@ -127,23 +130,51 @@ typedef struct {
   Span name;
   uint16_t first, count, symbol;
   unsigned char kind, backing;
+  uint16_t module;
 } Type;
+/* One source of a program. It imports only modules before it. */
 typedef struct {
-  Function f[FUNCS];
-  Inst ins[OPS];
-  Block blocks[BLOCKS];
-  unsigned char slots[SLOTS];
-  unsigned nf, count, nb, ns, nr, main_id, bytes, terms; /* regions are 1..nr */
+  unsigned bytes, source; /* its length, and its place among the sources */
+  uint64_t imports[(MODULES + 63) / 64];
+} Module;
+/* The large tables are sized to the program and share its allocation, or grow
+   while it is built: see arena.c. `cap` says how many records each has room
+   for, so that no count can send a reader past the end. */
+typedef struct {
+  Function *f;
+  Inst *ins;
+  Block *blocks;
+  unsigned char *slots;
+  uint32_t *operands; /* consumed by each MAKE in instruction order */
+  struct {
+    unsigned f, ins, blocks, slots, operands;
+  } cap;
+  unsigned nf, count, nb, ns, nr, main_id, terms; /* regions are 1..nr */
+  unsigned bytes;                                 /* of the root source */
   unsigned nt, nfields, nvariants, noperands;
+  unsigned nm; /* modules; 0 and 1 both mean one module of `bytes` bytes */
   Type types[TYPES];
   unsigned char field_type[FIELDS];
   uint16_t field_name[FIELDS], variant_name[VARIANTS];
   uint64_t variant_value[VARIANTS];
-  uint16_t operands[OPERANDS]; /* consumed by each MAKE in instruction order */
+  Module mod[MODULES];
 } IR;
 struct Program {
   IR ir;
 };
+static inline unsigned module_count(const IR *p) { return p->nm ? p->nm : 1; }
+static inline unsigned module_bytes(const IR *p, unsigned m) {
+  return p->nm > 1 ? p->mod[m].bytes : p->bytes;
+}
+static inline bool imported(const IR *p, unsigned by, unsigned m) {
+  return p->mod[by].imports[m / 64] >> (m % 64) & 1;
+}
+/* arena.c. Room for `need` records, keeping those there are. False without host
+   memory, and then nothing changes. */
+bool ir_grow(void **table, unsigned *cap, unsigned need, size_t size);
+/* A program of exactly the size of what was built, as one allocation. */
+Program *ir_compact(const IR *);
+void ir_discard(IR *);
 
 /* Integer facts. A scalar is held in 64 bits: zero-extended when unsigned and
    sign-extended when signed. */
@@ -257,8 +288,9 @@ bool find_buffer(const IR *, const Layout *, unsigned type, unsigned index,
 typedef enum { IR_VALID, IR_INVALID, IR_NO_MEMORY } Verdict;
 Verdict check_ir(const IR *);
 bool validate(const IR *);
-bool parse(IR *, const unsigned char *, Error *);
-int resolve(const IR *, unsigned);
+/* Lowers the sources into empty tables that grow as needed. The caller checks
+   the result, compacts it and discards the tables, also after a failure. */
+bool parse(IR *, const Source *, unsigned count, Error *);
 bool evaluate_fuel(const Program *, uint64_t fuel, uint64_t *, Error *);
 /* Test seam: fail one host allocation and count allocations and releases. */
 typedef struct {

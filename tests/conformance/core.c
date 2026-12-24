@@ -72,10 +72,19 @@ static void limits(void) {
   strcpy(s + strlen(s) - 1, "+1}");
   check(s, 2, 0);
   strcpy(s, "fn f0()->u64{0}");
-  for (unsigned j = 1; j <= 17; j++)
+  for (unsigned j = 1; j <= 19; j++)
     snprintf(s + strlen(s), sizeof s - strlen(s), "fn f%u()->u64{f%u()+f%u()}",
              j, j - 1, j - 1);
-  strcat(s, "fn main()->u64{f17()}");
+  /* main expands to 6*2^n-2 instructions through f<n>: the last within WORK,
+     then the first beyond it. */
+  size_t end = strlen(s);
+  strcat(s, "fn main()->u64{f19()}");
+  Error e;
+  Program *p = build(s, &e);
+  REQUIRE(p);
+  release(p);
+  snprintf(s + end, sizeof s - end,
+           "fn f20()->u64{f19()+f19()}fn main()->u64{f20()}");
   check(s, 301, 0);
 }
 static void deterministic(void) {

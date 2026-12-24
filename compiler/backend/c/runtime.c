@@ -58,13 +58,26 @@ void runtime(const Unit *u) {
             "if(++k<%u)goto next;\n"
             "}\n",
             u->p->nr ? "ery_release(0);\n" : "", u->owners + u->transit);
-  fprintf(out,
-          "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
-          "%s\n"
-          "printf(\"E%%u %%u %%u\\n\",code,start,end);\n"
-          "exit(1);\n"
-          "}\n",
-          u->unwind);
+  /* The root module goes without its number, as every trap of one file does. */
+  char report[160];
+  int plain = snprintf(report, sizeof report,
+                       "printf(\"E%%u %%u %%u\\n\",code,start,end);");
+  if (u->modules > 1)
+    snprintf(report + plain, sizeof report - (size_t)plain,
+             "else printf(\"E%%u %%u %%u m%%u\\n\",code,start,end,ery_file);");
+  if (u->modules > 1) {
+    char root[64];
+    snprintf(root, sizeof root, "if(ery_file==%u)", u->modules - 1);
+    fprintf(out, "static unsigned ery_file;\n");
+    fprintf(out,
+            "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
+            "%s\n%s%s\nexit(1);\n}\n",
+            u->unwind, root, report);
+  } else
+    fprintf(out,
+            "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
+            "%s\n%s\nexit(1);\n}\n",
+            u->unwind, report);
 }
 /* Making and releasing owned buffers. The budget is the one regions use. The C
    compiler cannot see that ery_fail never returns, so the size is bounded again

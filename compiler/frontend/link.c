@@ -1,0 +1,134 @@
+/* The order of the modules of a program. A module imports only modules that are
+   complete before it is read, so the imports form no cycle, and the root comes
+   last. The order follows the sources and their import lines alone. */
+#include "frontend/parser.h"
+#include <stdlib.h>
+typedef struct {
+  unsigned source;
+  unsigned count;
+  Span at[MODULES];
+  unsigned to[MODULES];
+} Links;
+static bool reject(Frontend *f, unsigned code, Span at, unsigned source,
+                   const char *message) {
+  *f->err = (Error){code, at, message, source};
+  return false;
+}
+/* A module's name as an import can write it. */
+static bool spelled(const char *s) {
+  if (!s || !*s || (*s >= '0' && *s <= '9'))
+    return false;
+  for (; *s; s++)
+    if (!(*s == '_' || (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') ||
+          (*s >= '0' && *s <= '9')))
+      return false;
+  return true;
+}
+static bool named_by(const Source *s, const Source *from, Span at) {
+  size_t n = at.end - at.start;
+  return s->name && strlen(s->name) == n &&
+         !memcmp(s->name, from->text + at.start, n);
+}
+static bool read_links(Frontend *f, Links *links, unsigned n) {
+  for (unsigned i = 0; i < n; i++) {
+    const Source *s = &f->source[i];
+    if (s->bytes > BYTES)
+      return reject(f, 1, (Span){0, 0}, i, "source too large");
+    if (i && (!spelled(s->name) || !strcmp(s->name, "root")))
+      return reject(f, 236, (Span){0, 0}, i, "ambiguous module name");
+    for (unsigned j = 1; j < i; j++)
+      if (!strcmp(f->source[j].name, s->name))
+        return reject(f, 236, (Span){0, 0}, i, "ambiguous module name");
+    Links *l = &links[i];
+    l->source = i;
+    if (!imports(s->text, s->bytes, l->at, &l->count, f->err)) {
+      f->err->source = i;
+      return false;
+    }
+  }
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned k = 0; k < links[i].count; k++) {
+      Span at = links[i].at[k];
+      unsigned j = 0;
+      while (j < n && !named_by(&f->source[j], &f->source[i], at))
+        j++;
+      if (j == n)
+        return reject(f, 234, at, i, "unknown module");
+      for (unsigned other = 0; other < k; other++)
+        if (links[i].to[other] == j)
+          return reject(f, 236, at, i, "duplicate import");
+      links[i].to[k] = j;
+    }
+  return true;
+}
+/* Depth first from the root, imports in written order. A module gets its number
+   when all that it imports have theirs. */
+static bool order(Frontend *f, const Links *links, unsigned n,
+                  unsigned *number) {
+  unsigned stack[MODULES], next[MODULES], top = 0, done = 0;
+  bool open[MODULES] = {false}, seen[MODULES] = {false};
+  stack[top] = 0;
+  next[top++] = 0;
+  open[0] = seen[0] = true;
+  while (top) {
+    unsigned i = stack[top - 1], k = next[top - 1]++;
+    if (k == links[i].count) {
+      number[i] = done++;
+      open[i] = false;
+      top--;
+      continue;
+    }
+    unsigned j = links[i].to[k];
+    if (open[j])
+      return reject(f, 235, links[i].at[k], i, "import cycle");
+    if (!seen[j]) {
+      seen[j] = open[j] = true;
+      stack[top] = j;
+      next[top++] = 0;
+    }
+  }
+  for (unsigned i = 0; i < n; i++)
+    if (!seen[i])
+      return reject(f, 238, (Span){0, 0}, i, "source is not imported");
+  return true;
+}
+/* The import lines become the first items of each scope. */
+static bool scopes(Frontend *f, const Links *links, unsigned n,
+                   const unsigned *number) {
+  IR *r = f->ir;
+  r->nm = n;
+  r->bytes = (unsigned)f->source[0].bytes;
+  for (unsigned i = 0; i < n; i++) {
+    unsigned m = number[i];
+    Scope *s = &f->scope[m];
+    s->source = i;
+    s->count = 0;
+    r->mod[m] = (Module){.bytes = (unsigned)f->source[i].bytes, .source = i};
+    for (unsigned k = 0; k < links[i].count; k++) {
+      Span at = links[i].at[k];
+      unsigned to = number[links[i].to[k]], id;
+      bool full;
+      if (!intern(&f->names, f->source[i].text + at.start, at.end - at.start,
+                  &id, &full))
+        return reject(f, full ? 2 : 4, at, i,
+                      full ? "symbol limit" : "allocation failed");
+      s->item[s->count++] = (Item){
+          .at = at, .index = to, .name = (uint16_t)id, .kind = ITEM_IMPORT};
+      r->mod[m].imports[to / 64] |= UINT64_C(1) << (to % 64);
+    }
+  }
+  return true;
+}
+bool link_modules(Frontend *f, unsigned n) {
+  if (!n || n > MODULES)
+    return reject(f, 2, (Span){0, 0}, 0, "module limit");
+  Links *links = malloc(n * sizeof *links);
+  f->scope = malloc(n * sizeof *f->scope);
+  unsigned number[MODULES];
+  bool ok = (links && f->scope) ||
+            reject(f, 4, (Span){0, 0}, 0, "allocation failed");
+  ok = ok && read_links(f, links, n) && order(f, links, n, number) &&
+       scopes(f, links, n, number);
+  free(links);
+  return ok;
+}

@@ -31,7 +31,7 @@ static bool same_text(const Parser *p, Span a, Span b) {
          !memcmp(p->src + a.start, p->src + b.start, a.end - a.start);
 }
 /* name: type, ... } of a struct. */
-static bool fields(Parser *p, Type *t) {
+static bool fields(Parser *p, Type *t, bool shared) {
   IR *r = p->ir;
   t->first = (uint16_t)r->nfields;
   while (p->kind != '}') {
@@ -40,7 +40,7 @@ static bool fields(Parser *p, Type *t) {
     if (!name(p, &id))
       return false;
     for (unsigned j = t->first; j < r->nfields; j++)
-      if (r->field_name[j] == id)
+      if (r->field_name[j] == p->global[id])
         return fail(p, 207, where, "duplicate field");
     if (!need(p, ':'))
       return false;
@@ -51,14 +51,19 @@ static bool fields(Parser *p, Type *t) {
       if (!elements(p, &ft))
         return false;
       ft = (unsigned char)(BUFFER + ft);
-    } else if (!type(p, &ft))
-      return false;
+    } else {
+      Span written_ = p->tok;
+      if (!type(p, &ft))
+        return false;
+      if (shared && hidden(p->front, ft, p->module))
+        return fail(p, 233, written_, "private type in a public struct");
+    }
     if (p->kind == '[')
       return fail(p, 221, p->tok, "unsupported field type");
     if (t->count == MEMBERS || r->nfields == FIELDS)
       return fail(p, 2, where, "field limit");
     r->field_type[r->nfields] = ft;
-    r->field_name[r->nfields++] = (uint16_t)id;
+    r->field_name[r->nfields++] = p->global[id];
     t->count++;
     if (!take(p, ','))
       break;
@@ -75,7 +80,7 @@ static bool variants(Parser *p, Type *t) {
     if (!name(p, &id))
       return false;
     for (unsigned j = t->first; j < r->nvariants; j++)
-      if (r->variant_name[j] == id)
+      if (r->variant_name[j] == p->global[id])
         return fail(p, 207, where, "duplicate variant");
     if (!need(p, '='))
       return false;
@@ -95,7 +100,7 @@ static bool variants(Parser *p, Type *t) {
         return fail(p, 222, digits, "duplicate discriminant");
     if (r->nvariants == VARIANTS)
       return fail(p, 2, where, "variant limit");
-    r->variant_name[r->nvariants] = (uint16_t)id;
+    r->variant_name[r->nvariants] = p->global[id];
     r->variant_value[r->nvariants++] = value;
     t->count++;
     if (!take(p, ','))
@@ -104,7 +109,7 @@ static bool variants(Parser *p, Type *t) {
   return need(p, '}');
 }
 /* struct Name { ... } or enum Name: backing { ... } */
-bool declaration(Parser *p) {
+bool declaration(Parser *p, bool shared) {
   IR *r = p->ir;
   bool record = word(p, "struct");
   advance(p);
@@ -112,14 +117,18 @@ bool declaration(Parser *p) {
   unsigned spelled = type_here(p), id;
   if (!name(p, &id))
     return false;
-  if (spelled || p->bind[id].nominal || resolve(r, id) >= 0)
+  if (spelled || p->bind[id].nominal ||
+      here(p, id,
+           1u << ITEM_FUNCTION | 1u << ITEM_GENERIC | 1u << ITEM_IMPORT))
     return fail(p, 207, where, "duplicate type name");
   if (r->nt == TYPES)
     return fail(p, 2, where, "type limit");
   unsigned k = r->nt;
   Type *t = &r->types[k];
-  *t = (Type){
-      .name = where, .symbol = (uint16_t)id, .kind = record ? STRUCT : ENUM};
+  *t = (Type){.name = where,
+             .symbol = p->global[id],
+             .kind = record ? STRUCT : ENUM,
+             .module = (uint16_t)p->module};
   if (!record) {
     if (!need(p, ':'))
       return false;
@@ -129,7 +138,7 @@ bool declaration(Parser *p) {
     if (!is_integer(t->backing) || is_signed(t->backing))
       return fail(p, 221, at, "enum backing type must be unsigned");
   }
-  if (!need(p, '{') || !(record ? fields(p, t) : variants(p, t)))
+  if (!need(p, '{') || !(record ? fields(p, t, shared) : variants(p, t)))
     return false;
   if (!t->count)
     return fail(p, 221, where, "empty type");
@@ -146,5 +155,10 @@ bool declaration(Parser *p) {
   }
   p->owning |= p->layout.type[k].buffers != 0;
   p->bind[id].nominal = (unsigned char)(TYPE_FIRST + k);
-  return true;
+  return declare_item(p,
+                      (Item){.at = where,
+                             .index = TYPE_FIRST + k,
+                             .kind = ITEM_TYPE,
+                             .shared = shared},
+                      id);
 }

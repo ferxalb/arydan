@@ -1,6 +1,12 @@
-# EryIR 7
+# EryIR 8
 
-A program is a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each arena in source order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.
+A program is a module table, a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each table in order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.
+
+## Modules
+
+There are 1 to 128 modules, numbered in dependency order: the root is last. A module records the length of its source, the position of that source among those compiled and the set of modules it imports, all of which have lower numbers. A program of one file records none of this. A function records its module, whether it is public and whether it is an instance of a generic function, and a type records its module. Spans are offsets in the source of the module that the function or type belongs to. Every instruction and block of a function belongs to its module.
+
+Indices of instructions, blocks, slots, functions and operands are 32 bits. The five large tables are sized to the program and record how many entries they have room for. Generic functions do not exist here: an instance is a function, placed before the first function that needed it, with the name of its generic.
 
 ## Types
 
@@ -62,7 +68,11 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 
 `validate` is the only gate to execution and emission. It treats every count, identity and index as hostile and rejects unless:
 
-* header counts are within limits, `main` is nullary and returns `u64`, function and type symbols are unique and every span is nonempty and inside the file;
+* header counts are within the program limits and within the room of their tables, `main` is nullary, returns `u64` and, with several modules, is in the last one, and every span is nonempty and inside the source of its module;
+* there are at most 128 modules, each at most 65,536 bytes, and each imports only modules with lower numbers;
+* every function and type names a module that exists;
+* a name of a module is one type, one function or several instances, which agree on whether they are public and differ from one another in the type or element type of some parameter, where a shared and an exclusive slice count as one;
+* each function has at most 3,072 instructions, 1,024 blocks, 4,096 slots and 1,024 struct construction operands;
 * each declaration is a struct or an enum, its members start where the previous one of its kind ended and account for the whole table, and member names are unique within it;
 * an enum has an unsigned integer backing and distinct discriminants that fit it;
 * each field is a primitive scalar, a buffer of one or an earlier declaration, and the recomputed layout is within the size and nesting limits, so no layout is cyclic and no struct holds more than 16 buffers;
@@ -79,7 +89,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * registers and slots named belong to the same function, and a storage operand precedes its use in instruction order;
 * SET and BORROW name writable storage, LEN, INDEX and SLICE readable storage, COPY reads a fixed array and the extents of all ARRAY and COPY instructions sum to at most 4,096;
 * every region from 1 to the region count has exactly one REGION_ENTER;
-* CALL names an earlier function and matches its arity, parameter types and access, and result type;
+* CALL names an earlier function and matches its arity, parameter types and access, and result type, and a function of another module only if it is public and the caller's module imports that module;
 * the arguments of every CALL are [separate](#separation);
 * every terminator is known, BRANCH takes a `bool`, RETURN matches the function type and every target is a non-entry block of the same function;
 * every block is reachable from its entry;
@@ -88,11 +98,11 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * no use of a register follows the exit of the region that owns its storage, unless the register was defined again;
 * no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
 * the [ownership rules](#ownership) hold on every path;
-* 1 + instruction count + sum of callee costs at every call site ≤ 100,000.
+* 1 + instruction count + sum of callee costs at every call site ≤ 4,194,304, and no chain of calls has more than 64 functions active.
 
 A struct is initialized as a whole: MAKE supplies every field and INSERT starts from a complete value, so no field can be read before it has one.
 
-The path conditions are one forward dataflow to a fixed point, independent of how the frontend laid out blocks: facts that must hold on every path (register defined and live, slot stored) are intersected at joins, stale windows are united, and region states must be equal. Blocks are swept in reverse postorder and only those whose entry facts changed are visited again, so block layout cannot force one sweep per block. The bit sets are sized to each function's registers and slots, and writes and region exits follow per-owner and per-region lists. A host that cannot supply the workspace yields E004, never acceptance. The cost bound limits call expansion and keeps activation depth at most 64. It counts each instruction once, so it does not bound loops: the interpreter budget does. Functions cannot re-enter, so the interpreter and the emitted C give each register, slot and array one place per activation.
+The path conditions are one forward dataflow to a fixed point, independent of how the frontend laid out blocks: facts that must hold on every path (register defined and live, slot stored) are intersected at joins, stale windows are united, and region states must be equal. Blocks are swept in reverse postorder and only those whose entry facts changed are visited again, so block layout cannot force one sweep per block. The bit sets are sized to each function's registers and slots, and writes and region exits follow per-owner and per-region lists. A host that cannot supply the workspace yields E004, never acceptance. The cost bound limits call expansion. It counts each instruction once, so it does not bound loops: the interpreter budget does. Functions cannot re-enter, so the interpreter and the emitted C give each register, slot and array one place per activation.
 
 ### Loans
 
@@ -154,7 +164,7 @@ Each function records which positions of its signature were inferred. That is me
 
 Index, slice, budget, arithmetic and conversion conditions are not proven. Both engines check them when the instruction runs.
 
-Validation trusts the frontend for spelling, identity association, term metadata and correspondence to source bytes. It does not check that EryIR came from any particular source.
+Validation trusts the frontend for spelling, identity association, term metadata and correspondence to source bytes. It does not decide whether a public signature names a private type, which affects no execution. It does not check that EryIR came from any particular source.
 
 ## Not provided
 

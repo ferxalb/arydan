@@ -63,17 +63,18 @@ bool same_elements(Parser *p, uint16_t type_, uint16_t a, uint16_t b) {
 /* An argument has its parameter's type and, if that is a slice, its element
    type. A position of open type constrains both sides, so every call of one
    function sees the same signature. */
-static bool fits(Parser *p, const Value *arg, unsigned k, unsigned x) {
+static bool fits(Parser *p, const Value *arg, unsigned k, unsigned ordinal,
+                 unsigned x) {
   const Inst *param = &p->ir->ins[p->ir->f[k].first + x];
   uint16_t want = param->type == LOAN ? VIEW
                   : param->type       ? param->type
-                                      : term_of(k, x);
+                                      : term_of(ordinal, x);
   if (!is(p, arg, want))
     return false;
   if (arg->type < OPEN && arg->type != VIEW && arg->type != HEAP)
     return true;
   return same_elements(p, arg->type, arg->elem,
-                       param->elem ? param->elem : term_of(k, ELEMENT + x));
+                       param->elem ? param->elem : term_of(ordinal, ELEMENT + x));
 }
 /* A new buffer or owning struct that no binding holds yet. */
 bool new_owner(Parser *p, Inst i, uint16_t type_, uint16_t elem, Value *out) {
@@ -86,54 +87,120 @@ bool new_owner(Parser *p, Inst i, uint16_t type_, uint16_t elem, Value *out) {
   out->root = out->reg;
   return true;
 }
-bool call_function(Parser *p, int k, Span at, Value *out, unsigned depth) {
-  if (k < 0)
-    return fail(p, 205, at, "expected earlier function");
-  const Function *g = &p->ir->f[k];
-  Inst i = {.op = CALL, .at = at, .target = (uint16_t)k};
-  Value args[ARGS];
-  unsigned outer = p->nheld;
-  if (!take(p, ')')) {
-    do {
-      Value *arg = &args[i.n];
-      if (i.n == ARGS)
-        return fail(p, 206, at, "argument limit");
-      if (!expression(p, arg, depth + 1))
-        return false;
-      i.arg[i.n++] = arg->reg;
-      if (arg->type == VIEW ||
-          (arg->type >= OPEN && possible(&p->types, arg->type, WINDOW)))
-        p->held[p->nheld++] = arg->root;
-    } while (take(p, ','));
-    if (!need(p, ')'))
+/* The arguments, to the ')'. Storage they read is held until the call. */
+static bool arguments(Parser *p, Span at, Inst *i, Value *args,
+                      unsigned depth) {
+  if (take(p, ')'))
+    return true;
+  do {
+    Value *arg = &args[i->n];
+    if (i->n == ARGS)
+      return fail(p, 206, at, "argument limit");
+    if (!expression(p, arg, depth + 1))
       return false;
+    i->arg[i->n++] = arg->reg;
+    if (arg->type == VIEW ||
+        (arg->type >= OPEN && possible(&p->types, arg->type, WINDOW)))
+      p->held[p->nheld++] = arg->root;
+  } while (take(p, ','));
+  return need(p, ')');
+}
+/* The instance of a generic for the types of these arguments. If there is none
+   yet, the reading stops so that it can be made first. */
+static bool instance_of(Parser *p, unsigned generic, const Inst *i,
+                        const Value *args, unsigned *out) {
+  const Frontend *f = p->front;
+  Instance want = {.generic = generic};
+  for (unsigned x = 0; x < i->n; x++) {
+    if (!(f->generic[generic].open >> x & 1))
+      continue;
+    unsigned char t = fixed(p, args[x].type), e = 0;
+    if (t == VIEW || t == HEAP) {
+      e = fixed(p, args[x].elem);
+      if (!e)
+        t = 0;
+    }
+    if (!t)
+      return fail(p, 232, args[x].at,
+                  "type of a generic argument is not decided");
+    if (t == UNIT)
+      return fail(p, 208, args[x].at, "type mismatch");
+    want.type[x] = t;
+    want.elem[x] = e;
   }
+  for (unsigned k = 0; k < f->ninstance; k++) {
+    const Instance *n = &f->instance[k];
+    if (n->generic == generic && !memcmp(n->type, want.type, sizeof want.type) &&
+        !memcmp(n->elem, want.elem, sizeof want.elem)) {
+      *out = n->function;
+      return true;
+    }
+  }
+  p->wanted = true;
+  p->want = want;
+  p->want_at = i->at;
+  return false;
+}
+bool call_function(Parser *p, const Item *callee, unsigned module, Span at,
+                   Value *out, unsigned depth) {
+  if (!callee)
+    return fail(p, 205, at, "expected earlier function");
+  /* A copy, as reading the arguments may add items. */
+  const Item item = *callee;
+  Inst i = {.op = CALL, .at = at};
+  Value args[ARGS];
+  unsigned outer = p->nheld, k = item.index;
+  if (!arguments(p, at, &i, args, depth))
+    return false;
+  if (item.kind == ITEM_GENERIC) {
+    if (i.n != p->front->generic[k].arity)
+      return fail(p, 206, at, "wrong argument count");
+    if (!instance_of(p, k, &i, args, &k))
+      return false;
+  } else if (p->as && module == p->module &&
+             !(p->front->generic[p->as->generic].callable >> item.ordinal & 1))
+    return fail(p, 232, at, "type of a function called here is not decided");
+  i.target = k;
+  const Function *g = &p->ir->f[k];
   if (i.n != g->arity)
     return fail(p, 206, at, "wrong argument count");
   bool lends = false;
   for (unsigned x = 0; x < i.n; x++) {
-    if (!fits(p, &args[x], (unsigned)k, x))
+    if (!fits(p, &args[x], k, item.ordinal, x))
       return fail(p, 208, args[x].at, "type mismatch");
     lends |= p->ir->ins[g->first + x].type == LOAN;
+  }
+  /* An instance may have a type of its module that only that module names. */
+  for (unsigned x = 0; module != p->module && x <= i.n; x++) {
+    unsigned t = x == i.n ? g->returns : p->ir->ins[g->first + x].type;
+    if (hidden(p->front, t, module))
+      return fail(p, 233, at, "private type in a public signature");
   }
   if (lends && !loans(p, g, &i, args, outer))
     return false;
   p->nheld = outer;
-  uint16_t returns = g->returns ? g->returns : term_of((unsigned)k, RESULT);
+  uint16_t returns = g->returns ? g->returns : term_of(item.ordinal, RESULT);
   if (g->returns != HEAP && !(p->owning && owns(&p->types, returns)))
     return emit_open(p, i, returns, out);
-  uint16_t elem = g->elem ? g->elem
-                  : g->returns >= TYPE_FIRST
-                      ? 0
-                      : term_of((unsigned)k, RESULT_ELEMENT);
+  uint16_t elem = g->elem                    ? g->elem
+                  : g->returns >= TYPE_FIRST ? 0
+                                             : term_of(item.ordinal,
+                                                       RESULT_ELEMENT);
   return new_owner(p, i, returns, elem, out);
 }
-/* name(...) as a statement, with '(' the current token. Only a function without
-   a result can be called for its effect alone, so no value is lost silently. */
+/* A call, or a qualified one, as a statement, with '(' or '::' the current
+   token. Only a function without a result can be called for its effect alone,
+   so no value is lost silently. */
 bool unit_call(Parser *p, unsigned id, Span at) {
-  int k = resolve(p->ir, id);
-  if (k < 0 || p->ir->f[k].returns != UNIT)
-    return fail(p, 102, at, "unexpected token");
+  if (p->kind == TK_PATH) {
+    if (!here(p, id, 1u << ITEM_IMPORT))
+      return fail(p, 234, at, "unknown module");
+  } else {
+    const Item *f = here(p, id, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC);
+    if (!f || (f->kind == ITEM_FUNCTION && p->ir->f[f->index].returns != UNIT))
+      return fail(p, 102, at, "unexpected token");
+  }
   Value v = {.at = at};
-  return counted(p, at) && named(p, id, at, &v, 0);
+  return counted(p, at) && named(p, id, at, &v, 0) &&
+         (v.type == UNIT || fail(p, 102, at, "unexpected token"));
 }

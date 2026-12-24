@@ -1,4 +1,5 @@
 #include "backend/c/emitter.h"
+#include <stdlib.h>
 /* Every scalar is a uint64_t in canonical form: zero-extended when unsigned or
    bool, sign-extended when signed. Storage is a pointer p and an element count
    n, with elements of their own width and always of an unsigned C type, so no
@@ -6,8 +7,10 @@
    whose layout is asserted to be Erydan's. Control flow uses goto only: C may
    assume some iteration statements terminate, and Erydan loops need not. */
 void trap(const Unit *u, unsigned code, Span at) {
-  fprintf(u->out, "{%sputs(\"E%u %u %u\");exit(1);}\n", u->unwind, code,
-          at.start, at.end);
+  fprintf(u->out, "{%sputs(\"E%u %u %u", u->unwind, code, at.start, at.end);
+  if (foreign(u))
+    fprintf(u->out, " m%u", u->module);
+  fputs("\");exit(1);}\n", u->out);
 }
 /* The C type that stores a primitive or enum. */
 const char *narrow(const Unit *u, unsigned t) {
@@ -290,8 +293,15 @@ bool emit_c(const Program *program, FILE *out) {
     layout_all(p, &layout);
   /* Written only if a register can own a buffer, and then for each. The count
      is bounded: a struct register has fewer buffers than scalar members. */
-  uint16_t root[OPS];
-  Unit u = {.out = out, .p = p, .layout = &layout, .root = root, .transit = 1};
+  uint32_t *root = malloc((size_t)p->count * sizeof *root);
+  if (!root)
+    return false;
+  Unit u = {.out = out,
+            .p = p,
+            .layout = &layout,
+            .root = root,
+            .transit = 1,
+            .modules = module_count(p)};
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
     structs |= p->types[k].kind == STRUCT;
@@ -305,7 +315,7 @@ bool emit_c(const Program *program, FILE *out) {
   for (unsigned j = 0; j < p->count; j++) {
     const Inst *i = &p->ins[j];
     if (i->type == HEAP || (u.handles && owned_by(&u, i->type))) {
-      root[j] = (uint16_t)(u.transit + u.owners);
+      root[j] = u.transit + u.owners;
       u.owners += owned_by(&u, i->type);
     }
     words |= i->op == ALLOC && i->elem == U64;
@@ -330,9 +340,14 @@ bool emit_c(const Program *program, FILE *out) {
   if (signs)
     helpers(out);
   declared_types(&u);
-  for (unsigned k = 0; k < p->nf; k++)
-    if (!function(&u, k))
-      return false;
+  bool written = true;
+  for (unsigned k = 0; written && k < p->nf; k++) {
+    u.module = p->f[k].module;
+    written = function(&u, k);
+  }
+  free(root);
+  if (!written)
+    return false;
   fprintf(out,
           "int main(void){return printf(\"%%\" PRIu64 \"\\n\",f%u())<0?2:0;}\n",
           p->main_id);

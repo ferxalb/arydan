@@ -13,7 +13,9 @@ static inline void clear_unused(IR *r) {
   CLEAR(r->field_name, r->nfields);
   CLEAR(r->variant_name, r->nvariants);
   CLEAR(r->variant_value, r->nvariants);
-  CLEAR(r->operands, r->noperands);
 #undef CLEAR
+  if (r->cap.operands > r->noperands)
+    memset(r->operands + r->noperands, 0,
+           (r->cap.operands - r->noperands) * sizeof *r->operands);
 }
 #endif

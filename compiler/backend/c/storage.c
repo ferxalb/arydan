@@ -146,6 +146,9 @@ static void leaf(const Unit *u, const Inst *i, unsigned j) {
 bool memory(const Unit *u, const Inst *i, unsigned j) {
   FILE *out = u->out;
   unsigned a = i->n > 0 ? i->arg[0] : 0, b = i->n > 1 ? i->arg[1] : 0;
+  /* The runtime reports these failures, so it is told which file asked. */
+  if (u->modules > 1 && (i->op == ALLOC || i->op == NEW))
+    fprintf(out, "ery_file=%u;\n", u->module);
   switch (i->op) {
   case REGION_ENTER:
     fprintf(out, "m%u=ery_top;\n", (unsigned)i->target);

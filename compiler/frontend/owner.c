@@ -12,7 +12,7 @@ static void lose(Parser *p, unsigned k) {
 }
 /* Makes a register the home of a new visible owner. The atom limit bounds how
    many there can be. */
-uint16_t enroll(Parser *p, uint16_t reg) {
+uint16_t enroll(Parser *p, uint32_t reg) {
   unsigned k = p->nowners++;
   p->owner[k] = reg;
   gain(p, k);
@@ -25,7 +25,7 @@ static bool drop(Parser *p, unsigned k, Span at) {
 }
 /* A register of its own for what a new binding owns. A temporary already has
    one. */
-bool take_owner(Parser *p, const Value *v, uint16_t *reg) {
+bool take_owner(Parser *p, const Value *v, uint32_t *reg) {
   *reg = v->reg;
   if (v->fresh)
     return true;
@@ -51,7 +51,7 @@ bool replace(Parser *p, const Bind *b, Span at, const Path *path_,
   if (n && viewed_parts(p, b->index, part, n))
     return fail(p, 228, at, "buffer is in use");
   Inst i = {
-      .op = REPLACE, .elem = type_, .at = at, .n = 2, .target = (uint16_t)leaf};
+      .op = REPLACE, .elem = type_, .at = at, .n = 2, .target = leaf};
   i.arg[0] = b->index;
   i.arg[1] = v->reg;
   return push(p, i, NULL);
@@ -126,7 +126,7 @@ bool transfer(Parser *p, Span at, Value *out) {
     uint16_t t = settle(&p->types, b.type);
     unsigned x = b.index - p->fn->first;
     /* Only parameters are marked lend, so index is one of their registers. */
-    if (b.lend && p->fn->inferred >> x & 1) {
+    if (b.lend && p->fn->inferred >> x & 1 && !(p->preset >> x & 1)) {
       if (!constrain(&p->types, t, WINDOW | OWNED))
         return fail(p, 208, where, "type mismatch");
       p->owned |= 1u << x;

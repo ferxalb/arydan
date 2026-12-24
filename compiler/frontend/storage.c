@@ -1,18 +1,18 @@
 /* The initializers that make new fixed arrays and region buffers. Each makes
    its storage where the source has it and binds it to one name. */
 #include "frontend/parser.h"
-/* p->cells is the extent of every ARRAY and COPY made so far. */
+/* p->front->cells is the extent of every ARRAY and COPY made so far. */
 static bool cells(Parser *p, uint64_t n, Span at) {
-  return p->cells + n <= ARRAY_CELLS || fail(p, 2, at, "array element limit");
+  return p->front->cells + n <= ARRAY_CELLS || fail(p, 2, at, "array element limit");
 }
-static bool constant(Parser *p, uint64_t value, Span at, uint16_t *out) {
+static bool constant(Parser *p, uint64_t value, Span at, uint32_t *out) {
   Inst i = {.op = CONSTANT, .type = U64, .at = at};
   i.value = value;
   return push(p, i, out);
 }
 /* [a, b, c]: the array is made first, then each element is stored in order. The
    first element names the element type. */
-static bool literal(Parser *p, uint16_t *out, uint16_t *elem) {
+static bool literal(Parser *p, uint32_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   *elem = U64;
@@ -44,7 +44,7 @@ static bool literal(Parser *p, uint16_t *out, uint16_t *elem) {
     if (!push(p, i, NULL))
       return false;
     p->ir->ins[*out].value = ++n;
-    p->cells++;
+    p->front->cells++;
   } while (take(p, ','));
   return need(p, ']');
 }
@@ -70,7 +70,7 @@ bool element_type(Parser *p, uint16_t *out) {
   *out = (uint16_t)t;
   return true;
 }
-static bool zeroed(Parser *p, uint16_t *out, uint16_t *elem) {
+static bool zeroed(Parser *p, uint32_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   if (!need(p, '(') || !element_type(p, elem))
@@ -90,10 +90,10 @@ static bool zeroed(Parser *p, uint16_t *out, uint16_t *elem) {
   i.value = n;
   if (!need(p, ')') || !cells(p, n, size) || !push(p, i, out))
     return false;
-  p->cells += n;
+  p->front->cells += n;
   return true;
 }
-static bool copied(Parser *p, uint16_t *out, uint16_t *elem) {
+static bool copied(Parser *p, uint32_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   if (!need(p, '('))
@@ -110,16 +110,17 @@ static bool copied(Parser *p, uint16_t *out, uint16_t *elem) {
     return fail(p, 208, where, "type mismatch");
   while (s->op == COPY)
     s = &p->ir->ins[s->arg[0]];
+  uint64_t extent = s->value; /* s does not outlive the push */
   *elem = b.elem;
   Inst i = {
       .op = COPY, .type = OWN, .elem = fixed(p, b.elem), .at = at, .n = 1};
   i.arg[0] = b.index;
-  if (!need(p, ')') || !cells(p, s->value, where) || !push(p, i, out))
+  if (!need(p, ')') || !cells(p, extent, where) || !push(p, i, out))
     return false;
-  p->cells += s->value;
+  p->front->cells += extent;
   return true;
 }
-static bool allocation(Parser *p, uint16_t *out, uint16_t *elem) {
+static bool allocation(Parser *p, uint32_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   if (!p->nopen)
@@ -142,8 +143,8 @@ bool new_storage(Parser *p, unsigned id, bool mut, unsigned char declared_) {
   Bind b = {.type = OWN, .mut = mut};
   if (declared_)
     return fail(p, 208, p->tok, "type mismatch");
-  if (++p->ir->terms > TERMS)
-    return fail(p, 2, p->tok, "too many terms");
+  if (!counted(p, p->tok))
+    return false;
   bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index, &b.elem)
             : p->kind == TK_ARRAY ? zeroed(p, &b.index, &b.elem)
             : p->kind == TK_COPY  ? copied(p, &b.index, &b.elem)

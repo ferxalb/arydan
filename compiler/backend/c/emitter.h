@@ -13,9 +13,11 @@ typedef struct {
   const Layout *layout;
   unsigned owners;      /* buffers that registers can own */
   unsigned transit;     /* roots for those that a function returns, from 0 */
-  const uint16_t *root; /* the root of a register's first buffer */
+  const uint32_t *root; /* the root of a register's first buffer */
   const char *unwind;   /* what a trap releases first */
   bool handles;         /* a struct has a buffer in it */
+  unsigned module;      /* of the function being written */
+  unsigned modules;
 } Unit;
 /* The buffers a register, parameter or result of this type owns. */
 static inline unsigned owned_by(const Unit *u, unsigned type) {
@@ -32,6 +34,11 @@ void load(const Unit *, unsigned j, unsigned type);
 void loaded(const Unit *, unsigned type);
 /* The conversion that narrows a canonical scalar for storage. */
 void stored(const Unit *, unsigned type, unsigned from);
+/* Whether a trap of the current function names its module: only the root's, in
+   a program of one file or several, goes without. */
+static inline bool foreign(const Unit *u) {
+  return u->module + 1 < u->modules;
+}
 /* scalar.c */
 const char *infix(unsigned op);
 void integer(const Unit *, const Inst *, unsigned j);

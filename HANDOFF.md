@@ -2,6 +2,31 @@
 
 The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-config POSIX generator or follow README.md. CMake 4.5+, a C17 compiler and Git are the only tools the gates need. A Clang sanitizer build also needs Clang's compiler runtime package.
 
+## In progress: Native Generic and Module Core (0.6.0)
+
+**Not finished and not qualified.** Uncommitted work on top of d394b88. Where the sections below disagree with this one, they describe 0.5.0.
+
+In place: modules (`import`, `pub`, `name::item`), `generic fn` with bounded monomorphization, EryIR 8 with independent validation of module rules (compiler/ir/graph.c, rules.c), sized program storage, interpreter and C backend changes, the confined loader (driver/modules.c), inspection v5 with source revisions, tests/conformance/modules.c, tests/differential/modules.cmake, benchmarks/scale.c, ADR 018 and docs/language/modules.md.
+
+Ran, on host and target macOS 26 x86_64 with Clang, Release only:
+
+* The earlier suites passed after the storage and EryIR changes. Qualified names, E234 and the driver (main.c, inspect.c, modules.c) changed afterwards. Since then only `modules`, `modules_native` and the comparison below ran, so **run everything again**, `protocol` and `driver` first.
+* `observe_tool`, 120,000 source mutations against d394b88: 2 lines differ, both malformed `name::` sources now E234 instead of E102 or E202. The EryIR part was not compared.
+* `bench_scale`, one sample each, while another job was running, so the times are only indicative: 970 lines: compile 1.0 ms, emit 3.1 ms, 7 instances, 250 kB of C, peak 2.9 MiB. 9,597 lines: 11 ms, 31 ms, 29 instances, 2.7 MB, 10 MiB. 95,881 lines: 84 ms, 481 ms, 253 instances, 29 MB, 79 MiB.
+
+Remaining, in order:
+
+1. Full Release suites, then Debug with ASan and UBSan (never run for this change).
+2. tests/defects.cmake: 15 module and instance defects were added and earlier ones adapted to the new text. The run was stopped before it reported anything.
+3. schemas/inspect.v5.json and schemas/diagnostic.v2.json. Both formats are emitted and have no schema yet.
+4. README.md, benchmarks/README.md and results.md, and the rest of this file (entry points, compatibility, evidence, risks).
+5. Boundary tests on both sides of the program totals in ery.h (functions, instructions, blocks, slots, operands, generic functions, names), and known SHA-256 vectors.
+6. Comparison with d394b88 on the existing benchmarks. The 5% requirement is unverified. Native build time and size of the scaling programs.
+7. GCC, Linux and arm64: nothing was run or compiled. The Linux-only oom suite has not run.
+8. Review wording of the other documents against the final behavior.
+
+File size review: no changed or new C file passes 1,000 lines. Over 700: tests/conformance/infer.c, types.c, flow.c and resource.c, changed mainly for the new table storage, each still one subject.
+
 ## Entry points
 
 `build-release/erydan run examples/composition/table.ery --json` and `build-release/erydan build examples/composition/table.ery --backend c --out demo`, then ./demo under a timeout. Use a fresh destination. Builds use `-O2`; `--opt 0` debugs and `--json` prints the flags. `erydan inspect FILE --json --schema 4` prints inferred types and access modes.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.5.0 LANGUAGES C)
+project(erydan VERSION 0.6.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -20,7 +20,9 @@ else()
     add_link_options(-fsanitize=address,undefined)
   endif()
 endif()
-add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/frontend/lower.c
+add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.c
+  compiler/frontend/link.c compiler/frontend/scope.c compiler/frontend/generic.c
+  compiler/frontend/lexer.c compiler/frontend/lower.c
   compiler/frontend/expr.c compiler/frontend/access.c compiler/frontend/call.c
   compiler/frontend/apart.c
   compiler/frontend/owner.c compiler/frontend/storage.c
@@ -32,8 +34,12 @@ add_library(ery STATIC compiler/compile.c compiler/frontend/lexer.c compiler/fro
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/x64.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
-add_executable(erydan driver/main.c)
+add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
+if(UNIX)
+  target_sources(erydan PRIVATE driver/modules.c)
+  target_compile_definitions(erydan PRIVATE MODULE_HOST)
+endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
   target_sources(erydan PRIVATE driver/posix.c)
   target_compile_definitions(erydan PRIVATE HOST_CC="${CMAKE_C_COMPILER}")
@@ -113,6 +119,11 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME mutate COMMAND mutate_test 160000 160000 ${typed_seeds})
   set_tests_properties(mutate PROPERTIES TIMEOUT 170)
+  add_executable(modules_test tests/conformance/modules.c)
+  target_link_libraries(modules_test PRIVATE ery)
+  target_include_directories(modules_test PRIVATE compiler)
+  add_test(NAME modules COMMAND modules_test)
+  set_tests_properties(modules PROPERTIES TIMEOUT 120)
   add_executable(flow_test tests/conformance/flow.c)
   target_link_libraries(flow_test PRIVATE ery)
   target_include_directories(flow_test PRIVATE compiler)
@@ -143,6 +154,11 @@ if(BUILD_TESTING)
     -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/native.cmake)
   set_tests_properties(native PROPERTIES TIMEOUT 170)
+  add_test(NAME modules_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Demitter=$<TARGET_FILE:modules_test> -Dnative=${native}
+    -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/modules.cmake)
+  set_tests_properties(modules_native PROPERTIES TIMEOUT 170)
   add_executable(memory_generated tests/differential/memory.c)
   target_link_libraries(memory_generated PRIVATE ery)
   target_include_directories(memory_generated PRIVATE compiler)
@@ -195,6 +211,8 @@ if(BUILD_TESTING)
       target_include_directories(core_bench PRIVATE compiler)
     endif()
     add_executable(bench_compare benchmarks/compare.c)
+    add_executable(bench_scale benchmarks/scale.c)
+    target_link_libraries(bench_scale PRIVATE ery)
   endif()
 endif()
 

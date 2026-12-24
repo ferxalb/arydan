@@ -70,7 +70,12 @@ bool owns(Types *, uint16_t term);
 /* Each adds one constraint and is false if no candidate would remain. */
 bool constrain(Types *, uint16_t term, unsigned candidates);
 bool unify(Types *, uint16_t, uint16_t);
-/* Writes every type the frontend left as 0 into the IR in one pass. False, with
-   the declaration, at the first position with more than one candidate. */
-bool elaborate(Types *, IR *, Span *);
+/* Writes the decided types of one function's signature into the IR. False, with
+   the declaration, at the first position with more than one candidate. The
+   variables of a function are numbered by its ordinal in its module. */
+bool decide_signature(Types *, IR *, unsigned function, unsigned ordinal,
+                      Span *);
+/* Writes every type the frontend left as 0 into the functions of one module,
+   given by ordinal, in one pass. */
+bool elaborate(Types *, IR *, const uint32_t *functions, unsigned n, Span *);
 #endif

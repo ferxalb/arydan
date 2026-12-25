@@ -142,9 +142,9 @@ typedef struct {
   unsigned char *bytes;
   size_t size;
 } Object;
-/* Machine code for a program of the scalar profile, as a relocatable object
-   that an independent check has accepted. False with a diagnostic and no object
-   for every other program or target. Nothing is ever emitted in part. */
+/* Machine code for a program, as a relocatable object that an independent check
+   has accepted. False with a diagnostic and no object for a program or target
+   that is not taken. Nothing is ever emitted in part. */
 bool emit_native(const Program *, const Target *, Object *, Error *);
 /* Whether an executable file holds exactly the code of that object, linked at
    its entry, and no other code, writable memory or loader. */

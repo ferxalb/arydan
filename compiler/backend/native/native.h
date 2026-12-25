@@ -1,8 +1,9 @@
 #ifndef NATIVE_H
 #define NATIVE_H
 /* Shared by the parts of the native backend. native.c drives the others, one
-   function at a time: profile.c says what the backend takes, live.c finds the
-   values and how long they live, allocate.c gives each a place, the files in
+   function at a time: profile.c says what the backend takes, parts.c names the
+   values that each instruction reads, writes and copies, live.c finds how long
+   they live, allocate.c gives each a place and lays out the frame, the files in
    x64 write the instructions and elf.c the object. Nothing here is trusted: the
    witness in backend/check reads the result. */
 #include "backend/check/check.h"
@@ -12,18 +13,20 @@ typedef enum {
   ROLE_PLACE,    /* a place of its own */
   ROLE_SHARED,   /* the place of the slot in `same` */
   ROLE_CONSTANT, /* written out where it is used */
-  ROLE_FLAGS     /* a comparison that the next branch tests */
+  ROLE_FLAGS,    /* a comparison that the next branch tests */
+  ROLE_AREA      /* the address of an array in the frame */
 } Role;
 /* The state of one function. The arrays are sized to the largest of the program
-   and allocated once. Values are the registers of the function, then its slots,
-   each counted from 0. Positions grow along the code: instruction k reads at
-   2k + 2 and writes at 2k + 3, which is also where a block ending with it is
-   left and the next one entered. */
+   and allocated once. Values are those of the registers of the function, then
+   those of its slots, as parts.c counts them. Positions grow along the code:
+   instruction k reads at 2k + 2 and writes at 2k + 3, which is also where a
+   block ending with it is left and the next one entered. */
 typedef struct {
   const IR *p;
   const Layout *layout;
   const Function *f;
-  unsigned registers, values, blocks;
+  bool stateful; /* the program allocates, so one register is the runtime's */
+  unsigned instructions, registers, values, blocks; /* `registers` in values */
   /* By value. */
   unsigned char *role;
   uint32_t *uses, *last, *home; /* reads, the last of them and its block */
@@ -36,18 +39,25 @@ typedef struct {
   uint32_t *near;      /* a value whose register to prefer, + 1 */
   uint32_t *next;      /* in a list of values that start together */
   uint32_t *global, nglobal;
-  uint32_t *seen; /* by slot: where it was last read or written, + 1 */
-  /* By instruction, one more than there are. */
-  uint32_t *calls; /* calls before it */
-  uint32_t *head;  /* by position: the values that start there */
+  /* By slot. */
+  uint32_t *seen; /* where it was last read or written, + 1 */
+  uint32_t *slot_base;
+  /* By instruction, `calls` for one more than there are. */
+  uint32_t *base;   /* the first value of its register */
+  uint32_t *extent; /* of an array in the frame, in elements */
+  uint32_t *calls;  /* instructions before it that a call's registers do not
+                       survive */
+  uint32_t *head;   /* by position: the values that start there */
   /* By block. */
   uint32_t *nest;        /* loops around it */
   uint32_t *offset;      /* where its code starts */
   uint64_t *live, *kill; /* rows of `words` */
   uint32_t words;
-  /* The frame, once every value has its place. */
+  /* The frame, once every value has its place. From the top: registers of the
+     caller, arrays, values, and what is handed over on the stack. */
   unsigned char pushed[8];
-  unsigned saved, spills, outgoing, frame; /* in words, `frame` is them all */
+  unsigned saved, spills, areas, outgoing, frame; /* in words, `frame` is them
+                                                     all */
 } Work;
 #define NOWHERE UINT32_MAX
 /* A read or a write counts 8 times as much in each loop around it. */
@@ -59,14 +69,76 @@ static inline uint32_t reads_at(const Work *w, unsigned k) {
 static inline uint32_t located(const Work *w, uint32_t v) {
   if (w->role[v] == ROLE_SHARED)
     v = w->same[v];
-  return w->role[v] == ROLE_PLACE ? w->place[v] : PLACE_NONE;
+  return w->role[v] == ROLE_PLACE || w->role[v] == ROLE_AREA ? w->place[v]
+                                                             : PLACE_NONE;
 }
-/* The constant that a register is, wherever it is defined. */
-bool constant_value(const IR *, const Layout *, const Inst *, uint64_t *);
+
+/* parts.c. The first value of a register, and how many a type has. */
+static inline uint32_t value_of(const Work *w, unsigned reg) {
+  return w->base[reg - w->f->first];
+}
+unsigned wide_parts(const Work *, unsigned type);
+static inline unsigned parts_of(const Work *w, unsigned type) {
+  return type <= BOOL ? 1 : wide_parts(w, type);
+}
+/* Numbers the values of the function and returns how many there are. */
+unsigned number_values(Work *);
+typedef struct {
+  uint32_t first, n;
+} Range;
+/* Values that an instruction copies as they are, from a register `reg` as a
+   whole or, with NOWHERE, from others. */
+typedef struct {
+  uint32_t to, from, n, reg;
+} Copy;
+enum { COPIES = MEMBERS, READS = MEMBERS + HANDLES };
+unsigned copies(const Work *, unsigned at, Copy out[COPIES]);
+unsigned reads_of(const Work *, unsigned at, Range out[READS]);
+Range writes_of(const Work *, unsigned at);
+bool disturbs(const Work *, unsigned at);
+bool reads_late(const Work *, unsigned at);
+/* Which part of a register is the address of one of its buffers. The length
+   follows it. */
+unsigned buffer_part(const Work *, unsigned reg, unsigned buffer);
+/* How many buffers a DROP or a REPLACE releases. */
+unsigned dropped_buffers(const Work *, const Inst *);
+unsigned replaced_buffers(const Work *, const Inst *, unsigned *first);
+/* Whether it makes an array in the frame, and of how many words. One of at most
+   INLINE_WORDS is filled word by word. */
+enum { INLINE_WORDS = 8 };
+static inline bool frame_array(const Inst *i) {
+  return i->op == ARRAY || i->op == COPY;
+}
+unsigned array_words(const Work *, unsigned at);
+typedef struct {
+  unsigned arguments, results;
+} Words;
+Words words_of(const Work *, const Function *callee);
+/* Works on scalars, one value each, and copies none. */
+static inline bool plain(unsigned op) {
+  return op <= NOT || (op >= BAND && op <= ALIGN_OF);
+}
+/* The constant that a scalar register is, wherever it is defined. */
+static inline bool constant_value(const Work *w, unsigned reg, uint64_t *v) {
+  const Inst *i = &w->p->ins[reg];
+  if (i->op == CONSTANT)
+    *v = i->value;
+  else if (i->op == SIZE_OF)
+    *v = shape_of(w->p, w->layout, i->target).size;
+  else if (i->op == ALIGN_OF)
+    *v = shape_of(w->p, w->layout, i->target).align;
+  else if (i->op == LEN && frame_array(&w->p->ins[i->arg[0]]))
+    *v = w->extent[i->arg[0] - w->f->first];
+  else
+    return false;
+  return true;
+}
 
 /* profile.c. The first thing in the program that the backend does not take, as
    a diagnostic, or true. */
 bool in_profile(const Program *, Error *);
+/* Whether the program needs the state of the runtime. */
+bool allocates(const IR *);
 /* live.c */
 void analyze(Work *, unsigned function);
 /* allocate.c. The registers a target lends out. */
@@ -74,6 +146,7 @@ typedef struct {
   const unsigned char *scratch, *kept; /* a call may change the first */
   const unsigned char *argument;       /* where a call takes its first */
   unsigned nscratch, nkept, narguments;
+  unsigned nresults; /* words of a result that registers hand over */
 } Registers;
 void allocate(Work *, const Registers *);
 
@@ -92,13 +165,16 @@ bool code_reserve(Code *, uint32_t bytes, uint32_t links);
 /* x64/select.c. One function as machine instructions, and x64/encode.c their
    bytes, with the offset of each block left in Work. */
 typedef struct Selection Selection;
-Selection *selection_open(const IR *);
+Selection *selection_open(Work *);
 void selection_close(Selection *);
-extern const Registers x64_registers;
+/* The second when the runtime keeps one for itself. */
+extern const Registers x64_registers, x64_fewer_registers;
 bool x64_select(Selection *, Work *);
 bool x64_encode(const Selection *, Work *, Code *);
-/* x64/runtime.c. The entry of the process and the trap routine. */
-bool x64_runtime(Code *, uint32_t main_id, uint32_t *entry, uint32_t *trap);
+/* x64/runtime.c. The entry of the process and the routines that functions call,
+   with the state of a program that allocates or without. */
+bool x64_runtime(Code *, bool stateful, uint32_t main_id, uint32_t *entry,
+                 uint32_t routine[ROUTINES]);
 /* elf.c */
 bool write_elf(const Text *, unsigned char **out, size_t *size);
 

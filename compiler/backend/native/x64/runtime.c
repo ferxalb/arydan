@@ -1,14 +1,16 @@
-/* The runtime of a native program: the entry of the process and the routine
-   that a trap calls. It is written once, as bytes, and is the same in every
-   program but for the call of `main`. The kernel is all it needs.
+/* The runtime of a native program that does not allocate: the entry of the
+   process and the routine that a trap calls. It is written once, as bytes, and
+   is the same in every such program but for the call of `main`. The kernel is
+   all it needs. A program that allocates has the runtime in memory.c instead.
 
    It uses 64 bytes of stack for text of at most 22 characters, two system
    calls (write and exit_group) and no other memory. Its loops are one for each
    digit and one for each part of the text that the system accepts. A write that
    fails ends a successful program with status 2 and leaves a trap at 1.
 
-   No witness reads these bytes. They are part of what is trusted, and tests run
-   all their paths but a write that a signal interrupts. */
+   No witness reads these bytes. They are part of what is trusted, the check of
+   the object knows them by their digest, and tests run all their paths but a
+   write that a signal interrupts. */
 #include "backend/native/x64/x64.h"
 #include <string.h>
 static const unsigned char runtime[] = {
@@ -84,14 +86,19 @@ static const unsigned char runtime[] = {
     0x75, 0xee,                   /* jne cc <digits+0x5> */
     0xc3,                         /* ret */
 };
-enum { TRAP = 0x23, MAIN = 0x07 }; /* the routine, and the call's distance */
-bool x64_runtime(Code *c, uint32_t main_id, uint32_t *entry, uint32_t *trap) {
-  if (!code_reserve(c, sizeof runtime, 1))
+/* The routine, and the call's distance. */
+static const Runtime64 plain_runtime = {
+    runtime, sizeof runtime, 0x07, {[ROUTINE_TRAP] = 0x23}};
+bool x64_runtime(Code *c, bool stateful, uint32_t main_id, uint32_t *entry,
+                 uint32_t routine[ROUTINES]) {
+  const Runtime64 *r = stateful ? &x64_memory_runtime : &plain_runtime;
+  if (!code_reserve(c, r->size, 1))
     return false;
-  memcpy(c->text + c->size, runtime, sizeof runtime);
-  c->links[c->nlinks++] = (Link){c->size + MAIN, main_id};
+  memcpy(c->text + c->size, r->bytes, r->size);
+  c->links[c->nlinks++] = (Link){c->size + r->main, main_id};
   *entry = c->size;
-  *trap = c->size + TRAP;
-  c->size += sizeof runtime;
+  for (unsigned k = 0; k < ROUTINES; k++)
+    routine[k] = r->routine[k] ? c->size + r->routine[k] : 0;
+  c->size += r->size;
   return true;
 }

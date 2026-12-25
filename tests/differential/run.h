@@ -9,28 +9,96 @@
 #if defined(__linux__) && defined(__x86_64__)
 #define RUNS_NATIVE 1
 #include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 typedef struct {
   bool trapped;
   uint64_t value;                    /* the whole result register */
   unsigned code, start, end, module; /* module: + 1, or 0 when left out */
   unsigned broken; /* registers that a call must keep and that changed */
+  unsigned held;   /* buffers and regions left when the function returned */
+  unsigned maps;   /* mappings that the runtime made, */
+  unsigned kept;   /* and those that it had not returned at the end */
 } Outcome;
 typedef struct {
   unsigned char *text;
   size_t size, room;
   uint32_t entry[64]; /* of the first functions */
+  uint32_t runtime;   /* its entry */
+  uint32_t main;      /* where the runtime calls */
+  bool stateful;      /* it has the memory of regions and owners */
   unsigned functions;
 } Loaded;
 static jmp_buf run_out;
 static Outcome run_outcome;
-static void run_trap(uint32_t a, uint32_t b) {
+#define RUN_ALIGNED __attribute__((force_align_arg_pointer))
+RUN_ALIGNED static void run_trap(uint32_t a, uint32_t b) {
   run_outcome.trapped = true;
   run_outcome.start = a & 0xfffff;
   run_outcome.code = a >> 20;
   run_outcome.end = b & 0xfffff;
   run_outcome.module = b >> 20;
   longjmp(run_out, 1);
+}
+/* The state of the runtime, which r15 points to while a program that allocates
+   runs. In others r15 holds a pattern like the rest. */
+enum { RUN_STATE = 304 };
+static uint64_t run_state[RUN_STATE / 8];
+uint64_t run_r15;
+/* The first and last steps of the runtime are not a part of a run here, so what
+   it does between them is found by where version 2 has it. */
+enum {
+  RUN_VERSION_2 = 916,
+  RUN_MAP = 0x114,
+  RUN_UNMAP = 0x133,
+  RUN_CLEANUP = 0x33c
+};
+/* The mappings it asks for. Each ends where a page without access begins, so
+   no element after the last can be reached. */
+enum { RUN_MAPS = 4097, RUN_PAGE = 4096 };
+static struct {
+  unsigned char *at, *base;
+  size_t bytes, whole;
+} run_mapping[RUN_MAPS];
+static unsigned run_held, run_made, run_fail_at; /* 1-based, 0 for never */
+static bool run_guarded;
+static void run_broken(const char *what) {
+  fprintf(stderr, "run: %s\n", what);
+  abort();
+}
+RUN_ALIGNED static uint64_t run_map(uint64_t address, uint64_t bytes) {
+  (void)address;
+  if (!bytes || run_held == RUN_MAPS)
+    run_broken("a mapping is asked for in another way");
+  if (++run_made == run_fail_at)
+    return (uint64_t)-12; /* ENOMEM */
+  size_t whole = (bytes + RUN_PAGE - 1) / RUN_PAGE * RUN_PAGE,
+         more = run_guarded ? RUN_PAGE : 0;
+  unsigned char *base = mmap(NULL, whole + more, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (base == MAP_FAILED)
+    run_broken("the host has no memory");
+  if (more && mprotect(base + whole, more, PROT_NONE))
+    run_broken("no guard");
+  unsigned char *at = more ? base + whole - bytes : base;
+  run_mapping[run_held].at = at;
+  run_mapping[run_held].base = base;
+  run_mapping[run_held].bytes = bytes;
+  run_mapping[run_held++].whole = whole + more;
+  return (uint64_t)(uintptr_t)at;
+}
+RUN_ALIGNED static uint64_t run_unmap(uint64_t address, uint64_t bytes) {
+  for (unsigned k = 0; k < run_held; k++)
+    if ((uint64_t)(uintptr_t)run_mapping[k].at == address) {
+      if (run_mapping[k].bytes != bytes)
+        run_broken("a mapping is released in part");
+      munmap(run_mapping[k].base, run_mapping[k].whole);
+      run_mapping[k] = run_mapping[--run_held];
+      return 0;
+    }
+  run_broken("what is released is no mapping");
+  return 0;
 }
 /* Calls a function with eight arguments and everything else in registers set to
    patterns, and counts the kept registers that came back changed. */
@@ -43,7 +111,7 @@ __asm__(".text\n.globl run_probe\n.type run_probe,@function\nrun_probe:\n"
         "pushq 56(%r10)\npushq 48(%r10)\n"
         "mov $0x1111111111111111,%rbx\nmov $0x2222222222222222,%rbp\n"
         "mov $0x3333333333333333,%r12\nmov $0x4444444444444444,%r13\n"
-        "mov $0x5555555555555555,%r14\nmov $0x6666666666666666,%r15\n"
+        "mov $0x5555555555555555,%r14\nmov run_r15(%rip),%r15\n"
         "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
         "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
         "mov $0x7777777777777777,%rax\nmov %rax,%r10\n"
@@ -59,7 +127,7 @@ __asm__(".text\n.globl run_probe\n.type run_probe,@function\nrun_probe:\n"
         "setne %sil\nadd %esi,%ecx\n"
         "xor %esi,%esi\nmov $0x5555555555555555,%rdx\ncmp %rdx,%r14\n"
         "setne %sil\nadd %esi,%ecx\n"
-        "xor %esi,%esi\nmov $0x6666666666666666,%rdx\ncmp %rdx,%r15\n"
+        "xor %esi,%esi\nmov run_r15(%rip),%rdx\ncmp %rdx,%r15\n"
         "setne %sil\nadd %esi,%ecx\n"
         "pop %rdx\nmov %ecx,(%rdx)\n"
         "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop %rbx\nret\n"
@@ -101,24 +169,38 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
   }
   l->size = size;
   memcpy(l->text, b + run_get(text + 24, 8), size);
+  const char *names = (const char *)b + run_get(table + 256 + 24, 8);
+  uint64_t trap_symbol = 1;
+  while (strcmp(names + run_get(symbols + 24 * trap_symbol, 4), "ery_trap"))
+    if (++trap_symbol >= count)
+      return false;
+  l->runtime = (uint32_t)run_get(symbols + 24 * (count - 1) + 8, 8);
+  l->stateful = size - l->runtime == RUN_VERSION_2;
   void (*report)(uint32_t, uint32_t) = run_trap;
-  const void *trap;
-  memcpy(&trap, &report, sizeof trap);
-  run_jump(l->text + size, trap);
+  uint64_t (*map)(uint64_t, uint64_t) = run_map,
+                            (*unmap)(uint64_t, uint64_t) = run_unmap;
+  const void *to_c;
+  memcpy(&to_c, &report, sizeof to_c);
+  run_jump(l->text + run_get(symbols + 24 * trap_symbol + 8, 8), to_c);
+  if (l->stateful) {
+    memcpy(&to_c, &map, sizeof to_c);
+    run_jump(l->text + l->runtime + RUN_MAP, to_c);
+    memcpy(&to_c, &unmap, sizeof to_c);
+    run_jump(l->text + l->runtime + RUN_UNMAP, to_c);
+  }
   for (unsigned k = 0; k < replaced && k < RUN_JUMPS; k++)
     if (instead[k])
       run_jump(l->text + size + (k + 1) * RUN_JUMP, instead[k]);
-  l->functions = count - 3 < 64 ? (unsigned)count - 3 : 64;
+  l->functions = trap_symbol - 1 < 64 ? (unsigned)trap_symbol - 1 : 64;
   for (unsigned k = 0; k < l->functions; k++)
     l->entry[k] = (uint32_t)run_get(symbols + 24 * (k + 1) + 8, 8);
   const unsigned char *r = b + run_get(rela + 24, 8);
   for (uint64_t n = run_get(rela + 32, 8) / 24; n > 0; n--, r += 24) {
     uint64_t at = run_get(r, 8), symbol = run_get(r + 12, 4);
     uint64_t to = run_get(symbols + 24 * symbol + 8, 8);
-    if (symbol == count - 2)
-      to = size;
-    else if (symbol - 1 < replaced && instead[symbol - 1])
+    if (symbol < trap_symbol && symbol - 1 < replaced && instead[symbol - 1])
       to = size + symbol * RUN_JUMP;
+    l->main = (uint32_t)to; /* of the last link, in the end */
     uint32_t distance = (uint32_t)(to - at - 4);
     memcpy(l->text + at, &distance, 4);
   }
@@ -126,13 +208,23 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
 }
 static Outcome run_call(const Loaded *l, uint32_t entry,
                         const uint64_t arguments[8]) {
+  static const uint64_t none[8];
   unsigned broken = 0;
   memset(&run_outcome, 0, sizeof run_outcome);
+  memset(run_state, 0, sizeof run_state);
+  run_made = 0;
+  run_r15 = l->stateful ? (uint64_t)(uintptr_t)run_state
+                        : UINT64_C(0x6666666666666666);
   if (!setjmp(run_out)) {
     uint64_t value = run_probe(l->text + entry, arguments, &broken);
     run_outcome.value = value;
     run_outcome.broken = broken;
+    run_outcome.held = (unsigned)run_state[2] + (unsigned)run_state[4];
   }
+  if (l->stateful)
+    run_probe(l->text + l->runtime + RUN_CLEANUP, none, &broken);
+  run_outcome.maps = run_made;
+  run_outcome.kept = run_held;
   return run_outcome;
 }
 #else

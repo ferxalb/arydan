@@ -34,7 +34,12 @@ endfunction()
 # Checks many programs in the generator and the first `count` of them natively,
 # each also with one host failure injected.
 function(generated checked count)
-  execute_process(COMMAND "${generator}" "${work}" ${checked} ${count} TIMEOUT 60
+  # Half of them at a time, so that each half has the limit to itself.
+  math(EXPR half "${checked} / 2")
+  execute_process(COMMAND "${generator}" "${work}" ${half} 0 ${half} 0 TIMEOUT 60
+    OUTPUT_VARIABLE summary COMMAND_ERROR_IS_FATAL ANY)
+  message(STATUS "${summary}")
+  execute_process(COMMAND "${generator}" "${work}" ${half} ${count} TIMEOUT 60
     OUTPUT_VARIABLE summary COMMAND_ERROR_IS_FATAL ANY)
   message(STATUS "${summary}")
   math(EXPR last_case "${count} - 1")

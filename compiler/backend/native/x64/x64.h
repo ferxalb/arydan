@@ -46,7 +46,11 @@ typedef enum {
   M_SET,    /* the low byte of `to`, by cc */
   M_EXTEND, /* to = the low `bytes` of from, with the sign if `sign` */
   M_JUMP,   /* to `label`, if cc says so or always */
-  M_CALL,   /* the function `label`, or the trap routine */
+  M_LEA,    /* to = the address of `from` */
+  M_STORE,  /* the low `bytes` of from into memory */
+  M_FILL,   /* rcx words at rdi become rax, upwards */
+  M_COPY,   /* rcx words at rdi become those at rsi, upwards */
+  M_CALL,   /* the function `label`, or a routine of the runtime */
   M_RET,
   M_PUSH,
   M_POP,
@@ -67,22 +71,32 @@ enum { /* condition codes of the architecture */
        CC_LE = 14,
        CC_G = 15
 };
-typedef enum { REGISTER, STACK, NUMBER } OperandKind;
+/* AREA is no place but an address, that of the stack at `offset`. MEMORY is
+   what an address in a register, or rsp, leads to. */
+typedef enum { REGISTER, STACK, NUMBER, AREA, MEMORY } OperandKind;
 typedef struct {
   OperandKind kind;
   union {
     uint32_t reg;
     uint32_t offset; /* bytes above rsp */
     uint64_t value;
+    struct {
+      unsigned char base, index, scale; /* scale 0: no index */
+      int32_t distance;
+    } memory;
   };
 } Operand;
 typedef struct {
   unsigned char op, cc, bytes, length; /* the last is the encoder's */
   bool sign;
-  uint32_t label; /* a block, `blocks` + a trap, or the trap routine */
+  uint32_t label; /* a block, `blocks` + a trap, or a target of a link */
   Operand to, from;
   uint64_t value;
 } Machine;
+/* An unbroken run of discriminants of an enum. */
+typedef struct {
+  uint64_t low, span;
+} Stretch;
 struct Selection {
   const IR *p;
   Work *w;
@@ -92,7 +106,16 @@ struct Selection {
     uint32_t what[2];
   } *trap;
   uint32_t traps, trap_room;
-  uint32_t *label; /* the encoder's: offsets of blocks and traps */
-  bool overflow;   /* more instructions than were reckoned with */
+  uint32_t *label;       /* the encoder's: offsets of blocks and traps */
+  Stretch run[VARIANTS]; /* of every enum, each from the lowest up */
+  uint16_t first_run[TYPES], runs[TYPES];
+  bool overflow; /* more instructions than were reckoned with */
 };
+/* A runtime as bytes: where the call of main has its distance and where each
+   routine is, 0 for one it lacks. */
+typedef struct {
+  const unsigned char *bytes;
+  uint32_t size, main, routine[ROUTINES];
+} Runtime64;
+extern const Runtime64 x64_memory_runtime; /* memory.c */
 #endif

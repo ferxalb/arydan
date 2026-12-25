@@ -1,32 +1,37 @@
 /* EryIR to x86-64, one instruction at a time, with every place already known.
    An operation works in the register that is to hold its result, or in rax if
    that is a frame word or still holds an operand. */
-#include "backend/native/x64/x64.h"
+#include "backend/native/x64/build.h"
 #include <stdlib.h>
 static const unsigned char scratch[] = {RSI, RDI, R8, R9, R10, R11},
                            kept[] = {RBX, RBP, R12, R13, R14, R15},
                            argument[] = {RDI, RSI, RDX, RCX, R8, R9};
-const Registers x64_registers = {scratch, kept, argument, 6, 6, 6};
-/* The most instructions that one of EryIR becomes, that a block ends with and
-   that a function begins with. A call takes three for each argument. */
+const Registers x64_registers = {scratch, kept, argument, 6, 6, 6, 3};
+const Registers x64_fewer_registers = {scratch, kept, argument, 6, 5, 6, 3};
+/* The most instructions that a block ends with and that a function begins with,
+   besides what it takes for each value of a result and of the arguments.
+   x64_most has those for one instruction of EryIR. */
 enum {
-  EACH = 24,
-  EACH_ARGUMENT = 3,
+  EACH_VALUE = 3,
   AT_END = 24,
-  AT_START = 32 + EACH_ARGUMENT * ARGS + 2 * (8 * FRAME_WORDS / 4096 + 1),
+  AT_START = 40 + 2 * (8 * FRAME_WORDS / 4096 + 1),
   TRAPS_EACH = 2,
   EACH_TRAP = 4
 };
-Selection *selection_open(const IR *p) {
+Selection *selection_open(Work *w) {
+  const IR *p = w->p;
+  Selection start = {.p = p, .w = w};
+  x64_runs(&start);
   size_t code = 0, traps = 0, labels = 0;
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
+    Words words = words_of(w, f);
     size_t n = f->end - f->first, blocks = f->block_end - f->block,
-           m = AT_START + n * (EACH + EACH_TRAP * TRAPS_EACH) +
-               blocks * (AT_END + 1);
+           m = AT_START + EACH_VALUE * words.arguments +
+               n * EACH_TRAP * TRAPS_EACH +
+               blocks * (AT_END + 1 + EACH_VALUE * words.results);
     for (unsigned j = f->first; j < f->end; j++)
-      if (p->ins[j].op == CALL)
-        m += EACH_ARGUMENT * ARGS;
+      m += x64_most(&start, &p->ins[j]);
     code = m > code ? m : code;
     traps = n > traps ? n : traps;
     labels = blocks > labels ? blocks : labels;
@@ -40,110 +45,16 @@ Selection *selection_open(const IR *p) {
   if (!at)
     return NULL;
   Selection *s = (Selection *)(void *)at;
-  *s = (Selection){.p = p,
-                   .code = (Machine *)(void *)(at + head),
-                   .room = (uint32_t)code,
-                   .trap_room = (uint32_t)traps};
+  *s = start;
+  s->code = (Machine *)(void *)(at + head);
+  s->room = (uint32_t)code;
+  s->trap_room = (uint32_t)traps;
   s->trap = (struct TrapSite *)(void *)(s->code + code);
   s->label = (uint32_t *)(void *)(s->trap + traps);
   return s;
 }
 void selection_close(Selection *s) { free(s); }
 
-static Operand reg(uint32_t r) { return (Operand){REGISTER, {.reg = r}}; }
-static Operand number(uint64_t v) { return (Operand){NUMBER, {.value = v}}; }
-static bool same_operand(Operand a, Operand b) {
-  return a.kind == b.kind && (a.kind == REGISTER ? a.reg == b.reg
-                              : a.kind == STACK  ? a.offset == b.offset
-                                                 : a.value == b.value);
-}
-/* Whether an instruction can carry the constant, which it extends by sign. */
-static bool encodes(uint64_t v) {
-  return v <= INT32_MAX || v >= UINT64_MAX - INT32_MAX;
-}
-static void put(Selection *s, Machine m) {
-  if (s->n == s->room)
-    s->overflow = true;
-  else
-    s->code[s->n++] = m;
-}
-static void two(Selection *s, MachineOp op, Operand to, Operand from) {
-  put(s, (Machine){.op = (unsigned char)op, .to = to, .from = from});
-}
-static void one(Selection *s, MachineOp op, Operand to) {
-  put(s, (Machine){.op = (unsigned char)op, .to = to});
-}
-static void jump(Selection *s, unsigned cc, uint32_t label) {
-  put(s, (Machine){.op = M_JUMP, .cc = (unsigned char)cc, .label = label});
-}
-static void extend(Selection *s, Operand to, Operand from, unsigned type) {
-  put(s, (Machine){.op = M_EXTEND,
-                   .bytes = (unsigned char)type_bytes(type),
-                   .sign = is_signed(type),
-                   .to = to,
-                   .from = from});
-}
-/* Any move. One that no single instruction makes goes through rax. */
-static void move(Selection *s, Operand to, Operand from) {
-  if (same_operand(to, from))
-    return;
-  if (to.kind == STACK &&
-      (from.kind == STACK || (from.kind == NUMBER && !encodes(from.value)))) {
-    two(s, M_MOV, reg(RAX), from);
-    from = reg(RAX);
-  }
-  two(s, M_MOV, to, from);
-}
-static Operand at_place(const Selection *s, uint32_t place) {
-  if (place < PLACE_FRAME)
-    return reg(place - PLACE_REG);
-  uint32_t word = place - PLACE_FRAME;
-  return (Operand){STACK, {.offset = 8 * (s->w->frame - 1 - word)}};
-}
-/* Where the value of a register is. */
-static Operand value(const Selection *s, unsigned r) {
-  uint64_t v;
-  if (constant_value(s->p, s->w->layout, &s->p->ins[r], &v))
-    return number(v);
-  return at_place(s, located(s->w, r - s->w->f->first));
-}
-/* The same, but in the given register if no instruction could carry it. */
-static Operand usable(Selection *s, unsigned r, uint32_t spare) {
-  Operand o = value(s, r);
-  if (o.kind != NUMBER || encodes(o.value))
-    return o;
-  two(s, M_MOV, reg(spare), o);
-  return reg(spare);
-}
-/* The same, and never a constant. */
-static Operand held(Selection *s, unsigned r, uint32_t spare) {
-  Operand o = value(s, r);
-  if (o.kind != NUMBER)
-    return o;
-  two(s, M_MOV, reg(spare), o);
-  return reg(spare);
-}
-/* Where the result of an instruction goes, or rax if nothing reads it. */
-static Operand result(const Selection *s, unsigned at) {
-  uint32_t place = located(s->w, at - s->w->f->first);
-  return place ? at_place(s, place) : reg(RAX);
-}
-/* The register to compute in, which must not be where `other` still is. */
-static Operand workplace(Operand to, Operand other) {
-  return to.kind == REGISTER && !same_operand(to, other) ? to : reg(RAX);
-}
-/* A jump to a trap if the condition holds. */
-static void trap(Selection *s, unsigned cc, unsigned code, Span at) {
-  const Function *f = s->w->f;
-  if (s->traps == s->trap_room) {
-    s->overflow = true;
-    return;
-  }
-  uint32_t module = f->module + 1u < module_count(s->p) ? f->module + 1u : 0;
-  s->trap[s->traps] =
-      (struct TrapSite){{at.start | code << 20, at.end | module << 20}};
-  jump(s, cc, s->w->blocks + s->traps++);
-}
 /* Whether the exact result in `r` lies in a narrow type. rcx is used. */
 static void fits(Selection *s, Operand r, unsigned type, unsigned code,
                  Span at) {
@@ -206,11 +117,17 @@ static bool reciprocal(uint64_t d, uint64_t *m, unsigned *s) {
     k++;
   if (!k)
     return false;
-  /* m = 2^(64+k) / d rounded up, by long division. */
-  uint64_t rest = 0, q = 0;
-  for (unsigned bit = 64 + k + 1; bit-- > 0;) {
+  /* m = 2^(64+k) / d rounded up, by long division. 2^k is below d, so 64 bits
+     of the quotient are left, which are two digits if d fits in 32. */
+  uint64_t rest = UINT64_C(1) << k, q = 0;
+  for (unsigned n = 0; d <= UINT32_MAX && n < 2; n++) {
+    rest <<= 32;
+    q = q << 32 | rest / d;
+    rest %= d;
+  }
+  for (unsigned n = 0; d > UINT32_MAX && n < 64; n++) {
     uint64_t top = rest >> 63;
-    rest = rest << 1 | (bit == 64 + k);
+    rest <<= 1;
     q <<= 1;
     if (top || rest >= d) {
       rest -= d;
@@ -376,54 +293,6 @@ static void conversion(Selection *s, const Inst *i, unsigned at) {
     fits(s, held(s, i->arg[0], RAX), to, 407, i->at);
   move(s, target, value(s, i->arg[0]));
 }
-/* Moves that happen together. Those into the frame come first, while every
-   source is still intact, then each whose target nobody waits for. What is left
-   is a ring, which rax opens. */
-static void together(Selection *s, Operand *to, Operand *from, unsigned n) {
-  for (unsigned k = 0; k < n; k++)
-    if (to[k].kind == STACK)
-      move(s, to[k], from[k]);
-  unsigned waiting = 0;
-  for (unsigned k = 0; k < n; k++)
-    if (to[k].kind == REGISTER && !same_operand(to[k], from[k]))
-      waiting |= 1u << k;
-  while (waiting) {
-    bool moved = false;
-    for (unsigned k = 0; k < n; k++) {
-      if (!(waiting >> k & 1))
-        continue;
-      bool blocked = false;
-      for (unsigned j = 0; j < n; j++)
-        blocked |= j != k && waiting >> j & 1 && same_operand(from[j], to[k]);
-      if (blocked)
-        continue;
-      two(s, M_MOV, to[k], from[k]);
-      waiting &= ~(1u << k);
-      moved = true;
-    }
-    if (moved || !waiting)
-      continue;
-    unsigned k = 0;
-    while (!(waiting >> k & 1))
-      k++;
-    two(s, M_MOV, reg(RAX), to[k]);
-    for (unsigned j = 0; j < n; j++)
-      if (waiting >> j & 1 && same_operand(from[j], to[k]))
-        from[j] = reg(RAX);
-  }
-}
-static void call(Selection *s, const Inst *i, unsigned at) {
-  Operand to[ARGS], from[ARGS];
-  for (unsigned n = 0; n < i->n; n++) {
-    from[n] = value(s, i->arg[n]);
-    to[n] =
-        n < 6 ? reg(argument[n]) : (Operand){STACK, {.offset = 8 * (n - 6)}};
-  }
-  together(s, to, from, i->n);
-  put(s, (Machine){.op = M_CALL, .label = i->target});
-  if (located(s->w, at - s->w->f->first))
-    move(s, result(s, at), reg(RAX));
-}
 static void instruction(Selection *s, unsigned at) {
   const Inst *i = &s->p->ins[at];
   Operand to, r;
@@ -434,19 +303,23 @@ static void instruction(Selection *s, unsigned at) {
   case ALIGN_OF:
     return;
   case LOAD:
-    if (s->w->role[at - s->w->f->first] == ROLE_PLACE)
+    if (i->type >= TYPE_FIRST && is_struct(s->p, i->type))
+      break;
+    if (s->w->role[value_of(s->w, at)] == ROLE_PLACE)
       move(s, result(s, at),
-           at_place(
-               s, located(s->w, s->w->registers + i->target - s->w->f->slot)));
+           at_place(s,
+                    located(s->w, s->w->slot_base[i->target - s->w->f->slot])));
     return;
   case STORE: {
-    uint32_t place = located(s->w, s->w->registers + i->target - s->w->f->slot);
+    if (i->elem >= TYPE_FIRST && is_struct(s->p, i->elem))
+      break;
+    uint32_t place = located(s->w, s->w->slot_base[i->target - s->w->f->slot]);
     if (place)
       move(s, at_place(s, place), value(s, i->arg[0]));
     return;
   }
   case CALL:
-    call(s, i, at);
+    x64_call(s, i, at);
     return;
   case DIV:
   case REM:
@@ -457,7 +330,10 @@ static void instruction(Selection *s, unsigned at) {
     shift(s, i, at);
     return;
   case CAST:
-    conversion(s, i, at);
+    if (i->type >= TYPE_FIRST)
+      x64_to_enum(s, i, at);
+    else
+      conversion(s, i, at);
     return;
   case EQ:
   case NE:
@@ -492,27 +368,22 @@ static void instruction(Selection *s, unsigned at) {
     move(s, to, r);
     return;
   default:
-    arithmetic(s, i, at);
+    break;
   }
+  if (!x64_storage(s, i, at))
+    arithmetic(s, i, at);
 }
 static void terminator(Selection *s, unsigned b) {
   const Function *f = s->w->f;
   const Block *block = &s->p->blocks[f->block + b];
   uint32_t to = block->to - f->block, other = block->other - f->block;
   if (block->term == RETURN) {
-    if (f->returns != UNIT)
-      move(s, reg(RAX), value(s, block->value));
-    uint32_t bytes = 8 * (s->w->frame - s->w->saved);
-    if (bytes)
-      two(s, M_ADD, reg(RSP), number(bytes));
-    for (unsigned k = s->w->saved; k-- > 0;)
-      one(s, M_POP, reg(s->w->pushed[k]));
-    one(s, M_RET, reg(RAX));
+    x64_return(s, block);
     return;
   }
   if (block->term == BRANCH && to != other) {
     unsigned cc = CC_NE;
-    if (s->w->role[block->value - f->first] == ROLE_FLAGS)
+    if (s->w->role[value_of(s->w, block->value)] == ROLE_FLAGS)
       cc = comparison(s, &s->p->ins[block->value]);
     else {
       Operand v = value(s, block->value);
@@ -534,50 +405,19 @@ static void terminator(Selection *s, unsigned b) {
   if (to != b + 1)
     jump(s, ALWAYS, to);
 }
-/* The registers of the caller, then room for the frame, a page at a time with
-   a write to each, then the arguments into their places. What is left without a
-   write is less than a page by the word that a call puts below it, so that word
-   is at most a page below the last one written. */
-static void start(Selection *s) {
-  enum { PAGE = 4096, REST = PAGE - 8 };
-  const Work *w = s->w;
-  for (unsigned k = 0; k < w->saved; k++)
-    one(s, M_PUSH, reg(w->pushed[k]));
-  uint32_t bytes = 8 * (w->frame - w->saved);
-  while (bytes > REST) {
-    two(s, M_SUB, reg(RSP), number(PAGE));
-    two(s, M_MOV, (Operand){STACK, {.offset = 0}}, reg(RAX));
-    bytes -= PAGE;
-  }
-  if (bytes)
-    two(s, M_SUB, reg(RSP), number(bytes));
-  put(s, (Machine){.op = M_LABEL, .label = 0});
-  Operand to[ARGS], from[ARGS];
-  unsigned n = 0;
-  for (unsigned k = 0; k < w->f->arity; k++) {
-    uint32_t place = located(w, k);
-    if (!place)
-      continue;
-    to[n] = at_place(s, place);
-    from[n++] = k < 6
-                    ? reg(argument[k])
-                    : (Operand){STACK, {.offset = 8 * (w->frame + 1 + k - 6)}};
-  }
-  together(s, to, from, n);
-}
 bool x64_select(Selection *s, Work *w) {
   s->w = w;
   s->n = s->traps = 0;
   s->overflow = false;
   const Function *f = w->f;
-  start(s);
+  x64_start(s);
   for (unsigned b = 0; b < w->blocks; b++) {
     const Block *block = &s->p->blocks[f->block + b];
     if (b)
       put(s, (Machine){.op = M_LABEL, .label = b});
     for (unsigned at = block->first; at < block->end; at++)
       /* A comparison that the branch alone reads is made there. */
-      if (w->role[at - f->first] != ROLE_FLAGS)
+      if (w->role[value_of(w, at)] != ROLE_FLAGS)
         instruction(s, at);
     terminator(s, b);
   }

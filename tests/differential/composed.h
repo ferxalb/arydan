@@ -4,6 +4,7 @@
 #ifndef COMPOSED_H
 #define COMPOSED_H
 #include "erydan/ery.h"
+#include "mappings.h"
 /* What a variable is: a buffer, a struct with one or a struct with that struct
    and two more. A value is its buffers in the order of declaration and its
    numbers. */
@@ -64,6 +65,7 @@ typedef struct {
   bool done;
   unsigned code, at, end;
   unsigned allocations, releases, at_of[ALLOCATIONS], end_of[ALLOCATIONS];
+  Mappings maps;
 } State;
 /* False if the program ends in a trap, which `code`, `at` and `end` name. */
 bool run(State *s, const Node *n);

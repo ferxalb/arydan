@@ -6,6 +6,7 @@
    first valid ones out for native comparison.
 
    resource_generated DIR CHECKED WRITTEN */
+#include "campaign.h"
 #include "erase.h"
 #include "ir/internal.h"
 #include <inttypes.h>
@@ -388,6 +389,7 @@ typedef struct {
   bool done;
   unsigned code, at, end;
   unsigned allocations, at_of[ALLOCATIONS], end_of[ALLOCATIONS];
+  Mappings maps;
 } State;
 static State state;
 static bool trap(State *s, unsigned code, unsigned at, unsigned end) {
@@ -400,6 +402,7 @@ static bool allocate(State *s, uint64_t n, unsigned at, unsigned end) {
   if (s->live + n > HEAP_CELLS)
     return trap(s, 405, at, end);
   s->live += n;
+  map_expected(&s->maps, n, at, end);
   if (n) {
     if (s->allocations == ALLOCATIONS)
       fatal("too many allocations");
@@ -645,17 +648,20 @@ static bool same(unsigned n, const char *got, const char *want) {
   return !strcmp(got, want);
 }
 int main(int argc, char **argv) {
-  if (argc != 4)
+  if (argc != 4 && argc != 6)
     fatal("usage");
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            wanted = (unsigned)strtoul(argv[3], NULL, 10);
+  unsigned first = argc == 6 ? (unsigned)strtoul(argv[4], NULL, 10) : 0,
+           units = argc == 6 ? (unsigned)strtoul(argv[5], NULL, 10) : 0;
   unsigned seen[6] = {0}, failures = 0, written = 0, moved = 0, busy = 0;
+  campaign_open(argv[1], checked, units);
   FILE *sinks[2] = {tmpfile(), tmpfile()};
   if (!sinks[0] || !sinks[1])
     fatal("cannot open sink");
   for (unsigned n = 0; n < checked; n++) {
     char expected[64], got[64];
-    program(n, expected, sizeof expected);
+    program(first + n, expected, sizeof expected);
     Error e;
     Program *p = compile((const unsigned char *)text, length, &e);
     if (!p) {
@@ -672,6 +678,8 @@ int main(int argc, char **argv) {
     if (refused) {
       moved += refused == 226;
       busy += refused == 228;
+      if (!campaign_step(n))
+        return 1;
       snprintf(got, sizeof got, "E%u %u %u\n", e.code, e.at.start, e.at.end);
       if (q || !same(n, got, expected))
         return 1;
@@ -695,6 +703,9 @@ int main(int argc, char **argv) {
       if (!same(n, got, want))
         return 1;
     }
+    if (!campaign_check(p, n, first + n, text, expected, &state.maps) ||
+        !campaign_step(n))
+      return 1;
     release(p);
     if (written < wanted) {
       save(argv[1], written, "ery", n % 2 ? bare : text);
@@ -708,6 +719,7 @@ int main(int argc, char **argv) {
       save(argv[1], written++, "inject", inject);
     }
   }
+  campaign_report();
   if (fclose(sinks[0]) || fclose(sinks[1]))
     fatal("cannot close sink");
   printf("checked %u: %u values, E402 %u, E403 %u, E405 %u, refused E226 %u, "

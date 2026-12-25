@@ -50,10 +50,11 @@ static uint64_t divisor(uint64_t m, uint64_t s) {
   if (!s || s > 63 || !(m >> 63))
     return 0;
   /* m has its top bit set, so d is about 2^(s+1) at most and at least 2^s. */
-  uint64_t rest = 0, d = 0;
-  for (unsigned k = 64 + (unsigned)s + 1; k-- > 0;) {
-    /* Long division of 2^(64+s) + 2^s by m, bit by bit. */
-    uint64_t top = rest >> 63, bit = k == 64 + (unsigned)s || k == (unsigned)s;
+  uint64_t rest = UINT64_C(1) << 62, d = 0;
+  for (unsigned k = (unsigned)s + 2; k-- > 0;) {
+    /* Long division of 2^(64+s) + 2^s by m, bit by bit. The first 63 bits are
+       2^62, which is below m, and give nothing. */
+    uint64_t top = rest >> 63, bit = k == (unsigned)s;
     rest = rest << 1 | bit;
     if (d >> 63)
       return 0;
@@ -71,7 +72,8 @@ static uint64_t upper(uint64_t x, uint64_t y) {
            middle = a * d + (b * d >> 32), other = b * c + (middle & low);
   return a * c + (middle >> 32) + (other >> 32);
 }
-/* What two constants make, for the operations by which one quotient may be
+/* What two constants make, for differences, by which the lengths of windows are
+   known, and for the operations by which one quotient may be
    reached in two ways: with both known the magic number below could be taken
    for the dividend. */
 static bool folds(const Terms *t, TermKind kind, Term a, Term b, uint64_t *v) {
@@ -80,6 +82,8 @@ static bool folds(const Terms *t, TermKind kind, Term a, Term b, uint64_t *v) {
   uint64_t x = t->node[a].value, y = t->node[b].value;
   if (kind == T_HIGH)
     *v = upper(x, y);
+  else if (kind == T_SUB)
+    *v = x - y;
   else if (kind == T_SHR && y < 64)
     *v = x >> y;
   else if (kind == T_UDIV && y)
@@ -89,7 +93,7 @@ static bool folds(const Terms *t, TermKind kind, Term a, Term b, uint64_t *v) {
   return true;
 }
 Term t_make(Terms *t, TermKind kind, Term a, Term b) {
-  if (!a)
+  if (!a || is_address(t, a) || is_address(t, b))
     return 0;
   if (!b && kind != T_NOT && kind != T_NEG && kind != T_SIGN && kind != T_BYTE)
     return 0;
@@ -100,6 +104,8 @@ Term t_make(Terms *t, TermKind kind, Term a, Term b) {
       t->node[x].divides = true; /* unsigned, and not by 0 */
     return x;
   }
+  if (kind == T_SUB && holds(t, b, 0))
+    return a;
   switch (kind) {
   case T_XOR:
     if (is_condition(t, a) && holds(t, b, 1))
@@ -148,7 +154,7 @@ Term t_make(Terms *t, TermKind kind, Term a, Term b) {
   return intern(t, kind, a, b, 0);
 }
 Term t_extend(Terms *t, Term x, unsigned bytes, bool sign) {
-  if (!x)
+  if (!x || is_address(t, x))
     return 0;
   if (bytes == 1 && !sign && t->node[x].kind == T_BYTE)
     return t->node[x].a;
@@ -161,7 +167,7 @@ Term t_not(Terms *t, Term c) {
   return intern(t, T_IS + ((n->kind - T_IS) ^ 1), n->a, n->b, 0);
 }
 Term t_is(Terms *t, Condition c, Term a, Term b) {
-  if (!a || !b)
+  if (!a || !b || is_address(t, a) || is_address(t, b))
     return 0;
   if (c == IS_EQUAL) {
     if (is_condition(t, a) && holds(t, b, 0))
@@ -175,6 +181,30 @@ Term t_is(Terms *t, Condition c, Term a, Term b) {
     b = swap;
   }
   return intern(t, T_IS + (uint32_t)c, a, b, 0);
+}
+Term t_at(Terms *t, Term base, Term index, unsigned scale, uint64_t distance) {
+  if (!is_address(t, base) || is_address(t, index))
+    return 0;
+  if (is_constant(t, index)) {
+    distance += t->node[index].value * scale;
+    index = 0;
+  }
+  if (!index && !distance)
+    return base;
+  unsigned k = 0;
+  while (index && scale >> k > 1)
+    k++;
+  return intern(t, T_AT + k, base, index, distance);
+}
+bool t_never(const Terms *t, Term c) {
+  if (!is_condition(t, c))
+    return false;
+  const Node *n = &t->node[c];
+  uint32_t is = n->kind - T_IS;
+  uint64_t x = t->node[n->a].value, y = t->node[n->b].value;
+  if (is_constant(t, n->a) && is_constant(t, n->b))
+    return is == IS_BELOW ? x >= y : is == (IS_BELOW ^ 1) && x < y;
+  return is == IS_BELOW && (n->a == n->b || (is_constant(t, n->b) && !y));
 }
 Term t_truth(Terms *t, Term x) {
   return is_condition(t, x) ? x

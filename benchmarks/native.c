@@ -1,5 +1,5 @@
 /* The machine code of the native backend against C at matched semantics, for
-   the scalar kernels. See README.md.
+   every kernel, and what each kind of allocation costs. See README.md.
 
    bench_native EMITTER SOURCE_DIR WORK_DIR ROUNDS CC [CC]
 
@@ -47,10 +47,12 @@ static const struct {
   const char *name;
   unsigned function;
   uint64_t n, seed;
-} cases[] = {{"mix", 0, 10000000, 12345},
-             {"gcd", 1, 750000, 7919},
-             {"primes", 1, 1000000, 1},
-             {"collatz", 0, 150000, 1}};
+} cases[] = {{"mix", 0, 10000000, 12345}, {"gcd", 1, 750000, 7919},
+             {"primes", 1, 1000000, 1},   {"collatz", 0, 150000, 1},
+             {"scan", 1, 150, 7},         {"bytes", 1, 300, 7},
+             {"stencil", 0, 3000, 7},     {"lend", 1, 2000, 7},
+             {"split", 1, 4000, 7},       {"churn", 0, 400000, 7},
+             {"relay", 2, 1500000, 7},    {"parcel", 2, 800000, 7}};
 typedef uint64_t Kernel(uint64_t, uint64_t);
 #if RUNS_NATIVE
 static uint64_t native(const Loaded *l, unsigned function, uint64_t n,
@@ -61,6 +63,46 @@ static uint64_t native(const Loaded *l, unsigned function, uint64_t n,
     die("the native code trapped");
   return o.value;
 }
+/* One pair of allocation and release for each iteration, in a region or owned,
+   for sizes that lie in a block and for one that has a mapping of its own. */
+static void allocations(unsigned rounds) {
+  static const struct {
+    const char *text, *name;
+  } forms[] = {
+      {"fn f(n:u64,m:u64)->u64{let mut i=0 while i<n{i=i+1} m}", "loop alone"},
+      {"fn f(n:u64,m:u64)->u64{let mut i=0 while i<n{region{let b=alloc(m) "
+       "i=i+1}} m}",
+       "region and buffer"},
+      {"fn f(n:u64,m:u64)->u64{let mut i=0 while i<n{let b=own(m) i=i+1} m}",
+       "owned buffer"}};
+  static const uint64_t sizes[] = {0, 8, 128, 129, 65536};
+  enum { TIMES = 20000 };
+  for (unsigned k = 0; k < sizeof forms / sizeof *forms; k++) {
+    static Loaded loaded;
+    char text[400];
+    snprintf(text, sizeof text, "%s fn main()->u64{f(1,1)}", forms[k].text);
+    Error e;
+    Object o;
+    Program *p = compile((const unsigned char *)text, strlen(text), &e);
+    if (!p || !emit_native(p, find_target("x86_64-linux"), &o, &e) ||
+        !run_load(&loaded, &o, NULL, 0))
+      die("cannot build the allocations");
+    free_object(&o);
+    release(p);
+    printf("%s, ns each:", forms[k].name);
+    for (unsigned s = 0; s < sizeof sizes / sizeof *sizes; s++) {
+      double spent[ROUNDS];
+      for (unsigned r = 0; r < rounds; r++) {
+        double a = now();
+        native(&loaded, 0, TIMES, sizes[s]);
+        spent[r] = (now() - a) * 1e6 / TIMES;
+      }
+      qsort(spent, rounds, sizeof *spent, order);
+      printf("  %" PRIu64 " elements %.1f", sizes[s], spent[rounds / 2]);
+    }
+    putchar('\n');
+  }
+}
 int main(int argc, char **argv) {
   if (argc < 6 || argc > 5 + COMPILERS)
     die("usage: bench_native EMITTER SOURCE_DIR WORK_DIR ROUNDS CC [CC]");
@@ -68,6 +110,7 @@ int main(int argc, char **argv) {
            sides = 1 + (unsigned)(argc - 5) * 4;
   if (!rounds || rounds > ROUNDS || mkdir(argv[3], 0700))
     die("the work directory must not exist");
+  allocations(rounds);
   for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
     static unsigned char source[BYTES + 1];
     static Loaded loaded;

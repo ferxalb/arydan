@@ -11,70 +11,155 @@ const char *witness_reason(const Witness *w) {
   return w->reason ? w->reason : "";
 }
 /* The most terms that one instruction of EryIR brings, with those of the code
-   for it. Code that needs more is refused. */
-enum { TERMS_EACH = 48, TERMS_BLOCK = 64 };
-Witness *witness_open(const IR *p, const Layout *layout) {
-  size_t values = 0, block = 0;
+   for it, besides what it takes for each value that it hands over, each run of
+   an enum and the words of a small array. Code that needs more is refused. */
+/* A frame of scalars has at most this many words, of which spills are no more
+   than there are values, and calls take ARGS of them. */
+enum { NARROW_WORDS = OPS + SLOTS + ARGS + 32, BY_INSTRUCTION = 8 };
+enum { TERMS_EACH = 48, TERMS_BLOCK = 64, TERMS_VALUE = 3, TERMS_RUN = 12 };
+static size_t terms_of(const Witness *w, unsigned at) {
+  const Inst *i = &w->p->ins[at];
+  size_t n = TERMS_EACH;
+  if (i->op == CALL) {
+    for (unsigned k = 0; k < i->n; k++)
+      n += TERMS_VALUE * (size_t)count_of(w, w->p->ins[i->arg[k]].type);
+    if (i->type != UNIT)
+      n += TERMS_VALUE * (size_t)count_of(w, i->type);
+  } else if (i->op == CAST && is_enum(w->p, i->type))
+    n += TERMS_RUN * (size_t)w->runs[i->type - TYPE_FIRST];
+  return n;
+}
+/* What the largest function needs of each table. */
+typedef struct {
+  size_t instructions, slots, blocks, values, terms, arguments, rows, frame;
+} Extent;
+static void raise(size_t *most, size_t n) { *most = n > *most ? n : *most; }
+static Extent extent(const Witness *w) {
+  const IR *p = w->p;
+  Extent most = {.blocks = 1, .slots = 1, .instructions = 1};
+  bool wide = false;
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
-    size_t n = (size_t)(f->end - f->first) + (f->slot_end - f->slot);
-    values = n > values ? n : values;
+    size_t values = 0, arguments = 0, arrays = 0,
+           blocks = f->block_end - f->block;
+    for (unsigned r = f->first; r < f->end; r++) {
+      const Inst *i = &p->ins[r];
+      size_t n = count_of(w, i->type);
+      values += n;
+      arguments += i->op == PARAM ? n : 0;
+      arrays += i->op == ARRAY || i->op == COPY;
+      wide |= n > 1;
+    }
+    for (unsigned s = f->slot; s < f->slot_end; s++)
+      values += count_of(w, p->slots[s]);
+    if (f->returns != UNIT)
+      raise(&arguments, count_of(w, f->returns));
+    raise(&most.instructions, f->end - f->first);
+    raise(&most.slots, f->slot_end - f->slot);
+    raise(&most.blocks, blocks);
+    raise(&most.values, values);
+    raise(&most.arguments, arguments);
+    raise(&most.rows, blocks * ((arrays + 63) / 64) + (arrays + 63) / 64);
   }
   for (unsigned b = 0; b < p->nb; b++) {
-    size_t n = p->blocks[b].end - p->blocks[b].first;
-    block = n > block ? n : block;
+    size_t n = 0;
+    for (unsigned r = p->blocks[b].first; r < p->blocks[b].end; r++)
+      n += terms_of(w, r);
+    raise(&most.terms, n);
   }
-  /* Validation bounds both counts by OPS and SLOTS. */
-  size_t room = TERMS_EACH * block + TERMS_BLOCK + values, buckets = 64;
-  while (buckets < room)
+  /* The names of what a block expects, twice what a return hands over. */
+  most.terms += TERMS_BLOCK + most.values + 2 * most.arguments;
+  most.frame = wide ? FRAME_WORDS : NARROW_WORDS;
+  return most;
+}
+/* The operations that need the state of the runtime. */
+static bool allocating(const IR *p) {
+  for (unsigned k = 0; k < p->count; k++) {
+    unsigned op = p->ins[k].op;
+    if (op == REGION_ENTER || op == REGION_EXIT || op == ALLOC || op == NEW ||
+        op == DROP || op == REPLACE)
+      return true;
+  }
+  return false;
+}
+Witness *witness_open(const IR *p, const Layout *layout) {
+  Witness start = {.p = p, .layout = layout, .stateful = allocating(p)};
+  all_runs(&start);
+  Extent n = extent(&start);
+  /* Validation bounds every count by a constant. */
+  size_t buckets = 64;
+  while (buckets < n.terms)
     buckets *= 2;
-  size_t head = (sizeof(Witness) + 15) & ~(size_t)15;
-  size_t nodes = (room + 1) * sizeof(Node),
-         cells = (FRAME_WORDS + values + 1) * sizeof(Cell),
-         words = (buckets + room + 1) * sizeof(uint32_t);
-  unsigned char *at = calloc(1, head + nodes + cells + words);
+  size_t head = (sizeof(Witness) + 15) & ~(size_t)15,
+         nodes = (n.terms + 1) * sizeof(Node),
+         cells = (n.frame + n.values + n.arguments + 1) * sizeof(Cell),
+         rows = (n.rows + 1) * sizeof(uint64_t),
+         words = (buckets + n.terms + 1 + BY_INSTRUCTION * n.instructions +
+                  n.slots + n.values + n.frame) *
+                 sizeof(uint32_t);
+  unsigned char *at =
+      calloc(1, head + nodes + cells + rows + words + n.values + n.blocks);
   if (!at)
     return NULL;
   Witness *w = (Witness *)(void *)at;
-  w->p = p;
-  w->layout = layout;
+  *w = start;
+  w->room = (uint32_t)n.frame;
   w->terms.node = (Node *)(void *)(at + head);
   w->frame = (Cell *)(void *)(at + head + nodes);
-  w->value = w->frame + FRAME_WORDS;
-  w->terms.bucket = (uint32_t *)(void *)(at + head + nodes + cells);
-  w->terms.used = w->terms.bucket + buckets;
-  w->terms.room = (uint32_t)room;
+  w->value = w->frame + n.frame;
+  w->above = w->value + n.values;
+  w->made = (uint64_t *)(void *)(at + head + nodes + cells);
+  uint32_t *next = (uint32_t *)(void *)(at + head + nodes + cells + rows);
+  w->terms.bucket = next;
+  w->terms.used = next += buckets;
+  next += n.terms + 1;
+  uint32_t **table[BY_INSTRUCTION] = {&w->base,   &w->extent,  &w->root,
+                                      &w->part,   &w->windows, &w->window,
+                                      &w->listed, &w->rank};
+  for (unsigned k = 0; k < BY_INSTRUCTION; k++, next += n.instructions)
+    *table[k] = next;
+  w->slot = next;
+  w->crosses = next += n.slots;
+  w->area = next += n.values;
+  w->address = (unsigned char *)(next + n.frame);
+  w->ends = w->address + n.values;
+  w->terms.room = (uint32_t)n.terms;
   w->terms.mask = (uint32_t)buckets - 1;
   return w;
 }
 void witness_close(Witness *w) { free(w); }
+void reported(const Witness *w, Span at, uint64_t half[2]) {
+  /* A trap in a module that is not the root says which. */
+  unsigned module =
+      w->f->module + 1u < module_count(w->p) ? w->f->module + 1u : 0;
+  half[0] = at.start;
+  half[1] = at.end | (uint64_t)module << 20;
+}
 /* The code at an offset puts the trap in edi and esi and goes to the one call
    of the trap routine, which is the end of the function. */
-bool traps(Witness *w, uint32_t to, unsigned code, Span at) {
+const char *misreports(const Witness *w, uint32_t to, unsigned code, Span at) {
   const Claim *c = w->c;
   Decoded d;
   uint32_t first = c->block[w->f->block_end - w->f->block], last = c->size - 6;
   if (to < first || c->size < 6 || to >= last)
-    return refuse(w, "a check does not lead to a trap");
-  /* A trap in a module that is not the root says which. */
-  unsigned module =
-      w->f->module + 1u < module_count(w->p) ? w->f->module + 1u : 0;
-  uint64_t want[2] = {at.start | (uint64_t)code << 20,
-                      at.end | (uint64_t)module << 20};
+    return "a check does not lead to a trap";
+  uint64_t want[2];
+  reported(w, at, want);
+  want[0] |= (uint64_t)code << 20;
   for (unsigned k = 0; k < 2; k++) {
     unsigned n = decode(c->code + to, last - to, &d);
     if (!n || d.op != D_MOV || d.a.at != AT_REG ||
         d.a.reg != argument_register[k] || d.b.at != AT_VALUE ||
         d.b.value != want[k])
-      return refuse(w, "a trap reports something else");
+      return "a trap reports something else";
     to += n;
   }
   if (to == last)
-    return true;
+    return NULL;
   unsigned n = decode(c->code + to, last - to, &d);
   if (!n || d.op != D_JMP || (int64_t)to + n + d.distance != last)
-    return refuse(w, "a trap does not reach its routine");
-  return true;
+    return "a trap does not reach its routine";
+  return NULL;
 }
 /* Every byte after the last block belongs to a trap, and the last of them are
    the call that ends the program. */
@@ -107,6 +192,9 @@ static bool trap_code(Witness *w) {
 static bool expected(const Claim *c, unsigned block, uint32_t k) {
   return c->live[(size_t)block * c->words + k / 64] >> (k % 64) & 1;
 }
+bool expects(const Witness *w, unsigned block, uint32_t v) {
+  return w->crosses[v] && expected(w->c, block, w->crosses[v] - 1);
+}
 /* Every value that a block expects is in its place when the code goes there. */
 bool reaches(Witness *w, unsigned block) {
   const Claim *c = w->c;
@@ -135,19 +223,34 @@ static bool enter(Witness *w, unsigned block) {
     Term *place = place_of(w, c->place[v]);
     if (!place || *place)
       return refuse(w, "a claim puts two values in one place, or none");
-    *place = t_name(&w->terms, NAME_VALUE, v);
+    *place = t_name(&w->terms, w->address[v] ? NAME_ADDRESS : NAME_VALUE, v);
     w->value[v] = (Cell){*place, w->stamp};
   }
   return true;
 }
-/* The arguments of a function when it is called. */
+/* The arguments of a function when it is called, and how many words above the
+   return address its caller has for them and for the result. */
 static void arguments(Witness *w) {
+  uint32_t v = 0;
   for (unsigned k = 0; k < w->f->arity; k++) {
-    Term x = t_name(&w->terms, NAME_VALUE, k);
-    w->value[k] = (Cell){x, w->stamp};
-    if (k < 6)
-      w->reg[argument_register[k]] = x;
+    unsigned n = count_of(w, w->p->ins[w->f->first + k].type);
+    for (unsigned j = 0; j < n; j++, v++) {
+      Term x = t_name(&w->terms, w->address[v] ? NAME_ADDRESS : NAME_VALUE, v);
+      set_value(w, v, x);
+      if (v < ARGUMENTS)
+        w->reg[argument_register[v]] = x;
+      else
+        w->above[v - ARGUMENTS] = (Cell){x, w->stamp};
+    }
   }
+}
+static void count_words(Witness *w) {
+  uint32_t words = 0,
+           results = w->f->returns == UNIT ? 0 : count_of(w, w->f->returns);
+  for (unsigned k = 0; k < w->f->arity; k++)
+    words += count_of(w, w->p->ins[w->f->first + k].type);
+  w->arriving = words > ARGUMENTS ? words - ARGUMENTS : 0;
+  w->leaving = results > RESULTS ? results - RESULTS : 0;
 }
 static void clear(Witness *w) {
   terms_clear(&w->terms);
@@ -158,19 +261,27 @@ static void clear(Witness *w) {
 }
 bool witness_function(Witness *w, unsigned k, const Claim *c) {
   const Function *f = &w->p->f[k];
-  unsigned values = f->end - f->first + f->slot_end - f->slot;
   w->reason = NULL;
   w->c = c;
   w->f = f;
+  uint32_t values = number_all(w);
   w->at = w->link = 0;
   w->terms.full = false;
+  if (c->values != values || c->blocks != f->block_end - f->block)
+    return refuse(w, "a claim speaks of another function");
   if (c->nglobal > values || c->nglobal > 64 * (uint64_t)c->words)
     return refuse(w, "a claim names too many values");
   for (uint32_t n = 0; n < c->nglobal; n++)
     if (c->global[n] >= values)
       return refuse(w, "a claim names a value that does not exist");
+  for (uint32_t v = 0; v < values; v++)
+    w->crosses[v] = 0;
+  for (uint32_t n = 0; n < c->nglobal; n++)
+    w->crosses[c->global[n]] = n + 1;
+  count_words(w);
+  find_lifetimes(w);
   /* A frame word may only be claimed below, once the frame is known. */
-  if (!prologue(w))
+  if (!prologue(w) || !claim_areas(w))
     return false;
   for (unsigned b = f->block; b < f->block_end; b++) {
     const Block *block = &w->p->blocks[b];
@@ -179,6 +290,8 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
     if (w->end < w->at || w->end > c->size)
       return refuse(w, "a block lies outside the function");
     clear(w);
+    for (uint32_t n = 0; n < w->row; n++)
+      w->now[n] = w->made[(size_t)(b - f->block) * w->row + n];
     if (b == f->block) {
       for (uint32_t n = 0; n < c->words; n++)
         if (c->live[n])

@@ -13,27 +13,41 @@ static void wide(Bytes *b, uint64_t v, unsigned bytes) {
 }
 static bool small(uint64_t v) { return v + 128 < 256; }
 /* Prefix, opcode, and the operands: a register or an opcode extension in
-   `field`, and a register or a word of the frame. */
+   `field`, and a register or memory. */
 enum { WIDE = 8, LOW_BYTE = 0x40 };
 static void form(Bytes *b, unsigned prefix, unsigned opcode, unsigned field,
                  Operand rm) {
-  uint32_t r = rm.kind == REGISTER ? rm.reg : RSP;
-  unsigned rex = (prefix & WIDE) | (field >> 3) << 2 | r >> 3;
+  bool frame = rm.kind == STACK;
+  unsigned r = rm.kind == REGISTER ? rm.reg
+               : frame             ? RSP
+                                   : rm.memory.base,
+           scale = rm.kind == MEMORY ? rm.memory.scale : 0,
+           index = scale ? rm.memory.index : RSP,
+           rex = (prefix & WIDE) | (field >> 3) << 2 |
+                 (scale ? index >> 3 << 1 : 0) | r >> 3;
   if (rex || prefix & LOW_BYTE)
     byte(b, 0x40 | rex);
   if (opcode > 0xff)
     byte(b, opcode >> 8);
   byte(b, opcode & 0xff);
-  unsigned low = (field & 7) << 3 | (r & 7);
+  unsigned low = (field & 7) << 3;
   if (rm.kind == REGISTER) {
-    byte(b, 0xc0 | low);
+    byte(b, 0xc0 | low | (r & 7));
     return;
   }
-  bool near = rm.offset < 128;
-  byte(b, (!rm.offset ? 0u : near ? 0x40u : 0x80u) | low);
-  byte(b, 0x24); /* no index, base rsp */
-  if (rm.offset)
-    wide(b, rm.offset, near ? 1 : 4);
+  uint64_t distance = frame ? rm.offset : (uint64_t)(int64_t)rm.memory.distance;
+  /* Without a distance rbp and r13 would mean something else. */
+  bool none = !distance && (r & 7) != RBP, near = small(distance),
+       second = scale || (r & 7) == RSP;
+  byte(b, (none ? 0u : near ? 0x40u : 0x80u) | low | (second ? 4 : (r & 7)));
+  if (second) {
+    unsigned shift = 0;
+    while (scale >> shift > 1)
+      shift++;
+    byte(b, shift << 6 | (index & 7) << 3 | (r & 7));
+  }
+  if (!none)
+    wide(b, distance, near ? 1 : 4);
 }
 /* Whether naming the low byte of a register takes a prefix of its own. */
 static unsigned low_byte(Operand o) {
@@ -122,6 +136,28 @@ static void encode(Bytes *b, const Machine *m) {
     else
       form(b, (m->sign ? WIDE : 0) | (m->bytes == 1 ? low_byte(m->from) : 0),
            (m->sign ? 0x0fbeu : 0x0fb6u) | (m->bytes == 2), m->to.reg, m->from);
+    return;
+  case M_LEA:
+    form(b, WIDE, 0x8d, m->to.reg, m->from);
+    return;
+  case M_STORE: {
+    bool byte_wide = m->bytes == 1, constant = m->from.kind == NUMBER;
+    unsigned prefix = m->bytes == 8 ? WIDE : 0;
+    if (m->bytes == 2)
+      byte(b, 0x66);
+    if (constant) {
+      form(b, prefix, byte_wide ? 0xc6 : 0xc7, 0, m->to);
+      wide(b, m->from.value, m->bytes < 4 ? m->bytes : 4);
+    } else
+      form(b, prefix | (byte_wide ? low_byte(m->from) : 0),
+           byte_wide ? 0x88 : 0x89, m->from.reg, m->to);
+    return;
+  }
+  case M_FILL:
+  case M_COPY:
+    byte(b, 0xf3);
+    byte(b, 0x48);
+    byte(b, m->op == M_FILL ? 0xab : 0xa5);
     return;
   case M_CALL:
     byte(b, 0xe8);

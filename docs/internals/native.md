@@ -1,87 +1,171 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md) records the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md) and [ADR 021](../adr/021-native-memory.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
 erydan build FILE --backend native --target x86_64-linux --out PROGRAM [--json]
 ```
 
-The backend and the target are always stated. The C backend stays the default way to build and is complete. This one has a profile.
+The backend and the target are always stated. The C backend stays the default way to build.
 
-## Scalar profile
+## Coverage
 
-| In | Out, refused with E504 |
+Every operation of EryIR 8 on every type that validation lets it have:
+
+| Group | Operations |
 | --- | --- |
-| every integer width, signed and unsigned, and `bool` | structs and enums as values |
-| checked and wrapping arithmetic, comparison, conversion, bitwise operators, shifts, `sizeof`, `alignof` | fixed arrays, region and owned buffers, slices, loans |
-| `let`, `let mut`, `if`, `while`, `return`, short circuit | the operations on them |
-| functions of up to eight scalar parameters that return a scalar or nothing | functions with a parameter or result of another type |
-| calls inside and across modules, instances of generic functions | |
+| scalars | PARAM, CONSTANT, ADD, SUB, MUL, DIV, REM, EQ, NE, LT, LE, GT, GE, NOT, BAND, BOR, BXOR, SHL, SHR, BNOT, NEG, WADD, WSUB, WMUL, CAST, SIZE_OF, ALIGN_OF |
+| slots and calls | LOAD, STORE, CALL |
+| storage | ARRAY, COPY, LEN, INDEX, SET, SLICE, BORROW, REGION_ENTER, REGION_EXIT, ALLOC |
+| structs | MAKE, FIELD, INSERT |
+| owners | NEW, MOVE, REFILL, DROP, EXTRACT, REPLACE |
 
-The profile is decided for the whole program before any code is made. One function outside it refuses the program, used or not, and the error names the operation, its span and its module. There is no fallback to C.
+Terminators are JUMP, BRANCH and RETURN. Types are all integer widths, `bool`, enums, structs, owning structs, views, loans, region buffers, owned buffers and fixed arrays, as parameters and results wherever EryIR allows them, in one module or across modules, and in instances of generic functions.
+
+The list in native/profile.c is written out. An operation or type that a later EryIR adds is refused with E504 for the whole program, before any code exists, until every stage and the witness know it. There is no fallback to C.
 
 ## Stages
 
 | Stage | File under compiler/backend | Turns | Into |
 | --- | --- | --- | --- |
 | profile | native/profile.c | validated EryIR | the same, or E504 |
+| values | native/parts.c | registers and slots | numbered values, and what each instruction reads, writes and copies |
 | liveness | native/live.c | one function | which values need a place, their intervals, what lives across blocks |
-| allocation | native/allocate.c | intervals | a register or a frame word for each value, and the frame |
-| selection | native/x64/select.c | EryIR with places | machine instructions with final operands |
+| allocation | native/allocate.c | intervals | a register or a frame word for each value, an area for each array, and the frame |
+| selection | native/x64/select.c, call.c, storage.c | EryIR with places | machine instructions with final operands |
 | encoding | native/x64/encode.c | machine instructions | bytes, and links for calls |
-| witness | check/witness.c, machine.c, meaning.c, term.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
-| runtime | native/x64/runtime.c | | the entry and the trap routine |
+| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, parts.c, term.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
+| runtime | native/x64/runtime.c, memory.c | | the entry, the trap routine and, for programs that allocate, the buffers |
 | object | native/elf.c | text and links | an ELF64 relocatable file |
-| object check | check/object.c | the file and what the witness saw | accepted or E505 |
+| object check | check/object.c, digest.c | the file and what the witness saw | accepted or E505 |
 | link | driver/posix.c | the file | an executable, by the configured linker |
 | image check | check/object.c | the executable and the object | accepted or E505 |
 
-Functions go through the first six one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal bytes, whichever compiler built Erydan.
+Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal objects, whichever compiler built Erydan. How an executable is laid out around that text is up to the configured linker. A program that the scalar backend of version 0.7.1 could build gives the bytes that it gave.
+
+**Values.** A register or slot of EryIR is one value if it is a scalar, two if it is storage, an address and then a length, and for a struct one for each scalar in it and two for each buffer, in order of declaration with nested structs expanded. A struct never exists as bytes. It has no address and no padding, so nothing can read padding, and one that is passed or replaced is only a few moves. Element widths and the layouts that `sizeof` and `alignof` report are those of [memory](../language/memory.md#layout).
+
+**Descriptors.** An address and a length are a view, a loan, a region buffer or an owned buffer alike. What may be done with one is decided before the program runs, by the validator and again by the witness, so no tag, count of borrows or flag of ownership exists at run time. SLICE and BORROW add to the address and copy no element. INDEX and SET are one load or store with a scaled index.
 
 **Liveness.** A slot is a value like a register. A LOAD whose slot does not change while its result is used is the slot, and a result that is only stored goes straight to the slot. The dataflow has one bit for each value that crosses a block. It ends after one round for each loop around a block as the frontend lays blocks out, and after at most as many rounds as there are blocks for any other order. Intervals cover a value from its first definition to its last use and never have holes, which is conservative.
 
-**Allocation.** Linear scan. A value has one place for its whole life, so no code ever moves it between two. Twelve registers are lent out: `rsi`, `rdi`, `r8` to `r11`, and `rbx`, `rbp`, `r12` to `r15`, which a function saves if it uses them. A value that lives across a call gets one of the latter or a frame word. `rax`, `rcx` and `rdx` never hold a value between instructions. When registers run out the value goes to the frame that is touched least for the time it lives, with a use counted eight times for each loop around it, up to five.
+**Allocation.** Linear scan. A value has one place for its whole life, so no code ever moves it between two. Twelve registers are lent out, eleven in programs that allocate, where `r15` belongs to the runtime: `rsi`, `rdi`, `r8` to `r11`, and `rbx`, `rbp`, `r12` to `r15`, which a function saves if it uses them. A value that lives across a call gets one of the latter or a frame word. `rax`, `rcx` and `rdx` never hold a value between instructions. When registers run out the value goes to the frame that is touched least for the time it lives, with a use counted eight times for each loop around it, up to five.
 
-**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division by a constant is a multiplication where the constant allows it, and a shift for a power of two. No operation is moved, merged or left out, so the order of traps is that of EryIR. A check is left out only when it tests a constant that is written in the operand and passes.
+**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division by a constant is a multiplication where the constant allows it, and a shift for a power of two. No operation is moved, merged or left out, so the order of traps is that of EryIR. A check is left out only when it tests a constant that is written in the operand and passes. Nothing is assumed about loans that may not overlap: elements are read and written where EryIR says.
 
 **Encoding.** Every instruction has one form, the shortest. A jump starts short and grows if it must. After eight rounds the rest grow at once.
 
 ## Conventions
 
-Functions follow System V AMD64 for integers: six arguments in registers, the rest on the stack from the first, the result in `rax`, `rbx`, `rbp` and `r12` to `r15` preserved, the stack aligned to 16 bytes at each call. The whole register holds the canonical form of [EryIR](ir.md), so a narrow value is extended by whoever makes it. That is stricter than the convention asks, so a caller from outside must extend its arguments. No red zone is used, and no frame pointer.
+The convention is private to the functions of one program. Nothing outside can be called or can call, and a foreign interface will need one of its own. It is the same for every signature:
 
-A frame is taken after the registers are saved, at most a page at a time, and each page is touched before the next is taken, so a stack that is too small ends at its guard page. See [below](#the-stack-and-its-guard).
+* The values of the arguments, in order, go to `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9` and then to words that the caller owns, the first at `rsp` when it calls.
+* The values of the result come back in `rax`, `rdx`, `rcx` and then in the same words of the caller, the first of them again at `rsp`. The caller has room for the larger of both.
+* An owner is handed over as its address and length. From the call on it is the callee's, and an owner that comes back is the caller's. A loan or view ends with the call or in it.
+* `rbx`, `rbp` and `r12` to `r15` are preserved. The stack is aligned to 16 bytes at each call. No red zone and no frame pointer are used.
+* A whole register or word holds the canonical form of [EryIR](ir.md), so a narrow value is extended by whoever makes it.
+
+For at most eight scalars and a scalar result this is what System V AMD64 says of integers, but for the extension, which is stricter. For structs, storage and results of more than one value it is not that convention.
+
+No address of a frame is ever handed over for arguments or results, so there is no area whose bounds, alignment or lifetime a callee would have to trust. An address of a fixed array reaches a callee only as a view or a loan of it.
+
+A frame has, from the top: saved registers, the areas of fixed arrays, spilled values, the words for calls. An array takes whole words, and one more above them, so that the address just past its last element is still its own. It is filled or copied when EryIR makes it, a small one word by word and a larger one with one `rep stosq` or `rep movsq`. A frame is taken after the registers are saved, at most a page at a time, and each page is touched before the next is taken, so a stack that is too small ends at its guard page. See [below](#the-stack-and-its-guard).
 
 The code of a trap stands after the last block of its function. It puts `start | code << 20` in `edi` and `end | (module + 1) << 20` in `esi`, with 0 for the root module, and calls the trap routine, which does not return.
 
-The runtime is 223 bytes, the same in every program but for the call of `main`. It uses the kernel's `write` and `exit_group` and no library. A result is printed in decimal with a newline and status 0, a trap as `E401 start end` with ` m2` for a module that is not the root and status 1. An interrupted or partial write is continued. One that fails ends with status 2, or 1 after a trap. This is the behavior of the C backend and of [`run`](../language/semantics.md).
+## Runtime
+
+A program carries one of two runtimes, each the same bytes in every program but for the call of `main`. Both print and end in the same way, with no library: a result in decimal with a newline and status 0, a trap as `E401 start end` with ` m2` for a module that is not the root and status 1. An interrupted or partial write is continued. One that fails ends with status 2, or 1 after a trap. This is the behavior of the C backend and of [`run`](../language/semantics.md).
+
+| | Version 1 | Version 2 |
+| --- | --- | --- |
+| for programs | that allocate nothing | with a region or an owned buffer |
+| bytes | 223 | 916 |
+| system calls | `write`, `exit_group` | also `mmap` and `munmap` |
+| state | none | 304 bytes at the bottom of the stack, which `r15` points to |
+| routines | trap | trap, enter, leave, alloc, new, drop |
+
+A program without allocations does no work for memory: no state, no mapping and no reserved register. Fixed arrays need no runtime.
+
+### Contracts
+
+The witness checks what is asked of a routine. What the routine then does is trusted, and it is this. Any of them may change every register that a call may.
+
+| Routine | Takes | Does |
+| --- | --- | --- |
+| enter | nothing | opens a region |
+| leave | nothing | releases the buffers that alloc made since the last enter that is still open, the newest first, and closes that region |
+| alloc | `rdi` elements, `esi` logarithm of their width, `edx` and `ecx` the two halves of the trap without its code | a buffer of the innermost open region |
+| new | the same | a buffer that is released by drop |
+| drop | `rdi` an address that new returned, once | releases it |
+| trap | `edi`, `esi` | releases everything, prints and ends the process |
+
+alloc and new return in `rax` the address of that many elements. All are 0, they are aligned to 8 bytes, and they overlap no other live buffer, no frame and not the state. An empty buffer has an address too and counts as one. Before anything changes they check, in this order:
+
+1. More than 1,048,576 live elements, or more than 4,096 live buffers, both counted over regions and owners together: E405.
+2. No memory from the system: E406.
+
+After either, all counts are as before, and the first trap is what the process reports. The number of elements is bounded before it is multiplied by the width.
+
+### Memory
+
+The first allocation maps the **arena**: a table of 4,096 records and as many blocks of 1,024 bytes. A buffer of at most 1,024 bytes lies in the block of its record and is cleared when it is handed out. There is a block for every buffer that the budget allows, so blocks cannot run out while the budget has room, and no request is refused because of them. A larger buffer has an anonymous mapping of its own, which comes back to the system when it is released. All mappings are private, readable and writable and never executable.
+
+Blocks are there because of a measurement: a mapping made and returned costs about 3 microseconds and a block about 25 nanoseconds.
+
+At the end of the program and before a trap is printed, every mapping is returned. That needs no record of what a pending function owns: a value in transit between two functions, a struct half made or an owner whose release was not reached lies in a mapping that the runtime knows. The order of releases cannot be observed then. State that contradicts itself, a release of something that is no live buffer and a buffer that is left when `main` returns stop the process at `ud2`. No accepted program reaches one.
+
+The state lies in the frame of the entry. No function may name `r15`, form an address from `rsp` outside its own areas or make one of a number, so none reaches it.
 
 ## Witness
 
-The witness shares no code, table or conclusion with the generator. It reads the validated EryIR, the final bytes and a claim: where blocks start, which values cross them and where those lie. The claim is not believed. Each function is checked before the next is made:
+The witness shares no code, table or conclusion with the generator. It reads the validated EryIR, the final bytes and a claim: where blocks start, which values cross them, where those lie and where arrays lie. The claim is not believed, and one with another number of values or blocks than the function has is refused unread. Each function is checked before the next is made:
 
-1. **Bytes.** Only instructions that a function may contain are known, each in one form. Memory is `rsp` plus a constant that is a whole word of the function's own frame, or one of its stack arguments, which are only read. There is no other base, index or absolute address.
+1. **Bytes.** Only instructions that a function may contain are known, each in one form, the shortest. No address is absolute or relative to the instruction, and only moves, stores, extensions and `lea` may name memory other than a word of the frame.
 2. **Values.** Every register, frame word and flag holds a term over the values that entered the block, or nothing known. Machine code and EryIR are followed together, and each check, call, result and branch condition of EryIR must have the same term as what the code tests, passes or returns. A word that was not written in this block or claimed at its entry cannot be read.
-3. **Edges.** A value that a block expects must be in its claimed place on every way in. A branch goes to the start of the block that EryIR names, or to a trap with the code, span and module of the check at hand.
-4. **Convention.** Registers of the caller are changed only if saved, and are restored in order. Nothing survives a call but what the convention preserves. The stack is aligned, taken in touched steps and released whole.
-5. **Object.** The file holds exactly the text that was checked, one relocation for each call with the right target, no symbol from outside and no section that is writable or executable besides. The relocation field was 0 when checked.
-6. **Image.** The linked file is a static executable whose one executable segment is that text with every link resolved, followed at most by `int3`. No segment is writable, the stack is not executable, there is no interpreter and the entry is the runtime's. Segments lie as a loader needs them: in ascending order, at the same distance into a page in file and memory, on no page of another segment, above the lowest 64 KiB and below 4 GiB. What is published is a copy of the bytes that passed and not the linker's file.
+3. **Memory.** See [below](#the-memory-model).
+4. **Edges.** A value that a block expects must be in its claimed place on every way in, loops included. A branch goes to the start of the block that EryIR names, or to a trap with the code, span and module of the check at hand.
+5. **Calls.** A call goes to the function that EryIR names or to the routine that the operation needs, with every argument in its place, and to nothing else. Nothing survives it but what the convention preserves.
+6. **Convention.** Registers of the caller are changed only if saved, and are restored in order. `r15` is never named in a program that allocates. The stack is aligned, taken in touched steps and released whole.
+7. **Object.** The file holds exactly the text that was checked, one relocation for each call with the right target, no symbol from outside and no section that is writable or executable besides. The runtime is one of the two that were reviewed, by the SHA-256 of all its bytes, and a call can reach it only at the start of a routine that this version has. The relocation field was 0 when checked.
+8. **Image.** The linked file is a static executable whose one executable segment is that text with every link resolved, followed at most by `int3`. No segment is writable, the stack is not executable, there is no interpreter and the entry is the runtime's. Segments lie as a loader needs them: in ascending order, at the same distance into a page in file and memory, on no page of another segment, above the lowest 64 KiB and below 4 GiB. What is published is a copy of the bytes that passed and not the linker's file.
 
-Terms are equal if they are built alike, and by a short list of rules in check/term.c: operands of commutative operations in any order, the negation of a condition, a power of two as a shift or mask, a remainder as `a - a / b * b`, and a multiplication that stands for a division. The last is accepted only after the witness has worked out the divisor from the multiplier in full width and found the error small enough.
+### The memory model
 
-**What this shows.** For an accepted function, each block of the code computes the terms of its EryIR block, under the witness's own account of the architecture and of EryIR. It is a structural check made on every build. It is not a proof of equivalence, and nobody has verified the witness. It is tested: see [testing](../testing.md).
+**An address is a term of its own kind.** It has a name at its root and then an index, a scale and a distance. The only roots are an array of the frame, a parameter or value that EryIR types as an address, and the result of alloc, new or a call. Arithmetic, comparison, extension and division of an address have no term, so code that does any of them is refused, and no number ever becomes an address. An address is therefore never printed, stored in an element or branched on.
 
-**What it does not cover:**
+**Accesses.** Each read, write, fill and copy of memory is an event. It must come in the order of EryIR and have the root, index, scale, distance, width and extension that EryIR says there. A write must hold the term of the value. No event of the code may be left over. Nothing is known of an element but what the code read at that moment, so no two addresses are taken to be apart and none to be equal.
 
-* the terms rules, the account of each instruction and of each operation, and the decoder, which are trusted;
-* the 223 bytes of the runtime, which are compared but not interpreted;
-* what else lies in the file on the first and last page of the text. The system maps whole pages, so such bytes can be executable, but no checked instruction leads to them and the runtime ends the process;
-* termination and time, and the depth of the stack, which validation bounds by calls and by names;
-* the kernel's loader, the processor and the file after it is published.
+**Bounds.** Before an access the code must have tested the index against the length that belongs to that address, with the trap of that operation, and before a window its two bounds in order. A check may be missing only if it cannot fail: one constant against another, `x < x` or `x < 0`, both without sign. A window's length is the difference of its tested bounds, so it cannot wrap. The index is below the length and the length is bounded by the allocation, so scaling the index cannot wrap either.
+
+**Initialization.** alloc and new return zeroed memory by contract. An array of the frame counts as made only on blocks that every path reaches through its ARRAY or COPY, which the witness works out for itself, and those must write every word of it.
+
+**Permission.** A write through a view, a loan from one and a view for a parameter that is written are refused.
+
+**Lifetime.** The witness forgets a value when what it refers to ends: an owner when it is moved, released, passed or returned, a region's buffers at its exit, and every window into a buffer when that buffer is written, lent for writing, given up or made again. A forgotten value has no term, so no later use can match, and a block may not expect one. Which windows come from which buffer is worked out from EryIR.
+
+**Ownership.** No operation may leave an owner in two places. A call may not take one owner twice, nor together with a window into it. A new owner may not take the place of one that is still held. When a function returns it may hold none, and a block that can still lead to a return must be told of every owner that is held when it is entered. drop must get the address of the very buffer, and the buffers of a struct go last to first. So on every path that returns, each buffer is released or handed on once.
+
+**What this shows.** For an accepted function, each block of the code computes the terms of its EryIR block and touches memory as that block says, under the witness's own account of the architecture, of EryIR and of the contracts above. It is a structural check made on every build. It is not a proof of equivalence, and nobody has verified the witness. It is tested: see [testing](../testing.md).
+
+Terms are equal if they are built alike, and by a short list of rules in check/term.c: operands of commutative operations in any order, the negation of a condition, operations on two constants, a power of two as a shift or mask, a remainder as `a - a / b * b`, and a multiplication that stands for a division. The last is accepted only after the witness has worked out the divisor from the multiplier in full width and found the error small enough.
+
+### What it does not cover
+
+* The rules for terms, the account of each instruction and of each operation, and the decoder, which are trusted.
+* The bytes of the two runtimes. They were reviewed and are compared, but not interpreted. Tests compare them with a model.
+* That regions are open where EryIR says. alloc takes the innermost open region, and that this is the one EryIR names follows from the nesting of regions, which the validator proves and the witness does not repeat.
+* That EryIR is well formed: the types of operands, parameters and slots, and the place of each operation.
+* That two loans of one call do not overlap. The validator proves it. Native code does not rely on it, as nothing is reordered.
+* A buffer that is still held where the program can no longer return. Nobody is told of it, it cannot be used wrongly, and a trap releases it.
+* The limits of a whole program, such as its struct members and call depth, which the validator counts.
+* What else lies in the file on the first and last page of the text. The system maps whole pages, so such bytes can be executable, but no checked instruction leads to them and the runtime ends the process.
+* Termination and time, and the depth of the stack, which validation bounds by calls, names and array elements.
+* The kernel with its loader and its mappings, the processor and the file after it is published.
 
 ## The stack and its guard
 
-No path writes below a guard page of 4,096 bytes without a fault in it. Every write of the machine code is one aligned word of 8 bytes. A write that lies at most 4,096 bytes below the lowest word written before cannot land under a page that lies between them. So it is enough that no first write to a new depth goes further than that, and the witness checks it for each function:
+No path writes below a guard page of 4,096 bytes without a fault in it. Every write to a frame is one aligned word of 8 bytes, or lies in an area of the frame that the function has taken already. A write that lies at most 4,096 bytes below the lowest word written before cannot land under a page that lies between them. So it is enough that no first write to a new depth goes further than that, and the witness checks it for each function:
 
 * `gap` is the distance from the lowest word written so far down to `rsp`. A function begins with 0, because the call has just written its return address there.
 * A push writes the word that `rsp` comes to be at. The gap stays 0.
@@ -89,22 +173,26 @@ No path writes below a guard page of 4,096 bytes without a fault in it. Every wr
 * What is left at the end of the prologue may be at most 4,088 bytes. The body moves `rsp` only by a call, to a function or to the trap routine, which writes one word below it, at most 4,096 bytes below the lowest one. A function that calls nothing writes only within its frame.
 * The epilogue only goes up, and a later call starts from a depth that has been written or passed in this way.
 
-The runtime's own steps are at most 72 bytes. Up to version 0.7.0 the witness allowed 4,096 bytes at the end, so that a call could write 4,104 bytes below the last word. The frames that its generator made never held more than 4,088 there, since a frame that large saves all six registers and has an odd number of words. Now both sides state the rule.
+The runtime takes 304 bytes for its state at the start, below the arguments of the process that the kernel has written, and its other steps are at most 72 bytes. Up to version 0.7.0 the witness allowed 4,096 bytes at the end, so that a call could write 4,104 bytes below the last word. The frames that its generator made never held more than 4,088 there, since a frame that large saves all six registers and has an odd number of words. Now both sides state the rule.
 
-This assumes that `rsp` is aligned to 8 bytes at the start and that the kernel, which writes signal frames, keeps the stack of the process above its guard. Erydan installs no signal handler. The suite `guard` runs frames of every size around a page on a stack of its own, with one page without access below it, from every distance to that page.
+This assumes that `rsp` is aligned to 8 bytes at the start and that the kernel, which writes signal frames, keeps the stack of the process above its guard. Erydan installs no signal handler. The suite `guard` runs frames of every size around a page, frames with arrays of up to eight pages and frames up to the bound below, on a stack of its own, with one page without access below it, from every distance to that page.
+
+A fixed array is written after the prologue, inside the frame and so at most 4,088 bytes below a word that has been written. It needs no rule of its own.
 
 ## Bounds
 
 | | |
 | --- | --- |
+| live elements, live buffers | 1,048,576 and 4,096, then E405 |
 | text of one program | 256 MiB, then E504 |
-| frame of one function | the values that EryIR allows and 32 words, at most 57,600 bytes |
-| terms of one block | 48 for each instruction and 64 besides, then E505 |
+| frame of one function | the values and arrays that EryIR allows and the words for calls, at most 418,048 bytes, of which 418,040 are the most that are aligned, then E505 |
+| terms of one block | 48 for each instruction, 3 for each value that a call hands over, 12 for each run of discriminants, and those of its values, then E505 |
 | linked file | the object and 1 MiB |
 | linker | the 30 second deadline of the driver |
+| mapped by a running program | the arena of 4,259,840 bytes, of which a page is used once it is touched, and each larger buffer rounded up to pages |
 
 Offsets and sizes in the object are computed in 64 bits from counts that these bounds keep far below 2^32.
 
 ## Another target
 
-A target is one entry of native/target.c that states architecture, convention, system, object format, processor features and runtime. Profile, liveness and allocation read a table of registers and nothing else about the architecture. A new architecture adds a directory beside x64 with selection, encoding and a runtime, and its own decoder and account of the machine beside those of the witness, whose account of EryIR is shared. A new object format adds a writer and a reader. An entry without these is refused with E503.
+A target is one entry of native/target.c that states architecture, convention, system, object format, processor features and runtime. Profile, values, liveness and allocation read a table of registers and nothing else about the architecture. A new architecture adds a directory beside x64 with selection, encoding and a runtime, and its own decoder and account of the machine beside those of the witness, whose account of EryIR is shared. A new object format adds a writer and a reader. An entry without these is refused with E503.

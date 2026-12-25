@@ -3,6 +3,7 @@
    with every offset checked, by a reader that shares nothing with the writer.
  */
 #include "backend/check/check.h"
+#include "backend/check/digest.h"
 #include <string.h>
 enum {
   EHDR = 64,
@@ -148,6 +149,41 @@ static bool relocation(const Relocatable *o, uint64_t k, uint64_t *at,
          symbol(o, get(&o->f, r + 12, 4), target) && *at < o->text.size &&
          o->text.size - *at >= 4;
 }
+/* The runtimes that were reviewed, by all their bytes, with the distance of the
+   call of main still 0. What each routine does is trusted: the contracts are in
+   docs/internals/native.md. An address of a routine is known here only as a
+   part of a runtime that is known, so no link can lead into the middle of one.
+ */
+typedef struct {
+  uint32_t size, main, routine[ROUTINES], digest[8];
+} Known;
+static const Known known_runtime[] = {
+    /* Version 1, for programs that do not allocate. */
+    {223,
+     7,
+     {[ROUTINE_TRAP] = 0x23},
+     {0x50306bb3, 0x01b4fa04, 0x4989b1fc, 0x08944bc2, 0x0e127e73, 0xa60e9a34,
+      0xb09dea78, 0x83afc1de}},
+    /* Version 2, with the memory of regions and owners. */
+    {916,
+     30,
+     {[ROUTINE_TRAP] = 0x53,
+      [ROUTINE_ENTER] = 0x13f,
+      [ROUTINE_LEAVE] = 0x158,
+      [ROUTINE_ALLOC] = 0x189,
+      [ROUTINE_NEW] = 0x1a8,
+      [ROUTINE_DROP] = 0x2b4},
+     {0xed7a076f, 0xb0fe525d, 0x734548be, 0xdbdd07ed, 0x029847bf, 0x5497dd80,
+      0x0d40b5ae, 0xe644ce32}}};
+static const Known *recognized(const Text *t) {
+  uint32_t is[8];
+  digest(t->text + t->entry, t->size - t->entry, is);
+  for (unsigned k = 0; k < sizeof known_runtime / sizeof *known_runtime; k++)
+    if (t->size - t->entry == known_runtime[k].size &&
+        !memcmp(is, known_runtime[k].digest, sizeof is))
+      return &known_runtime[k];
+  return NULL;
+}
 bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
   Relocatable o;
   uint64_t entry, at, target;
@@ -169,17 +205,24 @@ bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
     if (k < t->nf)
       past = t->end[k];
   }
+  const Known *runtime = recognized(t);
+  if (!runtime)
+    return false;
   /* The runtime calls main and nothing else. */
   if (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||
-      t->links[t->nlinks - 1].at < t->entry ||
+      t->links[t->nlinks - 1].at != t->entry + runtime->main ||
       (t->nlinks > 1 && t->links[t->nlinks - 2].at >= t->entry))
     return false;
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const Link *l = &t->links[k];
-    if (l->target != LINK_TRAP && l->target >= t->nf)
+    uint32_t routine = LINK_TRAP - l->target, to;
+    if (l->target < t->nf)
+      to = t->start[l->target];
+    else if (routine < ROUTINES && runtime->routine[routine])
+      to = t->entry + runtime->routine[routine];
+    else
       return false;
-    if (!relocation(&o, k, &at, &target) || at != l->at ||
-        target != (l->target == LINK_TRAP ? t->trap : t->start[l->target]))
+    if (!relocation(&o, k, &at, &target) || at != l->at || target != to)
       return false;
   }
   return true;

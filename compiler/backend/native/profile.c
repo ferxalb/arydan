@@ -1,7 +1,7 @@
-/* The scalar profile: integers and booleans in registers, slots, parameters and
-   results, and functions that return one of them or nothing. Anything else is
-   refused here, before any code exists. A type that a program declares is fine
-   as long as no value has it. */
+/* What the backend takes: every operation of EryIR on every type that
+   validation lets it have. The list is written out, so an operation that is
+   added to EryIR is refused here, before any code exists, until somebody
+   teaches it to every stage and to the witness. */
 #include "backend/native/native.h"
 static bool operation(const Inst *i) {
   switch (i->op) {
@@ -22,6 +22,15 @@ static bool operation(const Inst *i) {
   case LOAD:
   case STORE:
   case CALL:
+  case REGION_ENTER:
+  case REGION_EXIT:
+  case ALLOC:
+  case ARRAY:
+  case COPY:
+  case LEN:
+  case INDEX:
+  case SET:
+  case SLICE:
   case BAND:
   case BOR:
   case BXOR:
@@ -35,6 +44,16 @@ static bool operation(const Inst *i) {
   case CAST:
   case SIZE_OF:
   case ALIGN_OF:
+  case MAKE:
+  case FIELD:
+  case INSERT:
+  case BORROW:
+  case NEW:
+  case MOVE:
+  case REFILL:
+  case DROP:
+  case EXTRACT:
+  case REPLACE:
     return true;
   default:
     return false;
@@ -45,30 +64,41 @@ static bool outside(const Program *p, const Function *f, Span at,
   *e = (Error){504, at, what, module_source(p, f->module)};
   return false;
 }
+/* A type that some value can have. */
+static bool known(const IR *p, unsigned t) {
+  return !t || t == UNIT || reference(t) || is_value(p, t);
+}
 bool in_profile(const Program *program, Error *e) {
   const IR *p = &program->ir;
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
-    if (f->returns != UNIT && !is_primitive(f->returns))
+    if (!known(p, f->returns))
       return outside(program, f, f->name,
-                     "function result is outside the native scalar profile", e);
+                     "function result is outside the native profile", e);
     for (unsigned j = f->first; j < f->end; j++) {
       const Inst *i = &p->ins[j];
       if (!operation(i))
         return outside(program, f, i->at,
-                       "operation is outside the native scalar profile", e);
-      if ((i->type && i->type != UNIT && !is_primitive(i->type)) ||
-          (i->elem && !is_primitive(i->elem)))
-        return outside(program, f, i->at,
-                       i->op == PARAM
-                           ? "parameter is outside the native scalar profile"
-                           : "value is outside the native scalar profile",
+                       "operation is outside the native profile", e);
+      if (!known(p, i->type) || (i->elem < BUFFER && !known(p, i->elem)))
+        return outside(program, f, i->at, "value is outside the native profile",
                        e);
     }
-    for (unsigned s = f->slot; s < f->slot_end; s++)
-      if (!is_primitive(p->slots[s]))
-        return outside(program, f, f->name,
-                       "variable is outside the native scalar profile", e);
   }
   return true;
+}
+bool allocates(const IR *p) {
+  for (unsigned j = 0; j < p->count; j++)
+    switch (p->ins[j].op) {
+    case REGION_ENTER:
+    case REGION_EXIT:
+    case ALLOC:
+    case NEW:
+    case DROP:
+    case REPLACE:
+      return true;
+    default:
+      break;
+    }
+  return false;
 }

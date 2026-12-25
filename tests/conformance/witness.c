@@ -7,6 +7,7 @@
 #include "backend/check/decode.h"
 #include "backend/check/term.h"
 #include "backend/native/native.h"
+#include "holding.h"
 #include <stdlib.h>
 static const char *source;
 static unsigned function;
@@ -70,6 +71,8 @@ static uint64_t argument(unsigned type) {
   uint64_t sign = type_sign(type);
   return sign && v & sign ? v | ~top : v;
 }
+/* Which functions are tried: the changed one, or go, which reaches it. */
+static bool holds;
 static Loaded sound, damaged;
 /* The changed function against the sound one. */
 static void compare(const Setting *s, unsigned k, uint32_t at,
@@ -80,17 +83,22 @@ static void compare(const Setting *s, unsigned k, uint32_t at,
   REQUIRE(run_load(&sound, s->whole, NULL, 0));
   copy.bytes[64 + sound.entry[k] + at] = byte;
   REQUIRE(run_load(&damaged, &copy, NULL, 0));
-  const Function *callee = &s->program->ir.f[k];
-  for (unsigned round = 0; round < 400; round++) {
+  unsigned called = holds ? s->program->ir.nf - 2 : k;
+  const Function *callee = &s->program->ir.f[called];
+  run_guarded = holds;
+  for (unsigned round = 0; round < (holds ? 60 : 400); round++) {
     uint64_t arguments[8];
     for (unsigned n = 0; n < 8; n++)
       arguments[n] = n < callee->arity
                          ? argument(s->program->ir.ins[callee->first + n].type)
                          : 0;
-    Outcome a = run_call(&sound, sound.entry[k], arguments),
-            b = run_call(&damaged, damaged.entry[k], arguments);
+    if (holds)
+      arguments[0] = round;
+    Outcome a = run_call(&sound, sound.entry[called], arguments),
+            b = run_call(&damaged, damaged.entry[called], arguments);
     REQUIRE(a.trapped == b.trapped && a.code == b.code && a.start == b.start &&
-            a.end == b.end && !b.broken &&
+            a.end == b.end && !b.broken && a.maps == b.maps && !b.kept &&
+            a.held == b.held &&
             (a.value == b.value || callee->returns == UNIT));
   }
   ran++;
@@ -105,17 +113,17 @@ typedef struct {
   uint32_t *block, *place, *global;
   uint64_t *live;
   unsigned blocks, values;
-} Copy;
+} Damaged;
 static void *duplicate(const void *from, size_t n) {
   void *to = malloc(n ? n : 1);
   REQUIRE(to);
   return n ? memcpy(to, from, n) : to;
 }
-static Copy copy_claim(const Program *p, unsigned k, const Claim *c) {
+static Damaged copy_claim(const Program *p, unsigned k, const Claim *c) {
   const Function *f = &p->ir.f[k];
-  Copy d = {.claim = *c,
-            .blocks = f->block_end - f->block,
-            .values = f->end - f->first + f->slot_end - f->slot};
+  Damaged d = {.claim = *c,
+               .blocks = f->block_end - f->block,
+               .values = values_of(&p->ir, f)};
   d.claim.code = d.code = duplicate(c->code, c->size);
   d.claim.links = d.links = duplicate(c->links, c->nlinks * sizeof *c->links);
   d.claim.block = d.block =
@@ -127,7 +135,7 @@ static Copy copy_claim(const Program *p, unsigned k, const Claim *c) {
       duplicate(c->live, (size_t)d.blocks * c->words * sizeof *c->live);
   return d;
 }
-static void free_copy(Copy *d) {
+static void free_copy(Damaged *d) {
   free(d->code);
   free(d->links);
   free(d->block);
@@ -135,14 +143,28 @@ static void free_copy(Copy *d) {
   free(d->global);
   free(d->live);
 }
-static bool witnessed(const Setting *s, const Copy *d) {
+/* Why changes were refused, each reason once. */
+static const char *reasons[128];
+static unsigned nreasons;
+static void noted(const char *why) {
+  unsigned k = 0;
+  while (k < nreasons && strcmp(reasons[k], why))
+    k++;
+  if (k == nreasons) {
+    REQUIRE(k < sizeof reasons / sizeof *reasons);
+    reasons[nreasons++] = why;
+  }
+}
+static bool witnessed(const Setting *s, const Damaged *d) {
   tried++;
   bool ok = witness_function(s->witness, function, &d->claim);
   REQUIRE(ok == !*witness_reason(s->witness));
+  if (!ok)
+    noted(witness_reason(s->witness));
   accepted += ok;
   return ok;
 }
-static void damage_code(const Setting *s, Copy *d) {
+static void damage_code(const Setting *s, Damaged *d) {
   for (uint32_t at = 0; at < d->claim.size; at++) {
     unsigned char was = d->code[at];
     for (unsigned byte = 0; byte < 256; byte++) {
@@ -182,7 +204,7 @@ static void damage_code(const Setting *s, Copy *d) {
 }
 /* The code is right in all of these, so only what a claim says about calls must
    be refused. The rest must be read without harm. */
-static void damage_claim(const Setting *s, Copy *d) {
+static void damage_claim(const Setting *s, Damaged *d) {
   static const uint32_t changes[] = {1, UINT32_MAX, 8, 32, 1000000, 1u << 31};
   for (unsigned n = 0; n < 6; n++) {
     for (unsigned b = 0; b <= d->blocks; b++) {
@@ -229,10 +251,10 @@ static void damage_claim(const Setting *s, Copy *d) {
     }
   REQUIRE(witnessed(s, d));
 }
-static Copy copies[16];
+static Damaged claims[16];
 static void keep(void *context, unsigned k, Claim *c) {
   REQUIRE(k < 16);
-  copies[k] = copy_claim(context, k, c);
+  claims[k] = copy_claim(context, k, c);
 }
 static void every_function(Program *p) {
   Observer o = {.context = p, .claimed = keep};
@@ -244,23 +266,23 @@ static void every_function(Program *p) {
   Setting s = {p, witness_open(&p->ir, &layout), &object};
   REQUIRE(s.witness);
   for (function = 0; function < p->ir.nf; function++) {
-    damage_code(&s, &copies[function]);
-    damage_claim(&s, &copies[function]);
+    damage_code(&s, &claims[function]);
+    damage_claim(&s, &claims[function]);
     /* The code of one function is not that of another. */
     unsigned own = function;
     for (function = 0; function < p->ir.nf; function++)
       if (function != own)
-        REQUIRE(!witnessed(&s, &copies[own]));
+        REQUIRE(!witnessed(&s, &claims[own]));
     function = own;
   }
   for (unsigned k = 0; k < p->ir.nf; k++)
-    free_copy(&copies[k]);
+    free_copy(&claims[k]);
   witness_close(s.witness);
   free_object(&object);
 }
 
 /* Takes bytes out of the code, and moves what a claim says of those after. */
-static void cut(Copy *d, uint32_t at, uint32_t n) {
+static void cut(Damaged *d, uint32_t at, uint32_t n) {
   d->claim.size -= n;
   memmove(d->code + at, d->code + at + n, d->claim.size - at);
   for (unsigned b = 0; b <= d->blocks; b++)
@@ -300,7 +322,7 @@ static void frames(void) {
   REQUIRE(s.witness);
   /* main: sub rsp, 8 and add rsp, 8 become 16, and calls are not aligned. */
   function = 2;
-  Copy *d = &copies[2];
+  Damaged *d = &claims[2];
   static const unsigned char take[] = {0x48, 0x83, 0xec, 8},
                              give[] = {0x48, 0x83, 0xc4, 8};
   uint32_t back = d->claim.size - 5;
@@ -311,7 +333,7 @@ static void frames(void) {
   REQUIRE(!witnessed(&s, d));
   /* f: a page is taken, touched, and the rest taken. The touch goes. */
   function = 1;
-  d = &copies[1];
+  d = &claims[1];
   static const unsigned char page[] = {0x48, 0x81, 0xec, 0,    0x10, 0,
                                        0,    0x48, 0x89, 0x04, 0x24};
   uint32_t at = 0;
@@ -331,7 +353,7 @@ static void frames(void) {
   cut(d, at + 7, 4);
   REQUIRE(!witnessed(&s, d));
   for (unsigned k = 0; k < p->ir.nf; k++)
-    free_copy(&copies[k]);
+    free_copy(&claims[k]);
   witness_close(s.witness);
   free_object(&object);
   release(p);
@@ -444,9 +466,9 @@ static void object_file(const Program *p) {
            strings = get(o.bytes + table + 280, 8),
            names = get(o.bytes + table + 344, 8);
   uint32_t start[16], end[16];
-  Link link[64];
-  uint32_t nf = (uint32_t)nsymbols - 3;
-  REQUIRE(nf <= 16 && nlinks <= 64);
+  Link link[256];
+  uint32_t nf = p->ir.nf, routines = (uint32_t)nsymbols - 2 - nf;
+  REQUIRE(nf <= 16 && nlinks <= 256 && (routines == 1 || routines == ROUTINES));
   for (uint32_t k = 0; k < nf; k++) {
     const unsigned char *at = o.bytes + symbols + 24 * (k + 1);
     start[k] = (uint32_t)get(at + 8, 8);
@@ -455,7 +477,7 @@ static void object_file(const Program *p) {
   for (uint32_t k = 0; k < nlinks; k++) {
     uint32_t to = (uint32_t)get(o.bytes + links + 24 * k + 12, 4);
     link[k] = (Link){(uint32_t)get(o.bytes + links + 24 * k, 8),
-                     to == nf + 1 ? LINK_TRAP : to - 1};
+                     to > nf ? LINK_ROUTINE(to - nf - 1) : to - 1};
   }
   unsigned char *text =
       duplicate(object_text(&o), get(o.bytes + table + 96, 8));
@@ -467,8 +489,11 @@ static void object_file(const Program *p) {
                  end,
                  nf,
                  p->ir.main_id,
-                 (uint32_t)get(o.bytes + symbols + 24 * (nf + 2) + 8, 8),
-                 (uint32_t)get(o.bytes + symbols + 24 * (nf + 1) + 8, 8)};
+                 (uint32_t)get(o.bytes + symbols + 24 * (nsymbols - 1) + 8, 8),
+                 {0}};
+  for (uint32_t k = 0; k < routines; k++)
+    whole.routine[k] =
+        (uint32_t)get(o.bytes + symbols + 24 * (nf + 1 + k) + 8, 8);
   REQUIRE(witness_object(&whole, o.bytes, o.size));
   /* A bit may be lost where nothing depends on it: in names, sizes of symbols,
      alignments and the gaps between the parts. */
@@ -485,9 +510,13 @@ static void object_file(const Program *p) {
         REQUIRE(!code && !relocations && !header);
         uint64_t within = symbol ? (at - symbols) % 24 : 0;
         /* The first symbol is not read. Of the rest: the name, visibility and
-           size. */
+           size, and where a routine lies that no call names, but not the entry.
+         */
+        bool named = (at - symbols) / 24 == nsymbols - 1; /* the entry */
+        for (uint32_t k = 0; symbol && k < nlinks; k++)
+          named |= get(o.bytes + links + 24 * k + 12, 4) == (at - symbols) / 24;
         REQUIRE(!symbol || at < symbols + 24 || within < 4 || within == 5 ||
-                within >= 16);
+                within >= 16 || (within >= 8 && !named));
         (void)name;
         if (at >= table) {
           uint64_t field = (at - table) % 64, k = (at - table) / 64;
@@ -507,6 +536,30 @@ static void object_file(const Program *p) {
       REQUIRE(!witness_object(&whole, o.bytes, o.size));
       text[end[k]] = o.bytes[64 + end[k]] = 0xcc;
     }
+  REQUIRE(witness_object(&whole, o.bytes, o.size));
+  /* The bytes of the runtime are known, all of them, though the file agrees. */
+  for (uint32_t at = whole.entry; at < whole.size; at++) {
+    text[at] = o.bytes[64 + at] ^= (unsigned char)(1u << at % 8);
+    REQUIRE(!witness_object(&whole, o.bytes, o.size));
+    text[at] = o.bytes[64 + at] ^= (unsigned char)(1u << at % 8);
+  }
+  /* The call of main is at its one place, though the object says the same of
+     another. */
+  uint64_t last = links + 24 * (nlinks - 1);
+  link[nlinks - 1].at++;
+  put(o.bytes + last, link[nlinks - 1].at, 8);
+  REQUIRE(!witness_object(&whole, o.bytes, o.size));
+  put(o.bytes + last, --link[nlinks - 1].at, 8);
+  /* A routine that this runtime lacks is not its beginning either. */
+  if (routines == 1) {
+    uint64_t symbol = get(o.bytes + links + 12, 4);
+    uint32_t target = link[0].target;
+    link[0].target = LINK_ROUTINE(ROUTINE_NEW);
+    put(o.bytes + links + 12, nsymbols - 1, 4);
+    REQUIRE(nlinks > 1 && !witness_object(&whole, o.bytes, o.size));
+    link[0].target = target;
+    put(o.bytes + links + 12, symbol, 4);
+  }
   REQUIRE(witness_object(&whole, o.bytes, o.size));
   /* The runtime starts nothing but main. */
   Text other = whole;
@@ -545,7 +598,8 @@ static void object_file(const Program *p) {
   memcpy(image + AT, text, whole.size);
   for (uint32_t k = 0; k < nlinks; k++)
     put(image + AT + link[k].at,
-        (link[k].target == LINK_TRAP ? whole.trap : start[link[k].target]) -
+        (link[k].target < nf ? start[link[k].target]
+                             : whole.routine[LINK_TRAP - link[k].target]) -
             (uint64_t)link[k].at - 4,
         4);
   REQUIRE(matches_object(&o, image, size));
@@ -650,9 +704,23 @@ static void longer(void) {
       {8, {0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0}},  /* and none */
       {4, {0x48, 0xc1, 0xe0, 64}},                /* shl rax, 64 */
       {4, {0x48, 0x8b, 0x04, 0x25}},              /* an absolute address */
-      {3, {0x48, 0x8b, 0x07}},                    /* mov rax, [rdi] */
-      {4, {0x4a, 0x8b, 0x04, 0x24}},              /* [rsp + r12] */
-      {4, {0x49, 0x8b, 0x04, 0x24}},              /* [r12] */
+      {4, {0x48, 0x8b, 0x47, 0}},                 /* mov rax, [rdi + 0] */
+      {5, {0x4a, 0x8b, 0x44, 0x24, 0}},           /* [rsp + r12 + 0] */
+      {4, {0x48, 0x8b, 0x04, 0x27}},              /* [rdi] with an index */
+      {4, {0x48, 0x8b, 0x04, 0x64}},              /* [rsp] with a scale */
+      {5, {0x49, 0x8b, 0x44, 0x24, 0}},           /* [r12 + 0] */
+      {7, {0x48, 0x8b, 0x05, 0, 0, 0, 0}},        /* from the next one */
+      {4, {0x40, 0x88, 0x04, 0x24}},              /* a prefix for al */
+      {3, {0x88, 0x3c, 0x24}},                    /* bh, not dil */
+      {2, {0x89, 0x07 | 0xc0}},                   /* a store into a register */
+      {4, {0x66, 0x40, 0x89, 0x07}},              /* a prefix that says none */
+      {3, {0x66, 0x8b, 0x07}},                    /* a load of 16 bits */
+      {3, {0x48, 0x8d, 0xc7}},                    /* lea of a register */
+      {2, {0xf3, 0xab}},                          /* rep stosd */
+      {3, {0xf2, 0x48, 0xab}},                    /* repne stosq */
+      {3, {0xf3, 0x48, 0xa7}},                    /* rep cmpsq */
+      {3, {0x48, 0x03, 0x07}},                    /* add rax, [rdi] */
+      {3, {0x48, 0x3b, 0x07}},                    /* cmp rax, [rdi] */
       {7, {0x48, 0x81, 0xc0, 1, 0, 0, 0}},        /* add rax, 1 in 7 */
       {5, {0x48, 0x83, 0x44, 0x24, 8}},           /* add into memory */
       {6, {0x48, 0x83, 0x44, 0x24, 8, 1}},        /* and with its 1 */
@@ -698,24 +766,35 @@ static void decoder(void) {
   }
   REQUIRE(known > 100000);
 }
+/* Everything there is to change of one program. */
+static void whole_program(const char *text) {
+  source = text;
+  function = 0;
+  Error e = {0};
+  Program *p = compile((const unsigned char *)source, strlen(source), &e);
+  if (!p)
+    fprintf(stderr, "E%u %u: %s\n", e.code, e.at.start, e.message);
+  REQUIRE(p);
+  every_function(p);
+  object_file(p);
+  release(p);
+}
 int main(void) {
   decoder();
   longer();
   magic();
   frames();
   entered();
-  for (unsigned k = 0; k < PROGRAMS; k++) {
-    source = programs[k];
-    function = 0;
-    Error e = {0};
-    Program *p = compile((const unsigned char *)source, strlen(source), &e);
-    if (!p)
-      fprintf(stderr, "E%u %u: %s\n", e.code, e.at.start, e.message);
-    REQUIRE(p);
-    every_function(p);
-    object_file(p);
-    release(p);
-  }
+  for (unsigned k = 0; k < PROGRAMS; k++)
+    whole_program(programs[k]);
+#if RUNS_NATIVE
+  holds = true;
+#endif
+  for (unsigned k = 0; k < HOLDING; k++)
+    whole_program(holding[k]);
+  if (getenv("REASONS"))
+    for (unsigned k = 0; k < nreasons; k++)
+      puts(reasons[k]);
   printf("changes tried: %lu, harmless and accepted: %lu, of them run: %lu\n",
          tried, accepted, ran);
   return 0;

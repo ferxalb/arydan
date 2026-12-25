@@ -14,6 +14,7 @@ static bool allocate(State *s, uint64_t n, unsigned at, unsigned end) {
   if (s->live + n > HEAP_CELLS)
     return trap(s, 405, at, end);
   s->live += n;
+  map_expected(&s->maps, n, at, end);
   if (n) {
     if (s->allocations == ALLOCATIONS)
       fatal("too many allocations");

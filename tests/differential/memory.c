@@ -4,6 +4,7 @@
    ones out for native comparison.
 
    memory_generated DIR CHECKED WRITTEN */
+#include "campaign.h"
 #include "erase.h"
 #include "ir/internal.h"
 #include <inttypes.h>
@@ -264,6 +265,7 @@ typedef struct {
   int done;
   unsigned code, at, end;
   unsigned allocations, at_of[ALLOCATIONS], end_of[ALLOCATIONS];
+  Mappings maps;
 } State;
 static int trap(State *s, unsigned code, unsigned at, unsigned end) {
   s->code = code;
@@ -348,6 +350,7 @@ static int run(State *s, const Node *n) {
     case REGION:
       if (n->k > CAP)
         return trap(s, 405, n->at, n->end);
+      map_expected(&s->maps, n->k, n->at, n->end);
       memset(x, 0, sizeof *x);
       x->n = n->k;
       if (n->k) {
@@ -474,17 +477,20 @@ static void observe(const Program *p, unsigned fail_at, char *got,
     fatal("interpreter leaked");
 }
 int main(int argc, char **argv) {
-  if (argc != 4)
+  if (argc != 4 && argc != 6)
     fatal("usage");
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            written = (unsigned)strtoul(argv[3], NULL, 10);
+  unsigned first = argc == 6 ? (unsigned)strtoul(argv[4], NULL, 10) : 0,
+           units = argc == 6 ? (unsigned)strtoul(argv[5], NULL, 10) : 0;
   unsigned seen[6] = {0}, failures = 0;
+  campaign_open(argv[1], checked, units);
   FILE *sinks[2] = {tmpfile(), tmpfile()};
   if (!sinks[0] || !sinks[1])
     fatal("cannot open sink");
   for (unsigned n = 0; n < checked; n++) {
     char expected[64], got[64];
-    program(n, expected, sizeof expected);
+    program(first + n, expected, sizeof expected);
     seen[state.code ? state.code - 400 : 0]++;
     Error e;
     Program *p = compile((const unsigned char *)text, length, &e);
@@ -520,6 +526,9 @@ int main(int argc, char **argv) {
         return 1;
       }
     }
+    if (!campaign_check(p, n, first + n, text, expected, &state.maps) ||
+        !campaign_step(n))
+      return 1;
     release(p);
     if (n < written) {
       save(argv[1], n, "ery", n % 2 ? bare : text);
@@ -533,6 +542,7 @@ int main(int argc, char **argv) {
       save(argv[1], n, "inject", inject);
     }
   }
+  campaign_report();
   if (fclose(sinks[0]) || fclose(sinks[1]))
     fatal("cannot close sink");
   printf("checked %u: %u values, E402 %u, E403 %u, E404 %u, E405 %u; %u "

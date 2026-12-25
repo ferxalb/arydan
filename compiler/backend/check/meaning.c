@@ -2,7 +2,8 @@
    is the witness's own account of each operation. Nothing is asked of the code
    but the same traps in the same order, the same calls and the same results. */
 #include "backend/check/witness.h"
-static Term fixed(Witness *w, const Inst *i) {
+Term fixed(Witness *w, unsigned reg) {
+  const Inst *i = &w->p->ins[reg];
   Shape s;
   switch (i->op) {
   case CONSTANT:
@@ -11,34 +12,59 @@ static Term fixed(Witness *w, const Inst *i) {
   case ALIGN_OF:
     s = shape_of(w->p, w->layout, i->target);
     return t_constant(&w->terms, i->op == SIZE_OF ? s.size : s.align);
+  case LEN: /* of an array, which has one length everywhere */
+    if (w->p->ins[i->arg[0]].op != ARRAY && w->p->ins[i->arg[0]].op != COPY)
+      return 0;
+    return t_constant(&w->terms, w->extent[i->arg[0] - w->f->first]);
   default:
     return 0;
   }
 }
-/* The term of a register, or 0 if nothing is known of it here. */
-static Term look(Witness *w, unsigned reg) {
+Term part_of(Witness *w, unsigned reg, uint32_t k) {
+  const Inst *i = &w->p->ins[reg];
+  uint32_t at = reg - w->f->first;
+  if (i->op == ARRAY || i->op == COPY) {
+    bool made = w->now[w->rank[at] / 64] >> w->rank[at] % 64 & 1;
+    return !made ? 0
+           : k   ? t_constant(&w->terms, w->extent[at])
+                 : area_name(w, reg);
+  }
   /* A constant is the same everywhere and needs no place. */
-  Term x = fixed(w, &w->p->ins[reg]);
-  const Cell *cell = &w->value[reg - w->f->first];
+  Term x = fixed(w, reg);
+  const Cell *cell = &w->value[w->base[at] + k];
   return x ? x : cell->stamp == w->stamp ? cell->term : 0;
 }
-Term known(Witness *w, unsigned reg) {
-  Term x = look(w, reg);
+Term known_part(Witness *w, unsigned reg, uint32_t k) {
+  Term x = part_of(w, reg, k);
   if (!x)
     refuse(w, "a value is used that did not reach its block");
   return x;
 }
-/* The next thing the code does is leave for this trap if the condition holds,
-   and only then. */
-static bool guard(Witness *w, Term bad, unsigned code, Span at) {
+Term known(Witness *w, unsigned reg) { return known_part(w, reg, 0); }
+Event next_event(Witness *w) {
+  Event e;
+  do
+    e = step_machine(w);
+  while (e.kind == E_BRANCH && t_never(&w->terms, e.when));
+  return e;
+}
+bool guard(Witness *w, Term bad, unsigned code, Span at) {
   if (!bad)
     return refuse(w, "a condition has no term");
-  Event e = step_machine(w);
-  if (e.kind == E_REFUSED)
-    return false;
-  if (e.kind != E_BRANCH || e.when != bad)
-    return refuse(w, "a check is missing or tests something else");
-  return traps(w, e.to, code, at);
+  for (;;) {
+    Event e = step_machine(w);
+    if (e.kind == E_REFUSED)
+      return false;
+    const char *why = "a check is missing or tests something else";
+    if (e.kind == E_BRANCH && e.when == bad) {
+      why = misreports(w, e.to, code, at);
+      if (!why)
+        return true;
+    }
+    /* A check before this one that cannot fail, perhaps of the same. */
+    if (e.kind != E_BRANCH || !t_never(&w->terms, e.when))
+      return refuse(w, why);
+  }
 }
 /* An exact result that must lie in a type narrower than 64 bits does if cutting
    it to the type and extending it again changes nothing. Every operand here is
@@ -53,7 +79,7 @@ static bool fits(Witness *w, Term r, unsigned type, unsigned code, Span at) {
    passes is not asked for. One that only turns out to be constant is checked
    like any other. */
 static bool written(Witness *w, unsigned reg, uint64_t *v) {
-  Term x = fixed(w, &w->p->ins[reg]);
+  Term x = fixed(w, reg);
   *v = x ? w->terms.node[x].value : 0;
   return x;
 }
@@ -133,6 +159,10 @@ static Term compared(Witness *w, const Inst *i, Term a, Term b) {
 static Term converted(Witness *w, const Inst *i, Term a) {
   Terms *t = &w->terms;
   unsigned from = i->elem, to = i->type;
+  if (to >= TYPE_FIRST)
+    return is_enum(w->p, to) ? to_enum(w, i, a) : 0;
+  if (is_enum(w->p, from)) /* its discriminant */
+    return a;
   if (!is_integer(from) || !is_integer(to))
     return 0;
   bool was = is_signed(from), is = is_signed(to);
@@ -149,20 +179,66 @@ static Term converted(Witness *w, const Inst *i, Term a) {
     fine = fits(w, a, to, 407, i->at);
   return fine ? a : 0;
 }
+/* A view is not lent for writing, and what an owner is handed over with is
+   neither the same owner again nor a window into it. */
+static bool apart(Witness *w, const Inst *i, unsigned first) {
+  for (unsigned n = 0; n < i->n; n++) {
+    unsigned type = w->p->ins[first + n].type, of = i->arg[n] - w->f->first;
+    if (type == LOAN && w->p->ins[i->arg[n]].type == VIEW)
+      return refuse(w, "a view is lent for writing");
+    if (!owner_type(w, type))
+      continue;
+    for (unsigned m = 0; m < i->n; m++) {
+      unsigned other = w->p->ins[i->arg[m]].type;
+      if (m != n && (reference(other) || owner_type(w, other)) &&
+          w->root[i->arg[m] - w->f->first] == of)
+        return refuse(w, "an owner is handed over and used at once");
+    }
+  }
+  return true;
+}
+/* Arguments and results go over as words, one for each value. Loans end with
+   the call, owners are the callee's from here on, and an owner that comes back
+   is the caller's. */
 static bool called(Witness *w, const Inst *i, unsigned at) {
-  Event e = step_machine(w);
+  const Function *g = &w->p->f[i->target];
+  Event e = next_event(w);
   if (e.kind == E_REFUSED)
     return false;
   if (e.kind != E_CALL || e.to != i->target)
     return refuse(w, "a call is missing or goes elsewhere");
+  if (!apart(w, i, g->first))
+    return false;
+  uint32_t words = 0;
   for (unsigned n = 0; n < i->n; n++) {
-    Term x = known(w, i->arg[n]);
-    if (!x || passed(w, n) != x)
-      return refuse(w, "an argument is not where it belongs");
+    unsigned count = count_of(w, w->p->ins[i->arg[n]].type);
+    for (unsigned k = 0; k < count; k++) {
+      Term x = known_part(w, i->arg[n], k);
+      if (!x || passed(w, words++) != x)
+        return refuse(w, "an argument is not where it belongs");
+    }
   }
-  Term result = i->type == UNIT ? 0 : t_name(&w->terms, NAME_RESULT, at);
-  returned(w, i->n, result);
-  w->value[at - w->f->first] = (Cell){result, w->stamp};
+  for (unsigned n = 0; n < i->n; n++) {
+    unsigned type = w->p->ins[g->first + n].type;
+    if (type == LOAN)
+      changed(w, i->arg[n], 0);
+    else if (owner_type(w, type))
+      give_up(w, i->arg[n]);
+  }
+  if (owner_type(w, i->type) && holds_owner(w, at))
+    return refuse(w, "a buffer is lost to a new one");
+  uint32_t results = i->type == UNIT ? 0 : count_of(w, i->type), room = 0;
+  if (words > ARGUMENTS)
+    room = words - ARGUMENTS;
+  if (results > RESULTS && results - RESULTS > room)
+    room = results - RESULTS;
+  if (!returned(w, room))
+    return false;
+  for (uint32_t k = 0, v = value_at(w, at); k < results; k++, v++) {
+    Term x = t_name(&w->terms, w->address[v] ? NAME_MADE : NAME_RESULT, v);
+    delivered(w, k, x);
+    set_value(w, v, x);
+  }
   return true;
 }
 /* The term of a result, 0 after a refusal. */
@@ -219,11 +295,27 @@ static Term result(Witness *w, const Inst *i) {
     return 0;
   }
 }
+/* Whether an operation that copies would leave an owner in two places. */
+static bool duplicates(const Witness *w, const Inst *i) {
+  switch (i->op) {
+  case LOAD:
+  case FIELD:
+  case INSERT:
+  case EXTRACT:
+    return owner_type(w, i->type);
+  case STORE:
+    return owner_type(w, i->elem);
+  default:
+    return false;
+  }
+}
 bool follow(Witness *w, unsigned at) {
   const Inst *i = &w->p->ins[at];
-  const Function *f = w->f;
-  unsigned registers = f->end - f->first;
+  uint32_t v = value_at(w, at), slot;
+  unsigned n;
   Term x;
+  if (duplicates(w, i))
+    return refuse(w, "an owner is copied");
   switch (i->op) {
   case PARAM:
   case CONSTANT:
@@ -233,47 +325,61 @@ bool follow(Witness *w, unsigned at) {
   /* What did not reach the block leaves nothing known where it is copied to,
      and that matters only if something uses the copy. */
   case LOAD:
-    w->value[at - f->first] = w->value[registers + i->target - f->slot];
+    slot = w->slot[i->target - w->f->slot];
+    n = count_of(w, i->type);
+    for (unsigned k = 0; k < n; k++)
+      w->value[v + k] = w->value[slot + k];
     return true;
   case STORE:
-    x = look(w, i->arg[0]);
-    w->value[registers + i->target - f->slot] = (Cell){x, w->stamp};
+    slot = w->slot[i->target - w->f->slot];
+    n = count_of(w, i->elem);
+    for (unsigned k = 0; k < n; k++)
+      set_value(w, slot + k, part_of(w, i->arg[0], k));
     return true;
   case CALL:
     return called(w, i, at);
   default:
+    if ((i->op > CALL && i->op < BAND) || i->op >= MAKE)
+      return follow_storage(w, at);
     x = result(w, i);
-    w->value[at - f->first] = (Cell){x, w->stamp};
+    set_value(w, v, x);
     return x || refuse(w, "an operation is outside what the witness knows");
   }
 }
 /* The code goes on to one block, by a jump or because it comes next. */
 static bool proceed(Witness *w, unsigned block) {
-  Event e = step_machine(w);
+  Event e = next_event(w);
   uint32_t start = w->c->block[block - w->f->block];
   if (e.kind == E_REFUSED)
     return false;
   if (!(e.kind == E_END && start == w->end) &&
       !(e.kind == E_JUMP && e.to == start && w->at == w->end))
     return refuse(w, "a block does not lead where it must");
-  return reaches(w, block);
+  return reaches(w, block) && keeps(w, block);
 }
 bool conclude(Witness *w, const Block *b) {
   Terms *t = &w->terms;
   if (b->term == JUMP)
     return proceed(w, b->to);
   if (b->term == RETURN) {
-    Event e = step_machine(w);
+    Event e = next_event(w);
     if (e.kind == E_REFUSED)
       return false;
     if (e.kind != E_LEAVE)
       return refuse(w, "a return is missing");
+    if (reference(w->f->returns) && w->f->returns != HEAP)
+      return refuse(w, "a function returns storage that it borrows");
     if (w->f->returns != UNIT) {
-      Term x = known(w, b->value);
-      if (!x || w->reg[R_AX] != x)
-        return refuse(w, "the result is not what the function returns");
+      unsigned n = count_of(w, w->f->returns);
+      for (unsigned k = 0; k < n; k++) {
+        Term x = known_part(w, b->value, k);
+        if (!x || handed(w, k) != x)
+          return refuse(w, "the result is not what the function returns");
+      }
+      if (owner_type(w, w->f->returns))
+        give_up(w, b->value);
     }
-    return epilogue(w);
+    return keeps_nothing(w) && epilogue(w);
   }
   Term chosen = known(w, b->value);
   if (!chosen)
@@ -284,13 +390,21 @@ bool conclude(Witness *w, const Block *b) {
   if (b->to == b->other)
     return proceed(w, b->to);
   chosen = t_truth(t, chosen);
-  Event e = step_machine(w);
+  /* A check that cannot fail may still stand before the branch. */
+  Term other = t_not(t, chosen);
+  Event e;
+  do
+    e = step_machine(w);
+  while (e.kind == E_BRANCH && t_never(t, e.when) &&
+         !(e.when == chosen && e.to == w->c->block[b->to - w->f->block]) &&
+         !(e.when == other && e.to == w->c->block[b->other - w->f->block]));
   if (e.kind == E_REFUSED)
     return false;
   bool straight = e.when == chosen;
   unsigned there = straight ? b->to : b->other;
-  if (e.kind != E_BRANCH || (!straight && e.when != t_not(t, chosen)) ||
+  if (e.kind != E_BRANCH || (!straight && e.when != other) ||
       e.to != w->c->block[there - w->f->block])
     return refuse(w, "a branch tests or reaches something else");
-  return reaches(w, there) && proceed(w, straight ? b->other : b->to);
+  return reaches(w, there) && keeps(w, there) &&
+         proceed(w, straight ? b->other : b->to);
 }

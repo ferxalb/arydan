@@ -144,7 +144,8 @@ static const struct {
              {"lend", "f1", "30000", "7", SIDES},
              {"relay", "f2", "12000000", "7", SIDES},
              {"parcel", "f2", "8000000", "7", SIDES},
-             {"split", "f1", "60000", "7", SIDES}};
+             {"split", "f1", "60000", "7", SIDES},
+             {"bytes", "f1", "2000", "7", SIDES}};
 static const char *const side_name[SIDES] = {"erydan", "baseline", "unchecked"};
 
 int main(int argc, char **argv) {

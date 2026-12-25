@@ -14,21 +14,46 @@ enum {
   PLACE_NONE = 0,
   PLACE_REG = 1,    /* + the hardware number of a general register */
   PLACE_FRAME = 32, /* + w: the 8 bytes at the entry stack pointer - 8(w+1) */
-  FRAME_WORDS = OPS + SLOTS + 32 /* the most words a frame may have */
+  /* The most words a frame may have: one for every value, those of the arrays
+     and those that hand values over. */
+  FRAME_WORDS =
+      3 * OPS + SLOTS + 2 * AGG_CELLS + ARRAY_CELLS + ARGS * AGG_BYTES + 32
 };
 /* A place in the code that the linker fills in: the 4 bytes at `at` become the
    distance to the function `target`, or to the trap routine. */
 typedef struct {
   uint32_t at, target;
 } Link;
-#define LINK_TRAP UINT32_MAX
-/* What the maker says about the code of one function. Values are counted from
-   the first register of the function, then its slots. */
+/* The routines of the runtime that a function may call, as targets of a link.
+   Only a program that allocates has those after the first. */
+enum {
+  ROUTINE_TRAP,
+  ROUTINE_ENTER, /* a region opens */
+  ROUTINE_LEAVE, /* and closes, with a release of each of its buffers */
+  ROUTINE_ALLOC, /* a zeroed buffer of the innermost region */
+  ROUTINE_NEW,   /* a zeroed buffer with an owner */
+  ROUTINE_DROP,  /* the release of one */
+  ROUTINES
+};
+#define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
+#define LINK_TRAP LINK_ROUTINE(ROUTINE_TRAP)
+/* What the maker says about the code of one function. Values are counted in the
+   order of the registers of the function, then of its slots. One of them stands
+   for a scalar and for a register that holds nothing. Storage is two, its
+   address and then its length. A struct is one for each scalar in it and two
+   for each buffer, in order of declaration with nested structs expanded.
+
+   The address of an ARRAY or COPY is a part of the frame. Its place is the word
+   of the frame where it starts, the one with the lowest address, and it takes
+   as many words upwards as its elements need, and one more. */
 typedef struct {
   const unsigned char *code;
   uint32_t size;
   const Link *links; /* by increasing `at`, which counts from `code` */
   uint32_t nlinks;
+  /* How many values and blocks it speaks of, which have to be those of the
+     function, since the arrays below are as long as these say. */
+  uint32_t values, blocks;
   const uint32_t *block;  /* where each block starts, and where the last ends */
   const uint32_t *place;  /* by value */
   const uint32_t *global; /* the values that cross from block to block */
@@ -55,7 +80,8 @@ typedef struct {
   uint32_t nlinks;
   const uint32_t *start, *end; /* by function */
   uint32_t nf, main_id;
-  uint32_t entry, trap; /* where the runtime begins and reports a trap */
+  uint32_t entry;             /* where the runtime begins */
+  uint32_t routine[ROUTINES]; /* and its routines, 0 for those it lacks */
 } Text;
 /* Whether these bytes are an ELF64 relocatable file for x86-64 with exactly
    this text, these relocations and nothing that executes or writes besides. */

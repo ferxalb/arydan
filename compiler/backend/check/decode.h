@@ -34,21 +34,26 @@ typedef enum {
   D_RET,
   D_PUSH,
   D_POP,
-  D_INT3
+  D_INT3,
+  D_LEA,   /* a = the address of b */
+  D_STORE, /* the low bytes of b into memory, fewer than 8 */
+  D_FILL,  /* rcx words at rdi become rax */
+  D_COPY   /* rcx words at rdi become those at rsi */
 } DecodedOp;
-typedef enum { AT_NONE, AT_REG, AT_STACK, AT_VALUE } At;
-/* A register, the stack at a distance from rsp, or a constant of 64 bits. */
+typedef enum { AT_NONE, AT_REG, AT_STACK, AT_VALUE, AT_MEMORY } At;
+/* A register, the stack at a distance from rsp, a constant of 64 bits, or
+   memory at reg + index * scale + offset, where a scale of 0 means no index. */
 typedef struct {
-  At at;
-  unsigned char reg;
-  int32_t offset;
   uint64_t value;
+  int32_t offset;
+  unsigned char at; /* At */
+  unsigned char reg, index, scale;
 } Where;
 typedef struct {
   DecodedOp op;
   Where a, b, c; /* the destination first */
   unsigned char cc;
-  unsigned char bytes; /* D_EXT: how many are kept */
+  unsigned char bytes; /* D_EXT and D_STORE: how many are kept */
   bool sign;           /* D_EXT */
   int32_t distance;    /* D_JCC, D_JMP and D_CALL: from the next instruction */
 } Decoded;

@@ -1,6 +1,6 @@
 # Erydan · Pure Syntax & Safety Core
 
-Experimental systems language with a C17 compiler, validated EryIR 8, reference interpreter, a complete C backend and, for scalar programs on Linux x86_64, a [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
+Experimental systems language with a C17 compiler, validated EryIR 8, reference interpreter, a complete C backend and, for Linux on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -133,7 +133,7 @@ Builds with the C backend use `-O2`. Add `--opt 0` for a debugging build, and `-
 build/erydan build examples/primes.ery --backend native --target x86_64-linux --out program
 ```
 
-builds without a C compiler or assembler. Backend and target are always stated. The [profile](docs/internals/native.md#scalar-profile) has integers, `bool`, control flow, functions, modules and generic instances. A program that uses arrays, buffers, slices, structs or enum values is refused with `E504` and needs the C backend, a target that is not implemented with `E503` ([targets](docs/internals/targets.md#native-backend)). Before anything is published, an independent [check](docs/internals/native.md#witness) reads the final bytes back and compares them with the validated program. It is a structural check and not a proof. `--json` prints the [second form of the record](schemas/build.v2.json).
+builds without a C compiler or assembler. Backend and target are always stated. It takes [every operation and type](docs/internals/native.md#coverage) of the language, arrays, buffers, slices, loans, structs and owners included. A target that is not implemented is refused with `E503` ([targets](docs/internals/targets.md#native-backend)). Before anything is published, an independent [check](docs/internals/native.md#witness) reads the final bytes back and compares them with the validated program. It is a structural check and not a proof. `--json` prints the [second form of the record](schemas/build.v2.json).
 
 Use a fresh output path. The example prints 42. Run returns a decimal string in [JSON v1](schemas/run.v1.json). Check and inspect never execute. Native stdout is one decimal line on success, `E401 start end` on an unrepresentable arithmetic result, `E402` on a zero divisor, `E403` and `E404` on a bad index or slice, `E405` when the budget for buffers is exhausted, `E406` when the host has no memory, `E407` on an unrepresentable conversion, `E408` on a shift count out of range and `E409` on an invalid enum discriminant. The interpreter stops after a fixed budget with `E003`. Native programs have no budget. Status 0 means success, 1 rejection, tool failure or trap, 2 CLI usage, input I/O failure or a signature that the requested inspection version cannot state (`E013`). The result is independent of exit-code width.
 

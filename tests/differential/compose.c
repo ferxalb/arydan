@@ -6,6 +6,7 @@
    and writes the first valid ones out for native comparison.
 
    compose_generated DIR CHECKED WRITTEN */
+#include "campaign.h"
 #include "composed.h"
 #include "erase.h"
 #include "ir/internal.h"
@@ -640,17 +641,20 @@ static void observe(const Program *p, unsigned fail_at, char *got,
   }
 }
 int main(int argc, char **argv) {
-  if (argc != 4)
+  if (argc != 4 && argc != 6)
     fatal("usage");
   unsigned checked = (unsigned)strtoul(argv[2], NULL, 10),
            wanted = (unsigned)strtoul(argv[3], NULL, 10);
+  unsigned first = argc == 6 ? (unsigned)strtoul(argv[4], NULL, 10) : 0,
+           units = argc == 6 ? (unsigned)strtoul(argv[5], NULL, 10) : 0;
   unsigned seen[6] = {0}, no[230] = {0}, failures = 0, written = 0;
+  campaign_open(argv[1], checked, units);
   FILE *sinks[2] = {tmpfile(), tmpfile()};
   if (!sinks[0] || !sinks[1])
     fatal("cannot open sink");
   for (unsigned n = 0; n < checked; n++) {
     char expected[64], got[64];
-    program(n, expected, sizeof expected);
+    program(first + n, expected, sizeof expected);
     /* The program, and the same without a type in any function header. */
     static char bare[sizeof text];
     memcpy(bare, text, length + 1);
@@ -667,6 +671,8 @@ int main(int argc, char **argv) {
     }
     if (refused) {
       no[refused]++;
+      if (!campaign_step(n))
+        return 1;
       continue;
     }
     if (!same_c(p[0], p[1], sinks[0], sinks[1])) {
@@ -687,6 +693,9 @@ int main(int argc, char **argv) {
       if (!same(n, got, want))
         return 1;
     }
+    if (!campaign_check(p[0], n, first + n, text, expected, &state.maps) ||
+        !campaign_step(n))
+      return 1;
     release(p[0]);
     if (written < wanted) {
       save(argv[1], written, "ery", n % 2 ? bare : text);
@@ -700,6 +709,7 @@ int main(int argc, char **argv) {
       save(argv[1], written++, "inject", inject);
     }
   }
+  campaign_report();
   if (fclose(sinks[0]) || fclose(sinks[1]))
     fatal("cannot close sink");
   printf("checked %u: %u values, E402 %u, E403 %u, E404 %u, E405 %u, refused "

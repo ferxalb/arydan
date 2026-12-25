@@ -1,7 +1,7 @@
 /* What each decoded instruction does to registers, frame and flags. */
-#include "backend/check/decode.h"
 #include "backend/check/witness.h"
-const unsigned char argument_register[6] = {R_DI, R_SI, R_DX, R_CX, R_8, R_9};
+const unsigned char argument_register[ARGUMENTS] = {R_DI, R_SI, R_DX,
+                                                    R_CX, R_8,  R_9};
 bool is_kept(unsigned r) { return r == R_BX || r == R_BP || r >= R_12; }
 static bool saves(const Witness *w, unsigned r) {
   for (unsigned k = 0; k < w->saved; k++)
@@ -9,13 +9,14 @@ static bool saves(const Witness *w, unsigned r) {
       return true;
   return false;
 }
-/* A register that the body may change. */
-static bool usable(const Witness *w, unsigned r) {
-  return r < GENERAL && r != R_SP && (!is_kept(r) || saves(w, r));
+bool usable(const Witness *w, unsigned r) {
+  return r < GENERAL && r != R_SP && !(r == R_15 && w->stateful) &&
+         (!is_kept(r) || saves(w, r));
 }
-/* A word of the frame that the body may use, by its number from the top. */
+/* A word of the frame that may hold a value, by its number from the top. */
 static bool own(const Witness *w, uint32_t word) {
-  return word >= w->saved && word < w->depth;
+  return word >= w->saved && word < w->depth &&
+         (word >= w->marked || !w->area[word]);
 }
 Term *place_of(Witness *w, uint32_t place) {
   if (place >= PLACE_REG && place < PLACE_REG + GENERAL)
@@ -54,9 +55,16 @@ static Term read(Witness *w, const Where *from) {
         refuse(w, "a frame word is read that holds nothing known");
       return x;
     }
-    /* Above the return address: the arguments that no register carried. */
-    if (word > w->depth && word - w->depth - 1 + 6 < w->f->arity)
-      return t_name(&w->terms, NAME_VALUE, word - w->depth - 1 + 6);
+    /* Above the return address: the arguments that no register carried, until
+       a result replaces them. */
+    word -= w->depth + 1; /* the return address itself wraps around */
+    if (word < w->arriving || word < w->leaving) {
+      if (w->above[word].stamp == w->stamp)
+        x = w->above[word].term;
+      if (!x)
+        refuse(w, "an argument is read that is not there any more");
+      return x;
+    }
     break;
   default:
     break;
@@ -74,17 +82,79 @@ static bool write(Witness *w, const Where *to, Term x) {
     w->reg[to->reg] = x;
     return true;
   }
-  if (to->at != AT_STACK || !word_at(to->offset, &word) || word >= w->depth ||
-      !own(w, w->depth - 1 - word))
-    return refuse(w, "memory outside the frame is written");
-  w->frame[w->depth - 1 - word] = (Cell){x, w->stamp};
-  return true;
+  if (to->at == AT_STACK && word_at(to->offset, &word)) {
+    if (word < w->depth && own(w, w->depth - 1 - word)) {
+      w->frame[w->depth - 1 - word] = (Cell){x, w->stamp};
+      return true;
+    }
+    /* The words of the arguments are those of a result as well. */
+    if (word > w->depth && word - w->depth - 1 < w->leaving) {
+      w->above[word - w->depth - 1] = (Cell){x, w->stamp};
+      return true;
+    }
+  }
+  return refuse(w, "memory outside the frame is written");
 }
 static void flags(Witness *w, Setter by, Term a, Term b, Term result) {
   w->flags.by = by;
   w->flags.a = a;
   w->flags.b = b;
   w->flags.result = result;
+}
+/* What the instructions do that reach an element of storage, as an event, since
+   what an element holds is for EryIR to say. */
+static bool touches(Witness *w, const Decoded *d, Event *e) {
+  Term where;
+  *e = (Event){.kind = E_REFUSED};
+  if (d->op == D_FILL || d->op == D_COPY) {
+    const Terms *t = &w->terms;
+    Term to = w->reg[R_DI], n = w->reg[R_CX], from = w->reg[R_SI];
+    bool copy = d->op == D_COPY;
+    if (!is_address(t, to) || !is_constant(t, n) ||
+        (copy ? !is_address(t, from)
+              : w->reg[R_AX] != t_constant(&w->terms, 0))) {
+      refuse(w, "storage is filled with something else");
+      return true;
+    }
+    *e = (Event){.kind = copy ? E_COPY : E_FILL,
+                 .where = to,
+                 .value = copy ? from : 0,
+                 .count = t->node[n].value};
+    w->reg[R_DI] = w->reg[R_CX] = 0;
+    if (copy)
+      w->reg[R_SI] = 0;
+    return true;
+  }
+  if ((d->op == D_MOV || d->op == D_EXT) && element_at(w, &d->b, &where)) {
+    if (!where)
+      return true;
+    if (d->a.at != AT_REG || !usable(w, d->a.reg))
+      refuse(w, "a register of the caller is changed");
+    else
+      *e = (Event){.kind = E_READ,
+                   .where = where,
+                   .bytes = d->op == D_MOV ? 8 : d->bytes,
+                   .into = d->a.reg,
+                   .sign = d->op == D_EXT && d->sign};
+    return true;
+  }
+  if ((d->op == D_MOV || d->op == D_STORE) && element_at(w, &d->a, &where)) {
+    Term x = where ? read(w, &d->b) : 0;
+    if (x)
+      *e = (Event){.kind = E_WRITE,
+                   .where = where,
+                   .value = x,
+                   .bytes = d->op == D_MOV ? 8 : d->bytes};
+    return true;
+  }
+  return false;
+}
+/* The address of an element, and of nothing else in the frame. */
+static bool addressed(Witness *w, const Decoded *d) {
+  Term where;
+  if (!element_at(w, &d->b, &where) || !where)
+    return refuse(w, "an address is taken that is not of storage");
+  return write(w, &d->a, where);
 }
 /* The condition of a jump or of SETcc, or 0 if the flags do not decide it. */
 static Term condition(Witness *w, unsigned cc) {
@@ -156,6 +226,8 @@ static bool execute(Witness *w, const Decoded *d) {
   switch (d->op) {
   case D_MOV:
     return write(w, &d->a, read(w, &d->b));
+  case D_LEA:
+    return addressed(w, d);
   case D_EXT:
     return write(w, &d->a, t_extend(t, read(w, &d->b), d->bytes, d->sign));
   case D_XOR:
@@ -252,7 +324,9 @@ Event step_machine(Witness *w) {
         refuse(w, "a jump leaves the function");
         return (Event){.kind = E_REFUSED};
       }
-      return (Event){d.op == D_JCC ? E_BRANCH : E_JUMP, when, (uint32_t)to};
+      return (Event){.kind = d.op == D_JCC ? E_BRANCH : E_JUMP,
+                     .when = when,
+                     .to = (uint32_t)to};
     }
     case D_CALL:
       if (d.distance || w->link == w->c->nlinks ||
@@ -261,7 +335,10 @@ Event step_machine(Witness *w) {
         return (Event){.kind = E_REFUSED};
       }
       return (Event){.kind = E_CALL, .to = w->c->links[w->link++].target};
-    default:
+    default: {
+      Event e;
+      if (touches(w, &d, &e))
+        return e;
       if (moves_stack(&d)) {
         w->at = start;
         return (Event){.kind = E_LEAVE};
@@ -270,6 +347,7 @@ Event step_machine(Witness *w) {
         refuse(w, "an instruction has no meaning here");
         return (Event){.kind = E_REFUSED};
       }
+    }
     }
   }
   return (Event){.kind = E_END};
@@ -294,7 +372,8 @@ bool prologue(Witness *w) {
     if (!next(w, &d))
       return false;
     if (d.op == D_PUSH && w->saved == w->depth && w->saved < KEPT &&
-        is_kept(d.a.reg) && !saves(w, d.a.reg)) {
+        is_kept(d.a.reg) && !(d.a.reg == R_15 && w->stateful) &&
+        !saves(w, d.a.reg)) {
       w->kept[w->saved++] = d.a.reg;
       w->depth++;
     } else if (d.op == D_SUB && d.a.at == AT_REG && d.a.reg == R_SP &&
@@ -302,7 +381,7 @@ bool prologue(Witness *w) {
                d.b.value % WORD == 0 && !gap) {
       w->depth += (unsigned)(d.b.value / WORD);
       gap = d.b.value;
-      if (w->depth > FRAME_WORDS)
+      if (w->depth > w->room)
         return refuse(w, "a frame is too large");
     } else if (d.op == D_MOV && d.a.at == AT_STACK && !d.a.offset && gap)
       gap = 0;
@@ -331,20 +410,36 @@ bool epilogue(Witness *w) {
   return true;
 }
 Term passed(const Witness *w, unsigned n) {
-  if (n < 6)
+  if (n < ARGUMENTS)
     return w->reg[argument_register[n]];
-  uint32_t word = n - 6;
+  uint32_t word = n - ARGUMENTS;
   if (word >= w->depth || !own(w, w->depth - 1 - word))
     return 0;
   const Cell *cell = &w->frame[w->depth - 1 - word];
   return cell->stamp == w->stamp ? cell->term : 0;
 }
-void returned(Witness *w, unsigned arguments, Term result) {
+bool returned(Witness *w, uint32_t words) {
   for (unsigned r = 0; r < GENERAL; r++)
     if (!is_kept(r))
       w->reg[r] = 0;
-  for (unsigned n = 6; n < arguments; n++)
-    w->frame[w->depth - 1 - (n - 6)].term = 0;
-  w->reg[R_AX] = result;
+  for (uint32_t n = 0; n < words; n++) {
+    if (n >= w->depth || !own(w, w->depth - 1 - n))
+      return refuse(w, "a call has no room for what it hands over");
+    w->frame[w->depth - 1 - n].term = 0;
+  }
   flags(w, F_NONE, 0, 0, 0);
+  return true;
+}
+static const unsigned char result_register[RESULTS] = {R_AX, R_DX, R_CX};
+void delivered(Witness *w, uint32_t n, Term x) {
+  if (n < RESULTS)
+    w->reg[result_register[n]] = x;
+  else
+    w->frame[w->depth - 1 - (n - RESULTS)] = (Cell){x, w->stamp};
+}
+Term handed(const Witness *w, uint32_t n) {
+  if (n < RESULTS)
+    return w->reg[result_register[n]];
+  const Cell *cell = &w->above[n - RESULTS];
+  return cell->stamp == w->stamp ? cell->term : 0;
 }

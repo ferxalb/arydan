@@ -219,10 +219,10 @@ static void byte_literals(void) {
   Run r = {.fuel = FUEL};
   uint64_t value;
   REQUIRE(p && evaluate_run(p, &r, &value, &e) && value == 4 && !r.allocations);
-  /* The scalar profile refuses it, and nothing else is tried. */
+  /* Native code takes it. */
   Object o;
-  REQUIRE(!emit_native(p, find_target("x86_64-linux"), &o, &e) &&
-          e.code == 504);
+  REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e) && o.size);
+  free_object(&o);
   release(p);
 
   /* Malformed: the escape as far as it was read, or all of an open literal. */

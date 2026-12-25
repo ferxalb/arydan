@@ -26,7 +26,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E014 | a module's file is missing, is not an ordinary file of its own or is spelled differently |
 | E501 / E502 | build failure or existing destination, unsupported native driver |
 | E503 | native target that is unknown, not implemented or without a linker on this host |
-| E504 | program outside the scalar profile of the native backend, or too large for it |
+| E504 | program outside the profile of the native backend, or too large for it |
 | E505 | native code, object or executable refused by its independent check. An error of the compiler and not of the program |
 | E218 | malformed integer literal |
 | E239 | malformed escape in a byte literal, or a byte literal that is not closed on its line |

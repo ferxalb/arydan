@@ -1,9 +1,11 @@
 #ifndef WITNESS_H
 #define WITNESS_H
 /* Shared by the parts of the witness and by nothing else. witness.c walks a
-   function, machine.c follows its instructions and meaning.c says what EryIR
-   requires of them. */
+   function, machine.c follows its instructions, memory.c says which address
+   each of them reaches, meaning.c and storage.c what EryIR requires of them,
+   and parts.c counts the values. */
 #include "backend/check/check.h"
+#include "backend/check/decode.h"
 #include "backend/check/term.h"
 /* A term that belongs to the block being followed, or to an earlier one. */
 typedef struct {
@@ -12,7 +14,8 @@ typedef struct {
 } Cell;
 /* What set the flags last. */
 typedef enum { F_NONE, F_ADD, F_SUB, F_LOGIC, F_MUL, F_IMUL } Setter;
-enum { GENERAL = 16, KEPT = 6 };
+/* Registers that hand over arguments and results. The stack has the rest. */
+enum { GENERAL = 16, KEPT = 6, ARGUMENTS = 6, RESULTS = 3 };
 enum {
   R_AX,
   R_CX,
@@ -31,6 +34,11 @@ enum {
   R_14,
   R_15
 };
+/* An unbroken run of discriminants. */
+typedef struct {
+  uint64_t low, span;
+} Stretch;
+#define NO_WINDOW UINT32_MAX
 struct Witness {
   const IR *p;
   const Layout *layout;
@@ -42,10 +50,37 @@ struct Witness {
   Term reg[GENERAL]; /* what each register holds, 0 when that is not known */
   Cell *frame;       /* by word, from the entry stack pointer down */
   Cell *value;       /* by value of the function */
+  /* The words above the return address, where arguments arrive that no register
+     carries and where a result goes that is more than three values. */
+  Cell *above;
+  uint32_t arriving, leaving; /* how many of each */
   struct {
     Setter by;
     Term a, b, result;
   } flags;
+  /* By instruction, as parts.c finds them. */
+  uint32_t *base;    /* the first value of its register */
+  uint32_t *extent;  /* of an array */
+  uint32_t *root;    /* the register that owns what a window reaches */
+  uint32_t *part;    /* and which buffer of it */
+  uint32_t *windows; /* the first window into it */
+  uint32_t *window;  /* the next window into the same */
+  uint32_t *listed;  /* the next of one of these three lists */
+  uint32_t *rank;    /* its number among the arrays */
+  uint32_t owners, buffers, arrays; /* owners, region buffers and arrays */
+  uint32_t *slot;                   /* by slot: its first value */
+  unsigned char *address;           /* by value: whether it is an address */
+  uint32_t *crosses;   /* by value: its place in the list of a claim, + 1 */
+  uint32_t *area;      /* by word of the frame: the array it belongs to, + 1 */
+  uint32_t room;       /* words that `frame` and `area` have */
+  uint32_t marked;     /* words of `area` that may not be 0 */
+  bool stateful;       /* r15 is the state of the runtime and no one else's */
+  unsigned char *ends; /* by block: whether a return can follow it */
+  uint64_t *made;      /* by block: a row of the arrays that exist on entry */
+  uint64_t *now;       /* and of those that exist here */
+  uint32_t row;        /* words of one */
+  Stretch run[VARIANTS]; /* discriminants, by enum and from the lowest up */
+  uint16_t runs[TYPES];
   unsigned depth; /* words from the entry stack pointer to rsp */
   unsigned saved; /* the first of them hold registers of the caller */
   unsigned char kept[KEPT];
@@ -58,12 +93,20 @@ typedef enum {
   E_BRANCH, /* conditional: `when` */
   E_JUMP,
   E_CALL,  /* followed, with the registers as they were before */
+  E_READ,  /* of an element into the register `into` */
+  E_WRITE, /* of `value` to an element */
+  E_FILL,  /* `count` words from `where` on become 0 */
+  E_COPY,  /* and the same from `value` on, an address */
   E_LEAVE, /* the first instruction of a return, not yet followed */
 } EventKind;
 typedef struct {
   EventKind kind;
   Term when;
-  uint32_t to; /* an offset, or the target of a call */
+  uint32_t to;       /* an offset, or the target of a call */
+  Term where, value; /* the address, and what is written */
+  unsigned char bytes, into;
+  bool sign; /* of a value read: how it is extended */
+  uint64_t count;
 } Event;
 /* Keeps the first reason and returns false. */
 bool refuse(Witness *, const char *);
@@ -75,20 +118,90 @@ bool prologue(Witness *);
 bool epilogue(Witness *);
 /* The n-th argument of a call as it stands, or 0. */
 Term passed(const Witness *, unsigned n);
-/* What a call leaves: nothing in the registers it may use, nor in the words
-   that held its arguments. */
-void returned(Witness *, unsigned arguments, Term result);
+/* What a call leaves: nothing in the registers it may use, nor in the first
+   words of the frame, which held arguments and may now hold a result. */
+bool returned(Witness *, uint32_t words);
+/* Word n of the result, where a call has left it, and where the function itself
+   has put it. */
+void delivered(Witness *, uint32_t n, Term);
+Term handed(const Witness *, uint32_t n);
 /* The cell that a claim names, or NULL. */
 Term *place_of(Witness *, uint32_t place);
 bool is_kept(unsigned reg);
-/* The register of an argument below 6. */
-extern const unsigned char argument_register[6];
+/* A register that the body may use. */
+bool usable(const Witness *, unsigned reg);
+/* memory.c. Whether an operand is an element rather than a word that holds a
+   value, and its address then, which is 0 after a refusal. */
+bool element_at(Witness *, const Where *, Term *);
+/* The places of the arrays in the frame, after its size is known. */
+bool claim_areas(Witness *);
+Term area_name(Witness *, unsigned reg);
+/* The register of each argument that has one. */
+extern const unsigned char argument_register[ARGUMENTS];
 /* meaning.c. One instruction or terminator of EryIR against the code. */
 bool follow(Witness *, unsigned at);
 bool conclude(Witness *, const Block *);
 /* The term of a register in this block, or 0. */
 Term known(Witness *, unsigned reg);
+/* The next thing the code does is leave for this trap if the condition holds,
+   and only then. */
+bool guard(Witness *, Term bad, unsigned code, Span at);
+/* The next event but for branches that nothing can ever take. */
+Event next_event(Witness *);
+/* The term that a register is by its instruction alone, or 0. */
+Term fixed(Witness *, unsigned reg);
+/* What part k of a register is here, or 0, and the same with a refusal. */
+Term part_of(Witness *, unsigned reg, uint32_t k);
+Term known_part(Witness *, unsigned reg, uint32_t k);
+static inline void set_value(Witness *w, uint32_t v, Term x) {
+  w->value[v] = (Cell){x, w->stamp};
+}
+/* storage.c. The operations on storage and structs, true if this is one of them
+   and it was carried out. */
+bool follow_storage(Witness *, unsigned at);
+void all_runs(Witness *);
+Term to_enum(Witness *, const Inst *, Term);
+/* lifetime.c. Which storage exists. One that a register gave up, that was
+   released or that changed behind a window is forgotten, so that a later use
+   finds nothing known. */
+/* The windows into one buffer of a register, or into all of them. */
+#define ALL_BUFFERS UINT32_MAX
+void forget_windows(Witness *, unsigned reg, uint32_t buffer);
+/* The same for the storage that a window or an owner reaches. */
+void changed(Witness *, unsigned reg, uint32_t buffer);
+void give_up(Witness *, unsigned reg);
+void close_region(Witness *, unsigned region);
+/* Whether a register owns something here. */
+bool holds_owner(Witness *, unsigned reg);
+bool owner_type(const Witness *, unsigned type);
+/* That what is owned here is still held in the next block, if that can lead to
+   a return, or that nothing is. */
+bool keeps(Witness *, unsigned block);
+bool keeps_nothing(Witness *);
+/* Where each array has been made on every path. */
+void find_lifetimes(Witness *);
+/* parts.c. How many values a type has. */
+unsigned wide_count(const Witness *, unsigned type);
+static inline unsigned count_of(const Witness *w, unsigned type) {
+  return type <= BOOL ? 1 : wide_count(w, type);
+}
+unsigned member_at(const Witness *, unsigned type, unsigned member);
+static inline uint32_t value_at(const Witness *w, unsigned reg) {
+  return w->base[reg - w->f->first];
+}
+/* The address of one buffer of a register, as a value. */
+bool buffer_at(const Witness *, unsigned reg, unsigned buffer, uint32_t *);
+/* The member of an owning struct that begins with this leaf, and its first
+   buffer. */
+bool leaf_at(const Witness *, unsigned reg, unsigned leaf, unsigned member,
+             uint32_t *, unsigned *buffer);
+uint32_t number_all(Witness *);
 /* witness.c. The branch that leaves for a block, or for a trap. */
 bool reaches(Witness *, unsigned block);
-bool traps(Witness *, uint32_t to, unsigned code, Span);
+/* What a trap at this place is reported as, without its code. */
+void reported(const Witness *, Span, uint64_t half[2]);
+/* Whether a claim has this value in its place when a block starts. */
+bool expects(const Witness *, unsigned block, uint32_t v);
+/* Why the code there is not this trap, or NULL if it is. */
+const char *misreports(const Witness *, uint32_t to, unsigned code, Span);
 #endif

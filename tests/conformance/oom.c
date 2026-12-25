@@ -51,6 +51,28 @@ void __wrap_free(void *p) {
   __real_free(p);
 }
 
+/* The native backend: every allocation fails once, those that grow the text
+   among them, and no object is left. The interpreter is not run here. */
+static unsigned emitted(const Program *p) {
+  Error e;
+  int before = outstanding;
+  unsigned failures = 0;
+  for (unsigned k = 1;; k++) {
+    Object o;
+    countdown = k;
+    bool ok = emit_native(p, find_target("x86_64-linux"), &o, &e);
+    REQUIRE(k < 64);
+    if (ok) {
+      REQUIRE(outstanding == before + 1);
+      free_object(&o);
+      break;
+    }
+    REQUIRE(e.code == 4 && !o.bytes && !o.size && outstanding == before);
+    failures++;
+  }
+  countdown = 0;
+  return failures;
+}
 /* Typed storage and aggregates: the compiler's and the interpreter's host
    failures, then the bytes one buffer of each width asks for. */
 static void typed(void) {
@@ -86,6 +108,7 @@ static void typed(void) {
   }
   REQUIRE(region == 1);
   countdown = 0;
+  REQUIRE(emitted(p) >= 5);
   release(p);
   REQUIRE(!outstanding);
   static const struct {
@@ -141,6 +164,7 @@ static void owned(void) {
   /* One to start, four in each round and one to finish. */
   REQUIRE(failures == 14);
   countdown = 0;
+  REQUIRE(emitted(p) >= 5);
   release(p);
   REQUIRE(!outstanding);
 }
@@ -177,6 +201,7 @@ static void composed(void) {
   /* Two for each value made, three in each round. */
   REQUIRE(failures == 10);
   countdown = 0;
+  REQUIRE(emitted(p) >= 5);
   release(p);
   REQUIRE(!outstanding);
 }
@@ -208,8 +233,6 @@ static void contextual(void) {
   release(p);
   REQUIRE(!outstanding);
 }
-/* The native backend: every allocation fails once, those that grow the text
-   among them, and no object is left. The interpreter is not run here. */
 static void direct(void) {
   static char s[60000];
   size_t n = 0;
@@ -231,24 +254,8 @@ static void direct(void) {
   countdown = 0;
   Program *p = compile((const unsigned char *)s, n, &e);
   REQUIRE(p);
-  int before = outstanding;
-  unsigned failures = 0;
-  for (unsigned k = 1;; k++) {
-    Object o;
-    countdown = k;
-    bool ok = emit_native(p, find_target("x86_64-linux"), &o, &e);
-    REQUIRE(k < 64);
-    if (ok) {
-      REQUIRE(outstanding == before + 1);
-      free_object(&o);
-      break;
-    }
-    REQUIRE(e.code == 4 && !o.bytes && !o.size && outstanding == before);
-    failures++;
-  }
   /* Four workspaces, the object, and at least two steps of each list. */
-  REQUIRE(failures >= 9);
-  countdown = 0;
+  REQUIRE(emitted(p) >= 9);
   release(p);
   REQUIRE(!outstanding);
 }

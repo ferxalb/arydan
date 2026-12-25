@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.7.1 LANGUAGES C)
+project(erydan VERSION 0.8.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -34,10 +34,15 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/term.c
-  compiler/backend/check/machine.c compiler/backend/check/meaning.c
+  compiler/backend/check/machine.c compiler/backend/check/memory.c
+  compiler/backend/check/storage.c compiler/backend/check/lifetime.c
+  compiler/backend/check/parts.c compiler/backend/check/digest.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
-  compiler/backend/native/live.c compiler/backend/native/allocate.c
+  compiler/backend/native/parts.c compiler/backend/native/live.c
+  compiler/backend/native/allocate.c
+  compiler/backend/native/x64/storage.c compiler/backend/native/x64/call.c
+  compiler/backend/native/x64/memory.c
   compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
   compiler/backend/native/x64/runtime.c compiler/backend/native/elf.c
   compiler/backend/native/native.c)
@@ -111,6 +116,24 @@ if(BUILD_TESTING)
   target_link_libraries(forged_test PRIVATE ery)
   target_include_directories(forged_test PRIVATE compiler)
   add_test(NAME forged COMMAND forged_test)
+  add_executable(forged_memory_test tests/conformance/forged_memory.c)
+  target_link_libraries(forged_memory_test PRIVATE ery)
+  target_include_directories(forged_memory_test PRIVATE compiler)
+  add_test(NAME forged_memory COMMAND forged_memory_test)
+  add_executable(reach_test tests/conformance/reach.c)
+  target_link_libraries(reach_test PRIVATE ery)
+  target_include_directories(reach_test PRIVATE compiler)
+  add_test(NAME reach COMMAND reach_test)
+  set_tests_properties(reach PROPERTIES TIMEOUT 60)
+  add_executable(heap_test tests/conformance/heap.c)
+  target_link_libraries(heap_test PRIVATE ery)
+  target_include_directories(heap_test PRIVATE compiler)
+  add_test(NAME heap COMMAND heap_test)
+  set_tests_properties(heap PROPERTIES TIMEOUT 120)
+  add_executable(abi_test tests/conformance/abi.c)
+  target_link_libraries(abi_test PRIVATE ery)
+  add_test(NAME abi COMMAND abi_test)
+  set_tests_properties(abi PROPERTIES TIMEOUT 120)
   add_executable(guard_test tests/conformance/guard.c)
   target_link_libraries(guard_test PRIVATE ery)
   target_include_directories(guard_test PRIVATE compiler)
@@ -245,7 +268,8 @@ if(BUILD_TESTING)
     -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/compose.cmake)
   set_tests_properties(compose_native PROPERTIES TIMEOUT 170)
-  add_executable(typed_generated tests/differential/typed.c)
+  add_executable(typed_generated tests/differential/typed.c tests/differential/typed_program.c
+    tests/differential/typed_run.c tests/differential/typed_pairs.c)
   target_link_libraries(typed_generated PRIVATE ery)
   add_executable(typed_reference tests/differential/reference.c)
   add_test(NAME typed_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
@@ -277,6 +301,32 @@ if(BUILD_TESTING)
       -Dhosted=${scalar_hosted}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/scalar.cmake)
     set_tests_properties(scalar_native_${shard} PROPERTIES TIMEOUT 170)
+  endforeach()
+  # Programs that hold storage and owners. Of the resource and compose seeds a
+  # part makes programs that are refused, which are checked but run nowhere. The
+  # C of all of them takes long: DEVELOPMENT.md says how to run that by hand.
+  if(SANITIZE)
+    set(campaign_share 10)
+  else()
+    set(campaign_share 1)
+  endif()
+  foreach(campaign "memory:26000:26000" "resource:44000:25500" "compose:34500:25500"
+      "typed:26000:26000")
+    string(REPLACE ":" ";" campaign "${campaign}")
+    list(GET campaign 0 name)
+    list(GET campaign 1 programs)
+    list(GET campaign 2 least)
+    math(EXPR programs "${programs} / ${campaign_share}")
+    if(SANITIZE) # a part of a small number varies more
+      math(EXPR least "${least} * 9 / 100")
+    endif()
+    add_test(NAME campaign_${name} COMMAND ${CMAKE_COMMAND}
+      -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:${name}_generated>
+      -Dname=${name} -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict}
+      -Ddirect=${direct} -Dfirst=100000 -Dcount=${programs} -Dcompiled=800
+      -Dunits=8 -Dhosted=40 -Dleast=${least}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/campaign.cmake)
+    set_tests_properties(campaign_${name} PROPERTIES TIMEOUT 170)
   endforeach()
   if(native)
     add_executable(bench_runner benchmarks/bench.c)

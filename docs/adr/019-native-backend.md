@@ -1,6 +1,6 @@
 # ADR 019 · Accepted for the Native Execution Core
 
-Answers the pilot that [ADR 007](007-backend.md) asked for and reopens the choice of generated C in [ADR 011](011-foundation.md) for scalar programs. Contract: [native backend](../internals/native.md).
+Answers the pilot that [ADR 007](007-backend.md) asked for and reopens the choice of generated C in [ADR 011](011-foundation.md) for scalar programs. Contract: [native backend](../internals/native.md). The profile and the runtime described here were extended by [ADR 021](021-native-memory.md).
 
 ## Context
 

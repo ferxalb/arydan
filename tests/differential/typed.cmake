@@ -123,9 +123,9 @@ execute_process(COMMAND "${tool}" "${work}/random" 20000 ${count} TIMEOUT 120
   COMMAND_ERROR_IS_FATAL ANY)
 math(EXPR last_case "${count} - 1")
 foreach(i RANGE ${last_case})
-  file(READ "${work}/random/typed${i}.expected" result)
+  file(READ "${work}/random/case${i}.expected" result)
   string(STRIP "${result}" result)
-  both("${work}/random/typed${i}.ery" "${result}")
+  both("${work}/random/case${i}.ery" "${result}")
 endforeach()
 
 # A failed host allocation of each typed buffer is reported at its own call and

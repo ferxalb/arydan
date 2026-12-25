@@ -1,4 +1,4 @@
-# The native backend through the shipped driver: the scalar examples against the
+# The native backend through the shipped driver: every example against the
 # interpreter, traps, what is refused, the build record and the same bytes from
 # every build. Inputs: cli, root and direct (the driver links native code).
 cmake_minimum_required(VERSION 4.5)
@@ -28,26 +28,6 @@ refused(2 E012 build "${answer}" ${to} --json --json)
 refused(2 E012 build "${answer}" --backend native --target x86_64-linux)
 refused(2 E012 build "${answer}" --backend c --target x86_64-linux --out "${exe}")
 refused(1 E104 build "${root}/tests/negative/malformed.ery" ${to})
-# Every program that holds storage or a struct is refused as a whole.
-file(GLOB outside "${root}/examples/memory/*.ery" "${root}/examples/resources/*.ery"
-  "${root}/examples/composition/*.ery" "${root}/benchmarks/kernels/*.ery"
-  "${root}/tests/fixtures/*.ery")
-set(refusals 0)
-foreach(source IN LISTS outside)
-  execute_process(COMMAND "${cli}" build "${source}" ${to} TIMEOUT 35
-    RESULT_VARIABLE rc OUTPUT_VARIABLE output)
-  file(READ "${source}" text)
-  if(text MATCHES "\\[|own|struct")
-    if(NOT rc EQUAL 1 OR NOT output MATCHES "E504" OR EXISTS "${exe}")
-      message(FATAL_ERROR "${source}: ${rc} ${output}")
-    endif()
-    math(EXPR refusals "${refusals} + 1")
-  endif()
-  file(REMOVE "${exe}")
-endforeach()
-if(refusals LESS 20)
-  message(FATAL_ERROR "only ${refusals} programs were refused")
-endif()
 if(NOT direct)
   refused(1 "E503.*no linker" build "${answer}" ${to})
   return()
@@ -63,13 +43,37 @@ function(built source result)
   expect(0 "^$" build "${source}" ${to})
   run_native("${exe}" ${status} "${result}")
 endfunction()
-file(GLOB examples "${root}/examples/*.ery")
-list(APPEND examples "${root}/examples/types/convert.ery")
+# Every program of the repository, with scalars, storage and owners, gives what
+# the interpreter does.
+file(GLOB examples "${root}/examples/*.ery" "${root}/examples/types/*.ery"
+  "${root}/examples/memory/*.ery" "${root}/examples/resources/*.ery"
+  "${root}/examples/composition/*.ery" "${root}/benchmarks/kernels/*.ery"
+  "${root}/tests/fixtures/*.ery")
+set(holding 0)
 foreach(source IN LISTS examples)
   expect(0 "\"value\":\"[0-9]+\"" run "${source}" --json)
   string(REGEX REPLACE ".*\"value\":\"([0-9]+)\".*" "\\1" value "${last}")
   built("${source}" "${value}")
+  file(READ "${source}" text)
+  if(text MATCHES "\\[|own|struct")
+    math(EXPR holding "${holding} + 1")
+  endif()
 endforeach()
+if(holding LESS 20)
+  message(FATAL_ERROR "only ${holding} programs held storage or a struct")
+endif()
+# Traps of memory, at positions counted here. An owner and a region are live.
+function(trapped code before token after)
+  file(WRITE "${work}/trap.ery" "${before}${token}${after}")
+  string(LENGTH "${before}" start)
+  string(LENGTH "${before}${token}" end)
+  built("${work}/trap.ery" "${code} ${start} ${end}")
+endfunction()
+set(live "fn main()->u64{let k=own(9) region{let mut a=alloc(4) let n=len(k) ")
+trapped(E403 "${live}a" "[" "n]=1} 0}")
+trapped(E404 "${live}let b=a[2" ".." "n] let z=len(b)} 0}")
+trapped(E401 "${live}a[0]=len(a)" "-" "n} 0}")
+trapped(E405 "${live}let b=" "alloc" "(n*1000000) let z=len(b)} 0}")
 built("${root}/tests/negative/overflow.ery" "E401 35 36")
 file(MAKE_DIRECTORY "${work}/modules")
 file(WRITE "${work}/modules/part.ery" "pub generic fn minus(a,b){a-b}\n")
@@ -77,6 +81,24 @@ file(WRITE "${work}/modules/main.ery" "import part\nfn main()->u64{part::minus(1
 built("${work}/modules/main.ery" "E401 27 28 m0")
 file(WRITE "${work}/sample.ery" "fn main()->u64{18446744073709551615+0}")
 built("${work}/sample.ery" 18446744073709551615)
+
+# The system itself refuses memory here: for the first buffer, and for one that is
+# larger than what is left.
+file(WRITE "${work}/first.ery" "fn main()->u64{let a=own(1) len(a)}")
+file(WRITE "${work}/large.ery" "fn main()->u64{let a=own(1) let b=own(1000000) len(b)+len(a)}")
+foreach(case "first 3000 E406 21 24" "large 8000 E406 34 37" "large 60000 1000001")
+  string(REGEX MATCH "^([a-z]+) ([0-9]+) (.*)$" all "${case}")
+  set(limit ${CMAKE_MATCH_2})
+  set(result "${CMAKE_MATCH_3}")
+  file(REMOVE "${work}/limited")
+  expect(0 "^$" build "${work}/${CMAKE_MATCH_1}.ery" --backend native
+    --target x86_64-linux --out "${work}/limited")
+  execute_process(COMMAND sh -c "ulimit -v $1 && exec \"$2\"" sh ${limit} "${work}/limited"
+    TIMEOUT 5 OUTPUT_VARIABLE got)
+  if(NOT got STREQUAL "${result}\n")
+    message(FATAL_ERROR "memory limit ${limit}: ${got}, not ${result}")
+  endif()
+endforeach()
 
 # An output that cannot be written is a failure, a trap stays one, and a write
 # that the system cuts short goes on after what was written.

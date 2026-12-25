@@ -182,8 +182,8 @@ static Wide w_wrap(Wide a, const Kind *k) {
 }
 /* Returns 0 and the result pattern, or the trap code. For shifts y is a u64
    count. Comparisons yield 0 or 1. */
-static unsigned oracle_apply(Operation op, const Kind *k, uint64_t x,
-                             uint64_t y, uint64_t *out) {
+static inline unsigned oracle_apply(Operation op, const Kind *k, uint64_t x,
+                                    uint64_t y, uint64_t *out) {
   Wide a = w_value(x, k), b = w_value(y, k), r, q, rest;
   unsigned char bit[64];
   switch (op) {
@@ -262,8 +262,8 @@ static unsigned oracle_apply(Operation op, const Kind *k, uint64_t x,
   return 0;
 }
 /* Checked conversion between integer types. */
-static unsigned oracle_cast(const Kind *from, const Kind *to, uint64_t x,
-                            uint64_t *out) {
+static inline unsigned oracle_cast(const Kind *from, const Kind *to, uint64_t x,
+                                   uint64_t *out) {
   Wide a = w_value(x, from);
   if (!w_fits(a, to))
     return 407;

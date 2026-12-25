@@ -8,9 +8,12 @@
 #include "../differential/run.h"
 #include "backend/check/decode.h"
 #include "backend/native/native.h"
+#include "holding.h"
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -25,8 +28,10 @@
 #define SANITIZED 1
 #endif
 static char source[1 << 16];
-static size_t length; /* of the functions, before a main is added */
-static unsigned function;
+static size_t length;     /* of the functions, before a main is added */
+static unsigned function; /* that is changed */
+static unsigned seen;     /* and the one that is called: itself, or go */
+static bool holds;        /* the program has storage */
 #define REQUIRE(x)                                                             \
   do {                                                                         \
     if (!(x)) {                                                                \
@@ -206,8 +211,8 @@ static void expect(const Function *f, const Inst *parameters, const char *name,
 static int conforms(const Loaded *l, bool value) {
   for (unsigned k = 0; k < VECTORS; k++) {
     const Case *c = &cases[k];
-    Outcome o = run_call(l, l->entry[function], c->argument);
-    if (o.trapped != c->trapped || o.broken)
+    Outcome o = run_call(l, l->entry[seen], c->argument);
+    if (o.trapped != c->trapped || o.broken || o.held || o.kept)
       return 1;
     if (o.trapped ? o.code != c->code || o.start != c->start || o.end != c->end
                   : value && o.value != c->value)
@@ -222,6 +227,27 @@ static void limits(void) {
   setrlimit(RLIMIT_CORE, &r);
   alarm(5);
 }
+#ifndef SANITIZED
+/* The rest of a child has only these calls. The runtime of the test maps and
+   returns memory with them, and changed code has no instruction for any. */
+static bool confined(void) {
+  if (!holds)
+    return !prctl(PR_SET_SECCOMP, SECCOMP_MODE_STRICT);
+#define ALLOWED(n)                                                             \
+  BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##n, 0, 1),                          \
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+  struct sock_filter only[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      ALLOWED(mmap),
+      ALLOWED(munmap),
+      ALLOWED(mprotect),
+      ALLOWED(exit),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL)};
+  struct sock_fprog program = {sizeof only / sizeof *only, only};
+  return !prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) &&
+         !prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
+}
+#endif
 /* Runs it apart. A child that is stopped, or that asks the system for anything
    else than to end, fails. */
 static bool apart(const Loaded *l, bool value) {
@@ -231,7 +257,7 @@ static bool apart(const Loaded *l, bool value) {
   if (!child) {
     limits();
 #ifndef SANITIZED
-    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_STRICT))
+    if (!confined())
       _exit(3);
 #endif
     syscall(SYS_exit, conforms(l, value));
@@ -303,6 +329,19 @@ static void change(Subject *s, unsigned rounds) {
       attempt(s);
       restore(s);
     }
+  /* A comparison and its jump that are not there. */
+  for (uint32_t k = 1; k < n; k++) {
+    decode(s->was + start[k], s->size - start[k], &d);
+    uint32_t from = start[k - 1], to = start[k + 1];
+    if (d.op != D_JCC || to - from < 8)
+      continue;
+    for (; to - from != 3 && from < to; from += 2)
+      memcpy(s->code + from, "\x33\xc0", 2); /* xor eax, eax */
+    if (from < to)
+      memcpy(s->code + from, "\x48\x8b\xc0", 3); /* mov rax, rax */
+    attempt(s);
+    restore(s);
+  }
   /* Two bytes of one instruction, or one of each of two neighbours. */
   for (unsigned round = 0; round < rounds; round++) {
     uint32_t k = pick(n), last = k + 2 < n ? k + 2 : n,
@@ -323,7 +362,7 @@ static Claim kept[64];
 static void keep(void *context, unsigned k, Claim *c) {
   const Function *f = &subject->ir.f[k];
   unsigned blocks = f->block_end - f->block,
-           values = f->end - f->first + f->slot_end - f->slot;
+           values = values_of(&subject->ir, f);
   (void)context;
   REQUIRE(k < 64);
   kept[k] = *c;
@@ -352,7 +391,8 @@ static void code(unsigned rounds) {
   Witness *w = witness_open(&p->ir, &layout);
   REQUIRE(w);
   for (function = 0; function + 1 < p->ir.nf; function++) {
-    const Function *f = &p->ir.f[function];
+    seen = holds ? p->ir.nf - 2 : function;
+    const Function *f = &p->ir.f[seen];
     const Inst *parameters = &p->ir.ins[f->first];
     char name[32];
     snprintf(name, sizeof name, "%.*s", (int)(f->name.end - f->name.start),
@@ -364,6 +404,8 @@ static void code(unsigned rounds) {
                                     : k % 3 ? 5
                                             : pick(8),
                                     parameters[a].type);
+      if (holds)
+        cases[k].argument[0] = k < 40 ? k : pick(1 << 20);
       expect(f, parameters, name, &cases[k]);
     }
     Subject s = {.claim = kept[function],
@@ -505,8 +547,11 @@ int main(int argc, char **argv) {
   seed = argc == 5 ? strtoull(argv[4], NULL, 10) | 1 : seed;
   static const char *const files[] = {
       "fn f(a:u64,b:u64)->u64{a/b}fn main()->u64{f(1234567,11)}",
-      "fn f(a:u64,b:u64)->u64{a/b}fn main()->u64{f(1234567,0)}"};
-  for (unsigned k = 0; k < 2; k++)
+      "fn f(a:u64,b:u64)->u64{a/b}fn main()->u64{f(1234567,0)}",
+      "fn main()->u64{let mut a=own(200) a[7]=5 region{let b=alloc(u8,3) "
+      "a[len(b)]=2} a[3]+a[7]}",
+      "fn main()->u64{let a=own(200) let b=own(u8,1) a[len(a)]}"};
+  for (unsigned k = 0; k < sizeof files / sizeof *files; k++)
     linked(argv[1], argv[2], files[k], argc == 5);
   for (unsigned t = 0; t < TYPES_OF; t++) {
     operations(t);
@@ -514,6 +559,12 @@ int main(int argc, char **argv) {
   }
   length = say(0, "%s", bodies);
   code(20000 * times);
+  holds = run_guarded = true;
+  for (unsigned k = 0; k < HOLDING; k++) {
+    length = say(0, "%.*s", (int)(strstr(holding[k], "fn main") - holding[k]),
+                 holding[k]);
+    code(4000 * times);
+  }
   printf("changes tried: %lu, code accepted and run: %lu, files accepted and "
          "run: %lu\n",
          tried, accepted, images);

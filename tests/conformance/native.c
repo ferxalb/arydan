@@ -450,38 +450,88 @@ static void parameters(void) {
 #endif
 }
 
-/* A program that the profile does not cover leaves a diagnostic and nothing
-   else, and still has its C. */
-static void outside(const char *source, const char *token, unsigned bytes) {
+/* Every operation and type of EryIR is taken. The programs below have all of
+   them between them, each gives its value, and each still has its C. */
+static bool taken[OPCODES], held[TYPE_FIRST];
+static void covers(const char *source, uint64_t value) {
   length = 0;
   say("%s", source);
   Program *p = build();
-  Object o = {(unsigned char *)text, 1};
-  Error e = {0};
-  REQUIRE(!emit_native(p, find_target("x86_64-linux"), &o, &e));
-  REQUIRE(e.code == 504 && !o.bytes && !o.size);
-  const char *at = strstr(source, token);
-  REQUIRE(at && e.at.start == (unsigned)(at - source) &&
-          e.at.end == e.at.start + bytes);
+  Object o;
+  emit(p, &o);
+  for (unsigned k = 0; k < p->ir.count; k++) {
+    taken[p->ir.ins[k].op] = true;
+    if (p->ir.ins[k].type < TYPE_FIRST)
+      held[p->ir.ins[k].type] = true;
+  }
+#if RUNS_NATIVE
+  REQUIRE(run_load(&loaded, &o, NULL, 0));
+  static const uint64_t none[8];
+  Outcome r = run_call(&loaded, loaded.main, none);
+  REQUIRE(!r.trapped && !r.broken && !r.held && !r.kept && r.value == value);
+#endif
+  free_object(&o);
+  uint64_t says = 0;
+  Error e;
+  REQUIRE(evaluate(p, &says, &e) && says == value);
   FILE *f = tmpfile();
   REQUIRE(f && emit_c(p, f) && !fclose(f));
   release(p);
 }
+static void coverage(void) {
+  covers("fn main()->u64{let mut t=7 while t<9{t=t+1} "
+         "let a=(t-1)*6/5%7 if !(a==1)&&a!=9&&a<=8&&a>1&&a>=2{t=a} "
+         "t=(t&6|1)^4 t=t<<4>>2 t=t+cast(u64,~(-1i8)) "
+         "wrapping_mul(wrapping_sub(wrapping_add(t,1),2),3)"
+         "+sizeof(u32)+alignof(u16)}",
+         87);
+  covers("fn f(d:mut i32[],v:i32[])->i32{d[0]=v[0] d[len(d)-1]}"
+         "fn main()->u64{region{let mut a=alloc(i32,4) a[3]=9i32 "
+         "let mut b=[5i32,6i32] let c=copy(b) b[0]=1i32 "
+         "let x=f(a[..2],c[..]) let y=a[0..1] "
+         "return cast(u64,x+y[0]*10i32+b[0]*100i32+a[3]*1000i32)}}",
+         9150);
+  covers("enum E:u16{A=1,B=9}struct P{e:E,n:i16}struct O{p:P,d:own u32[],"
+         "k:bool}"
+         "fn make(n:u64)->O{O{p:P{e:E::B,n:-3i16},d:own(u32,n),k:true}}"
+         "fn main()->u64{let mut a=make(3) a.d[2]=7u32 a.d=own(u32,5) "
+         "let mut q=a.p q.n=4i16 let mut b=move(a) a=make(1) "
+         "b.p=q let e=cast(E,9u16) let w=b.p "
+         "let t=cast(u64,w.n)*100+len(b.d)*10+len(a.d) "
+         "if b.k&&w.e==e{return t+1000} t}",
+         1451);
+  covers("fn g(a:i8,b:u8,c:i64)->own u8[]{let mut r=own(u8,2) r[1]=b "
+         "r[0]=cast(u8,cast(i64,a)-(-c)) move(r)}"
+         "fn n(){}fn main()->u64{n() let r=g(-1i8,6u8,5i64) "
+         "cast(u64,r[0])*10+cast(u64,r[1])}",
+         46);
+  for (unsigned op = PARAM; op < OPCODES; op++)
+    if (!taken[op])
+      fprintf(stderr, "operation %u is in no program\n", op);
+  for (unsigned op = PARAM; op < OPCODES; op++)
+    REQUIRE(taken[op]);
+  for (unsigned t = U64; t < TYPE_FIRST; t++)
+    REQUIRE(held[t] || t > UNIT);
+}
+/* An operation of a later version is refused as a whole, with nothing left. */
 static void refusals(void) {
-  outside("fn main()->u64{let a=[1,2] a[0]}", "[", 1);
-  outside("fn main()->u64{let a=array(4) a[0]}", "array", 5);
-  outside("fn main()->u64{region{let a=alloc(3) return len(a)}}", "region", 6);
-  outside("fn main()->u64{let a=own(3) len(a)}", "own", 3);
-  outside("fn f(a:u8[])->u64{len(a)}fn main()->u64{1}", "a:", 1);
-  outside("fn f(a:mut u8[])->u64{a[0]=1u8 1}fn main()->u64{1}", "a:", 1);
-  outside("fn f(a:own u8[])->u64{len(a)}fn main()->u64{1}", "a:", 1);
-  outside("fn f()->own u8[]{own(u8,1)}fn main()->u64{1}", "f()", 1);
-  outside("struct P{x:u8}fn main()->u64{let p=P{x:1u8} cast(u64,p.x)}", "P{x:1",
-          1);
-  outside("struct P{x:u8}fn f(q:P)->u64{1}fn main()->u64{1}", "q:", 1);
-  outside("struct P{x:u8}fn f()->P{P{x:1u8}}fn main()->u64{1}", "f()", 1);
-  outside("enum E:u8{A=1}fn main()->u64{let e=E::A 1}", "E::A", 1);
-  outside("enum E:u8{A=1}fn f(q:E)->u64{1}fn main()->u64{1}", "q:", 1);
+  length = 0;
+  say("fn main()->u64{1+2}");
+  Program *p = build();
+  Object o = {(unsigned char *)text, 1};
+  Error e = {0};
+  unsigned k = 0;
+  while (p->ir.ins[k].op != ADD)
+    k++;
+  p->ir.ins[k].op = OPCODES;
+  REQUIRE(!emit_native(p, find_target("x86_64-linux"), &o, &e));
+  REQUIRE(e.code == 504 && !o.bytes && !o.size && e.at.start == 16 &&
+          e.at.end == 17);
+  p->ir.ins[k].op = ADD;
+  p->ir.ins[k].type = TYPE_FIRST; /* and so is a type that nobody declared */
+  REQUIRE(!emit_native(p, find_target("x86_64-linux"), &o, &e));
+  REQUIRE(e.code == 504 && !o.bytes);
+  release(p);
 }
 static void targets(void) {
   length = 0;
@@ -550,6 +600,7 @@ int main(void) {
   (void)oracle_cast;
 #endif
   targets();
+  coverage();
   refusals();
   limits();
   repeated();

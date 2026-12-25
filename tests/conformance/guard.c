@@ -192,6 +192,19 @@ static void frames(unsigned names, unsigned deep, unsigned chain, bool traps) {
     beginning(loaded.entry[n + 2]);
   sweep(chain + 1, traps);
 }
+/* An array in the frame, which is filled at once and written at both ends. */
+static void arrays(unsigned elements, bool traps) {
+  length = 0;
+  say("fn f0(a:u64[])->u64{len(a)}"
+      "fn f1(a:u64,b:u64,c:u64,d:u64,e:u64,f:u64,g:u64,h:u64)->u64{"
+      "let mut x=array(u64,%u) x[a-1]=b x[len(x)-a]=c let y=f0(x[..]) "
+      "x[y-a]+x[%s]}"
+      "fn main()->u64{f1(1,2,3,4,5,6,7,8)}",
+      elements, traps ? "y" : "0");
+  load();
+  beginning(loaded.entry[1]);
+  sweep(1, traps);
+}
 /* Code by hand that leaves this much of the stack without a write before it
    calls. The witness refuses more than 4,088 bytes, see forged.c. One word more
    is what this test exists for: it has to see that write land under the guard.
@@ -239,6 +252,10 @@ int main(void) {
   for (unsigned names = 300; names < 332; names++)
     frames(names, 28, 1, names % 2);
   frames(380, 28, 3, true);
+  static const unsigned sizes[] = {1, 9, 500, 1015, 2040, 4080};
+  for (unsigned k = 0; k < sizeof sizes / sizeof *sizes; k++)
+    for (unsigned n = 0; n < (k < 2 ? 4u : 16u); n++)
+      arrays(sizes[k] + n, n % 2);
   /* The largest that may stay without a write occurs, and nothing larger. */
   REQUIRE(tails[LARGEST / 8]);
   for (unsigned k = LARGEST / 8 + 1; k <= PAGE / 8; k++)

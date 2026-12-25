@@ -42,17 +42,24 @@ static void *workspace(Work *w) {
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
     size_t n = f->end - f->first, s = f->slot_end - f->slot,
-           b = f->block_end - f->block, row = b * ((n + s + 63) / 64);
+           b = f->block_end - f->block, v = n + s;
+    /* Whatever is more than one value. */
+    for (unsigned r = f->first; r < f->end; r++)
+      if (p->ins[r].type > BOOL)
+        v += parts_of(w, p->ins[r].type) - 1;
+    for (unsigned r = f->slot; r < f->slot_end; r++)
+      v += parts_of(w, p->slots[r]) - 1;
+    size_t row = b * ((v + 63) / 64);
     registers = n > registers ? n : registers;
     slots = s > slots ? s : slots;
-    values = n + s > values ? n + s : values;
+    values = v > values ? v : values;
     blocks = b > blocks ? b : blocks;
     rows = row > rows ? row : rows;
   }
   enum { BY_VALUE = 13 };
-  size_t words = BY_VALUE * values + slots + (registers + 1) +
-                 (2 * registers + 3) + 2 * (blocks + 1);
-  /* The limits of a function keep this below 16 MiB. */
+  size_t words = BY_VALUE * values + 2 * slots + 2 * registers +
+                 (registers + 1) + (2 * registers + 3) + 2 * (blocks + 1);
+  /* Validation bounds the leaves of all structs, so this stays below 32 MiB. */
   uint64_t *space = malloc(2 * rows * sizeof(uint64_t) +
                            words * sizeof(uint32_t) + values + 1);
   if (!space)
@@ -66,7 +73,10 @@ static void *workspace(Work *w) {
   for (unsigned k = 0; k < BY_VALUE; k++, at += values)
     *by_value[k] = at;
   w->seen = at;
-  w->calls = w->seen + slots;
+  w->slot_base = w->seen + slots;
+  w->base = w->slot_base + slots;
+  w->extent = w->base + registers;
+  w->calls = w->extent + registers;
   w->head = w->calls + registers + 1;
   w->nest = w->head + 2 * registers + 3;
   w->offset = w->nest + blocks + 1;
@@ -82,7 +92,7 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
   begin(o, STAGE_ANALYZE);
   analyze(w, k);
   begin(o, STAGE_ALLOCATE);
-  allocate(w, &x64_registers);
+  allocate(w, w->stateful ? &x64_fewer_registers : &x64_registers);
   begin(o, STAGE_SELECT);
   if (!x64_select(s, w)) {
     e->code = 505;
@@ -127,11 +137,12 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
     c->text[c->size++] = FILL;
   return true;
 }
-static bool finish(const IR *p, Code *c, Object *out, Observer *o, Error *e) {
+static bool finish(const Work *w, Code *c, Object *out, Observer *o, Error *e) {
+  const IR *p = w->p;
   Text t = {
       .start = c->start, .end = c->end, .nf = p->nf, .main_id = p->main_id};
   begin(o, STAGE_OBJECT);
-  if (!x64_runtime(c, p->main_id, &t.entry, &t.trap))
+  if (!x64_runtime(c, w->stateful, p->main_id, &t.entry, t.routine))
     return false;
   t.text = c->text;
   t.size = c->size;
@@ -163,10 +174,10 @@ bool emit_observed(const Program *program, const Target *target, Object *out,
     return false;
   Layout layout;
   layout_all(p, &layout);
-  Work w = {.p = p, .layout = &layout};
+  Work w = {.p = p, .layout = &layout, .stateful = allocates(p)};
   Code c = {0};
   void *space = workspace(&w);
-  Selection *s = selection_open(p);
+  Selection *s = selection_open(&w);
   Witness *witness = witness_open(p, &layout);
   c.start = malloc(2 * (size_t)p->nf * sizeof *c.start);
   /* Both parts of `c` exist from here on, though the first functions may add no
@@ -176,7 +187,7 @@ bool emit_observed(const Program *program, const Target *target, Object *out,
     c.end = c.start + p->nf;
   for (unsigned k = 0; ok && k < p->nf; k++)
     ok = function(&w, s, witness, &c, k, o, e);
-  ok = ok && finish(p, &c, out, o, e);
+  ok = ok && finish(&w, &c, out, o, e);
   begin(o, STAGES);
   if (!ok) {
     free(out->bytes);

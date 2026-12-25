@@ -34,7 +34,9 @@ typedef enum {
   T_BYTE, /* a condition in the low byte, and anything above it */
   T_ZERO, /* + bytes kept: extended with zeros */
   T_EXTEND = T_ZERO + 8, /* + bytes kept: extended with the sign */
-  T_IS = T_EXTEND + 8,   /* + a Condition */
+  T_AT = T_EXTEND + 8,   /* + the logarithm of the scale: an address, that is
+                            a + b * scale + value */
+  T_IS = T_AT + 4,       /* + a Condition */
   T_KINDS = T_IS + 16
 } TermKind;
 /* Each is even. The odd number after it is its negation. */
@@ -49,7 +51,15 @@ typedef enum {
   IS_MUL_OVER = 14
 } Condition;
 /* What a name stands for. */
-enum { NAME_VALUE = 1, NAME_RESULT, NAME_SAVED };
+enum {
+  NAME_VALUE = 1,
+  NAME_RESULT,
+  NAME_SAVED,
+  NAME_WORD,    /* of an array that is being copied */
+  NAME_ADDRESS, /* from here on addresses, of a value */
+  NAME_MADE,    /* of a result */
+  NAME_AREA     /* of an array in the frame */
+};
 typedef struct {
   uint32_t kind;
   Term a, b, next;
@@ -75,6 +85,20 @@ Term t_truth(Terms *, Term);
 static inline bool is_constant(const Terms *t, Term x) {
   return x && t->node[x].kind == T_CONSTANT;
 }
+/* An address is a name or made from one by t_at, and nothing else is. No other
+   term may be made from one: that is what keeps numbers and addresses apart. */
+static inline bool is_address(const Terms *t, Term x) {
+  if (!x)
+    return false;
+  const Node *n = &t->node[x];
+  return (n->kind >= T_AT && n->kind < T_IS) ||
+         (n->kind == T_NAME && n->value >> 32 >= NAME_ADDRESS);
+}
+/* base + index * scale + distance. No index is 0, and one that is known becomes
+   a part of the distance. */
+Term t_at(Terms *, Term base, Term index, unsigned scale, uint64_t distance);
+/* Whether a condition of order is false whatever the values are. */
+bool t_never(const Terms *, Term condition);
 static inline bool is_condition(const Terms *t, Term x) {
   return x && t->node[x].kind >= T_IS;
 }

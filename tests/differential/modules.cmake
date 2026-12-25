@@ -54,14 +54,17 @@ foreach(case "abc|abc|1" "abc|ab|1" "abc||1" "||1" "|a|0" "ab|abc|0" "abc|abd|0"
 endforeach()
 file(WRITE "${dir}/main.ery" "import text\nfn main()->u64{let mut sum=0\n${calls}sum}\n")
 compare("${dir}/main.ery" "${expected}")
-# The scalar profile refuses it, and builds nothing by another way.
-if(direct)
-  expect(1 "E504" build "${dir}/main.ery" --backend native --target x86_64-linux
-    --out "${dir}/program")
-  if(EXISTS "${dir}/program")
-    message(FATAL_ERROR "a refused program was built")
+# A native program of several modules, with storage and with a trap in one.
+function(directly status result)
+  if(direct)
+    file(REMOVE "${dir}/program")
+    expect(0 "^$" build "${dir}/main.ery" --backend native --target x86_64-linux
+      --out "${dir}/program")
+    run_native("${dir}/program" ${status} "${result}")
+    file(REMOVE "${dir}/program")
   endif()
-endif()
+endfunction()
+directly(0 "${expected}")
 
 # A trap inside an imported module names it, in both engines.
 program(trap)
@@ -76,6 +79,7 @@ if(native)
   expect(0 "^$" build "${dir}/main.ery" --backend c --out "${dir}/program")
   run_native("${dir}/program" 1 "E401 ${start} ${end} m0")
 endif()
+directly(1 "E401 ${start} ${end} m0")
 # The same through the runtime, which reports a buffer budget.
 program(budget)
 file(WRITE "${dir}/part.ery" "pub fn big(n:u64)->u64{let a=own(n) len(a)}\n")
@@ -89,6 +93,9 @@ if(native)
   if(NOT rc STREQUAL "1" OR NOT got MATCHES "^E405 [0-9]+ [0-9]+ m0\n$")
     message(FATAL_ERROR "budget trap: ${rc} ${got}")
   endif()
+  string(STRIP "${got}" got)
+  file(REMOVE "${dir}/program")
+  directly(1 "${got}")
 endif()
 
 # The C of a program of several modules is clean, well defined when optimized,

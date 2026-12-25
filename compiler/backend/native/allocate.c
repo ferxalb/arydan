@@ -79,32 +79,91 @@ static void place(Scan *s, uint32_t v) {
   if (least != v)
     take(s, v, from);
 }
-/* Registers that save a move: the one of the first operand, and the one where
-   a call wants its argument. */
+/* Registers that save a move: the one of the first operand, the one a value is
+   copied from, and the one where a call wants its argument. */
+static void prefer(Work *w, uint32_t to, uint32_t of) {
+  if (to != of && !w->near[to])
+    w->near[to] = of + 1;
+}
+static void wish(Work *w, const Registers *r, unsigned word, uint32_t v) {
+  if (word < r->narguments)
+    w->hint[owner(w, v)] = r->argument[word] + 1u;
+}
 static void wishes(Work *w, const Registers *r) {
   const Function *f = w->f;
+  unsigned word = 0;
+  Copy c[COPIES];
   for (unsigned k = f->first; k < f->end; k++) {
     const Inst *i = &w->p->ins[k];
-    uint32_t v = k - f->first;
-    if (i->op == CALL) {
-      for (unsigned n = 0; n < i->n && n < r->narguments; n++)
-        w->hint[owner(w, i->arg[n] - f->first)] = r->argument[n] + 1u;
-      continue;
+    uint32_t v = value_of(w, k);
+    switch (i->op) {
+    case CALL: {
+      Range a[READS];
+      unsigned n = reads_of(w, k, a), at = 0;
+      for (unsigned j = 0; j < n; j++)
+        for (uint32_t part = 0; part < a[j].n; part++)
+          wish(w, r, at++, a[j].first + part);
+      break;
     }
-    if (i->op == PARAM && v < r->narguments && !w->hint[v])
-      w->hint[v] = r->argument[v] + 1u;
-    uint32_t to = owner(w, v), of;
-    if (i->op == LOAD)
-      of = w->registers + i->target - f->slot;
-    else if (i->n)
-      of = owner(w, i->arg[0] - f->first);
-    else
-      continue;
-    if (i->op == STORE)
-      to = w->registers + i->target - f->slot;
-    if (to != of && !w->near[to])
-      w->near[to] = of + 1;
+    case LOAD:
+    case STORE: {
+      bool load = i->op == LOAD;
+      uint32_t slot = w->slot_base[i->target - f->slot],
+               x = load ? v : value_of(w, i->arg[0]);
+      for (unsigned n = parts_of(w, load ? i->type : i->elem); n-- > 0;
+           slot++, x++)
+        if (load)
+          prefer(w, x, slot);
+        else
+          prefer(w, slot, owner(w, x));
+      break;
+    }
+    case PARAM:
+      for (uint32_t part = 0; part < parts_of(w, i->type); part++, word++)
+        if (word < r->narguments && !w->hint[v + part])
+          w->hint[v + part] = r->argument[word] + 1u;
+      break;
+    case ALLOC:
+    case NEW:
+      wish(w, r, 0, value_of(w, i->arg[0]));
+      prefer(w, v + 1, owner(w, value_of(w, i->arg[0])));
+      break;
+    case DROP:
+      wish(w, r, 0, value_of(w, i->arg[0]) + buffer_part(w, i->arg[0], 0));
+      break;
+    case SLICE:
+    case BORROW:
+      prefer(w, v,
+             owner(w, value_of(w, i->arg[0]) +
+                          buffer_part(w, i->arg[0], i->target)));
+      break;
+    default:
+      if (plain(i->op)) {
+        if (i->n)
+          prefer(w, owner(w, v), owner(w, value_of(w, i->arg[0])));
+        break;
+      }
+      for (unsigned n = copies(w, k, c), j = 0; j < n; j++)
+        for (uint32_t part = 0; part < c[j].n; part++)
+          prefer(w, owner(w, c[j].to + part), owner(w, c[j].from + part));
+    }
   }
+}
+/* The arrays of the frame, each in words of its own and one more, so that the
+   address past its last element is its own too, below the words that hold
+   registers of the caller. The place of one is its last word, which has the
+   lowest address. */
+static void areas(Work *w) {
+  w->areas = 0;
+  for (unsigned k = w->f->first; k < w->f->end; k++)
+    if (frame_array(&w->p->ins[k])) {
+      unsigned words = array_words(w, k);
+      w->areas += words + 1;
+      w->place[value_of(w, k)] = PLACE_FRAME + w->saved + w->areas - 1;
+    }
+}
+static unsigned above(unsigned words, unsigned most) {
+  return words > most ? words - most : 0;
 }
 static void frame(Work *w, const Registers *r) {
   bool changed[MACHINE] = {false};
@@ -115,16 +174,21 @@ static void frame(Work *w, const Registers *r) {
   for (unsigned k = 0; k < r->nkept; k++)
     if (changed[r->kept[k]])
       w->pushed[w->saved++] = r->kept[k];
+  areas(w);
   for (uint32_t v = 0; v < w->values; v++)
-    if (w->place[v] == PLACE_FRAME)
-      w->place[v] = PLACE_FRAME + w->saved + w->spills++;
+    if (w->role[v] == ROLE_PLACE && w->place[v] == PLACE_FRAME)
+      w->place[v] = PLACE_FRAME + w->saved + w->areas + w->spills++;
   for (unsigned k = w->f->first; k < w->f->end; k++) {
     const Inst *i = &w->p->ins[k];
-    if (i->op == CALL && i->n > r->narguments &&
-        i->n - r->narguments > w->outgoing)
-      w->outgoing = i->n - r->narguments;
+    if (i->op != CALL)
+      continue;
+    Words n = words_of(w, &w->p->f[i->target]);
+    unsigned in = above(n.arguments, r->narguments),
+             out = above(n.results, r->nresults);
+    in = in > out ? in : out;
+    w->outgoing = in > w->outgoing ? in : w->outgoing;
   }
-  w->frame = w->saved + w->spills + w->outgoing;
+  w->frame = w->saved + w->areas + w->spills + w->outgoing;
   /* With the return address the stack stays aligned to two words. */
   w->frame += w->frame % 2 == 0;
 }
@@ -136,7 +200,7 @@ void allocate(Work *w, const Registers *r) {
   memset(w->near, 0, w->values * sizeof *w->near);
   wishes(w, r);
   /* Values by where they start, the lower numbers first. */
-  uint32_t last = 2 * w->registers + 2;
+  uint32_t last = 2 * w->instructions + 2;
   memset(w->head, 0xff, (last + 1) * sizeof *w->head);
   for (uint32_t v = w->values; v-- > 0;)
     if (w->role[v] == ROLE_PLACE && w->from[v] <= last) {

@@ -356,6 +356,20 @@ static const Forged cases[] = {
      0,
      0,
      22},
+    /* A trap for another condition before the one that is due. */
+    {ratio,
+     false,
+     CODE(DOWN8 "\x48\x85\xff\x74\x12\x48\x85\xf6\x74\x0d" RAX_RDI
+                "\x33\xd2\x48\xf7\xf6" UP8 RET REPORT CALL "\xcc"),
+     {4, 27},
+     1,
+     38,
+     LINK_TRAP,
+     0,
+     {0},
+     0,
+     0,
+     27},
     /* A shift changes the flags. */
     {either,
      false,

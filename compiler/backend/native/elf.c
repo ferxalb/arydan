@@ -55,14 +55,20 @@ static unsigned digits(uint32_t v) {
 }
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_elf(const Text *t, unsigned char **out, size_t *size) {
-  static const char trap[] = "ery_trap", entry[] = "_start", stem[] = "ery_f";
+  static const char *const routines[ROUTINES] = {
+      "ery_trap", "ery_enter", "ery_leave", "ery_alloc", "ery_new", "ery_drop"};
+  static const char entry[] = "_start", stem[] = "ery_f";
   enum { STEM = sizeof stem - 1 };
   /* The text is below 2^28 bytes and every link takes some of it, so no sum
      here comes near 2^64. */
-  uint64_t strings = 1 + sizeof trap + sizeof entry;
+  uint64_t strings = 1 + sizeof entry;
+  uint32_t named = 0; /* routines that this runtime has, the first ones */
+  while (named < ROUTINES && t->routine[named])
+    strings += strlen(routines[named++]) + 1;
   for (uint32_t k = 0; k < t->nf; k++)
     strings += STEM + digits(k) + 1;
-  uint64_t symbols = (uint64_t)t->nf + 3, links = (uint64_t)t->nlinks * RELA;
+  uint64_t symbols = (uint64_t)t->nf + named + 2,
+           links = (uint64_t)t->nlinks * RELA;
   uint64_t text_at = EHDR, links_at = aligned(text_at + t->size),
            symbols_at = aligned(links_at + links),
            strings_at = symbols_at + symbols * SYM,
@@ -95,7 +101,10 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
     const Link *l = &t->links[k];
     put(&o, l->at, 8);
     put(&o, 4, 4); /* R_X86_64_PLT32: the target, less this place */
-    put(&o, l->target == LINK_TRAP ? t->nf + 1 : l->target + 1, 4);
+    put(&o,
+        l->target < t->nf ? l->target + 1
+                          : t->nf + 1 + (UINT32_MAX - l->target),
+        4);
     put(&o, UINT64_MAX - 3, 8); /* and less the 4 bytes of the field */
   }
   o.at = bytes + symbols_at;
@@ -111,10 +120,15 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
       text[name + STEM + d] = (char)('0' + v % 10);
     name += STEM + n + 1;
   }
-  symbol(&o, name, 0x02, t->trap, t->size - t->trap);
-  memcpy(text + name, trap, sizeof trap);
-  name += sizeof trap;
-  symbol(&o, name, 0x12, t->entry, t->trap - t->entry);
+  /* A routine ends where the next one begins, and the last with the text. */
+  for (uint32_t k = 0; k < named; k++) {
+    uint32_t past = k + 1 < named ? t->routine[k + 1] : t->size;
+    size_t n = strlen(routines[k]) + 1;
+    symbol(&o, name, 0x02, t->routine[k], past - t->routine[k]);
+    memcpy(text + name, routines[k], n);
+    name += (uint32_t)n;
+  }
+  symbol(&o, name, 0x12, t->entry, t->routine[ROUTINE_TRAP] - t->entry);
   memcpy(text + name, entry, sizeof entry);
   memcpy(bytes + names_at, names, sizeof names);
   o.at = bytes + table_at;

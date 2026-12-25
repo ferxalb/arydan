@@ -1,0 +1,33 @@
+fn turn(text: mut u8[]) -> u64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < len(text) {
+        let c = text[i]
+        if c >= 97u8 {
+            if c <= 122u8 { text[i] = c - 32u8 }
+        } else {
+            if c >= 65u8 { if c <= 90u8 { text[i] = c + 32u8 } }
+        }
+        sum = sum + cast(u64, c)
+        i = i + 1
+    }
+    sum
+}
+fn kernel(n: u64, seed: u64) -> u64 {
+    let mut text = own(u8, 65536)
+    let mut i = 0
+    while i < len(text) {
+        text[i] = cast(u8, 32 + i * seed % 95)
+        i = i + 1
+    }
+    let mut total = 0
+    let mut round = 0
+    while round < n {
+        total = (total + turn(text[..])) % 1000000007
+        round = round + 1
+    }
+    total
+}
+fn main() -> u64 {
+    kernel(2, 1)
+}

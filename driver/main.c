@@ -116,7 +116,7 @@ static int execute(const Program *p, const char *cmd, const Build *b,
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.7.1");
+    puts("erydan 0.8.0");
     return 0;
   }
   Build how = {.level = "-O2"};

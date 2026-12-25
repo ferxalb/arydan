@@ -52,4 +52,4 @@ It stays because include/erydan/ery.h has declared it since version 0.5. No comm
 
 ## The other backend
 
-[Native backend](native.md) describes the emitter of machine code for scalar programs. It shares nothing with this one but EryIR.
+[Native backend](native.md) describes the emitter of machine code. It shares nothing with this one but EryIR.

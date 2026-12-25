@@ -2,6 +2,7 @@
    backend in turn. Every failure must be reported as such and release what was
    already taken. Needs a linker with --wrap. */
 #include "ir/internal.h"
+#include "once.h"
 #include <stdlib.h>
 #include <string.h>
 #define REQUIRE(x)                                                             \
@@ -60,9 +61,10 @@ static unsigned emitted(const Program *p) {
   for (unsigned k = 1;; k++) {
     Object o;
     countdown = k;
-    bool ok = emit_native(p, find_target("x86_64-linux"), &o, &e);
+    bool ok = emit_once(p, find_target("x86_64-linux"), &o, &e);
     REQUIRE(k < 64);
     if (ok) {
+      REQUIRE(countdown); /* nothing failed that was tried again */
       REQUIRE(outstanding == before + 1);
       free_object(&o);
       break;
@@ -236,11 +238,12 @@ static void contextual(void) {
 static void direct(void) {
   static char s[60000];
   size_t n = 0;
-  /* Enough code for the text and the list of calls to grow more than once. */
+  /* Enough code for the text and the list of calls to grow more than once. Each
+     function leaves out the second check of a division by 0. */
   for (unsigned k = 0; k < 60; k++)
     n += (size_t)snprintf(s + n, sizeof s - n,
                           "fn f%u(a:u64,b:u8)->u64{let c=a+3 let d=c*a "
-                          "let e=b/7u8 d-a+cast(u64,e)+(a<<2)+(d%%9)}\n",
+                          "let e=b/7u8 d/c+d%%c+cast(u64,e)+(a<<2)+(d%%9)}\n",
                           k);
   n += (size_t)snprintf(s + n, sizeof s - n, "fn main()->u64{let mut t=0 ");
   for (unsigned k = 0; k < 60; k++)

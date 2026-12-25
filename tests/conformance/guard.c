@@ -6,6 +6,7 @@
 /* For the registers in a signal context. */
 #define _GNU_SOURCE
 #include "../differential/run.h"
+#include "once.h"
 #include <stdio.h>
 #if !RUNS_NATIVE
 int main(void) {
@@ -151,7 +152,7 @@ static void load(void) {
   Program *p = compile((const unsigned char *)text, length, &e);
   if (!p)
     fprintf(stderr, "E%u %u %u: %s\n", e.code, e.at.start, e.at.end, e.message);
-  REQUIRE(p && emit_native(p, find_target("x86_64-linux"), &o, &e));
+  REQUIRE(p && emit_once(p, find_target("x86_64-linux"), &o, &e));
   REQUIRE(run_load(&loaded, &o, NULL, 0));
   free_object(&o);
   release(p);
@@ -359,6 +360,8 @@ static void grow(void *context, unsigned function, Claim *c) {
   if (c->words)
     memcpy(grown.live, c->live, (size_t)c->blocks * c->words * sizeof *c->live);
   grown.claim = *c;
+  /* The workspace that these belong to is gone when the claim is read. */
+  REQUIRE(!c->omit && !c->known && !c->nfacts);
   grown.claim.code = grown.code;
   grown.claim.size = c->size + moved;
   grown.claim.links = grown.link;

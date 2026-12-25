@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.8.0 LANGUAGES C)
+project(erydan VERSION 0.8.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -33,13 +33,18 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   interpreter/eval.c interpreter/owning.c compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/x64.c
-  compiler/backend/check/decode.c compiler/backend/check/term.c
+  compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
+  compiler/backend/check/term.c
   compiler/backend/check/machine.c compiler/backend/check/memory.c
   compiler/backend/check/storage.c compiler/backend/check/lifetime.c
+  compiler/backend/check/together.c compiler/backend/check/facts.c
   compiler/backend/check/parts.c compiler/backend/check/digest.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
-  compiler/backend/native/parts.c compiler/backend/native/live.c
+  compiler/backend/native/reciprocal.c
+  compiler/backend/native/parts.c compiler/backend/native/orders.c
+  compiler/backend/native/facts.c compiler/backend/native/carry.c
+  compiler/backend/native/live.c
   compiler/backend/native/allocate.c
   compiler/backend/native/x64/storage.c compiler/backend/native/x64/call.c
   compiler/backend/native/x64/memory.c
@@ -67,6 +72,11 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
 endif()
 include(CTest)
 if(BUILD_TESTING)
+  # For tests of native code.
+  add_library(once STATIC tests/conformance/once.c)
+  target_link_libraries(once PUBLIC ery)
+  target_include_directories(once PRIVATE compiler)
+
   add_executable(core_test tests/conformance/core.c)
   target_link_libraries(core_test PRIVATE ery)
   target_include_directories(core_test PRIVATE compiler)
@@ -105,11 +115,21 @@ if(BUILD_TESTING)
   add_test(NAME separate COMMAND separate_test 100000)
   set_tests_properties(separate PROPERTIES TIMEOUT 120)
   add_executable(native_test tests/conformance/native.c)
-  target_link_libraries(native_test PRIVATE ery)
+  target_link_libraries(native_test PRIVATE once ery)
   target_include_directories(native_test PRIVATE compiler)
   add_test(NAME native_code COMMAND native_test)
+  add_executable(reciprocal_test tests/conformance/reciprocal.c)
+  target_link_libraries(reciprocal_test PRIVATE once ery)
+  target_include_directories(reciprocal_test PRIVATE compiler)
+  add_test(NAME reciprocal COMMAND reciprocal_test)
+  set_tests_properties(reciprocal PROPERTIES TIMEOUT 120)
+  add_executable(facts_test tests/conformance/facts.c)
+  target_link_libraries(facts_test PRIVATE once ery)
+  target_include_directories(facts_test PRIVATE compiler)
+  add_test(NAME facts COMMAND facts_test)
+  set_tests_properties(facts PROPERTIES TIMEOUT 120)
   add_executable(witness_test tests/conformance/witness.c)
-  target_link_libraries(witness_test PRIVATE ery)
+  target_link_libraries(witness_test PRIVATE once ery)
   target_include_directories(witness_test PRIVATE compiler)
   add_test(NAME witness COMMAND witness_test)
   add_executable(forged_test tests/conformance/forged.c)
@@ -126,23 +146,35 @@ if(BUILD_TESTING)
   add_test(NAME reach COMMAND reach_test)
   set_tests_properties(reach PROPERTIES TIMEOUT 60)
   add_executable(heap_test tests/conformance/heap.c)
-  target_link_libraries(heap_test PRIVATE ery)
+  target_link_libraries(heap_test PRIVATE once ery)
   target_include_directories(heap_test PRIVATE compiler)
   add_test(NAME heap COMMAND heap_test)
   set_tests_properties(heap PROPERTIES TIMEOUT 120)
+  add_executable(runtime_test tests/conformance/runtime.c tests/conformance/world.c
+    tests/conformance/excused.c tests/conformance/emulate.c)
+  target_link_libraries(runtime_test PRIVATE ery)
+  target_include_directories(runtime_test PRIVATE compiler)
+  set(parts 4)
+  if(SANITIZE) # every sixth instruction: the rest shows nothing new of the test itself
+    set(parts 24)
+  endif()
+  foreach(shard RANGE 3)
+    add_test(NAME runtime_${shard} COMMAND runtime_test ${shard} ${parts})
+    set_tests_properties(runtime_${shard} PROPERTIES TIMEOUT 170)
+  endforeach()
   add_executable(abi_test tests/conformance/abi.c)
-  target_link_libraries(abi_test PRIVATE ery)
+  target_link_libraries(abi_test PRIVATE once ery)
   add_test(NAME abi COMMAND abi_test)
   set_tests_properties(abi PROPERTIES TIMEOUT 120)
   add_executable(guard_test tests/conformance/guard.c)
-  target_link_libraries(guard_test PRIVATE ery)
+  target_link_libraries(guard_test PRIVATE once ery)
   target_include_directories(guard_test PRIVATE compiler)
   add_test(NAME guard COMMAND guard_test)
   set_tests_properties(guard PROPERTIES TIMEOUT 60)
   set_tests_properties(native_code witness PROPERTIES TIMEOUT 170)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(oom_test tests/conformance/oom.c)
-    target_link_libraries(oom_test PRIVATE ery
+    target_link_libraries(oom_test PRIVATE once ery
       "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
     target_include_directories(oom_test PRIVATE compiler)
     add_test(NAME oom COMMAND oom_test)
@@ -158,11 +190,11 @@ if(BUILD_TESTING)
   add_test(NAME infer COMMAND infer_test ${annotated})
   set_tests_properties(infer PROPERTIES TIMEOUT 120)
   add_executable(context_test tests/conformance/context.c)
-  target_link_libraries(context_test PRIVATE ery)
+  target_link_libraries(context_test PRIVATE once ery)
   target_include_directories(context_test PRIVATE compiler)
   add_test(NAME context COMMAND context_test)
   add_executable(whole_test tests/conformance/whole.c)
-  target_link_libraries(whole_test PRIVATE ery)
+  target_link_libraries(whole_test PRIVATE once ery)
   target_include_directories(whole_test PRIVATE compiler)
   add_test(NAME whole COMMAND whole_test)
   set_tests_properties(context whole PROPERTIES TIMEOUT 120)
@@ -207,7 +239,7 @@ if(BUILD_TESTING)
       HOST_CC="$<TARGET_FILE:driver_test>" TOOL_DEADLINE_MS=1000)
     if(direct)
       add_executable(mutant_test tests/conformance/mutant.c)
-      target_link_libraries(mutant_test PRIVATE ery)
+      target_link_libraries(mutant_test PRIVATE once ery)
       target_include_directories(mutant_test PRIVATE compiler)
       foreach(part files types owners)
         add_test(NAME mutants_${part} COMMAND mutant_test $<TARGET_FILE:erydan>
@@ -244,7 +276,7 @@ if(BUILD_TESTING)
     -P ${PROJECT_SOURCE_DIR}/tests/differential/modules.cmake)
   set_tests_properties(modules_native PROPERTIES TIMEOUT 170)
   add_executable(memory_generated tests/differential/memory.c)
-  target_link_libraries(memory_generated PRIVATE ery)
+  target_link_libraries(memory_generated PRIVATE once ery)
   target_include_directories(memory_generated PRIVATE compiler)
   add_test(NAME memory_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Dtool=$<TARGET_FILE:generated_tool> -Dgenerator=$<TARGET_FILE:memory_generated>
@@ -253,7 +285,7 @@ if(BUILD_TESTING)
     -P ${PROJECT_SOURCE_DIR}/tests/differential/memory.cmake)
   set_tests_properties(memory_native PROPERTIES TIMEOUT 170)
   add_executable(resource_generated tests/differential/resource.c)
-  target_link_libraries(resource_generated PRIVATE ery)
+  target_link_libraries(resource_generated PRIVATE once ery)
   target_include_directories(resource_generated PRIVATE compiler)
   add_test(NAME resource_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Dtool=$<TARGET_FILE:generated_tool> -Dgenerator=$<TARGET_FILE:resource_generated>
@@ -262,7 +294,7 @@ if(BUILD_TESTING)
     -P ${PROJECT_SOURCE_DIR}/tests/differential/resource.cmake)
   set_tests_properties(resource_native PROPERTIES TIMEOUT 170)
   add_executable(compose_generated tests/differential/compose.c tests/differential/composed.c)
-  target_link_libraries(compose_generated PRIVATE ery)
+  target_link_libraries(compose_generated PRIVATE once ery)
   target_include_directories(compose_generated PRIVATE compiler)
   add_test(NAME compose_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Dtool=$<TARGET_FILE:generated_tool> -Dgenerator=$<TARGET_FILE:compose_generated>
@@ -272,7 +304,7 @@ if(BUILD_TESTING)
   set_tests_properties(compose_native PROPERTIES TIMEOUT 170)
   add_executable(typed_generated tests/differential/typed.c tests/differential/typed_program.c
     tests/differential/typed_run.c tests/differential/typed_pairs.c)
-  target_link_libraries(typed_generated PRIVATE ery)
+  target_link_libraries(typed_generated PRIVATE once ery)
   add_executable(typed_reference tests/differential/reference.c)
   add_test(NAME typed_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Dtool=$<TARGET_FILE:typed_generated> -Demit=$<TARGET_FILE:generated_tool>
@@ -280,13 +312,14 @@ if(BUILD_TESTING)
     -Dnative=${native} -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict}
     "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/typed.cmake)
-  set_tests_properties(typed_native PROPERTIES TIMEOUT 170)
+  add_test(NAME typed_programs COMMAND typed_generated . 10000 0 10000 0)
+  set_tests_properties(typed_native typed_programs PROPERTIES TIMEOUT 170)
   add_test(NAME direct COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${direct}
     -P ${PROJECT_SOURCE_DIR}/tests/differential/direct.cmake)
   set_tests_properties(direct PROPERTIES TIMEOUT 120)
   add_executable(scalar_generated tests/differential/scalar.c)
-  target_link_libraries(scalar_generated PRIVATE ery)
+  target_link_libraries(scalar_generated PRIVATE once ery)
   # Sanitizers slow the generator, the C and the builds, so they get a part.
   if(SANITIZE)
     set(scalar_programs 20000)

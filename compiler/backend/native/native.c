@@ -56,39 +56,56 @@ static void *workspace(Work *w) {
     blocks = b > blocks ? b : blocks;
     rows = row > rows ? row : rows;
   }
-  enum { BY_VALUE = 13 };
-  size_t words = BY_VALUE * values + 2 * slots + 2 * registers +
-                 (registers + 1) + (2 * registers + 3) + 2 * (blocks + 1);
-  /* Validation bounds the leaves of all structs, so this stays below 32 MiB. */
-  uint64_t *space = malloc(2 * rows * sizeof(uint64_t) +
-                           words * sizeof(uint32_t) + values + 1);
+  enum { BY_VALUE = 14 };
+  size_t words = BY_VALUE * values + 2 * slots + 3 * registers +
+                 (registers + 1) + (2 * registers + 3) + 2 * (blocks + 1),
+         facts = blocks * FACTS * sizeof(Fact);
+  /* Validation bounds the leaves of all structs, so this stays below 48 MiB. */
+  uint64_t *space = malloc(
+      4 * rows * sizeof(uint64_t) + facts + inference_size(values, blocks) +
+      words * sizeof(uint32_t) + 3 * values + registers + 1);
   if (!space)
     return NULL;
   w->live = space;
-  w->kill = space + rows;
-  uint32_t *at = (uint32_t *)(void *)(w->kill + rows);
-  uint32_t **by_value[BY_VALUE] = {
-      &w->uses,   &w->last,  &w->home, &w->same, &w->dense, &w->from,  &w->to,
-      &w->weight, &w->place, &w->hint, &w->near, &w->next,  &w->global};
+  w->kill = w->live + rows;
+  w->known = w->kill + rows;
+  w->made = w->known + rows;
+  unsigned char *next = (unsigned char *)(w->made + rows);
+  w->fact = (Fact *)(void *)next;
+  next += facts;
+  w->inference = inference_at(next, values, blocks);
+  next += inference_size(values, blocks);
+  uint32_t *at = (uint32_t *)(void *)next;
+  uint32_t **by_value[BY_VALUE] = {&w->uses,   &w->last, &w->home, &w->same,
+                                   &w->dense,  &w->from, &w->to,   &w->weight,
+                                   &w->place,  &w->hint, &w->near, &w->next,
+                                   &w->global, &w->alias};
   for (unsigned k = 0; k < BY_VALUE; k++, at += values)
     *by_value[k] = at;
   w->seen = at;
   w->slot_base = w->seen + slots;
   w->base = w->slot_base + slots;
   w->extent = w->base + registers;
-  w->calls = w->extent + registers;
+  w->partner = w->extent + registers;
+  w->calls = w->partner + registers;
   w->head = w->calls + registers + 1;
   w->nest = w->head + 2 * registers + 3;
   w->offset = w->nest + blocks + 1;
   w->role = (unsigned char *)(w->offset + blocks + 1);
+  w->crosses = w->role + values;
+  w->spoken = w->crosses + values;
+  w->omit = w->spoken + values;
   return space;
 }
 static void begin(const Observer *o, Stage stage) {
   if (o && o->begin)
     o->begin(o->context, stage);
 }
-static bool function(Work *w, Selection *s, Witness *witness, Code *c,
-                     unsigned k, Observer *o, Error *e) {
+/* Makes the code of a function and has it checked. `refused` says whether it
+   was the witness that did not accept it, and not a want of memory or room. */
+static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
+                    unsigned k, Observer *o, Error *e, bool *refused) {
+  *refused = false;
   begin(o, STAGE_ANALYZE);
   analyze(w, k);
   begin(o, STAGE_ALLOCATE);
@@ -117,7 +134,11 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
                  .global = w->global,
                  .nglobal = w->nglobal,
                  .live = w->live,
-                 .words = w->words};
+                 .words = w->words,
+                 .known = w->leaves_out && w->speaks ? w->known : NULL,
+                 .omit = w->leaves_out ? w->omit : NULL,
+                 .facts = w->fact,
+                 .nfacts = w->nfacts};
   if (o) {
     for (unsigned v = 0; v < w->values; v++)
       o->values += w->role[v] == ROLE_PLACE;
@@ -128,8 +149,7 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
   if (!witness_function(witness, k, &claim)) {
     if (o)
       o->reason = witness_reason(witness);
-    *e = (Error){505, w->f->name, "native code failed its independent check",
-                 w->f->module};
+    *refused = true;
     return false;
   }
   for (uint32_t n = first; n < c->nlinks; n++)
@@ -138,6 +158,30 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
   while (c->size % ALIGN) /* there is room: see code_reserve */
     c->text[c->size++] = FILL;
   return true;
+}
+/* What is left out has to be shown by the witness alone. Where it does not find
+   the reasons that the generator had, the function gets every check instead,
+   and that code is checked in the same way. There is no third attempt. */
+static bool function(Work *w, Selection *s, Witness *witness, Code *c,
+                     unsigned k, Observer *o, Error *e) {
+  uint32_t size = c->size, nlinks = c->nlinks;
+  bool refused;
+  w->every_check = false;
+  if (attempt(w, s, witness, c, k, o, e, &refused))
+    return true;
+  if (refused && w->leaves_out) {
+    c->size = size;
+    c->nlinks = nlinks;
+    if (o)
+      o->repeated++;
+    w->every_check = true;
+    if (attempt(w, s, witness, c, k, o, e, &refused))
+      return true;
+  }
+  if (refused)
+    *e = (Error){505, w->f->name, "native code failed its independent check",
+                 w->f->module};
+  return false;
 }
 static bool finish(const Work *w, Code *c, Object *out, Observer *o, Error *e) {
   const IR *p = w->p;

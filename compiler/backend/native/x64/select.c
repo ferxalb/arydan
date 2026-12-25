@@ -1,6 +1,7 @@
 /* EryIR to x86-64, one instruction at a time, with every place already known.
    An operation works in the register that is to hold its result, or in rax if
    that is a frame word or still holds an operand. */
+#include "backend/native/reciprocal.h"
 #include "backend/native/x64/build.h"
 #include <stdlib.h>
 static const unsigned char scratch[] = {RSI, RDI, R8, R9, R10, R11},
@@ -38,10 +39,11 @@ Selection *selection_open(Work *w) {
   }
   traps *= TRAPS_EACH;
   labels += traps + 2;
+  enum { LONGEST = 15 }; /* bytes of an instruction */
   size_t head = (sizeof(Selection) + 15) & ~(size_t)15;
   unsigned char *at =
       malloc(head + code * sizeof(Machine) + traps * sizeof(struct TrapSite) +
-             labels * sizeof(uint32_t));
+             labels * sizeof(uint32_t) + code * LONGEST);
   if (!at)
     return NULL;
   Selection *s = (Selection *)(void *)at;
@@ -51,6 +53,7 @@ Selection *selection_open(Work *w) {
   s->trap_room = (uint32_t)traps;
   s->trap = (struct TrapSite *)(void *)(s->code + code);
   s->label = (uint32_t *)(void *)(s->trap + traps);
+  s->draft = (unsigned char *)(s->label + labels);
   return s;
 }
 void selection_close(Selection *s) { free(s); }
@@ -70,7 +73,8 @@ static bool commutes(unsigned op) {
 static void arithmetic(Selection *s, const Inst *i, unsigned at) {
   unsigned x = i->arg[0], y = i->arg[1], bytes = type_bytes(i->type);
   bool sign = is_signed(i->type),
-       checked = i->op == ADD || i->op == SUB || i->op == MUL;
+       checked = (i->op == ADD || i->op == SUB || i->op == MUL) &&
+                 !leaves(s->w, at, OMIT_FIRST);
   Operand to = result(s, at);
   if (commutes(i->op) &&
       (value(s, x).kind == NUMBER || same_operand(to, value(s, y)))) {
@@ -78,7 +82,7 @@ static void arithmetic(Selection *s, const Inst *i, unsigned at) {
     x = y;
     y = swap;
   }
-  if (i->op == MUL && i->type == U64) {
+  if (i->op == MUL && i->type == U64 && checked) {
     /* Only the one-operand form tells whether the upper half is used. */
     Operand b = held(s, y, RCX);
     move(s, reg(RAX), value(s, x));
@@ -107,43 +111,11 @@ static void arithmetic(Selection *s, const Inst *i, unsigned at) {
     extend(s, r, r, i->type);
   move(s, to, r);
 }
-/* Whether multiplying by m and dropping 64 + *s bits divides by d. The witness
-   finds d again from m and s and proves it. */
-static bool reciprocal(uint64_t d, uint64_t *m, unsigned *s) {
-  /* The smallest s with 2^s >= d leaves m in 64 bits only if rounding up costs
-     no 65th bit. Try the shift below it, for which m has its top bit set. */
-  unsigned k = 0;
-  while (k < 63 && UINT64_C(2) << k < d)
-    k++;
-  if (!k)
-    return false;
-  /* m = 2^(64+k) / d rounded up, by long division. 2^k is below d, so 64 bits
-     of the quotient are left, which are two digits if d fits in 32. */
-  uint64_t rest = UINT64_C(1) << k, q = 0;
-  for (unsigned n = 0; d <= UINT32_MAX && n < 2; n++) {
-    rest <<= 32;
-    q = q << 32 | rest / d;
-    rest %= d;
-  }
-  for (unsigned n = 0; d > UINT32_MAX && n < 64; n++) {
-    uint64_t top = rest >> 63;
-    rest <<= 1;
-    q <<= 1;
-    if (top || rest >= d) {
-      rest -= d;
-      q |= 1;
-    }
-  }
-  if (!rest || d - rest > UINT64_C(1) << k)
-    return false;
-  *m = q + 1;
-  *s = k;
-  return *m >> 63;
-}
-/* Unsigned division by a constant that is not 0. */
-static bool by_constant(Selection *s, const Inst *i, Operand to, uint64_t d) {
+/* Unsigned division by a constant that is not 0. `rest` is where the rest goes
+   as well if `both` are wanted, and then `to` is for the quotient. */
+static bool by_constant(Selection *s, const Inst *i, Operand to, uint64_t d,
+                        bool both, Operand rest) {
   unsigned x = i->arg[0], k = 0;
-  uint64_t m;
   if (d < 2)
     return false;
   if (!(d & (d - 1))) {
@@ -165,20 +137,41 @@ static bool by_constant(Selection *s, const Inst *i, Operand to, uint64_t d) {
     move(s, to, r);
     return true;
   }
-  if (!reciprocal(d, &m, &k) || (i->op == REM && !encodes(d)))
+  /* A constant dividend that needs a register would take the one that the
+     divisor may need below. */
+  Operand a = value(s, x);
+  Reciprocal by;
+  if (a.kind == NUMBER || !reciprocal(64, d, &by))
     return false;
-  Operand a = held(s, x, RCX);
-  two(s, M_MOV, reg(RAX), number(m));
+  two(s, M_MOV, reg(RAX), number(by.multiplier));
   one(s, M_MUL, a);
-  two(s, M_SHR, reg(RDX), number(k));
-  if (i->op == REM) {
+  if (by.extra) {
+    /* The upper half of a product with 2^64 more is that much more by x, and
+       half of the sum always fits: h + (x - h) / 2. */
+    move(s, reg(RAX), a);
+    two(s, M_SUB, reg(RAX), reg(RDX));
+    two(s, M_SHR, reg(RAX), number(1));
+    two(s, M_ADD, reg(RDX), reg(RAX));
+    by.shift--;
+  }
+  two(s, M_SHR, reg(RDX), number(by.shift));
+  if (both) /* the places may be those of the dividend: rcx has it later */
+    two(s, M_MOV, reg(RAX), reg(RDX));
+  if (i->op == REM || both) {
     /* x - x / d * d */
-    put(s,
-        (Machine){.op = M_IMUL3, .to = reg(RDX), .from = reg(RDX), .value = d});
-    Operand r = workplace(to, reg(RAX));
+    if (encodes(d))
+      put(s, (Machine){
+                 .op = M_IMUL3, .to = reg(RDX), .from = reg(RDX), .value = d});
+    else {
+      two(s, M_MOV, reg(RCX), number(d));
+      two(s, M_IMUL, reg(RDX), reg(RCX));
+    }
+    Operand r = both ? reg(RCX) : workplace(to, reg(RAX));
     move(s, r, a);
     two(s, M_SUB, r, reg(RDX));
-    move(s, to, r);
+    if (both)
+      move(s, to, reg(RAX));
+    move(s, both ? rest : to, r);
   } else
     move(s, to, reg(RDX));
   return true;
@@ -191,13 +184,18 @@ static void compare_zero(Selection *s, Operand o) {
 }
 static void division(Selection *s, const Inst *i, unsigned at) {
   bool sign = is_signed(i->type);
-  Operand to = result(s, at), b = value(s, i->arg[1]);
+  uint32_t partner = s->w->partner[at - s->w->f->first];
+  bool both = partner != NOWHERE, first = i->op == DIV;
+  /* With a partner, the quotient and the rest. */
+  Operand to = result(s, both && !first ? partner : at),
+          rest = both ? result(s, first ? partner : at) : to,
+          b = value(s, i->arg[1]);
   bool constant = b.kind == NUMBER;
   uint64_t d = constant ? b.value : 0;
-  if (!sign && constant && by_constant(s, i, to, d))
+  if (!sign && constant && by_constant(s, i, to, d, both, rest))
     return;
   b = held(s, i->arg[1], RCX);
-  if (!constant || !d) {
+  if ((!constant || !d) && !leaves(s->w, at, OMIT_FIRST)) {
     compare_zero(s, b);
     trap(s, CC_E, 402, i->at);
   }
@@ -217,7 +215,10 @@ static void division(Selection *s, const Inst *i, unsigned at) {
   else
     two(s, M_MOV, reg(RDX), number(0));
   one(s, sign ? M_IDIV : M_DIV, b);
-  move(s, to, reg(i->op == DIV ? RAX : RDX));
+  if (first || both)
+    move(s, to, reg(RAX));
+  if (!first || both)
+    move(s, rest, reg(RDX));
 }
 static void shift(Selection *s, const Inst *i, unsigned at) {
   bool sign = is_signed(i->type);
@@ -227,8 +228,10 @@ static void shift(Selection *s, const Inst *i, unsigned at) {
   if (n.kind != NUMBER || n.value >= bits) {
     move(s, reg(RCX), n);
     n = reg(RCX);
-    two(s, M_CMP, n, number(bits));
-    trap(s, CC_AE, 408, i->at);
+    if (!leaves(s->w, at, OMIT_FIRST)) {
+      two(s, M_CMP, n, number(bits));
+      trap(s, CC_AE, 408, i->at);
+    }
   }
   Operand r = workplace(to, reg(RAX));
   move(s, r, value(s, i->arg[0]));
@@ -296,6 +299,10 @@ static void conversion(Selection *s, const Inst *i, unsigned at) {
 static void instruction(Selection *s, unsigned at) {
   const Inst *i = &s->p->ins[at];
   Operand to, r;
+  /* One that repeats a value has no code, but for the check of an INDEX. */
+  if (divided_before(s->w, at) ||
+      (s->w->role[value_of(s->w, at)] == ROLE_ALIAS && i->op != INDEX))
+    return;
   switch (i->op) {
   case PARAM:
   case CONSTANT:

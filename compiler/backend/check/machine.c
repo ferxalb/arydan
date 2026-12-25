@@ -428,6 +428,8 @@ bool returned(Witness *w, uint32_t words) {
     w->frame[w->depth - 1 - n].term = 0;
   }
   flags(w, F_NONE, 0, 0, 0);
+  /* Whoever was called may have written to any storage. */
+  forget_elements(w);
   return true;
 }
 static const unsigned char result_register[RESULTS] = {R_AX, R_DX, R_CX};

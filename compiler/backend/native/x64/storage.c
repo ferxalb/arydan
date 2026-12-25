@@ -38,9 +38,13 @@ static void at_most(Selection *s, Operand x, Operand y, Span at) {
   two(s, M_CMP, x, y);
   trap(s, CC_A, 404, at);
 }
-/* Traps unless the index is below the length. Returns the index as a register
-   or a constant. */
-static Operand checked(Selection *s, Operand index, Operand length, Span at) {
+/* Traps unless the index is below the length, if that is not known. Returns the
+   index as a register or a constant. */
+static Operand checked(Selection *s, const Inst *i, unsigned at,
+                       Operand length) {
+  Operand index = value(s, i->arg[1]);
+  if (leaves(s->w, at, OMIT_FIRST))
+    return index;
   bool constant = index.kind == NUMBER;
   if (constant && length.kind == NUMBER && index.value < length.value)
     return index;
@@ -51,10 +55,10 @@ static Operand checked(Selection *s, Operand index, Operand length, Span at) {
   }
   if (index.kind == NUMBER) {
     two(s, M_CMP, length, index);
-    trap(s, CC_BE, 403, at);
+    trap(s, CC_BE, 403, i->at);
   } else {
     two(s, M_CMP, index, length);
-    trap(s, CC_AE, 403, at);
+    trap(s, CC_AE, 403, i->at);
   }
   return index;
 }
@@ -91,7 +95,13 @@ static Operand element(Selection *s, Operand base, Operand length,
 static void load(Selection *s, const Inst *i, unsigned at) {
   unsigned a = i->arg[0], k = buffer_part(s->w, a, i->target);
   Operand to = result(s, at), r = to.kind == REGISTER ? to : reg(RAX);
-  Operand index = checked(s, value(s, i->arg[1]), part(s, a, k + 1), i->at);
+  Operand index = checked(s, i, at, part(s, a, k + 1));
+  if (leaves(s->w, at, OMIT_ACCESS)) {
+    uint32_t v = value_of(s->w, at);
+    if (s->w->role[v] == ROLE_PLACE)
+      move(s, to, at_place(s, located(s->w, s->w->alias[v])));
+    return;
+  }
   Operand m =
       element(s, part(s, a, k), part(s, a, k + 1), index, type_bytes(i->type));
   if (type_bytes(i->type) == 8)
@@ -100,10 +110,10 @@ static void load(Selection *s, const Inst *i, unsigned at) {
     extend(s, r, m, i->type);
   move(s, to, r);
 }
-static void store(Selection *s, const Inst *i) {
+static void store(Selection *s, const Inst *i, unsigned at) {
   unsigned a = i->arg[0], k = buffer_part(s->w, a, i->target),
            bytes = type_bytes(i->elem);
-  Operand index = checked(s, value(s, i->arg[1]), part(s, a, k + 1), i->at);
+  Operand index = checked(s, i, at, part(s, a, k + 1));
   Operand m = element(s, part(s, a, k), part(s, a, k + 1), index, bytes);
   Operand v = value(s, i->arg[2]);
   if (v.kind == STACK ||
@@ -133,8 +143,10 @@ static void window(Selection *s, const Inst *i, unsigned at) {
   unsigned a = i->arg[0], k = buffer_part(s->w, a, i->target);
   Operand low = value(s, i->arg[1]), high = value(s, i->arg[2]),
           base = part(s, a, k);
-  at_most(s, low, high, i->at);
-  at_most(s, high, part(s, a, k + 1), i->at);
+  if (!leaves(s->w, at, OMIT_FIRST))
+    at_most(s, low, high, i->at);
+  if (!leaves(s->w, at, OMIT_SECOND))
+    at_most(s, high, part(s, a, k + 1), i->at);
   uint32_t v = value_of(s->w, at), length = located(s->w, v + 1);
   Operand to = length ? at_place(s, length) : reg(RAX), r = to;
   if (length) {
@@ -252,7 +264,7 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
     load(s, i, at);
     return true;
   case SET:
-    store(s, i);
+    store(s, i, at);
     return true;
   case SLICE:
   case BORROW:

@@ -6,6 +6,7 @@
 #ifndef SPELLED_H
 #define SPELLED_H
 #include "backend/native/native.h"
+#include "once.h"
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -212,7 +213,7 @@ static inline void pair(bool c) {
     Object o[2];
     bool made[2];
     for (unsigned k = 0; k < 2; k++)
-      made[k] = emit_native(p[k], find_target("x86_64-linux"), &o[k], &e[k]);
+      made[k] = emit_once(p[k], find_target("x86_64-linux"), &o[k], &e[k]);
     REQUIRE(made[0] == made[1] && (made[0] || e[0].code == 504) &&
             e[0].code == e[1].code);
     if (made[0]) {

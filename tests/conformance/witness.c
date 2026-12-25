@@ -8,6 +8,7 @@
 #include "backend/check/term.h"
 #include "backend/native/native.h"
 #include "holding.h"
+#include "once.h"
 #include <stdlib.h>
 static const char *source;
 static unsigned function;
@@ -112,6 +113,7 @@ typedef struct {
   Link *links;
   uint32_t *block, *place, *global;
   uint64_t *live;
+  LeftOut out;
   unsigned blocks, values;
 } Damaged;
 static void *duplicate(const void *from, size_t n) {
@@ -133,6 +135,7 @@ static Damaged copy_claim(const Program *p, unsigned k, const Claim *c) {
       duplicate(c->global, c->nglobal * sizeof *c->global);
   d.claim.live = d.live =
       duplicate(c->live, (size_t)d.blocks * c->words * sizeof *c->live);
+  d.out = copy_left_out(&p->ir, k, c, &d.claim);
   return d;
 }
 static void free_copy(Damaged *d) {
@@ -142,6 +145,7 @@ static void free_copy(Damaged *d) {
   free(d->place);
   free(d->global);
   free(d->live);
+  free_left_out(&d->out);
 }
 /* Why changes were refused, each reason once. */
 static const char *reasons[128];
@@ -202,6 +206,59 @@ static void damage_code(const Setting *s, Damaged *d) {
   }
   REQUIRE(witnessed(s, d));
 }
+/* What is said to be left out, and what is said of the blocks. Each of these
+   may still be true. */
+static void damage_left_out(const Setting *s, Damaged *d,
+                            const uint32_t changes[6]) {
+  LeftOut *o = &d->out;
+  for (size_t b = 0; o->known && b < 64 * o->rows; b++) {
+    o->known[b / 64] ^= UINT64_C(1) << b % 64;
+    witnessed(s, d);
+    o->known[b / 64] ^= UINT64_C(1) << b % 64;
+  }
+  for (size_t k = 0; o->omit && k < o->instructions; k++)
+    for (unsigned bits = 1; bits < 256; bits = 2 * bits + (bits == 4)) {
+      o->omit[k] ^= (unsigned char)bits;
+      witnessed(s, d);
+      o->omit[k] ^= (unsigned char)bits;
+    }
+  uint32_t facts = d->claim.nfacts;
+  for (uint32_t k = 0; k < facts; k++) {
+    const Fact was = o->facts[k];
+    for (unsigned n = 0; n < 6 * 7; n++) {
+      Fact *f = &o->facts[k];
+      uint32_t by = changes[n % 6];
+      switch (n / 6) {
+      case 0:
+        f->block += by;
+        break;
+      case 1:
+        f->kind = (unsigned char)(f->kind + by);
+        break;
+      case 2:
+        f->type = (unsigned char)(f->type + by);
+        break;
+      case 3:
+        f->a += by;
+        break;
+      case 4:
+        f->b += by;
+        break;
+      case 5:
+        f->c += by;
+        break;
+      default:
+        f->k = n % 6 < 3 ? f->k + (n % 6 ? -(int64_t)n : 1)
+                         : (int64_t)((uint64_t)by << 32);
+      }
+      witnessed(s, d);
+      *f = was;
+    }
+    d->claim.nfacts = k; /* the rest are missing */
+    witnessed(s, d);
+    d->claim.nfacts = facts;
+  }
+}
 /* The code is right in all of these, so only what a claim says about calls must
    be refused. The rest must be read without harm. */
 static void damage_claim(const Setting *s, Damaged *d) {
@@ -241,6 +298,7 @@ static void damage_claim(const Setting *s, Damaged *d) {
     REQUIRE(!witnessed(s, d));
     d->claim.nlinks++;
   }
+  damage_left_out(s, d, changes);
   /* Places that belong to the caller, or to nothing. */
   for (uint32_t g = 0; g < d->claim.nglobal; g++)
     for (uint32_t place = 0; place < 80; place++) {
@@ -260,7 +318,8 @@ static void every_function(Program *p) {
   Observer o = {.context = p, .claimed = keep};
   Object object;
   Error e;
-  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+          !o.repeated);
   Layout layout;
   layout_all(&p->ir, &layout);
   Setting s = {p, witness_open(&p->ir, &layout), &object};
@@ -315,7 +374,8 @@ static void frames(void) {
   REQUIRE(p);
   Observer o = {.context = p, .claimed = keep};
   Object object;
-  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+          !o.repeated);
   Layout layout;
   layout_all(&p->ir, &layout);
   Setting s = {p, witness_open(&p->ir, &layout), &object};
@@ -368,7 +428,7 @@ static void entered(void) {
       compile((const unsigned char *)source, (unsigned)strlen(source), &e);
   REQUIRE(p);
   Object object;
-  REQUIRE(emit_native(p, find_target("x86_64-linux"), &object, &e));
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &object, &e));
   free_object(&object);
   for (unsigned b = 1; b < p->ir.nb; b++)
     if (p->ir.blocks[b].term == JUMP && p->ir.blocks[b].to <= b)
@@ -458,7 +518,7 @@ static Text whole; /* of the object under test */
 static void object_file(const Program *p) {
   Object o;
   Error e;
-  REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e));
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &o, &e));
   uint64_t table = get(o.bytes + 40, 8), links = get(o.bytes + table + 152, 8),
            nlinks = get(o.bytes + table + 160, 8) / 24,
            symbols = get(o.bytes + table + 216, 8),

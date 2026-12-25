@@ -1,5 +1,117 @@
 # Recorded results
 
+## Native Performance & Assurance Core
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release builds with GCC, one machine, one session, one processor. "Old" is commit 61154b8, version 0.8.0. Compare within a row only. See [how to reproduce](README.md).
+
+### Native code against the old build
+
+`bench_native` of both builds in turn, 7 pairs of 5 rounds with the same inputs, in milliseconds. "Ratio" is the median of new over old in the 7 pairs, with the smallest and the largest.
+
+| Kernel | old | new | ratio | text, bytes (old / new) | divisions in the text (old / new) |
+| --- | --- | --- | --- | --- | --- |
+| `lend` | 14.39 | 6.68 | 0.462 (0.461 to 0.469) | 911 / 847 | 3 / 0 |
+| `split` | 10.78 | 5.01 | 0.464 (0.461 to 0.474) | 991 / 831 | 3 / 0 |
+| `primes` | 245.38 | 126.22 | 0.514 (0.513 to 0.526) | 575 / 511 | 2 / 1 |
+| `stencil` | 39.43 | 25.78 | 0.655 (0.650 to 0.659) | 751 / 607 | 2 / 0 |
+| `mix` | 132.86 | 108.32 | 0.815 (0.812 to 0.824) | 463 / 511 | 2 / 0 |
+| `bytes` | 32.11 | 27.85 | 0.868 (0.857 to 0.879) | 1508 / 1364 | 1 / 0 |
+| `parcel` | 9.60 | 9.33 | 0.970 (0.963 to 0.984) | 2068 / 2052 | 0 / 0 |
+| `relay` | 12.16 | 12.01 | 0.988 (0.976 to 1.005) | 1556 / 1524 | 0 / 0 |
+| `churn` | 10.75 | 10.61 | 0.992 (0.980 to 1.007) | 1284 / 1204 | 0 / 0 |
+| `gcd` | 64.25 | 63.78 | 0.992 (0.984 to 0.998) | 463 / 447 | 1 / 1 |
+| `collatz` | 42.81 | 42.82 | 1.001 (0.999 to 1.006) | 415 / 399 | 0 / 0 |
+| `scan` | 34.79 | 34.85 | 1.002 (0.996 to 1.009) | 1316 / 1220 | 0 / 0 |
+
+The aim was a quarter less time in `lend`, `split`, `stencil` and `primes`, and no loss in `churn`, `relay` and `scan`. The four need 54%, 54%, 35% and 49% less. The other three did not move by more than their pairs vary. `scan` executes a quarter fewer instructions and takes the same time, because its loop waits for a chain of additions. `mix` got longer by 48 bytes: a multiplication for each of its two divisions is more code than the division.
+
+The two divisions that remain are by values that are not constant.
+
+### Native code against C
+
+The same runs, medians. As below, the time of native code divided by that of C with the same checks, emitted / handwritten. Clang is the median of 3 runs of 5 rounds.
+
+| Kernel | GCC `-O0` | GCC `-O2` | GCC `-O2`, old | Clang `-O0` | Clang `-O2` |
+| --- | --- | --- | --- | --- | --- |
+| `mix` | 0.50 / 0.40 | 1.23 / 1.24 | 1.51 / 1.51 | 0.44 / 0.40 | 1.22 / 1.20 |
+| `gcd` | 0.67 / 0.66 | 1.02 / 1.02 | 1.03 / 1.02 | 0.65 / 0.65 | 1.29 / 1.29 |
+| `primes` | 0.49 / 0.50 | 1.03 / 1.03 | 2.00 / 2.01 | 0.49 / 0.50 | 0.86 / 0.86 |
+| `collatz` | 0.23 / 0.23 | 1.22 / 1.22 | 1.22 / 1.22 | 0.22 / 0.20 | 1.14 / 1.03 |
+| `scan` | 0.52 / 0.43 | 1.01 / 1.00 | 1.01 / 1.00 | 0.51 / 0.42 | 1.00 / 1.00 |
+| `bytes` | 0.25 / 0.15 | 1.77 / 1.26 | 2.03 / 1.46 | 0.23 / 0.14 | 1.04 / 1.03 |
+| `stencil` | 0.67 / 0.27 | 1.32 / 1.34 | 2.01 / 2.06 | 0.49 / 0.28 | 1.00 / 1.00 |
+| `lend` | 0.25 / 0.08 | 1.30 / 1.29 | 2.81 / 2.80 | 0.23 / 0.08 | 1.41 / 1.41 |
+| `split` | 0.25 / 0.08 | 1.17 / 1.23 | 2.51 / 2.63 | 0.23 / 0.08 | 1.24 / 1.21 |
+| `churn` | 0.51 / 0.48 | 0.66 / 0.69 | 0.68 / 0.72 | 0.49 / 0.44 | 0.56 / 0.57 |
+| `relay` | 0.34 / 0.27 | 0.72 / 0.85 | 0.66 / 0.73 | 0.34 / 0.27 | 0.77 / 0.85 |
+| `parcel` | 0.34 / 0.31 | 0.95 / 1.30 | 1.15 / 1.53 | 0.18 / 0.26 | 0.94 / 1.14 |
+
+Against optimized C, handwritten with the same checks, native code takes from 0.57 to 1.41 times as long, where the old build took up to 2.80 against GCC. The columns of C move between the two builds as well, as `relay` shows, because the harness is linked anew.
+
+### What the text holds
+
+Instructions of the functions of a program, without those of the runtime, and among them moves between registers and accesses to the frame. The last column is what a complete run of the kernel's own `main` executes, counted by a simulator. The processor's own counters are not available on this host.
+
+| Kernel | instructions | moves | frame | executed (old / new) |
+| --- | --- | --- | --- | --- |
+| `mix` | 83 / 84 | 11 / 11 | 0 / 0 | 393 / 453 |
+| `gcd` | 83 / 82 | 15 / 15 | 0 / 0 | 605 / 549 |
+| `primes` | 132 / 107 | 14 / 13 | 0 / 0 | 343 / 325 |
+| `collatz` | 66 / 60 | 9 / 9 | 0 / 0 | 927 / 918 |
+| `scan` | 128 / 102 | 17 / 15 | 0 / 0 | 3,408,249 / 2,621,808 |
+| `bytes` | 181 / 147 | 20 / 18 | 0 / 0 | 4,177,365 / 3,509,589 |
+| `stencil` | 140 / 114 | 12 / 10 | 9 / 9 | 99,401 / 89,169 |
+| `lend` | 198 / 183 | 27 / 26 | 10 / 10 | 129,158 / 120,984 |
+| `split` | 221 / 183 | 33 / 31 | 7 / 7 | 34,124 / 30,012 |
+| `churn` | 108 / 89 | 10 / 11 | 0 / 0 | 598 / 590 |
+| `relay` | 199 / 183 | 34 / 32 | 9 / 9 | 1,274 / 1,238 |
+| `parcel` | 298 / 300 | 33 / 30 | 83 / 83 | 1,911 / 1,866 |
+
+The accesses to the frame are arrays, and in `parcel` values that live across calls. A frame word instead of a register is rare: the program of 95,881 lines has none.
+
+Programs shrank by 16 to 160 bytes, but for `mix`, which grew by 48. Peak resident memory of a run is the same, 256 to 260 KiB, and 520 for `scan`.
+
+Allocation costs what it did: 22 and 18 ns for 8 elements in a region and owned, 2.8 microseconds for 129, whose buffer has its own mapping.
+
+### Construction
+
+`bench_scale 100000`, the scalar program of 95,881 lines, medians of 5 in three alternated runs, in milliseconds. The complete build is the median of 41 alternated pairs.
+
+| | old | new |
+| --- | --- | --- |
+| front, up to validated EryIR | 65.5 | 63.5 |
+| `emit_native` | 114.5 | 152.2 |
+| of it: liveness, profile, and what may be left out | 19.1 | 50.2 |
+| allocation | 8.1 | 8.3 |
+| selection | 17.8 | 17.3 |
+| encoding | 19.1 | 12.1 |
+| witness | 42.6 | 56.3 |
+| object | 1.1 | 1.0 |
+| **complete `erydan build --backend native`** | 207.4 (201.6 to 212.0) | 239.3 (234.1 to 246.2) |
+| object, bytes | 4,690,416 | 4,130,416 |
+| executable, bytes | 4,076,280 | 3,516,280 |
+| peak memory of the process with `emit_native`, KiB | 80,628 | 80,700 |
+| values without a register | 0 | 0 |
+
+A complete build takes 15% longer, and this is the price of the change. Finding what may be left out takes 31 ms and showing it again in the witness 14 ms. The encoder was made faster and gives back 7. The aim of less than 250 ms is met here with little to spare. An earlier session on the same machine, before the last corrections and slower for both builds, gave 227.8 and 259.3, which misses it. So the aim is not met reliably.
+
+### Aims and costs
+
+| Aim | Result |
+| --- | --- |
+| at least 25% less time in `lend`, `split`, `stencil` and `primes` | met: 54%, 54%, 35% and 49% |
+| no loss in `churn`, `relay` and `scan` | met within the noise: ratios 0.992, 0.988 and 1.002 |
+| a complete build of 95,881 lines below 250 ms | **not met reliably**: 239.3 ms in the recorded session, 259.3 ms in an earlier and slower one |
+| no unexplained loss above 5% | two losses above 5%, both explained below |
+| hardware counters | **not recorded**: the host has none to offer, so instructions were counted by a simulator |
+
+* **A complete build takes 15% longer**, 239.3 ms instead of 207.4. `emit_native` alone takes 33% longer: finding what may be left out adds 31 ms, and showing it again in the witness 14 ms, a third more than the witness took. The encoder gives back 7 ms.
+* **The compiler is 17% larger**, 445,312 bytes instead of 381,840, not stripped. The code for the facts, their proof in the witness and the wider multipliers is new.
+
+### Existing paths against the old build
+
+`bench_compare`, medians. All 81 stages of `core_bench` have ratios from 0.797 to 1.026 over 11 samples. The low end is the parser on small sources with many names. The test for valid UTF-8 now takes eight ASCII bytes at once. The command line over 21 samples: `version` 1.007, `check` 1.008, `run` 1.001, `build` at `-O0` 0.998 and at `-O2` 0.998. `erydan`, not stripped, grew from 381,840 to 445,312 bytes.
+
 ## Native Memory & Ownership Core
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release builds, one machine, one session. "Old" is commit ebbad38, version 0.7.1. Compare within a row only. See [how to reproduce](README.md).

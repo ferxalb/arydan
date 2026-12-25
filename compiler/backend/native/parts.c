@@ -156,7 +156,24 @@ unsigned reads_of(const Work *w, unsigned at, Range out[READS]) {
   case SLICE:
   case BORROW: {
     uint32_t v = value_of(w, i->arg[0]) + buffer_part(w, i->arg[0], i->target);
-    out[n++] = i->op == LEN ? (Range){v + 1, 1} : (Range){v, 2};
+    /* The length is read by the check against it alone, and the address not at
+       all when another value has the element. */
+    bool length = !leaves(w, at,
+                          i->op == SLICE || i->op == BORROW ? OMIT_SECOND
+                                                            : OMIT_FIRST),
+         address = !leaves(w, at, OMIT_ACCESS);
+    if (i->op == LEN)
+      out[n++] = (Range){v + 1, 1};
+    else if (address)
+      out[n++] = (Range){v, 1u + length};
+    else {
+      if (length)
+        out[n++] = (Range){v + 1, 1};
+      if (w->role[value_of(w, at)] != ROLE_ALIAS)
+        out[n++] = (Range){w->alias[value_of(w, at)], 1};
+      if (!length)
+        return n;
+    }
     for (unsigned k = 1; k < i->n; k++)
       out[n++] = (Range){value_of(w, i->arg[k]), 1};
     return n;

@@ -129,7 +129,7 @@ endif()
 # of the compiler, and two builds make one program.
 file(REMOVE "${exe}")
 expect(0 "" build "${root}/examples/primes.ery" ${to} --json)
-set(record "{\"backend\":\"native\",\"kind\":\"build\",\"object\":{\"bytes\":1328,\"sha256\":\"32ac0cd2744bc97f287066b22d70ed97a9ea15ee039ecf7528b174e10cbe11b4\"},\"ok\":true,\"target\":\"x86_64-linux\",\"version\":2}\n")
+set(record "{\"backend\":\"native\",\"kind\":\"build\",\"object\":{\"bytes\":1280,\"sha256\":\"f627a0f28e630f58f235038c4a431fe10dcdc51fbe6e08b564f310eaaa0cbd5b\"},\"ok\":true,\"target\":\"x86_64-linux\",\"version\":2}\n")
 if(NOT last STREQUAL record)
   message(FATAL_ERROR "record: ${last}")
 endif()

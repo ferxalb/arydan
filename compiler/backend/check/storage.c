@@ -8,8 +8,9 @@ static unsigned logarithm(unsigned bytes) {
   return bytes == 8 ? 3 : bytes == 4 ? 2 : bytes == 2 ? 1 : 0;
 }
 /* A check that EryIR asks for, which code may leave out if it cannot fail. */
-static bool bounds(Witness *w, Term bad, unsigned code, Span at) {
-  return t_never(&w->terms, bad) || guard(w, bad, code, at);
+static bool bounds(Witness *w, const Inst *i, unsigned which, Term bad,
+                   unsigned code) {
+  return t_never(&w->terms, bad) || passes(w, i, which, bad, code);
 }
 /* The storage that an operation works on: its address and its length. */
 static bool storage(Witness *w, const Inst *i, Term *address, Term *length) {
@@ -25,7 +26,8 @@ static Term indexed(Witness *w, const Inst *i, unsigned elem) {
   Terms *t = &w->terms;
   Term address, length, index = known(w, i->arg[1]);
   if (!index || !storage(w, i, &address, &length) ||
-      !bounds(w, t_not(t, t_is(t, IS_BELOW, index, length)), 403, i->at))
+      !bounds(w, i, OMIT_FIRST, t_not(t, t_is(t, IS_BELOW, index, length)),
+              403))
     return 0;
   return t_at(t, address, index, type_bytes(elem), 0);
 }
@@ -33,13 +35,23 @@ static bool loaded(Witness *w, const Inst *i, unsigned at) {
   Term where = indexed(w, i, i->type);
   if (!where)
     return false;
+  if (omits(w, i, OMIT_ACCESS)) {
+    Term known = known_element(w, where, i->type);
+    set_value(w, value_at(w, at), known);
+    return known || refuse(w, "a read is left out of what is not known");
+  }
   Event e = next_event(w);
   if (e.kind != E_READ || e.where != where || e.bytes != type_bytes(i->type) ||
       (e.bytes < 8 && e.sign != is_signed(i->type)))
     return refuse(w, "an element is not read as it must be");
-  Term x = t_name(&w->terms, NAME_RESULT, value_at(w, at));
+  /* What is known of it is what the code reads again, perhaps by another name
+     of the same storage. */
+  Term x = known_element(w, where, i->type);
+  if (!x)
+    x = t_name(&w->terms, NAME_RESULT, value_at(w, at));
   w->reg[e.into] = x;
   set_value(w, value_at(w, at), x);
+  remember_element(w, where, i->type, x, false);
   return true;
 }
 /* Whether the low bytes that are written are those of a value. */
@@ -63,6 +75,7 @@ static bool stored(Witness *w, const Inst *i) {
       !stores(w, &e, x, type_bytes(i->elem)))
     return refuse(w, "an element is not written as it must be");
   changed(w, i->arg[0], i->target);
+  remember_element(w, where, i->elem, x, true);
   return true;
 }
 /* SLICE and BORROW. */
@@ -70,14 +83,16 @@ static bool windowed(Witness *w, const Inst *i, unsigned at) {
   Terms *t = &w->terms;
   Term address, length, low = known(w, i->arg[1]), high = known(w, i->arg[2]);
   if (!low || !high || !storage(w, i, &address, &length) ||
-      !bounds(w, t_is(t, IS_BELOW, high, low), 404, i->at) ||
-      !bounds(w, t_is(t, IS_BELOW, length, high), 404, i->at))
+      !bounds(w, i, OMIT_FIRST, t_is(t, IS_BELOW, high, low), 404) ||
+      !bounds(w, i, OMIT_SECOND, t_is(t, IS_BELOW, length, high), 404))
     return false;
   if (i->op == BORROW && w->p->ins[i->arg[0]].type == VIEW)
     return refuse(w, "a view is lent for writing");
   uint32_t v = value_at(w, at);
   set_value(w, v, t_at(t, address, low, type_bytes(i->elem), 0));
-  set_value(w, v + 1, t_make(t, T_SUB, high, low));
+  Term size = t_make(t, T_SUB, high, low);
+  set_value(w, v + 1, size);
+  learn(w, SUB, size, high, low);
   return true;
 }
 /* ARRAY and COPY, by one instruction or word by word, always whole words. The
@@ -114,6 +129,7 @@ static bool filled(Witness *w, const Inst *i, unsigned at) {
     done++;
   }
   forget_windows(w, at, ALL_BUFFERS);
+  forget_elements(w);
   w->now[w->rank[k] / 64] |= UINT64_C(1) << w->rank[k] % 64;
   return true;
 }

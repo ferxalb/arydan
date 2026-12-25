@@ -221,7 +221,7 @@ static void byte_literals(void) {
   REQUIRE(p && evaluate_run(p, &r, &value, &e) && value == 4 && !r.allocations);
   /* Native code takes it. */
   Object o;
-  REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e) && o.size);
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &o, &e) && o.size);
   free_object(&o);
   release(p);
 

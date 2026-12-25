@@ -32,6 +32,7 @@ void changed(Witness *w, unsigned reg, uint32_t buffer) {
 void give_up(Witness *w, unsigned reg) {
   forget(w, reg);
   forget_windows(w, reg, ALL_BUFFERS);
+  forget_elements(w);
 }
 void close_region(Witness *w, unsigned region) {
   for (uint32_t k = w->buffers; k != NO_WINDOW; k = w->listed[k])

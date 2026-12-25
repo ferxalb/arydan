@@ -11,6 +11,7 @@
    scalar FIRST COUNT DIR UNITS HOSTED
      check programs FIRST .. FIRST+COUNT, write their C to UNITS files in DIR
      and the first HOSTED of them as sources for complete builds */
+#include "../conformance/once.h"
 #include "erydan/ery.h"
 #include "run.h"
 #include "wide.h"
@@ -829,7 +830,7 @@ int main(int argc, char **argv) {
     trapping += trap_code != 0;
     several += nsources > 1;
     Object object;
-    if (!emit_native(p, find_target("x86_64-linux"), &object, &e)) {
+    if (!emit_once(p, find_target("x86_64-linux"), &object, &e)) {
       fprintf(stderr, "E%u %u %u: %s\n", e.code, e.at.start, e.at.end,
               e.message);
       fatal("no native code");

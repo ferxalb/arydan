@@ -15,8 +15,13 @@ const char *witness_reason(const Witness *w) {
    an enum and the words of a small array. Code that needs more is refused. */
 /* A frame of scalars has at most this many words, of which spills are no more
    than there are values, and calls take ARGS of them. */
-enum { NARROW_WORDS = OPS + SLOTS + ARGS + 32, BY_INSTRUCTION = 8 };
-enum { TERMS_EACH = 48, TERMS_BLOCK = 64, TERMS_VALUE = 3, TERMS_RUN = 12 };
+enum { NARROW_WORDS = OPS + SLOTS + ARGS + 32, BY_INSTRUCTION = 9 };
+enum {
+  TERMS_EACH = 48,
+  TERMS_BLOCK = 64 + 9 * FACTS,
+  TERMS_VALUE = 3,
+  TERMS_RUN = 12
+};
 static size_t terms_of(const Witness *w, unsigned at) {
   const Inst *i = &w->p->ins[at];
   size_t n = TERMS_EACH;
@@ -94,11 +99,12 @@ Witness *witness_open(const IR *p, const Layout *layout) {
          nodes = (n.terms + 1) * sizeof(Node),
          cells = (n.frame + n.values + n.arguments + 1) * sizeof(Cell),
          rows = (n.rows + 1) * sizeof(uint64_t),
-         words = (buckets + n.terms + 1 + BY_INSTRUCTION * n.instructions +
-                  n.slots + n.values + n.frame) *
-                 sizeof(uint32_t);
+         words =
+             (buckets + 2 * (n.terms + 1) + BY_INSTRUCTION * n.instructions +
+              2 * n.slots + n.blocks + n.values + n.frame) *
+             sizeof(uint32_t);
   unsigned char *at =
-      calloc(1, head + nodes + cells + rows + words + n.values + n.blocks);
+      calloc(1, head + nodes + cells + rows + words + n.values + 2 * n.blocks);
   if (!at)
     return NULL;
   Witness *w = (Witness *)(void *)at;
@@ -113,16 +119,21 @@ Witness *witness_open(const IR *p, const Layout *layout) {
   w->terms.bucket = next;
   w->terms.used = next += buckets;
   next += n.terms + 1;
+  w->numbered = next;
+  next += n.terms + 1;
   uint32_t **table[BY_INSTRUCTION] = {&w->base,   &w->extent,  &w->root,
                                       &w->part,   &w->windows, &w->window,
-                                      &w->listed, &w->rank};
+                                      &w->listed, &w->rank,    &w->reads};
   for (unsigned k = 0; k < BY_INSTRUCTION; k++, next += n.instructions)
     *table[k] = next;
   w->slot = next;
-  w->crosses = next += n.slots;
+  w->reading = next += n.slots;
+  w->open = next += n.slots;
+  w->crosses = next += n.blocks;
   w->area = next += n.values;
   w->address = (unsigned char *)(next + n.frame);
   w->ends = w->address + n.values;
+  w->visited = w->ends + n.blocks;
   w->terms.room = (uint32_t)n.terms;
   w->terms.mask = (uint32_t)buckets - 1;
   return w;
@@ -192,24 +203,31 @@ static bool trap_code(Witness *w) {
 static bool expected(const Claim *c, unsigned block, uint32_t k) {
   return c->live[(size_t)block * c->words + k / 64] >> (k % 64) & 1;
 }
+/* The same for a value without a place, of which only facts speak. */
+static bool spoken(const Claim *c, unsigned block, uint32_t k) {
+  return c->known &&
+         c->known[(size_t)block * c->words + k / 64] >> (k % 64) & 1;
+}
 bool expects(const Witness *w, unsigned block, uint32_t v) {
   return w->crosses[v] && expected(w->c, block, w->crosses[v] - 1);
 }
-/* Every value that a block expects is in its place when the code goes there. */
-bool reaches(Witness *w, unsigned block) {
+/* Every value that a block expects is in its place when the code goes there,
+   and what is claimed of the block holds. */
+bool reaches(Witness *w, unsigned block, Term taken) {
   const Claim *c = w->c;
   if (block == w->f->block)
     return refuse(w, "a branch enters the function again");
   for (uint32_t k = 0; k < c->nglobal; k++) {
-    if (!expected(c, block - w->f->block, k))
+    bool placed = expected(c, block - w->f->block, k);
+    if (!placed && !spoken(c, block - w->f->block, k))
       continue;
     const Cell *cell = &w->value[c->global[k]];
-    const Term *place = place_of(w, c->place[c->global[k]]);
-    if (!place || cell->stamp != w->stamp || !cell->term ||
-        *place != cell->term)
+    const Term *place = placed ? place_of(w, c->place[c->global[k]]) : NULL;
+    if (cell->stamp != w->stamp || !cell->term ||
+        (placed && (!place || *place != cell->term)))
       return refuse(w, "a value is not where the next block expects it");
   }
-  return true;
+  return facts_hold(w, block - w->f->block, taken);
 }
 /* Assumes what the claim says of a block. That is sound because `reaches` asks
    it of every way in, the first block has none, and no two values may claim one
@@ -217,16 +235,19 @@ bool reaches(Witness *w, unsigned block) {
 static bool enter(Witness *w, unsigned block) {
   const Claim *c = w->c;
   for (uint32_t k = 0; k < c->nglobal; k++) {
-    if (!expected(c, block, k))
+    bool placed = expected(c, block, k);
+    if (!placed && !spoken(c, block, k))
       continue;
     uint32_t v = c->global[k];
-    Term *place = place_of(w, c->place[v]);
-    if (!place || *place)
+    Term x = t_name(&w->terms, w->address[v] ? NAME_ADDRESS : NAME_VALUE, v);
+    Term *place = placed ? place_of(w, c->place[v]) : NULL;
+    if (placed && (!place || *place))
       return refuse(w, "a claim puts two values in one place, or none");
-    *place = t_name(&w->terms, w->address[v] ? NAME_ADDRESS : NAME_VALUE, v);
-    w->value[v] = (Cell){*place, w->stamp};
+    if (placed)
+      *place = x;
+    w->value[v] = (Cell){x, w->stamp};
   }
-  return true;
+  return begin_facts(w, block);
 }
 /* The arguments of a function when it is called, and how many words above the
    return address its caller has for them and for the result. */
@@ -280,8 +301,11 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
     w->crosses[c->global[n]] = n + 1;
   count_words(w);
   find_lifetimes(w);
+  w->read_known = false;
+  if (!regions_nest(w))
+    return false;
   /* A frame word may only be claimed below, once the frame is known. */
-  if (!prologue(w) || !claim_areas(w))
+  if (!claimed_facts(w) || !prologue(w) || !claim_areas(w))
     return false;
   for (unsigned b = f->block; b < f->block_end; b++) {
     const Block *block = &w->p->blocks[b];
@@ -294,9 +318,10 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
       w->now[n] = w->made[(size_t)(b - f->block) * w->row + n];
     if (b == f->block) {
       for (uint32_t n = 0; n < c->words; n++)
-        if (c->live[n])
+        if (c->live[n] || (c->known && c->known[n]))
           return refuse(w, "the first block expects something");
       arguments(w);
+      begin_facts(w, 0);
     } else if (!enter(w, b - f->block))
       return false;
     for (unsigned at = block->first; at < block->end; at++)

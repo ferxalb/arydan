@@ -14,13 +14,15 @@ typedef enum {
   ROLE_SHARED,   /* the place of the slot in `same` */
   ROLE_CONSTANT, /* written out where it is used */
   ROLE_FLAGS,    /* a comparison that the next branch tests */
-  ROLE_AREA      /* the address of an array in the frame */
+  ROLE_AREA,     /* the address of an array in the frame */
+  ROLE_ALIAS     /* always equal to the value in `same`, and read there */
 } Role;
 /* The state of one function. The arrays are sized to the largest of the program
    and allocated once. Values are those of the registers of the function, then
    those of its slots, as parts.c counts them. Positions grow along the code:
    instruction k reads at 2k + 2 and writes at 2k + 3, which is also where a
    block ending with it is left and the next one entered. */
+typedef struct Inference Inference;
 typedef struct {
   const IR *p;
   const Layout *layout;
@@ -39,20 +41,33 @@ typedef struct {
   uint32_t *near;      /* a value whose register to prefer, + 1 */
   uint32_t *next;      /* in a list of values that start together */
   uint32_t *global, nglobal;
+  uint32_t *alias;        /* a value that it repeats, or NOWHERE */
+  unsigned char *crosses; /* whether another block than its own reads it */
+  unsigned char *spoken;  /* whether a claim names it between blocks */
   /* By slot. */
   uint32_t *seen; /* where it was last read or written, + 1 */
   uint32_t *slot_base;
   /* By instruction, `calls` for one more than there are. */
-  uint32_t *base;   /* the first value of its register */
-  uint32_t *extent; /* of an array in the frame, in elements */
-  uint32_t *calls;  /* instructions before it that a call's registers do not
-                       survive */
-  uint32_t *head;   /* by position: the values that start there */
+  uint32_t *base;      /* the first value of its register */
+  uint32_t *extent;    /* of an array in the frame, in elements */
+  uint32_t *calls;     /* instructions before it that a call's registers do not
+                          survive */
+  uint32_t *head;      /* by position: the values that start there */
+  uint32_t *partner;   /* of a division: the later one whose result it has as
+                          well. That one is its own. Otherwise NOWHERE */
+  unsigned char *omit; /* as a Claim has it */
   /* By block. */
-  uint32_t *nest;        /* loops around it */
-  uint32_t *offset;      /* where its code starts */
-  uint64_t *live, *kill; /* rows of `words` */
+  uint32_t *nest;         /* loops around it */
+  uint32_t *offset;       /* where its code starts */
+  uint64_t *live, *kill;  /* rows of `words` */
+  uint64_t *known, *made; /* the same for what only the claim speaks of */
   uint32_t words;
+  Inference *inference;
+  Fact *fact; /* what the claim says of blocks, in their order */
+  uint32_t nfacts;
+  bool leaves_out;  /* whether anything is omitted */
+  bool speaks;      /* whether `known` has any value */
+  bool every_check; /* whether nothing may be */
   /* The frame, once every value has its place. From the top: registers of the
      caller, arrays, values, and what is handed over on the stack. */
   unsigned char pushed[8];
@@ -67,7 +82,7 @@ static inline uint32_t reads_at(const Work *w, unsigned k) {
 }
 /* The place that holds a value, or PLACE_NONE. */
 static inline uint32_t located(const Work *w, uint32_t v) {
-  if (w->role[v] == ROLE_SHARED)
+  if (w->role[v] == ROLE_SHARED || w->role[v] == ROLE_ALIAS)
     v = w->same[v];
   return w->role[v] == ROLE_PLACE || w->role[v] == ROLE_AREA ? w->place[v]
                                                              : PLACE_NONE;
@@ -134,6 +149,18 @@ static inline bool constant_value(const Work *w, unsigned reg, uint64_t *v) {
   return true;
 }
 
+/* Whether an earlier division has left the result of this one in its place. */
+static inline bool divided_before(const Work *w, unsigned at) {
+  return w->partner[at - w->f->first] == at;
+}
+static inline bool leaves(const Work *w, unsigned at, unsigned what) {
+  return w->omit[at - w->f->first] & what;
+}
+
+/* carry.c. Decides what is left out, repeated and claimed. */
+size_t inference_size(size_t values, size_t blocks);
+Inference *inference_at(void *, size_t values, size_t blocks);
+void infer_facts(Work *);
 /* profile.c. The first thing in the program that the backend does not take, as
    a diagnostic, or true. */
 bool in_profile(const Program *, Error *);
@@ -196,6 +223,7 @@ typedef struct {
   void (*claimed)(void *, unsigned function, Claim *);
   const char *reason;       /* why the witness refused, if it did */
   uint32_t values, spilled; /* totals of places and of those in frames */
+  uint32_t repeated;        /* functions that got every check after a refusal */
 } Observer;
 bool emit_observed(const Program *, const Target *, Object *, Error *,
                    Observer *);

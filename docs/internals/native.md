@@ -1,6 +1,6 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md) and [ADR 021](../adr/021-native-memory.md) record the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md) and [ADR 022](../adr/022-checked-optimization.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
 erydan build FILE --backend native --target x86_64-linux --out PROGRAM [--json]
@@ -31,27 +31,28 @@ The list in native/profile.c is written out. An operation or type that a later E
 | profile | native/profile.c | validated EryIR | the same, or E504 |
 | values | native/parts.c | registers and slots | numbered values, and what each instruction reads, writes and copies |
 | liveness | native/live.c | one function | which values need a place, their intervals, what lives across blocks |
+| facts | native/orders.c, facts.c, carry.c | one function | which checks, reads and divisions the code can do without, and what holds at each block for that |
 | allocation | native/allocate.c | intervals | a register or a frame word for each value, an area for each array, and the frame |
 | selection | native/x64/select.c, call.c, storage.c | EryIR with places | machine instructions with final operands |
 | encoding | native/x64/encode.c | machine instructions | bytes, and links for calls |
-| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, parts.c, term.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
+| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
 | runtime | native/x64/runtime.c, memory.c | | the entry, the trap routine and, for programs that allocate, the buffers |
 | object | native/elf.c | text and links | an ELF64 relocatable file |
 | object check | check/object.c, digest.c | the file and what the witness saw | accepted or E505 |
 | link | driver/posix.c | the file | an executable, by the configured linker |
 | image check | check/object.c | the executable and the object | accepted or E505 |
 
-Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal objects, whichever compiler built Erydan. How an executable is laid out around that text is up to the configured linker. A program that the scalar backend of version 0.7.1 could build gives the bytes that it gave.
+Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal objects, whichever compiler built Erydan. How an executable is laid out around that text is up to the configured linker.
 
 **Values.** A register or slot of EryIR is one value if it is a scalar, two if it is storage, an address and then a length, and for a struct one for each scalar in it and two for each buffer, in order of declaration with nested structs expanded. A struct never exists as bytes. It has no address and no padding, so nothing can read padding, and one that is passed or replaced is only a few moves. Element widths and the layouts that `sizeof` and `alignof` report are those of [memory](../language/memory.md#layout).
 
 **Descriptors.** An address and a length are a view, a loan, a region buffer or an owned buffer alike. What may be done with one is decided before the program runs, by the validator and again by the witness, so no tag, count of borrows or flag of ownership exists at run time. SLICE and BORROW add to the address and copy no element. INDEX and SET are one load or store with a scaled index.
 
-**Liveness.** A slot is a value like a register. A LOAD whose slot does not change while its result is used is the slot, and a result that is only stored goes straight to the slot. The dataflow has one bit for each value that crosses a block. It ends after one round for each loop around a block as the frontend lays blocks out, and after at most as many rounds as there are blocks for any other order. Intervals cover a value from its first definition to its last use and never have holes, which is conservative.
+**Liveness.** A slot is a value like a register. A LOAD whose slot does not change while its result is used is the slot, and a result that is only stored goes straight to the slot. The dataflow has one bit for each value that crosses a block. It ends after one round for each loop around a block as the frontend lays blocks out, and after at most as many rounds as there are blocks for any other order. Intervals cover a value from its first definition to its last use and never have holes, which is conservative. The result of a call that an owner takes over at once goes to the place of the owner.
 
 **Allocation.** Linear scan. A value has one place for its whole life, so no code ever moves it between two. Twelve registers are lent out, eleven in programs that allocate, where `r15` belongs to the runtime: `rsi`, `rdi`, `r8` to `r11`, and `rbx`, `rbp`, `r12` to `r15`, which a function saves if it uses them. A value that lives across a call gets one of the latter or a frame word. `rax`, `rcx` and `rdx` never hold a value between instructions. When registers run out the value goes to the frame that is touched least for the time it lives, with a use counted eight times for each loop around it, up to five.
 
-**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division by a constant is a multiplication where the constant allows it, and a shift for a power of two. No operation is moved, merged or left out, so the order of traps is that of EryIR. A check is left out only when it tests a constant that is written in the operand and passes. Nothing is assumed about loans that may not overlap: elements are read and written where EryIR says.
+**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division by a constant is a multiplication, with one more bit where the constant needs it, and a shift for a power of two. Its remainder is what is left after that quotient, and a quotient and a remainder of the same two values are computed once. A check, a read of an element or a division is left out only as [below](#what-may-be-left-out). No operation is moved, so the order of traps is that of EryIR. Nothing is assumed about loans that may not overlap.
 
 **Encoding.** Every instruction has one form, the shortest. A jump starts short and grows if it must. After eight rounds the rest grow at once.
 
@@ -134,13 +135,17 @@ The witness shares no code, table or conclusion with the generator. It reads the
 
 **An address is a term of its own kind.** It has a name at its root and then an index, a scale and a distance. The only roots are an array of the frame, a parameter or value that EryIR types as an address, and the result of alloc, new or a call. Arithmetic, comparison, extension and division of an address have no term, so code that does any of them is refused, and no number ever becomes an address. An address is therefore never printed, stored in an element or branched on.
 
-**Accesses.** Each read, write, fill and copy of memory is an event. It must come in the order of EryIR and have the root, index, scale, distance, width and extension that EryIR says there. A write must hold the term of the value. No event of the code may be left over. Nothing is known of an element but what the code read at that moment, so no two addresses are taken to be apart and none to be equal.
+**Accesses.** Each read, write, fill and copy of memory is an event. It must come in the order of EryIR and have the root, index, scale, distance, width and extension that EryIR says there. A write must hold the term of the value. No event of the code may be left over. An element is known only as [below](#what-may-be-left-out).
 
-**Bounds.** Before an access the code must have tested the index against the length that belongs to that address, with the trap of that operation, and before a window its two bounds in order. A check may be missing only if it cannot fail: one constant against another, `x < x` or `x < 0`, both without sign. A window's length is the difference of its tested bounds, so it cannot wrap. The index is below the length and the length is bounded by the allocation, so scaling the index cannot wrap either.
+**Bounds.** Before an access the code must have tested the index against the length that belongs to that address, with the trap of that operation, and before a window its two bounds in order. A check may be missing only if it cannot fail: one constant against another, `x < x` or `x < 0`, both without sign, or what the [orders](#what-may-be-left-out) of the block show. A window's length is the difference of its tested bounds, so it cannot wrap. The index is below the length and the length is bounded by the allocation, so scaling the index cannot wrap either.
 
 **Initialization.** alloc and new return zeroed memory by contract. An array of the frame counts as made only on blocks that every path reaches through its ARRAY or COPY, which the witness works out for itself, and those must write every word of it.
 
 **Permission.** A write through a view, a loan from one and a view for a parameter that is written are refused.
+
+**Regions.** alloc takes the innermost open region. The witness works out from EryIR which region is open at the start and end of each block, the same on every way in, and refuses an allocation that names another one, a region that closes before one opened later, one that opens inside of itself, and a return while one is open.
+
+**Loans of one call.** Two loans, or a loan and a view, that come from the same storage have to be shown apart: the bound where one ends, taken apart into sums and differences of values that cannot have wrapped, is at most the one where the other begins. Two owners, or an owner and a window into it, are refused.
 
 **Lifetime.** The witness forgets a value when what it refers to ends: an owner when it is moved, released, passed or returned, a region's buffers at its exit, and every window into a buffer when that buffer is written, lent for writing, given up or made again. A forgotten value has no term, so no later use can match, and a block may not expect one. Which windows come from which buffer is worked out from EryIR.
 
@@ -148,15 +153,30 @@ The witness shares no code, table or conclusion with the generator. It reads the
 
 **What this shows.** For an accepted function, each block of the code computes the terms of its EryIR block and touches memory as that block says, under the witness's own account of the architecture, of EryIR and of the contracts above. It is a structural check made on every build. It is not a proof of equivalence, and nobody has verified the witness. It is tested: see [testing](../testing.md).
 
-Terms are equal if they are built alike, and by a short list of rules in check/term.c: operands of commutative operations in any order, the negation of a condition, operations on two constants, a power of two as a shift or mask, a remainder as `a - a / b * b`, and a multiplication that stands for a division. The last is accepted only after the witness has worked out the divisor from the multiplier in full width and found the error small enough.
+Terms are equal if they are built alike, and by a short list of rules in check/term.c: operands of commutative operations in any order, the negation of a condition, operations on two constants, a power of two as a shift or mask, a remainder as `a - a / b * b`, and a multiplication that stands for a division. The last has two forms, with a multiplier of one word and with one of a bit more. Either is accepted only after the witness has worked out the divisor from the multiplier in full width and found the error small enough for every operand.
+
+### What may be left out
+
+A claim may say that a check of an instruction is missing, or its read of an element, and it may state facts for the start of a block. All of it is refused unless the witness shows it, from EryIR and the terms that the code has computed.
+
+**Orders.** An order says that a value and a constant are at most another value, as whole numbers without sign. A block starts with the orders claimed for it. A check that passed adds one, whether the code has it or not, and so do the branch that was taken and the operations whose result has an evident bound: addition, subtraction, remainder, division, shift and `&`. A check may be missing if the longest path along the orders, from 0 too, shows that it passes. An addition or a multiplication may do without its check of the carry only in 64 bits, if bounds of both operands or an order above one of them exclude it. Orders that contradict each other mean that the block is never reached.
+
+**Facts on edges.** A fact is an order, an element that a value is equal to, or a division whose result is already in its place. The first block has none. For every other block, each edge that leads to it has to show each of its facts with what holds at the end of the block it leaves and with the branch taken. For a loop that is induction: the way in shows the beginning and the way back the step.
+
+**Elements.** What is read or written at an address stays known until a write that may reach it. Two addresses are apart only if they lie in different arrays of the frame, or in the same storage at the same index but for constants, at least a width from each other. A read may be missing if the address, as a term, and the type are the same. A call, an allocation, a fill, a copy, a release, a replacement and the end of a region forget every element.
+
+**Bounds.** A block has at most 32 facts, the witness keeps at most 640 orders over 512 values and 16 elements, and the generator fewer. What does not fit is not left out. An order whose constant passes 2^61 is not used.
+
+**When a claim is refused.** The generator makes the function once more with every check, read and division, and the witness judges that code as it does any other. A second refusal is E505. Lack of memory is reported as such and never leads to either.
+
+What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of types below 64 bits, and reads across calls.
 
 ### What it does not cover
 
 * The rules for terms, the account of each instruction and of each operation, and the decoder, which are trusted.
-* The bytes of the two runtimes. They were reviewed and are compared, but not interpreted. Tests compare them with a model.
-* That regions are open where EryIR says. alloc takes the innermost open region, and that this is the one EryIR names follows from the nesting of regions, which the validator proves and the witness does not repeat.
+* The bytes of the two runtimes. The witness compares them and does not follow them. Tests run them in an emulator beside a model.
 * That EryIR is well formed: the types of operands, parameters and slots, and the place of each operation.
-* That two loans of one call do not overlap. The validator proves it. Native code does not rely on it, as nothing is reordered.
+
 * A buffer that is still held where the program can no longer return. Nobody is told of it, it cannot be used wrongly, and a trap releases it.
 * The limits of a whole program, such as its struct members and call depth, which the validator counts.
 * What else lies in the file on the first and last page of the text. The system maps whole pages, so such bytes can be executable, but no checked instruction leads to them and the runtime ends the process.

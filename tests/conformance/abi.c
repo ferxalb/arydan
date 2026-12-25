@@ -8,6 +8,7 @@
    not asked of the compiler. For Linux on x86-64, and elsewhere there is
    nothing to run. */
 #include "../differential/run.h"
+#include "once.h"
 #include <inttypes.h>
 #include <stdio.h>
 #if !RUNS_NATIVE
@@ -273,7 +274,7 @@ static void round_trip(void) {
   Error e = {0};
   Object o;
   Program *p = compile((const unsigned char *)text, length, &e);
-  if (!p || !emit_native(p, find_target("x86_64-linux"), &o, &e))
+  if (!p || !emit_once(p, find_target("x86_64-linux"), &o, &e))
     fprintf(stderr, "E%u %u %u: %s\n", e.code, e.at.start, e.at.end, e.message);
   REQUIRE(p && o.size);
   void (*stub)(void) = abi_stub;

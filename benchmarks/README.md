@@ -48,3 +48,11 @@ time erydan build DIR/main.ery --backend native --target x86_64-linux --out PROG
 ```sh
 taskset -c 2 bench_native BUILD/generated_tool benchmarks WORK_DIR 11 /usr/bin/cc
 ```
+
+## Programs with streams
+
+`bench_streams ERYDAN SOURCE_DIR WORK_DIR ROUNDS CC [CC]` (Linux x86_64) builds the programs of examples/system natively, with the C backend and as the same programs in C from `streams_c.c`, with each compiler at `-O2`. It prints the median time of the build and of a run, the size of the file and the peak resident memory. `copy` and `count` read 256 MiB of random bytes from a file, and `copy` also runs between two pipes, where a process at each end shares the time. The C has the same buffer and the same transfers but no checks of indexes and sums. Give an empty WORK_DIR with room for the input.
+
+```sh
+bench_streams BUILD/erydan . WORK_DIR 15 /usr/bin/gcc /usr/bin/clang
+```

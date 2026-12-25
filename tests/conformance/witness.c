@@ -4,6 +4,7 @@
    tried by running it. Claims, object files and executables are damaged in the
    same way, and random bytes are given for each of them. */
 #include "../differential/run.h"
+#include "../stream.h"
 #include "backend/check/decode.h"
 #include "backend/check/term.h"
 #include "backend/native/native.h"
@@ -79,6 +80,9 @@ static uint64_t argument(unsigned type) {
 /* Which functions are tried: the changed one, or go, which reaches it. */
 static bool holds;
 static Loaded sound, damaged;
+/* The streams of both, which have to be used alike. */
+static Script moved[2];
+static unsigned char input[7] = "stream";
 /* The changed function against the sound one: n bytes of its code. */
 static void compare(const Setting *s, unsigned k, uint32_t at,
                     const unsigned char *bytes, uint32_t n) {
@@ -99,8 +103,17 @@ static void compare(const Setting *s, unsigned k, uint32_t at,
                          : 0;
     if (holds)
       arguments[0] = round;
-    Outcome a = run_call(&sound, sound.entry[called], arguments),
-            b = run_call(&damaged, damaged.entry[called], arguments);
+    Host streams[2];
+    for (unsigned m = 0; m < 2; m++) {
+      moved[m] = (Script){
+          .input = input, .bytes = round % 8, .seed = round % 3 ? round : 0};
+      streams[m] = stream_host(&moved[m]);
+    }
+    run_host = &streams[0];
+    Outcome a = run_call(&sound, sound.entry[called], arguments);
+    run_host = &streams[1];
+    Outcome b = run_call(&damaged, damaged.entry[called], arguments);
+    REQUIRE(stream_same(&moved[0], &moved[1]));
     REQUIRE(a.trapped == b.trapped && a.code == b.code && a.start == b.start &&
             a.end == b.end && !b.broken && a.maps == b.maps && !b.kept &&
             a.held == b.held &&
@@ -534,10 +547,13 @@ static void put(unsigned char *at, uint64_t v, unsigned n) {
     *at++ = (unsigned char)v;
 }
 static Text whole; /* of the object under test */
-static void object_file(const Program *p) {
+static void object_file(const Program *p, Mode mode) {
   Object o;
   Error e;
-  REQUIRE(emit_once(p, find_target("x86_64-linux"), &o, &e));
+  Observer once = {0};
+  REQUIRE(
+      emit_observed_mode(p, find_target("x86_64-linux"), mode, &o, &e, &once) &&
+      !once.repeated);
   uint64_t table = get(o.bytes + 40, 8), links = get(o.bytes + table + 152, 8),
            nlinks = get(o.bytes + table + 160, 8) / 24,
            symbols = get(o.bytes + table + 216, 8),
@@ -547,7 +563,13 @@ static void object_file(const Program *p) {
   uint32_t start[16], end[16];
   Link link[256];
   uint32_t nf = p->ir.nf, routines = (uint32_t)nsymbols - 2 - nf;
-  REQUIRE(nf <= 16 && nlinks <= 256 && (routines == 1 || routines == ROUTINES));
+  /* The routines that the file names, by their place among its symbols. */
+  const bool streams = uses_streams(p) || mode == MODE_APPLICATION;
+  uint32_t have[ROUTINES], held = 0;
+  for (uint32_t k = ROUTINE_TRAP; k < ROUTINES; k++)
+    if (k == ROUTINE_TRAP || (k <= ROUTINE_DROP ? routines > 4 : streams))
+      have[held++] = k;
+  REQUIRE(nf <= 16 && nlinks <= 256 && routines == held);
   for (uint32_t k = 0; k < nf; k++) {
     const unsigned char *at = o.bytes + symbols + 24 * (k + 1);
     start[k] = (uint32_t)get(at + 8, 8);
@@ -556,24 +578,25 @@ static void object_file(const Program *p) {
   for (uint32_t k = 0; k < nlinks; k++) {
     uint32_t to = (uint32_t)get(o.bytes + links + 24 * k + 12, 4);
     link[k] = (Link){(uint32_t)get(o.bytes + links + 24 * k, 8),
-                     to > nf ? LINK_ROUTINE(to - nf - 1) : to - 1};
+                     to > nf ? LINK_ROUTINE(have[to - nf - 1]) : to - 1};
   }
   unsigned char *text =
       duplicate(object_text(&o), get(o.bytes + table + 96, 8));
-  whole = (Text){text,
-                 (uint32_t)get(o.bytes + table + 96, 8),
-                 link,
-                 (uint32_t)nlinks,
-                 start,
-                 end,
-                 nf,
-                 p->ir.main_id,
-                 (uint32_t)get(o.bytes + symbols + 24 * (nsymbols - 1) + 8, 8),
-                 {0}};
+  whole = (Text){
+      text,  (uint32_t)get(o.bytes + table + 96, 8),
+      link,  (uint32_t)nlinks,
+      start, end,
+      nf,    p->ir.main_id,
+      mode,  (uint32_t)get(o.bytes + symbols + 24 * (nsymbols - 1) + 8, 8),
+      {0}};
   for (uint32_t k = 0; k < routines; k++)
-    whole.routine[k] =
+    whole.routine[have[k]] =
         (uint32_t)get(o.bytes + symbols + 24 * (nf + 1 + k) + 8, 8);
   REQUIRE(witness_object(&whole, o.bytes, o.size));
+  /* A process may not end in the way of the other mode. */
+  whole.mode = mode == MODE_RESULT ? MODE_APPLICATION : MODE_RESULT;
+  REQUIRE(!witness_object(&whole, o.bytes, o.size));
+  whole.mode = mode;
   /* A bit may be lost where nothing depends on it: in names, sizes of symbols,
      alignments and the gaps between the parts. */
   for (size_t at = 0; at < o.size; at++)
@@ -630,7 +653,7 @@ static void object_file(const Program *p) {
   REQUIRE(!witness_object(&whole, o.bytes, o.size));
   put(o.bytes + last, --link[nlinks - 1].at, 8);
   /* A routine that this runtime lacks is not its beginning either. */
-  if (routines == 1) {
+  if (routines == 1 || streams) {
     uint64_t symbol = get(o.bytes + links + 12, 4);
     uint32_t target = link[0].target;
     link[0].target = LINK_ROUTINE(ROUTINE_NEW);
@@ -846,16 +869,19 @@ static void decoder(void) {
   REQUIRE(known > 100000);
 }
 /* Everything there is to change of one program. */
-static void whole_program(const char *text) {
+static void whole_program(const char *text, unsigned into,
+                          const unsigned char *op, unsigned count) {
   source = text;
   function = 0;
   Error e = {0};
   Program *p = compile((const unsigned char *)source, strlen(source), &e);
   if (!p)
     fprintf(stderr, "E%u %u: %s\n", e.code, e.at.start, e.message);
-  REQUIRE(p);
+  REQUIRE(p && stream_place(p, into, op, count));
   every_function(p);
-  object_file(p);
+  object_file(p, MODE_RESULT);
+  if (count || text == programs[0] || text == holding[1])
+    object_file(p, MODE_APPLICATION);
   release(p);
 }
 int main(void) {
@@ -865,12 +891,15 @@ int main(void) {
   frames();
   entered();
   for (unsigned k = 0; k < PROGRAMS; k++)
-    whole_program(programs[k]);
+    whole_program(programs[k], 0, NULL, 0);
 #if RUNS_NATIVE
   holds = true;
 #endif
   for (unsigned k = 0; k < HOLDING; k++)
-    whole_program(holding[k]);
+    whole_program(holding[k], 0, NULL, 0);
+  for (unsigned k = 0; k < MOVING; k++)
+    whole_program(moving[k].source, moving[k].into, moving[k].op,
+                  moving[k].count);
   if (getenv("REASONS"))
     for (unsigned k = 0; k < nreasons; k++)
       puts(reasons[k]);

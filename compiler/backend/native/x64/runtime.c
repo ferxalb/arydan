@@ -1,7 +1,9 @@
 /* The runtime of a native program that does not allocate: the entry of the
    process and the routine that a trap calls. It is written once, as bytes, and
    is the same in every such program but for the call of `main`. The kernel is
-   all it needs. A program that allocates has the runtime in memory.c instead.
+   all it needs. A program that allocates has the runtime in memory.c instead,
+   and one that uses the standard streams or is an application one of those in
+   host.c.
 
    It uses 64 bytes of stack for text of at most 22 characters, two system
    calls (write and exit_group) and no other memory. Its loops are one for each
@@ -87,14 +89,26 @@ static const unsigned char runtime[] = {
     0xc3,                         /* ret */
 };
 /* The routine, and the call's distance. */
-static const Runtime64 plain_runtime = {
-    runtime, sizeof runtime, 0x07, {[ROUTINE_TRAP] = 0x23}};
-bool x64_runtime(Code *c, bool stateful, uint32_t main_id, uint32_t *entry,
+static const Runtime64 plain_runtime = {.bytes = runtime,
+                                        .size = sizeof runtime,
+                                        .main = 0x07,
+                                        .routine = {[ROUTINE_TRAP] = 0x23}};
+bool x64_runtime(Code *c, Needs needs, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]) {
-  const Runtime64 *r = stateful ? &x64_memory_runtime : &plain_runtime;
+  const bool application = needs.mode == MODE_APPLICATION;
+  const Runtime64 *r =
+      needs.streams || application
+          ? needs.memory ? &x64_memory_host_runtime : &x64_plain_host_runtime
+      : needs.memory ? &x64_memory_runtime
+                     : &plain_runtime;
   if (!code_reserve(c, r->size, 1))
     return false;
   memcpy(c->text + c->size, r->bytes, r->size);
+  if (application) {
+    c->text[c->size + r->mode] = MODE_APPLICATION;
+    c->text[c->size + r->status] = STATUS_TRAP;
+    c->text[c->size + r->stream] = 2;
+  }
   c->links[c->nlinks++] = (Link){c->size + r->main, main_id};
   *entry = c->size;
   for (unsigned k = 0; k < ROUTINES; k++)

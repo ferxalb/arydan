@@ -119,14 +119,14 @@ static void scratch_close(const Scratch *s) {
   unlink(s->image);
   rmdir(s->dir);
 }
-bool native(const Program *p, const char *out, char *level) {
+bool native(const Program *p, Mode mode, const char *out, char *level) {
   Scratch s;
   if (!scratch_open(&s, out, "unit.c"))
     return false;
   FILE *f = fopen(s.unit, "wx");
   bool ok = false;
   if (f) {
-    ok = emit_c(p, f);
+    ok = emit_c_mode(p, mode, f);
     if (fclose(f))
       ok = false;
     /* These are the flags the build record reports. */

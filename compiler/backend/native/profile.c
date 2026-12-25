@@ -54,6 +54,9 @@ static bool operation(const Inst *i) {
   case DROP:
   case EXTRACT:
   case REPLACE:
+  case READ_IN:
+  case WRITE_OUT:
+  case WRITE_ERR:
     return true;
   default:
     return false;

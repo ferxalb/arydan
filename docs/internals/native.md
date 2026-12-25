@@ -1,16 +1,17 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md) and [ADR 022](../adr/022-checked-optimization.md) record the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md) and [ADR 023](../adr/023-standard-streams.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
-erydan build FILE --backend native --target x86_64-linux --out PROGRAM [--json]
+erydan build FILE --backend native --target x86_64-linux [--app] --out PROGRAM [--json]
+erydan build FILE --native [--app] --out PROGRAM [--json]
 ```
 
-The backend and the target are always stated. The C backend stays the default way to build.
+`--native` stands for `--backend native --target x86_64-linux` and for nothing else, on every host. The C backend stays the default way to build. `--app` makes an [application](../language/streams.md#applications).
 
 ## Coverage
 
-Every operation of EryIR 8 on every type that validation lets it have:
+Every operation of EryIR 9 on every type that validation lets it have:
 
 | Group | Operations |
 | --- | --- |
@@ -19,6 +20,7 @@ Every operation of EryIR 8 on every type that validation lets it have:
 | storage | ARRAY, COPY, LEN, INDEX, SET, SLICE, BORROW, REGION_ENTER, REGION_EXIT, ALLOC |
 | structs | MAKE, FIELD, INSERT |
 | owners | NEW, MOVE, REFILL, DROP, EXTRACT, REPLACE |
+| streams | READ_IN, WRITE_OUT, WRITE_ERR |
 
 Terminators are JUMP, BRANCH and RETURN. Types are all integer widths, `bool`, enums, structs, owning structs, views, loans, region buffers, owned buffers and fixed arrays, as parameters and results wherever EryIR allows them, in one module or across modules, and in instances of generic functions.
 
@@ -36,7 +38,7 @@ The list in native/profile.c is written out. An operation or type that a later E
 | selection | native/x64/select.c, call.c, storage.c | EryIR with places | machine instructions with final operands |
 | encoding | native/x64/encode.c | machine instructions | bytes, and links for calls |
 | witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
-| runtime | native/x64/runtime.c, memory.c | | the entry, the trap routine and, for programs that allocate, the buffers |
+| runtime | native/x64/runtime.c, memory.c, host.c | | the entry, the trap routine, for programs that allocate the buffers, and for those with streams the transfers |
 | object | native/elf.c | text and links | an ELF64 relocatable file |
 | object check | check/object.c, digest.c | the file and what the witness saw | accepted or E505 |
 | link | driver/posix.c | the file | an executable, by the configured linker |
@@ -76,17 +78,19 @@ The code of a trap stands after the last block of its function. It puts `start |
 
 ## Runtime
 
-A program carries one of two runtimes, each the same bytes in every program but for the call of `main`. Both print and end in the same way, with no library: a result in decimal with a newline and status 0, a trap as `E401 start end` with ` m2` for a module that is not the root and status 1. An interrupted or partial write is continued. One that fails ends with status 2, or 1 after a trap. This is the behavior of the C backend and of [`run`](../language/semantics.md).
+A program carries one of four runtimes, each the same bytes in every program but for the call of `main`. They use no library. Unless the program is an application, they print and end in the same way: a result in decimal with a newline and status 0, a trap as `E401 start end` with ` m2` for a module that is not the root and status 1. An interrupted or partial write is continued. One that fails ends with status 2, or 1 after a trap. This is the behavior of the C backend and of [`run`](../language/semantics.md).
 
-| | Version 1 | Version 2 |
-| --- | --- | --- |
-| for programs | that allocate nothing | with a region or an owned buffer |
-| bytes | 223 | 916 |
-| system calls | `write`, `exit_group` | also `mmap` and `munmap` |
-| state | none | 304 bytes at the bottom of the stack, which `r15` points to |
-| routines | trap | trap, enter, leave, alloc, new, drop |
+| | Version 1 | Version 2 | Version 3 | Version 4 |
+| --- | --- | --- | --- | --- |
+| for programs | that allocate nothing | with a region or an owned buffer | as 1, with streams or as an application | as 2, with streams or as an application |
+| bytes | 223 | 916 | 389 | 1,082 |
+| system calls | `write`, `exit_group` | also `mmap` and `munmap` | as 1 and `read`, `rt_sigaction` | as 2 and `read`, `rt_sigaction` |
+| state | none | 304 bytes at the bottom of the stack, which `r15` points to | none | as 2 |
+| routines | trap | trap, enter, leave, alloc, new, drop | as 1 and read, write, error | as 2 and read, write, error |
 
 A program without allocations does no work for memory: no state, no mapping and no reserved register. Fixed arrays need no runtime.
+
+Versions 3 and 4 make the system ignore SIGPIPE before they call `main`. Each has two forms that differ in three constants: whether the end is that of an application, the status of a trap and the descriptor that text goes to. As an application they write nothing for a result and end with it as the status, or with 120 above 119. A trap goes to standard error, with status 121 whatever becomes of the text. The witness knows each form by its own digest.
 
 ### Contracts
 
@@ -100,6 +104,10 @@ The witness checks what is asked of a routine. What the routine then does is tru
 | new | the same | a buffer that is released by drop |
 | drop | `rdi` an address that new returned, once | releases it |
 | trap | `edi`, `esi` | releases everything, prints and ends the process |
+| read | `rdi` address, `rsi` length | one transfer of at most that many bytes from descriptor 0 to there |
+| write, error | the same | one transfer from there to descriptor 1 or 2 |
+
+read, write and error give in `rax` what a [host operation](ir.md#host-operations) results in. For length 0 they make no system call. They repeat a call that a signal interrupted. No other memory changes. They cannot trap.
 
 alloc and new return in `rax` the address of that many elements. All are 0, they are aligned to 8 bytes, and they overlap no other live buffer, no frame and not the state. An empty buffer has an address too and counts as one. Before anything changes they check, in this order:
 
@@ -128,7 +136,7 @@ The witness shares no code, table or conclusion with the generator. It reads the
 4. **Edges.** A value that a block expects must be in its claimed place on every way in, loops included. A branch goes to the start of the block that EryIR names, or to a trap with the code, span and module of the check at hand.
 5. **Calls.** A call goes to the function that EryIR names or to the routine that the operation needs, with every argument in its place, and to nothing else. Nothing survives it but what the convention preserves.
 6. **Convention.** Registers of the caller are changed only if saved, and are restored in order. `r15` is never named in a program that allocates. The stack is aligned, taken in touched steps and released whole.
-7. **Object.** The file holds exactly the text that was checked, one relocation for each call with the right target, no symbol from outside and no section that is writable or executable besides. The runtime is one of the two that were reviewed, by the SHA-256 of all its bytes, and a call can reach it only at the start of a routine that this version has. The relocation field was 0 when checked.
+7. **Object.** The file holds exactly the text that was checked, one relocation for each call with the right target, no symbol from outside and no section that is writable or executable besides. The runtime is one of those that were reviewed, in the form for the mode that was asked for, by the SHA-256 of all its bytes, and a call can reach it only at the start of a routine that this version has. The relocation field was 0 when checked.
 8. **Image.** The linked file is a static executable whose one executable segment is that text with every link resolved, followed at most by `int3`. No segment is writable, the stack is not executable, there is no interpreter and the entry is the runtime's. Segments lie as a loader needs them: in ascending order, at the same distance into a page in file and memory, on no page of another segment, above the lowest 64 KiB and below 4 GiB. What is published is a copy of the bytes that passed and not the linker's file.
 
 ### The memory model
@@ -155,6 +163,18 @@ The witness shares no code, table or conclusion with the generator. It reads the
 
 Terms are equal if they are built alike, and by a short list of rules in check/term.c: operands of commutative operations in any order, the negation of a condition, operations on two constants, a power of two as a shift or mask, a remainder as `a - a / b * b`, and a multiplication that stands for a division. The last has two forms, with a multiplier of one word and with one of a bit more. Either is accepted only after the witness has worked out the divisor from the multiplier in full width and found the error small enough for every operand.
 
+### Host operations
+
+For READ_IN, WRITE_OUT and WRITE_ERR the witness requires, from EryIR and the bytes alone:
+
+* a call of the routine for that very stream, at the place of the operation. A second call, a missing one, one of another routine and one in another order are refused, because each call in the code must be the next that EryIR has;
+* the operand to be a parameter of the kind that the operation allows, with elements `u8`, whatever validation said;
+* `rdi` and `rsi` to be the address and the length of that parameter, all of it;
+* that the window is still one;
+* the result to be a new value that nothing is known of.
+
+After the call only the registers that a call keeps hold anything, and no element is known, for writes too. After READ_IN no window that was made from that storage before may be used. No claim can leave out a host operation, and nothing about its length or its result needs to be believed: a program that uses the count as an index has its check like any other.
+
 ### What may be left out
 
 A claim may say that a check of an instruction is missing, or its read of an element, and it may state facts for the start of a block. All of it is refused unless the witness shows it, from EryIR and the terms that the code has computed.
@@ -174,7 +194,7 @@ What is not left out, though it could be: checks of products beyond 64-bit bound
 ### What it does not cover
 
 * The rules for terms, the account of each instruction and of each operation, and the decoder, which are trusted.
-* The bytes of the two runtimes. The witness compares them and does not follow them. Tests run them in an emulator beside a model.
+* The bytes of the runtimes. The witness compares them and does not follow them. Tests run them in an emulator beside a model.
 * That EryIR is well formed: the types of operands, parameters and slots, and the place of each operation.
 
 * A buffer that is still held where the program can no longer return. Nobody is told of it, it cannot be used wrongly, and a trap releases it.

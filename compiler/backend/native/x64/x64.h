@@ -117,6 +117,11 @@ struct Selection {
 typedef struct {
   const unsigned char *bytes;
   uint32_t size, main, routine[ROUTINES];
+  /* Where the constants for an application go. 0 for a runtime of MODE_RESULT
+     alone, as each lies past the first instruction. */
+  uint32_t mode, status, stream;
 } Runtime64;
 extern const Runtime64 x64_memory_runtime; /* memory.c */
+extern const Runtime64 x64_plain_host_runtime,
+    x64_memory_host_runtime; /* host.c */
 #endif

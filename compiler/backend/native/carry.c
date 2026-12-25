@@ -205,7 +205,7 @@ static void ends(Inference *s, unsigned at) {
                i->op == INSERT,
        closes = i->op == REGION_EXIT;
   if (!moves && !closes && i->op != SET && i->op != ARRAY && i->op != COPY &&
-      i->op != ALLOC && i->op != NEW && i->op != SLICE)
+      i->op != ALLOC && i->op != NEW && i->op != SLICE && i->op != READ_IN)
     return;
   Range r[READS], to = writes_of(w, at);
   unsigned n = moves ? reads_of(w, at, r) : 0;

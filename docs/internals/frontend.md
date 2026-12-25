@@ -24,6 +24,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E403 / E404 | index out of bounds, slice range out of bounds |
 | E405 / E406 | buffer memory budget exhausted, by region or owned buffers, host allocation failure |
 | E014 | a module's file is missing, is not an ordinary file of its own or is spelled differently |
+| E015 | the program uses the standard streams and is run without permission for them |
 | E501 / E502 | build failure or existing destination, unsupported native driver |
 | E503 | native target that is unknown, not implemented or without a linker on this host |
 | E504 | program outside the profile of the native backend, or too large for it |

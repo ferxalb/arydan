@@ -18,7 +18,7 @@ int report(Error e, const Source *sources) {
   printf("\"ok\":false,\"repairs\":[],\"span\":{\"end\":%u,\"start\":%u},"
          "\"version\":%u}\n",
          e.at.end, e.at.start, e.source ? 2u : 1u);
-  return e.code == 10 || e.code == 12 || e.code == 13 ? 2 : 1;
+  return e.code == 10 || e.code == 12 || e.code == 13 || e.code == 15 ? 2 : 1;
 }
 static void span(Span s) {
   printf("\"span\":{\"end\":%u,\"start\":%u}", s.end, s.start);
@@ -59,10 +59,15 @@ static unsigned needed(const Signature *f) {
   }
   return record ? 4 : buffer || nothing ? 3 : 2;
 }
+/* A program that uses the standard streams has an effect and a module of the
+   library, which no version before 6 can name. */
 static int representable(const Output *o) {
   static const char *const message[] = {"signature needs inspection version 3",
                                         "signature needs inspection version 4",
-                                        "program needs inspection version 5"};
+                                        "program needs inspection version 5",
+                                        "program needs inspection version 6"};
+  if (uses_streams(o->p))
+    return report((Error){13, entry(o->p), message[3], 0}, o->sources);
   for (unsigned k = 0; k < functions(o->p); k++) {
     Signature f = signature(o->p, k);
     unsigned least = f.specialized || modules(o->p) > 1 ? 5 : needed(&f);
@@ -132,14 +137,30 @@ static void dependencies(const Output *o) {
   }
   printf("],");
 }
+/* The streams that main can reach, by name. */
+static void effects(const Program *p) {
+  static const struct {
+    const char *name;
+    Stream stream;
+  } all[] = {
+      {"stderr", STREAM_ERR}, {"stdin", STREAM_IN}, {"stdout", STREAM_OUT}};
+  bool some = false;
+  for (unsigned k = 0; k < sizeof all / sizeof *all; k++)
+    if (reaches_stream(p, all[k].stream)) {
+      printf("%s\"%s\"", some ? "," : "", all[k].name);
+      some = true;
+    }
+}
 int inspect(const Program *p, const Source *sources, unsigned version) {
   Output o = {p, sources, version};
-  if (version < 5) {
+  if (version < 6) {
     int status = representable(&o);
     if (status)
       return status;
   }
-  printf("{\"effects\":[],\"entry\":\"root::main\",\"functions\":[");
+  printf("{\"effects\":[");
+  effects(p);
+  printf("],\"entry\":\"root::main\",\"functions\":[");
   for (unsigned k = 0; k < functions(p); k++) {
     Signature f = signature(p, k);
     if (k)

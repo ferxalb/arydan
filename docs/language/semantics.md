@@ -73,7 +73,7 @@ A struct is constructed by `Name { field: value, ... }`, which names every field
 
 Operands and call arguments are evaluated left to right, completely, before the operation is applied. This includes indexes and slice bounds. An element store evaluates the index, then the value, then checks the bound. A field store evaluates the value and cannot itself trap. `a && b` evaluates `a`, and evaluates `b` only if `a` is true. `a || b` evaluates `b` only if `a` is false. A part that is not evaluated cannot trap. Every binding initializer runs in textual order even when unused.
 
-The first trap ends execution. It reports its code and the half-open byte span of the operator, or of the word `cast` for a conversion. No later work runs, including in callers. The observable behavior of a program is one `u64` result, one trap or non-termination.
+The first trap ends execution. It reports its code and the half-open byte span of the operator, or of the word `cast` for a conversion. No later work runs, including in callers. The observable behavior of a program is its transfers on the [standard streams](streams.md) in order, and then one `u64` result, one trap or non-termination.
 
 ## Bindings and scope
 
@@ -126,9 +126,11 @@ Arguments are evaluated left to right before the callee starts with fresh parame
 
 ## Termination and interpreter budget
 
-Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, moved, passed or returned. A buffer in a struct counts as one member there. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, one more for each 8 bytes or part of them that a transfer on a [standard stream](streams.md) offers, whether or not they move, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, moved, passed or returned. A buffer in a struct counts as one member there. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
 ## Compatibility
+
+`import std::io` came with version 0.9.0. Every program accepted before it keeps its meaning, result, traps, interpreter cost and emitted C. After `import std` a `::` was an error before. No name became reserved, and a module of the program may still be called `std`.
 
 Numbers that take their type from their use, byte literals and storage lent by its name came with version 0.7.1. Every program accepted before it keeps its types, result, traps, interpreter cost and emitted C, because it is read as before and no second reading follows. The additions only accept sources that were rejected, with E208 for a number, E213 for a name of storage and E101 for the quote of a byte literal. A source that is still rejected may report another place or another code, since the second reading goes on where the first one stopped. No name became reserved.
 

@@ -1,0 +1,7 @@
+import std::io
+
+fn main() {
+    let done = io::write_all(b"Hello, world\n")
+    if done.status != io::Status::Ok { return 1 }
+    0
+}

@@ -25,7 +25,8 @@ typedef struct {
   uint32_t at, target;
 } Link;
 /* The routines of the runtime that a function may call, as targets of a link.
-   Only a program that allocates has those after the first. */
+   Only a program that allocates has those for buffers, and only one that uses
+   the standard streams or is an application those for bytes. */
 enum {
   ROUTINE_TRAP,
   ROUTINE_ENTER, /* a region opens */
@@ -33,6 +34,9 @@ enum {
   ROUTINE_ALLOC, /* a zeroed buffer of the innermost region */
   ROUTINE_NEW,   /* a zeroed buffer with an owner */
   ROUTINE_DROP,  /* the release of one */
+  ROUTINE_READ,  /* bytes of the standard input into a loan */
+  ROUTINE_WRITE, /* the bytes of a slice to the standard output */
+  ROUTINE_ERROR, /* and to the standard error */
   ROUTINES
 };
 #define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
@@ -111,6 +115,7 @@ typedef struct {
   uint32_t nlinks;
   const uint32_t *start, *end; /* by function */
   uint32_t nf, main_id;
+  Mode mode;                  /* how the process has to end */
   uint32_t entry;             /* where the runtime begins */
   uint32_t routine[ROUTINES]; /* and its routines, 0 for those it lacks */
 } Text;

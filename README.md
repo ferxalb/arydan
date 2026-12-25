@@ -1,6 +1,6 @@
-# Erydan · Pure Syntax & Safety Core
+# Erydan · System Foundation
 
-Experimental systems language with a C17 compiler, validated EryIR 8, reference interpreter, a complete C backend and, for Linux on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
+Experimental systems language with a C17 compiler, validated EryIR 9, reference interpreter, a complete C backend and, for Linux on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -23,6 +23,28 @@ fn main() {
     add(10, 20)
 }
 ```
+
+A program that reads and writes its standard streams imports [`std::io`](docs/language/streams.md):
+
+```erydan
+import std::io
+
+fn main() {
+    let done = io::write_all(b"Hello, world\n")
+    if done.status != io::Status::Ok { return 1 }
+    0
+}
+```
+
+```sh
+build/erydan build examples/system/hello.ery --native --app --out hello
+build/erydan build examples/system/copy.ery --native --app --out copy
+build/erydan build examples/system/count.ery --native --app --out count
+./hello
+./copy < README.md | ./count
+```
+
+With `--app` the streams belong to the program and its result is the [exit status](docs/language/streams.md#applications). `--native` writes machine code for Linux on x86_64 without a C compiler. Elsewhere use `--backend c --app`. `erydan run FILE --app` runs the same program in the interpreter, up to its budget.
 
 Types in a function header are optional. Ordinary functions infer them within their own module, exactly, and reject conflicting or undecided types ([inference](docs/language/semantics.md#inference)). Programs can split across local modules (`import`, `pub`, `module::item`) and opt into bounded static monomorphization with `generic fn` ([modules and generic functions](docs/language/modules.md)).
 
@@ -121,9 +143,9 @@ fn main() {
 }
 ```
 
-`inspect FILE --json --schema 5` reports every module in dependency order with its imports and SHA-256 revision, module-qualified symbols and types, visibility (`public`), specialization flags, access modes and inferred marks, in [inspect v5](schemas/inspect.v5.json). `--schema 2`, `--schema 3` and `--schema 4` print [v2](schemas/inspect.v2.json), [v3](schemas/inspect.v3.json) and [v4](schemas/inspect.v4.json) where those can state the program. Without the option the output is still v1. Diagnostics from imported modules use [diagnostic v2](schemas/diagnostic.v2.json) with a `module` field; single-file and root diagnostics remain v1.
+`inspect FILE --json --schema 6` reports what version 5 does and which standard streams the program can reach, in [inspect v6](schemas/inspect.v6.json). Programs that import `std::io` need it. `--schema 5` reports every module in dependency order with its imports and SHA-256 revision, module-qualified symbols and types, visibility (`public`), specialization flags, access modes and inferred marks, in [inspect v5](schemas/inspect.v5.json). `--schema 2`, `--schema 3` and `--schema 4` print [v2](schemas/inspect.v2.json), [v3](schemas/inspect.v3.json) and [v4](schemas/inspect.v4.json) where those can state the program. Without the option the output is still v1. Diagnostics from imported modules use [diagnostic v2](schemas/diagnostic.v2.json) with a `module` field; single-file and root diagnostics remain v1.
 
-[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer. [Composition examples](examples/composition/) cover frames whose buffer is replaced by a shorter one, work on two halves of one array and a table whose columns own their cells. A [module example](examples/modules/) matches the first bytes of requests.
+[Examples](examples/) cover Fibonacci, GCD, factorial, primality and nested loops. [Memory examples](examples/memory/) cover checksums, search, reversal, prefix sums, histograms, nested regions, sliding windows and sorting in place. [Type examples](examples/types/) cover CRC-32, header decoding with explicit byte order, signed arithmetic, conversions, typed buffers, structs by value, records with enums, packed bytes and typed loans. [Resource examples](examples/resources/) cover a sieve, a growing stack, merge sort, a pipeline that hands one buffer through its steps and batches that each make and release their own buffer. [Composition examples](examples/composition/) cover frames whose buffer is replaced by a shorter one, work on two halves of one array and a table whose columns own their cells. A [module example](examples/modules/) matches the first bytes of requests. [System examples](examples/system/) print a line, copy a stream and count its bytes and lines.
 
 Windows is not supported: CI does not build or test it, and there is no native driver.
 
@@ -133,9 +155,9 @@ Builds with the C backend use `-O2`. Add `--opt 0` for a debugging build, and `-
 build/erydan build examples/primes.ery --backend native --target x86_64-linux --out program
 ```
 
-builds without a C compiler or assembler. Backend and target are always stated. It takes [every operation and type](docs/internals/native.md#coverage) of the language, arrays, buffers, slices, loans, structs and owners included. A target that is not implemented is refused with `E503` ([targets](docs/internals/targets.md#native-backend)). Before anything is published, an independent [check](docs/internals/native.md#witness) reads the final bytes back and compares them with the validated program. It is a structural check and not a proof. `--json` prints the [second form of the record](schemas/build.v2.json).
+builds without a C compiler or assembler. Backend and target are always stated. It takes [every operation and type](docs/internals/native.md#coverage) of the language, arrays, buffers, slices, loans, structs and owners included. A target that is not implemented is refused with `E503` ([targets](docs/internals/targets.md#native-backend)). Before anything is published, an independent [check](docs/internals/native.md#witness) reads the final bytes back and compares them with the validated program. It is a structural check and not a proof. `--json` prints the [second form of the record](schemas/build.v2.json), and the [third](schemas/build.v3.json) for a build with `--app`. `--native` is short for that backend and target.
 
-Use a fresh output path. The example prints 42. Run returns a decimal string in [JSON v1](schemas/run.v1.json). Check and inspect never execute. Native stdout is one decimal line on success, `E401 start end` on an unrepresentable arithmetic result, `E402` on a zero divisor, `E403` and `E404` on a bad index or slice, `E405` when the budget for buffers is exhausted, `E406` when the host has no memory, `E407` on an unrepresentable conversion, `E408` on a shift count out of range and `E409` on an invalid enum discriminant. The interpreter stops after a fixed budget with `E003`. Native programs have no budget. Status 0 means success, 1 rejection, tool failure or trap, 2 CLI usage, input I/O failure or a signature that the requested inspection version cannot state (`E013`). The result is independent of exit-code width.
+Use a fresh output path. The example prints 42. What follows holds without `--app`. Run returns a decimal string in [JSON v1](schemas/run.v1.json). Check and inspect never execute. Native stdout is one decimal line on success, `E401 start end` on an unrepresentable arithmetic result, `E402` on a zero divisor, `E403` and `E404` on a bad index or slice, `E405` when the budget for buffers is exhausted, `E406` when the host has no memory, `E407` on an unrepresentable conversion, `E408` on a shift count out of range and `E409` on an invalid enum discriminant. The interpreter stops after a fixed budget with `E003`. Native programs have no budget. Status 0 means success, 1 rejection, tool failure or trap, 2 CLI usage, input I/O failure a signature that the requested inspection version cannot state (`E013`), or a program with streams that is run without `--app` (`E015`). The result is independent of exit-code width.
 
 Read the [grammar](docs/language/grammar.md), [architecture](docs/architecture.md), [semantics](docs/language/semantics.md), [development guide](DEVELOPMENT.md), [benchmarks](benchmarks/README.md) and [security model](docs/security-model.md).
 

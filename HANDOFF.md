@@ -1,8 +1,57 @@
-# Erydan Native Performance & Assurance Core · 2026-12-25
+# Erydan System Foundation · 2026-12-25
 
 The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-config POSIX generator or follow README.md. CMake 4.5+, a C17 compiler and Git are the only tools the gates need. A Clang sanitizer build also needs Clang's compiler runtime package.
 
-## Last change: Native Performance & Assurance Core, version 0.8.1
+## Last change: System Foundation, version 0.9.0
+
+Work on top of `4c00637`. Decisions are in docs/adr/023-standard-streams.md and the contracts in docs/language/streams.md, docs/internals/ir.md and docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. Programs that do not import `std::io` keep their meaning, fuel, C and native code.
+
+Implemented:
+
+* **`import std::io`**: `read`, `write`, `write_err` and `write_all` on slices of `u8`, with `Status` (`Ok`, `End`, `Closed`, `Failed`) and `Result` (`count`, `status`). The module is written in Erydan (compiler/std/io.ery) and part of the compiler. No number of a host's error is visible.
+* **EryIR 9** adds READ_IN, WRITE_OUT and WRITE_ERR, which take a whole parameter and name no descriptor. Everything of EryIR 8 keeps its number and meaning. The validator, the interpreter, the C backend, the native backend and the witness know them. There is no fallback between backends.
+* **Permission**: `evaluate_with` takes the streams from its caller, `evaluate` refuses with E015. `erydan run FILE --app` is the only command that passes the real ones.
+* **Applications**: `erydan build FILE --native --app --out PROGRAM`, or `--backend c --app`. Results 0 to 119 are the exit status, larger ones give 120, a trap 121 with its line on standard error. Without `--app` the decimal protocol is unchanged.
+* **Two more native runtimes**, 389 and 1,082 bytes, each in a form for either mode and known to the witness by digest. Those of programs without streams, 223 and 916 bytes, are the same bytes as before.
+* **Schemas** inspect 6 (with `effects` that can be other than empty) and build 3 (with `mode`). No published version changed.
+* **Programs**: examples/system/hello.ery, copy.ery and count.ery.
+
+File size review: tests/conformance/witness.c has 909 lines, over the 700 at which a file is looked at. It keeps to one subject, attacks on the witness from code to linked file, and the attacks on streams that need code by hand are a file of their own (forged_streams.c). interpreter/eval.c has 690, and what is new there is interpreter/host.c. No other file that changed passes 700.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* **All 57 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. Release ran whole inside `cmake -P tooling/gates.cmake` with both compilers. In the sanitizer half the script stopped twice and was not started again from the beginning. With Clang the runtime package of the sanitizers was missing on the host. With GCC `streams` and `forged_streams` failed, because the tests did not free their copies of a program. The two tests were corrected and run again in all four builds, and the rest of the sanitizer half ran with the commands and the step limit of the script, several suites at a time. So no single run of the script went through from start to end. No file of the compiler changed after the runs began.
+* `streams_generated`: 100,000 random programs with 721,231 transfers, 22,258 of which trapped, agree in the test's own model, the interpreter and native code.
+* `streams_programs` and `streams_random` run the three examples, hand-written programs and 24 generated ones in the interpreter, as C and natively, with files, pipes, a closed pipe, closed streams and a full device.
+* `forged_streams`: 31 host operations by hand, of which 24 are wrong and refused, each for the reason that is written beside it. `witness` tried 1,912,304 changes. It accepted 76,906 as harmless and ran 5,428 of them.
+* `runtime` made 23,760 changes to the bytes of the four runtimes. 620 are another form of the same instruction, 22,100 are noticed and 1,040 are listed with a reason in tests/conformance/excused.c.
+* 25 new defects in tests/defects.cmake, 391 to 415, are each noticed by a suite. The first run missed two, the cost of a transfer in the interpreter and the status of a closed pipe in emitted C, and each led to a new test. The 391 older ones were checked to still name text in the sources and were not run again.
+* Programs without streams: 48 examples and kernels give the same native executable byte for byte as version 0.8.1 and the same result, and 47 the same C. 1,000,000 mutated sources give the same diagnostics, results, budgets, EryIR and C.
+* Speed, sizes and memory are in benchmarks/results.md. `copy` is as fast as C. `count` takes 11% longer than C from GCC and 3% less than from Clang.
+
+
+Limits:
+
+* Standard streams only. No files, arguments, environment, time or network, no closing or waiting for one of several streams, and no text type or formatting.
+* There is no buffer in the library: each transfer is a system call. A program keeps its own buffer, as copy.ery and count.ery do.
+* The interpreter's budget of 10,000,000 units ends `count` on inputs of 64 KiB and more with E003. `copy` has room for some tens of MiB.
+* `std::io` is reachable from every module of a program that has permission. Effects are reported for the whole program. Declared bounds and capabilities are not implemented.
+* `--native` needs a Linux x86_64 host. Emitted C with streams needs a POSIX host.
+* The other limits of 0.8.1 below still hold.
+
+Open proof obligations, beside those of 0.8.1:
+
+* The bytes of all four runtimes are trusted by contract. The emulation and the change of every instruction are tests and no proof.
+* That the system moves no more bytes than it was asked for, and only those of the slice, rests on the kernel.
+
+Not run: hosted CI and with it macOS, arm64 Linux, and the campaigns of millions of programs of 0.8.1, which this change gave no reason to repeat.
+
+Status: GO within the limits above, for programs with standard streams on x86_64 Linux. Hosted CI has to pass on the exact commit first. Merging, a tag and a release are for a maintainer to decide.
+
+Next: see the backlog below.
+
+
+## Earlier change: Native Performance & Assurance Core, version 0.8.1
 
 Work on top of `61154b8`. Decisions are in docs/adr/022-checked-optimization.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. The language, EryIR 8, the public functions, the schemas, the diagnostics, the emitted C, the bytes of both runtimes and the fuel of the interpreter did not change.
 
@@ -90,7 +139,6 @@ Not run before this commit: hosted CI, and with it macOS. The jobs of the commit
 
 Status: GO within the limits above, for native programs on x86_64 Linux. Hosted CI has to pass on the exact commit first. Merging, a tag and a release are for a maintainer to decide.
 
-Next: see the backlog below.
 
 ## Earlier change: Native Memory & Ownership Core, version 0.8.0
 
@@ -276,7 +324,7 @@ Qualification evidence for 0.6.0 (host and target Ubuntu 24 x86_64, CMake 4.5+ p
 
 The language has integers of 8 to 64 bits, signed and unsigned, `bool`, structs, enums, checked and wrapping arithmetic, bitwise operators, shifts, checked `cast`, `sizeof` and `alignof`, typed fixed arrays, typed region buffers, owned buffers that move between functions, structs that own buffers, read-only typed slices, slice parameters that are shared or lent exclusively for one call, also over disjoint ranges of one storage, local modules (`import`, `pub`, `name::item`), opt-in `generic fn` with bounded static monomorphization, `let mut`, `if`, `while`, `return`, calls to earlier functions, functions that return nothing and function headers whose types are optional. Rules: docs/language/grammar.md, semantics.md, memory.md and modules.md. No recursion, floating point, named mutable slices, owners in elements, moves out of a field, FFI or runtime library.
 
-Start at include/erydan/ery.h and compiler/compile.c. compiler/frontend lowers to EryIR 8 (docs/internals/ir.md), compiler/frontend/owner.c holds the rules of moves, apart.c those of disjoint ranges, link.c module linkage, call.c generic monomorphization and compiler/semantic/infer.c decides open types. compiler/ir/layout.c computes sizes and offsets. The validator, compiler/ir/validate.c with graph.c, rules.c, flow.c and separate.c, gates the interpreter and both backends. driver/modules.c performs confined source-root loading. docs/architecture.md says which file owns what.
+Start at include/erydan/ery.h and compiler/compile.c. compiler/frontend lowers to EryIR 9 (docs/internals/ir.md), compiler/frontend/owner.c holds the rules of moves, apart.c those of disjoint ranges, link.c module linkage, call.c generic monomorphization and compiler/semantic/infer.c decides open types. compiler/ir/layout.c computes sizes and offsets. The validator, compiler/ir/validate.c with graph.c, rules.c, flow.c and separate.c, gates the interpreter and both backends. driver/modules.c performs confined source-root loading. compiler/std/io.ery is the standard library and driver/streams.c gives `run --app` the real streams. docs/architecture.md says which file owns what.
 
 ## Earlier change: structs that own buffers and loans of disjoint ranges, version 0.5.0
 
@@ -355,4 +403,4 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 
 ## Native platform design
 
-docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Of it, the native backend exists for x86_64 Linux (ADR 019, ADR 021, ADR 022). The rest is neither implemented nor accepted and changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for the rest.
+docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Of it, the native backend exists for x86_64 Linux (ADR 019, ADR 021, ADR 022, ADR 023). The rest is neither implemented nor accepted and changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for the rest.

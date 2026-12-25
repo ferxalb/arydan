@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.8.1 LANGUAGES C)
+project(erydan VERSION 0.9.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -30,7 +30,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c
-  interpreter/eval.c interpreter/owning.c compiler/backend/c/emit.c
+  interpreter/eval.c interpreter/owning.c interpreter/host.c compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
@@ -49,13 +49,21 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/storage.c compiler/backend/native/x64/call.c
   compiler/backend/native/x64/memory.c
   compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
-  compiler/backend/native/x64/runtime.c compiler/backend/native/elf.c
+  compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
+  compiler/backend/native/elf.c
   compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
+# The standard library is Erydan text that the compiler holds as bytes.
+set(library_source ${PROJECT_SOURCE_DIR}/compiler/std/io.ery)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${library_source})
+file(READ ${library_source} IO_BYTES HEX)
+string(REGEX REPLACE "(..)" "0x\\1," IO_BYTES "${IO_BYTES}")
+configure_file(compiler/std/library.c.in ${CMAKE_CURRENT_BINARY_DIR}/library.c @ONLY)
+target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
 if(UNIX)
-  target_sources(erydan PRIVATE driver/modules.c)
+  target_sources(erydan PRIVATE driver/modules.c driver/streams.c)
   target_compile_definitions(erydan PRIVATE MODULE_HOST)
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
@@ -140,6 +148,15 @@ if(BUILD_TESTING)
   target_link_libraries(forged_memory_test PRIVATE ery)
   target_include_directories(forged_memory_test PRIVATE compiler)
   add_test(NAME forged_memory COMMAND forged_memory_test)
+  add_executable(forged_streams_test tests/conformance/forged_streams.c)
+  target_link_libraries(forged_streams_test PRIVATE ery)
+  target_include_directories(forged_streams_test PRIVATE compiler)
+  add_test(NAME forged_streams COMMAND forged_streams_test)
+  add_executable(streams_test tests/conformance/streams.c)
+  target_link_libraries(streams_test PRIVATE ery)
+  target_include_directories(streams_test PRIVATE compiler)
+  add_test(NAME streams COMMAND streams_test)
+  set_tests_properties(forged_streams streams PROPERTIES TIMEOUT 60)
   add_executable(reach_test tests/conformance/reach.c)
   target_link_libraries(reach_test PRIVATE ery)
   target_include_directories(reach_test PRIVATE compiler)
@@ -318,6 +335,28 @@ if(BUILD_TESTING)
     -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${direct}
     -P ${PROJECT_SOURCE_DIR}/tests/differential/direct.cmake)
   set_tests_properties(direct PROPERTIES TIMEOUT 120)
+  # Programs that use the standard streams: many inside the test, and the examples
+  # and some more through the driver, with files, pipes and closed streams.
+  add_executable(streams_generated tests/differential/streams.c)
+  target_link_libraries(streams_generated PRIVATE once ery)
+  target_include_directories(streams_generated PRIVATE compiler)
+  if(SANITIZE)
+    set(stream_programs 10000)
+  else()
+    set(stream_programs 100000)
+  endif()
+  add_test(NAME streams_generated COMMAND streams_generated ${stream_programs} 2)
+  set(stream_suites streams_generated)
+  if(NOT WIN32)
+    foreach(part programs random)
+      add_test(NAME streams_${part} COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+        -Dgenerator=$<TARGET_FILE:streams_generated> -Droot=${PROJECT_SOURCE_DIR}
+        -Dnative=${native} -Ddirect=${direct} -Dpart=${part}
+        -P ${PROJECT_SOURCE_DIR}/tests/differential/streams.cmake)
+      list(APPEND stream_suites streams_${part})
+    endforeach()
+  endif()
+  set_tests_properties(${stream_suites} PROPERTIES TIMEOUT 120)
   add_executable(scalar_generated tests/differential/scalar.c)
   target_link_libraries(scalar_generated PRIVATE once ery)
   # Sanitizers slow the generator, the C and the builds, so they get a part.
@@ -380,6 +419,7 @@ if(BUILD_TESTING)
     if(direct)
       add_executable(bench_native benchmarks/native.c)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
+      add_executable(bench_streams benchmarks/streams.c)
     endif()
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)

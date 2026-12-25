@@ -7,10 +7,15 @@
    whose layout is asserted to be Erydan's. Control flow uses goto only: C may
    assume some iteration statements terminate, and Erydan loops need not. */
 void trap(const Unit *u, unsigned code, Span at) {
-  fprintf(u->out, "{%sputs(\"E%u %u %u", u->unwind, code, at.start, at.end);
+  const bool raw = u->mode == MODE_APPLICATION;
+  fprintf(u->out, "{%s%s(\"E%u %u %u", u->unwind, raw ? "fputs" : "puts", code,
+          at.start, at.end);
   if (foreign(u))
     fprintf(u->out, " m%u", u->module);
-  fputs("\");exit(1);}\n", u->out);
+  if (raw)
+    fprintf(u->out, "\\n\",stderr);exit(%d);}\n", STATUS_TRAP);
+  else
+    fputs("\");exit(1);}\n", u->out);
 }
 /* The C type that stores a primitive or enum. */
 const char *narrow(const Unit *u, unsigned t) {
@@ -286,7 +291,25 @@ static void declared_types(const Unit *u) {
     fputs(",\"layout\");\n", out);
   }
 }
+/* Runs main and ends as the mode says. A program that writes to a stream nobody
+   reads is told so, and is not ended by a signal. */
+static void entry_point(const Unit *u) {
+  FILE *out = u->out;
+  fputs("int main(void){\n", out);
+  fputs("#ifdef SIGPIPE\nsignal(SIGPIPE,SIG_IGN);\n#endif\n", out);
+  if (u->mode == MODE_APPLICATION)
+    fprintf(out, "const uint64_t r=f%u();\nreturn r>%d?%d:(int)r;\n}\n",
+            u->p->main_id, STATUS_LAST, STATUS_RANGE);
+  else
+    fprintf(out,
+            "return printf(\"%%\" PRIu64 \"\\n\",f%u())<0||fflush(stdout)"
+            "?2:0;\n}\n",
+            u->p->main_id);
+}
 bool emit_c(const Program *program, FILE *out) {
+  return emit_c_mode(program, MODE_RESULT, out);
+}
+bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   const IR *p = &program->ir;
   Layout layout;
   if (p->nt)
@@ -296,7 +319,9 @@ bool emit_c(const Program *program, FILE *out) {
             .layout = &layout,
             .root = NULL,
             .transit = 1,
-            .modules = module_count(p)};
+            .modules = module_count(p),
+            .mode = mode};
+  bool reads = false, writes = false;
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
     structs |= p->types[k].kind == STRUCT;
@@ -311,6 +336,8 @@ bool emit_c(const Program *program, FILE *out) {
     const Inst *i = &p->ins[j];
     if (i->type == HEAP || (u.handles && owned_by(&u, i->type)))
       u.owners += owned_by(&u, i->type);
+    reads |= i->op == READ_IN;
+    writes |= i->op == WRITE_OUT || i->op == WRITE_ERR;
     words |= i->op == ALLOC && i->elem == U64;
     typed |= i->op == ALLOC && i->elem != U64;
     signs |=
@@ -332,6 +359,11 @@ bool emit_c(const Program *program, FILE *out) {
     u.root = root;
   }
   u.unwind = u.owners ? "ery_unwind();" : p->nr ? "ery_release(0);" : "";
+  const bool host = reads || writes;
+  if (host || mode == MODE_APPLICATION)
+    fputs("#define _POSIX_C_SOURCE 200809L\n#include <signal.h>\n", out);
+  if (host)
+    fputs("#include <errno.h>\n#include <unistd.h>\n", out);
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
         "#include <string.h>\n",
         out);
@@ -347,6 +379,8 @@ bool emit_c(const Program *program, FILE *out) {
     owned(&u);
   if (signs)
     helpers(out);
+  if (host)
+    streams(out, reads, writes);
   declared_types(&u);
   bool written = true;
   for (unsigned k = 0; written && k < p->nf; k++) {
@@ -356,8 +390,12 @@ bool emit_c(const Program *program, FILE *out) {
   free(root);
   if (!written)
     return false;
-  fprintf(out,
-          "int main(void){return printf(\"%%\" PRIu64 \"\\n\",f%u())<0?2:0;}\n",
-          p->main_id);
+  if (host || mode == MODE_APPLICATION)
+    entry_point(&u);
+  else
+    fprintf(
+        out,
+        "int main(void){return printf(\"%%\" PRIu64 \"\\n\",f%u())<0?2:0;}\n",
+        p->main_id);
   return !ferror(out);
 }

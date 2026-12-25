@@ -26,6 +26,8 @@ typedef struct {
 typedef struct {
   IR *ir;
   const Source *source;
+  unsigned given; /* sources of the caller, which the library follows */
+  Source *joined; /* both, if a module imports any of it */
   Error *err;
   Names names;
   Scope *scope; /* one per module, in dependency order */
@@ -56,4 +58,7 @@ bool hidden(const Frontend *, unsigned type, unsigned module);
 /* link.c: orders the sources so that each imports only earlier ones, and makes
    their scopes. */
 bool link_modules(Frontend *, unsigned count);
+/* lexer.c: what imports() reads, with the modules of the library. */
+bool head_imports(const unsigned char *, size_t, Span names[MODULES],
+                  bool standard[MODULES], unsigned *count, Error *);
 #endif

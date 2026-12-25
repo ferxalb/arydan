@@ -166,6 +166,10 @@ static bool step(Flow *o, uint64_t *set, uint32_t *open, unsigned j) {
     give(o, set, i->arg[1]);
     add(set, i->arg[0] - first);
     return true;
+  case READ_IN:
+    /* The host may write every element. */
+    written(o, set + o->facts, o->root[i->arg[0]]);
+    break;
   default:
     break;
   }

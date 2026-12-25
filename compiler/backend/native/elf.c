@@ -56,15 +56,22 @@ static unsigned digits(uint32_t v) {
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   static const char *const routines[ROUTINES] = {
-      "ery_trap", "ery_enter", "ery_leave", "ery_alloc", "ery_new", "ery_drop"};
+      "ery_trap", "ery_enter", "ery_leave", "ery_alloc", "ery_new",
+      "ery_drop", "ery_read",  "ery_write", "ery_error"};
   static const char entry[] = "_start", stem[] = "ery_f";
   enum { STEM = sizeof stem - 1 };
   /* The text is below 2^28 bytes and every link takes some of it, so no sum
      here comes near 2^64. */
   uint64_t strings = 1 + sizeof entry;
-  uint32_t named = 0; /* routines that this runtime has, the first ones */
-  while (named < ROUTINES && t->routine[named])
-    strings += strlen(routines[named++]) + 1;
+  /* The routines that this runtime has, in the order of their numbers and of
+     their places, and by number which one of them each is. */
+  uint32_t named = 0, have[ROUTINES], rank[ROUTINES] = {0};
+  for (uint32_t k = 0; k < ROUTINES; k++)
+    if (t->routine[k]) {
+      strings += strlen(routines[k]) + 1;
+      rank[k] = named;
+      have[named++] = k;
+    }
   for (uint32_t k = 0; k < t->nf; k++)
     strings += STEM + digits(k) + 1;
   uint64_t symbols = (uint64_t)t->nf + named + 2,
@@ -103,7 +110,7 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
     put(&o, 4, 4); /* R_X86_64_PLT32: the target, less this place */
     put(&o,
         l->target < t->nf ? l->target + 1
-                          : t->nf + 1 + (UINT32_MAX - l->target),
+                          : t->nf + 1 + rank[UINT32_MAX - l->target],
         4);
     put(&o, UINT64_MAX - 3, 8); /* and less the 4 bytes of the field */
   }
@@ -122,10 +129,11 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   }
   /* A routine ends where the next one begins, and the last with the text. */
   for (uint32_t k = 0; k < named; k++) {
-    uint32_t past = k + 1 < named ? t->routine[k + 1] : t->size;
-    size_t n = strlen(routines[k]) + 1;
-    symbol(&o, name, 0x02, t->routine[k], past - t->routine[k]);
-    memcpy(text + name, routines[k], n);
+    uint32_t past = k + 1 < named ? t->routine[have[k + 1]] : t->size,
+             start = t->routine[have[k]];
+    size_t n = strlen(routines[have[k]]) + 1;
+    symbol(&o, name, 0x02, start, past - start);
+    memcpy(text + name, routines[have[k]], n);
     name += (uint32_t)n;
   }
   symbol(&o, name, 0x12, t->entry, t->routine[ROUTINE_TRAP] - t->entry);

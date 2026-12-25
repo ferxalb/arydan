@@ -20,7 +20,9 @@ enum {
   PAGE = 4096,
   HEADER = 16,
   MAPS = 64,
-  TEXT = 64
+  TEXT = 64,
+  CODE = 1536,
+  ANSWERS = 5 /* of the system in one transfer */
 };
 typedef struct {
   uint64_t at, bytes; /* in whole pages */
@@ -30,6 +32,14 @@ typedef struct {
   uint64_t at, n;
   unsigned width, region; /* the number of open regions, 0 for an owner */
 } Buffer;
+/* A transfer that a routine is to make, and what the system says to each of its
+   calls, in order. */
+typedef struct {
+  unsigned call, stream; /* the numbers of both */
+  uint64_t at, n;
+  uint64_t answer[ANSWERS];
+  unsigned answers, asked;
+} Transfer;
 /* How the system answers a write. */
 typedef enum {
   WHOLE,
@@ -45,7 +55,11 @@ typedef struct {
   jmp_buf out;
   const char *bad; /* what was wrong */
   bool stateful;
-  unsigned char code[1024], stack[STACK_BYTES];
+  bool host;          /* it has the routines of the streams */
+  bool application;   /* and is that of an application */
+  bool ignores;       /* a pipe without a reader is an answer, not a signal */
+  Transfer *transfer; /* the one that is under way */
+  unsigned char code[CODE], stack[STACK_BYTES];
   bool defined[STACK_BYTES];
   uint64_t limit; /* of the stack that the routine may use */
   uint64_t state; /* 0 before the entry has made it */
@@ -74,7 +88,7 @@ typedef struct {
   uint64_t foreign; /* two words that no runtime made */
   unsigned char words[2 * HEADER];
   unsigned long steps;
-  bool seen[1024]; /* which instructions have run */
+  bool seen[CODE]; /* which instructions have run */
 } World;
 extern uint32_t routine[ROUTINES]; /* where the routines start */
 /* Leaves by `out`, with what was wrong. */
@@ -96,6 +110,8 @@ void drops(World *w, unsigned k);
 /* False if the process ended in the trap that it should. `refuse`: which of the
    mappings that this asks for, from 1. */
 bool makes(World *w, bool owned, uint64_t n, unsigned width, unsigned refuse);
+/* One transfer through a routine, and what that has to say in the end. */
+void moves(World *w, unsigned at, Transfer t, uint64_t expected);
 /* The number that the last buffer made has. */
 uint32_t record_of(const World *w);
 /* A misuse, which has to stop the process. */

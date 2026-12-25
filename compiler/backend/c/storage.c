@@ -212,6 +212,14 @@ bool memory(const Unit *u, const Inst *i, unsigned j) {
   case REPLACE:
     leaf(u, i, j);
     return true;
+  case READ_IN:
+    fprintf(out, "v%u=ery_read(p%u,n%u);\n", j, a, a);
+    return true;
+  case WRITE_OUT:
+  case WRITE_ERR:
+    fprintf(out, "v%u=ery_write(%d,p%u,n%u);\n", j, i->op == WRITE_OUT ? 1 : 2,
+            a, a);
+    return true;
   default:
     return false;
   }

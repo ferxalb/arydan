@@ -341,6 +341,9 @@ void infer_instruction(Inference *s, unsigned at) {
   case DROP:
   case MAKE:
   case INSERT:
+  case READ_IN:
+  case WRITE_OUT: /* writes nothing, but the witness trusts no routine so far */
+  case WRITE_ERR:
     /* Whatever may write, release, or give up storage. */
     s->helds = 0;
     /* fallthrough */

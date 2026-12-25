@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:3",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 3
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "mode": {
+      "$comment": "a build in the other mode has a record of version 1 or 2",
+      "const": "application"
+    },
+    "backend": {
+      "enum": ["c", "native"]
+    },
+    "flags": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "-std=c17"
+        },
+        {
+          "enum": ["-O0", "-O2"]
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "target": {
+      "enum": ["x86_64-linux"]
+    },
+    "object": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "mode", "backend"],
+  "if": {
+    "properties": {
+      "backend": {
+        "const": "c"
+      }
+    }
+  },
+  "then": {
+    "required": ["flags"],
+    "properties": {
+      "target": false,
+      "object": false
+    }
+  },
+  "else": {
+    "required": ["target", "object"],
+    "properties": {
+      "flags": false
+    }
+  },
+  "additionalProperties": false
+}

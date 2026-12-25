@@ -5,7 +5,7 @@
    replace a file. */
 #include "erydan/ery.h"
 /* Through the host C compiler, at an optimization level such as "-O2". */
-bool native(const Program *, const char *out, char *level);
+bool native(const Program *, Mode, const char *out, char *level);
 typedef enum {
   LINK_DONE,
   LINK_FAILED, /* the linker, the file system, or a file that is there */

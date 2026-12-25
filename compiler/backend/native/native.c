@@ -183,12 +183,16 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
                  w->f->module};
   return false;
 }
-static bool finish(const Work *w, Code *c, Object *out, Observer *o, Error *e) {
+static bool finish(const Work *w, Code *c, Needs needs, Object *out,
+                   Observer *o, Error *e) {
   const IR *p = w->p;
-  Text t = {
-      .start = c->start, .end = c->end, .nf = p->nf, .main_id = p->main_id};
+  Text t = {.start = c->start,
+            .end = c->end,
+            .nf = p->nf,
+            .main_id = p->main_id,
+            .mode = needs.mode};
   begin(o, STAGE_OBJECT);
-  if (!x64_runtime(c, w->stateful, p->main_id, &t.entry, t.routine))
+  if (!x64_runtime(c, needs, p->main_id, &t.entry, t.routine))
     return false;
   t.text = c->text;
   t.size = c->size;
@@ -203,8 +207,8 @@ static bool finish(const Work *w, Code *c, Object *out, Observer *o, Error *e) {
   }
   return true;
 }
-bool emit_observed(const Program *program, const Target *target, Object *out,
-                   Error *e, Observer *o) {
+bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
+                        Object *out, Error *e, Observer *o) {
   const IR *p = &program->ir;
   *out = (Object){0};
   *e = (Error){0};
@@ -233,7 +237,11 @@ bool emit_observed(const Program *program, const Target *target, Object *out,
     c.end = c.start + p->nf;
   for (unsigned k = 0; ok && k < p->nf; k++)
     ok = function(&w, s, witness, &c, k, o, e);
-  ok = ok && finish(&w, &c, out, o, e);
+  ok = ok && finish(&w, &c,
+                    (Needs){.memory = w.stateful,
+                            .streams = uses_streams(program),
+                            .mode = mode},
+                    out, o, e);
   begin(o, STAGES);
   if (!ok) {
     free(out->bytes);
@@ -253,6 +261,14 @@ bool emit_observed(const Program *program, const Target *target, Object *out,
   free(c.links);
   free(c.start);
   return ok;
+}
+bool emit_observed(const Program *program, const Target *target, Object *out,
+                   Error *e, Observer *o) {
+  return emit_observed_mode(program, target, MODE_RESULT, out, e, o);
+}
+bool emit_native_mode(const Program *program, const Target *target, Mode mode,
+                      Object *out, Error *e) {
+  return emit_observed_mode(program, target, mode, out, e, NULL);
 }
 bool emit_native(const Program *program, const Target *target, Object *out,
                  Error *e) {

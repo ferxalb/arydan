@@ -1,0 +1,17 @@
+import std::io
+
+fn stream(buffer) {
+    while true {
+        let got = io::read(buffer)
+        if got.status == io::Status::End { return 0 }
+        if got.status != io::Status::Ok { return 1 }
+        let put = io::write_all(buffer[..got.count])
+        if put.status != io::Status::Ok { return 2 }
+    }
+    0
+}
+
+fn main() {
+    let mut buffer = own(u8, 65536)
+    stream(buffer)
+}

@@ -199,8 +199,13 @@ extern const Registers x64_registers, x64_fewer_registers;
 bool x64_select(Selection *, Work *);
 bool x64_encode(const Selection *, Work *, Code *);
 /* x64/runtime.c. The entry of the process and the routines that functions call,
-   with the state of a program that allocates or without. */
-bool x64_runtime(Code *, bool stateful, uint32_t main_id, uint32_t *entry,
+   from the one of the fixed runtimes that has what the program needs. */
+typedef struct {
+  bool memory;  /* regions or owned buffers */
+  bool streams; /* host operations */
+  Mode mode;
+} Needs;
+bool x64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]);
 /* elf.c */
 bool write_elf(const Text *, unsigned char **out, size_t *size);
@@ -227,4 +232,6 @@ typedef struct {
 } Observer;
 bool emit_observed(const Program *, const Target *, Object *, Error *,
                    Observer *);
+bool emit_observed_mode(const Program *, const Target *, Mode, Object *,
+                        Error *, Observer *);
 #endif

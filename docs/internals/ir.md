@@ -1,4 +1,4 @@
-# EryIR 8
+# EryIR 9
 
 A program is a module table, a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each table in order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.
 
@@ -55,10 +55,22 @@ A scalar is held in 64 bits, zero-extended when unsigned and sign-extended when 
 | MOVE | owner | an owner of the same type and `elem`: everything changes hands |
 | REFILL | owner that owns nothing, owner of the same type and `elem` | none: the first takes what the second owns |
 | DROP | owner | none: every buffer is released, in a struct the last one first |
+| READ_IN | a PARAM of type `LOAN`, `elem` `u8` | `u64`, see [host operations](#host-operations) |
+| WRITE_OUT, WRITE_ERR | a PARAM of type `VIEW` or `LOAN`, `elem` `u8` | `u64`, see the same |
 
 Writable storage is an `OWN`, a `HEAP`, a buffer of an owning struct or a PARAM of type `LOAN`. Readable storage is writable storage or a `VIEW`. The result of BORROW is neither: only a CALL can use it.
 
 MAKE may have more operands than an instruction holds, so its operands are registers in a separate pool, starting at the index it names. MAKE instructions consume the pool in instruction order, without gaps.
+
+### Host operations
+
+These three are the only instructions that reach the host. The stream is the opcode, so no operand names a descriptor or a call of the system. The operand is a PARAM of the same function, whole. The instruction has no other operand and no target.
+
+Each makes one transfer between the elements of that window, from the first on, and the standard input, output or error. The result is the number of bytes that moved, at most the length of the window, or HOST_CLOSED (2^64 - 1) if nobody reads the stream, or HOST_FAILED (2^64 - 2) for every other failure. A write that moves nothing gives HOST_FAILED. The interpreter gives it too for an answer larger than the window, which a system does not give. For an empty window nothing is asked and the result is 0. For READ_IN another 0 is the end of the input. READ_IN writes the elements that the result counts and no others, and it is a write to its origin like SET. None of the three can trap.
+
+They are observable. Each runs exactly once where control reaches it, in program order with all others and with traps, whether or not its result is used.
+
+They came with EryIR 9. Operations, types and their numbers of EryIR 8 are unchanged, and a program without these three is the same in both.
 
 * **Terminators.** JUMP target. BRANCH condition, true target, false target. RETURN value, which is 0 in a function that returns `UNIT`. A function records its result type and, for `HEAP`, the element type.
 
@@ -88,6 +100,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * element types are integers or `bool`, and INDEX, SET, SLICE, BORROW, COPY, MOVE, REFILL, CALL, PARAM and RETURN agree on them;
 * registers and slots named belong to the same function, and a storage operand precedes its use in instruction order;
 * SET and BORROW name writable storage, LEN, INDEX and SLICE readable storage, COPY reads a fixed array and the extents of all ARRAY and COPY instructions sum to at most 4,096;
+* READ_IN, WRITE_OUT and WRITE_ERR name an earlier PARAM of their function, a `LOAN` for the first and a `VIEW` or `LOAN` for the others, with elements `u8`, and state nothing else;
 * every region from 1 to the region count has exactly one REGION_ENTER;
 * CALL names an earlier function and matches its arity, parameter types and access, and result type, and a function of another module only if it is public and the caller's module imports that module;
 * the arguments of every CALL are [separate](#separation);
@@ -96,7 +109,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * every block is entered with one region state along all edges, ALLOC names the innermost open region, REGION_EXIT closes the innermost region and no region is open at RETURN;
 * along every path to a use, the register has been defined (equivalently, its definition dominates the use) and the slot has been stored;
 * no use of a register follows the exit of the region that owns its storage, unless the register was defined again;
-* no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
+* no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, READ_IN, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
 * the [ownership rules](#ownership) hold on every path;
 * 1 + instruction count + sum of callee costs at every call site ≤ 4,194,304, and no chain of calls has more than 64 functions active.
 
@@ -170,4 +183,4 @@ Validation trusts the frontend for spelling, identity association, term metadata
 
 No serialized IR input. A proposed encoding would use canonical UTF-8 JSON with ordered arrays, explicit type and op tags, decimal string constants, source digest, byte spans and semantic declaration keys, rejecting unknown versions and validating after decoding. Never serialize padding, pointers or intern indexes as identities. See [invalidation](incremental.md).
 
-Attach effect bounds and obligation identities to semantic operations. Permit check elimination only with replayable evidence. Revalidate transformations and compare values, effect order and first traps. Further backends and verification consumers must model the same operations or reject them.
+Attach effect bounds and obligation identities to semantic operations. Today a program's effects are the host operations that its entry can reach through calls, which inspection computes. Permit check elimination only with replayable evidence. Revalidate transformations and compare values, effect order and first traps. Further backends and verification consumers must model the same operations or reject them.

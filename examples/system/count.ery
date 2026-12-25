@@ -1,0 +1,53 @@
+import std::io
+
+struct Total { lines: u64, bytes: u64, status: u64 }
+
+fn lines(bytes) {
+    let mut i = 0
+    let mut n = 0
+    while i < len(bytes) {
+        if bytes[i] == 10u8 { n = n + 1 }
+        i = i + 1
+    }
+    n
+}
+
+fn count(buffer) {
+    let mut total = Total { lines: 0, bytes: 0, status: 0 }
+    while true {
+        let got = io::read(buffer)
+        if got.status == io::Status::End { return total }
+        if got.status != io::Status::Ok {
+            total.status = 1
+            return total
+        }
+        total.lines = total.lines + lines(buffer[..got.count])
+        total.bytes = total.bytes + got.count
+    }
+    total
+}
+
+fn decimal(text, end, value) {
+    let mut at = end
+    let mut rest = value
+    while at == end || rest > 0 {
+        at = at - 1
+        text[at] = cast(u8, 48 + rest % 10)
+        rest = rest / 10
+    }
+    at
+}
+
+fn main() {
+    let mut buffer = own(u8, 65536)
+    let total = count(buffer)
+    if total.status != 0 { return total.status }
+    let mut text = array(u8, 42)
+    text[41] = 10u8
+    let bytes = decimal(text, 41, total.bytes)
+    text[bytes - 1] = 32u8
+    let start = decimal(text, bytes - 1, total.lines)
+    let done = io::write_all(text[start..])
+    if done.status != io::Status::Ok { return 2 }
+    0
+}

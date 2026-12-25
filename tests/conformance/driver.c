@@ -92,7 +92,7 @@ static double build(const Program *p, const char *how, bool expected) {
   strcpy(level, how);
   unlink("driver-output");
   double start = now();
-  REQUIRE(native(p, "driver-output", level) == expected);
+  REQUIRE(native(p, MODE_RESULT, "driver-output", level) == expected);
   double taken = now() - start;
   REQUIRE((access("driver-output", F_OK) == 0) == expected);
   REQUIRE(scratch() == 0);
@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
   FILE *f = fopen("driver-output", "w");
   REQUIRE(f && fputs("kept", f) >= 0 && !fclose(f));
   char ok[] = "ok", got[8] = {0};
-  REQUIRE(!native(p, "driver-output", ok) && scratch() == 0);
+  REQUIRE(!native(p, MODE_RESULT, "driver-output", ok) && scratch() == 0);
   f = fopen("driver-output", "r");
   REQUIRE(f && fgets(got, sizeof got, f) && !fclose(f));
   REQUIRE(!strcmp(got, "kept"));

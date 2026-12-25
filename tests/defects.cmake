@@ -1,8 +1,8 @@
 # Plants one defect at a time in a copy of the sources and requires a suite to
 # notice it. Each one breaks in one place a rule about owning structs, separate
 # loans, modules, generic instances, numbers without a suffix, byte literals,
-# storage lent whole, native code, its memory and its witness. A defect
-# whose text is no longer in the sources is an error too, so the list follows the
+# storage lent whole, the standard streams, native code, its memory and its witness.
+# A defect whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
 #   cmake -Dwork=DIR [-Dpart=N -Dparts=M] [-Donly=NUMBER;...] -P tests/defects.cmake
@@ -26,11 +26,12 @@ function(step)
   execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct context whole compose hostile separate flow modules)
-set(code reach facts reciprocal forged forged_memory guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0)
+set(direct context whole compose hostile separate flow modules streams)
+set(code reach facts reciprocal forged forged_memory forged_streams streams_generated guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
-  oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test erydan)
+  oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
+  streams_test forged_streams_test streams_generated erydan)
 file(MAKE_DIRECTORY "${work}/cases")
 # Sets `failed` to the first suite that fails, or to nothing. The suites are those
 # of the emitted C (ON), of the front (OFF) or of the native backend (CODE).
@@ -40,7 +41,7 @@ function(suites native)
   if(native STREQUAL "CODE")
     set(direct ${code})
   elseif(native)
-    set(direct compose_native modules_native)
+    set(direct compose_native modules_native streams_programs)
   endif()
   foreach(suite IN LISTS direct)
     execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -R "^${suite}$"
@@ -683,6 +684,49 @@ set(f driver/posix.c)
 plant(${f} "if (!matches_object(o, image, n))" "if (false)")
 plant(${f} "link(s.image, out) == 0" "rename(s.image, out) == 0")
 plant(${f} "link(s.image, out) == 0" "link(s.program, out) == 0")
+
+# The standard streams: who may name them, what they reach, and that a read is a
+# store to all of it.
+set(f compiler/ir/rules.c)
+plant(${f} "r < at && p->ins[r].op == PARAM && p->ins[r].elem == U8 &&" "r < at && p->ins[r].op == PARAM &&")
+plant(${f} "r < at && p->ins[r].op == PARAM && p->ins[r].elem == U8 &&" "r < at && p->ins[r].elem == U8 &&")
+plant(${f} "(i->op != READ_IN && p->ins[r].type == VIEW)" "p->ins[r].type == VIEW")
+plant(${f} "&& !i->elem && !i->target && local(f, r) &&
+         r < at" "&& !i->elem && local(f, r) &&
+         r < at")
+set(f compiler/ir/flow.c)
+plant(${f} "written(o, set + o->facts, o->root[i->arg[0]]);
+    break;" "break;")
+set(f compiler/frontend/expr.c)
+plant(${f} "if (!op && p->library)" "if (!op)")
+set(f interpreter/host.c)
+plant(${f} "moved > n ||" "")
+plant(${f} "(!moved && i->op != READ_IN)" "false")
+plant(${f} "if (n) {" "if (true) {")
+plant(${f} "n / 8 + (n % 8 != 0)" "n / 8")
+set(f interpreter/eval.c)
+plant(${f} "if (!run->host && uses_streams(program))" "if (false)")
+set(f compiler/std/io.ery)
+plant(${f} "write(bytes[done..])" "write(bytes)")
+plant(${f} "moved == 0 && len(bytes) > 0" "moved == 0")
+set(f compiler/backend/c/runtime.c)
+plant(${f} "return r<0&&errno==EPIPE?UINT64_MAX:UINT64_MAX-1" "return UINT64_MAX-1")
+set(f compiler/backend/c/emit.c)
+plant(${f} "return r>%d?%d:(int)r" "return r>=%d?%d:(int)r")
+plant(${f} "signal(SIGPIPE,SIG_IGN);" "")
+set(f compiler/backend/check/storage.c)
+plant(${f} "(i->op == READ_IN || bytes->type != VIEW)" "bytes->type != VIEW")
+plant(${f} "bytes->op != PARAM || bytes->elem != U8 ||" "bytes->op != PARAM ||")
+plant(${f} "i->n != 1 || reg < w->f->first || reg >= at ||" "reg < w->f->first || reg >= at ||")
+plant(${f} "w->reg[R_DI] != where || w->reg[R_SI] != length" "w->reg[R_DI] != where")
+plant(${f} "w->reg[R_DI] != where || w->reg[R_SI] != length" "w->reg[R_SI] != length")
+plant(${f} "i->op == READ_IN ? ROUTINE_READ" "i->op == READ_IN ? ROUTINE_WRITE")
+plant(${f} "if (i->op == READ_IN)
+    changed(w, reg, 0);" "")
+set(f compiler/backend/check/object.c)
+plant(${f} "!runtime || runtime->mode != t->mode" "!runtime")
+set(f compiler/backend/native/x64/storage.c)
+plant(${f} "i->op == WRITE_OUT ? ROUTINE_WRITE" "i->op != READ_IN ? ROUTINE_WRITE")
 
 if(survivors)
   message(FATAL_ERROR "${survivors} defects were not noticed")

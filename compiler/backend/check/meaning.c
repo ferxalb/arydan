@@ -179,6 +179,24 @@ static Term converted(Witness *w, const Inst *i, Term a) {
     fine = fits(w, a, to, 407, i->at);
   return fine ? a : 0;
 }
+/* A view is not lent for writing, and what an owner is handed over with is
+   neither the same owner again nor a window into it. */
+static bool apart(Witness *w, const Inst *i, unsigned first) {
+  for (unsigned n = 0; n < i->n; n++) {
+    unsigned type = w->p->ins[first + n].type, of = i->arg[n] - w->f->first;
+    if (type == LOAN && w->p->ins[i->arg[n]].type == VIEW)
+      return refuse(w, "a view is lent for writing");
+    if (!owner_type(w, type))
+      continue;
+    for (unsigned m = 0; m < i->n; m++) {
+      unsigned other = w->p->ins[i->arg[m]].type;
+      if (m != n && (reference(other) || owner_type(w, other)) &&
+          w->root[i->arg[m] - w->f->first] == of)
+        return refuse(w, "an owner is handed over and used at once");
+    }
+  }
+  return true;
+}
 /* Arguments and results go over as words, one for each value. Loans end with
    the call, owners are the callee's from here on, and an owner that comes back
    is the caller's. */
@@ -189,6 +207,8 @@ static bool called(Witness *w, const Inst *i, unsigned at) {
     return false;
   if (e.kind != E_CALL || e.to != i->target)
     return refuse(w, "a call is missing or goes elsewhere");
+  if (!apart(w, i, g->first))
+    return false;
   uint32_t words = 0;
   for (unsigned n = 0; n < i->n; n++) {
     unsigned count = count_of(w, w->p->ins[i->arg[n]].type);

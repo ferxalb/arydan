@@ -112,6 +112,20 @@ static void moved_in(IR *p) { /* the same owner in two members */
 static void moved_call(IR *p) { /* what a call took is read after it */
   p->ins[find(p, LEN, 1)].arg[0] = find(p, NEW, 0);
 }
+static void passed_twice(IR *p) { /* one owner for two parameters */
+  p->ins[find(p, NEW, 1)].op = MOVE;
+  p->ins[find(p, MOVE, 0)].arg[0] = find(p, NEW, 0);
+  p->ins[find(p, CALL, 0)].arg[0] = p->ins[find(p, CALL, 0)].arg[1];
+}
+static void struct_twice(IR *p) { /* the same with a struct */
+  p->ins[find(p, CALL, 0)].arg[0] = p->ins[find(p, CALL, 0)].arg[1];
+}
+static void passed_and_lent(IR *p) { /* a view of what the call takes */
+  p->ins[find(p, SLICE, 0)].arg[0] = p->ins[find(p, CALL, 0)].arg[0];
+}
+static void view_as_loan(IR *p) { /* a view for a parameter that is written */
+  p->ins[find(p, CALL, 0)].arg[0] = p->f[1].first;
+}
 static void replaced_view(IR *p) { /* the view of a member after its end */
   sink(p, REPLACE, SLICE);
 }
@@ -235,6 +249,18 @@ static const struct {
     {"struct P{d:own u64[]}fn main()->u64{let mut p=P{d:own(2)} let a=own(1) "
      "let b=move(a) p.d=own(3) let mut i=0 while i<3{i=i+1} i+len(p.d)}",
      "a value is used that did not reach its block", twice_replaced},
+    {"fn f(a:own u8[],b:own u8[])->u64{len(a)+len(b)}fn main()->u64{let "
+     "a=own(u8,1) let b=own(u8,1) f(move(a),move(b))}",
+     "an owner is handed over and used at once", passed_twice},
+    {"fn f(a:own u8[],v:u8[])->u64{len(a)+len(v)}fn main()->u64{let "
+     "a=own(u8,1) let b=own(u8,1) f(move(a),b[..])}",
+     "an owner is handed over and used at once", passed_and_lent},
+    {"struct P{n:u64,d:own u8[]}fn f(a:P,b:P)->u64{a.n+b.n}fn main()->u64{"
+     "let a=P{n:1,d:own(u8,1)} let b=P{n:2,d:own(u8,1)} f(move(a),move(b))}",
+     "an owner is handed over and used at once", struct_twice},
+    {"fn f(b:mut u8[]){b[0]=1}fn h(v:u8[]){let mut x=array(u8,2) f(x[..])}"
+     "fn main()->u64{let y=own(u8,2) h(y[..]) 0}",
+     "a view is lent for writing", view_as_loan},
 };
 static void changed_meaning(void) {
   for (number = 0; number < sizeof edits / sizeof *edits; number++) {

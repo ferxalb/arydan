@@ -140,11 +140,11 @@ The witness shares no code, table or conclusion with the generator. It reads the
 
 **Initialization.** alloc and new return zeroed memory by contract. An array of the frame counts as made only on blocks that every path reaches through its ARRAY or COPY, which the witness works out for itself, and those must write every word of it.
 
-**Permission.** A write through a view and a loan from one are refused.
+**Permission.** A write through a view, a loan from one and a view for a parameter that is written are refused.
 
 **Lifetime.** The witness forgets a value when what it refers to ends: an owner when it is moved, released, passed or returned, a region's buffers at its exit, and every window into a buffer when that buffer is written, lent for writing, given up or made again. A forgotten value has no term, so no later use can match, and a block may not expect one. Which windows come from which buffer is worked out from EryIR.
 
-**Ownership.** No operation may leave an owner in two places. A new owner may not take the place of one that is still held. When a function returns it may hold none, and a block that can still lead to a return must be told of every owner that is held when it is entered. drop must get the address of the very buffer, and the buffers of a struct go last to first. So on every path that returns, each buffer is released or handed on once.
+**Ownership.** No operation may leave an owner in two places. A call may not take one owner twice, nor together with a window into it. A new owner may not take the place of one that is still held. When a function returns it may hold none, and a block that can still lead to a return must be told of every owner that is held when it is entered. drop must get the address of the very buffer, and the buffers of a struct go last to first. So on every path that returns, each buffer is released or handed on once.
 
 **What this shows.** For an accepted function, each block of the code computes the terms of its EryIR block and touches memory as that block says, under the witness's own account of the architecture, of EryIR and of the contracts above. It is a structural check made on every build. It is not a proof of equivalence, and nobody has verified the witness. It is tested: see [testing](../testing.md).
 
@@ -155,6 +155,7 @@ Terms are equal if they are built alike, and by a short list of rules in check/t
 * The rules for terms, the account of each instruction and of each operation, and the decoder, which are trusted.
 * The bytes of the two runtimes. They were reviewed and are compared, but not interpreted. Tests compare them with a model.
 * That regions are open where EryIR says. alloc takes the innermost open region, and that this is the one EryIR names follows from the nesting of regions, which the validator proves and the witness does not repeat.
+* That EryIR is well formed: the types of operands, parameters and slots, and the place of each operation.
 * That two loans of one call do not overlap. The validator proves it. Native code does not rely on it, as nothing is reordered.
 * A buffer that is still held where the program can no longer return. Nobody is told of it, it cannot be used wrongly, and a trap releases it.
 * The limits of a whole program, such as its struct members and call depth, which the validator counts.
@@ -174,7 +175,7 @@ No path writes below a guard page of 4,096 bytes without a fault in it. Every wr
 
 The runtime takes 304 bytes for its state at the start, below the arguments of the process that the kernel has written, and its other steps are at most 72 bytes. Up to version 0.7.0 the witness allowed 4,096 bytes at the end, so that a call could write 4,104 bytes below the last word. The frames that its generator made never held more than 4,088 there, since a frame that large saves all six registers and has an odd number of words. Now both sides state the rule.
 
-This assumes that `rsp` is aligned to 8 bytes at the start and that the kernel, which writes signal frames, keeps the stack of the process above its guard. Erydan installs no signal handler. The suite `guard` runs frames of every size around a page, and frames with arrays of up to eight pages, on a stack of its own, with one page without access below it, from every distance to that page.
+This assumes that `rsp` is aligned to 8 bytes at the start and that the kernel, which writes signal frames, keeps the stack of the process above its guard. Erydan installs no signal handler. The suite `guard` runs frames of every size around a page, frames with arrays of up to eight pages and frames up to the bound below, on a stack of its own, with one page without access below it, from every distance to that page.
 
 A fixed array is written after the prologue, inside the frame and so at most 4,088 bytes below a word that has been written. It needs no rule of its own.
 
@@ -184,7 +185,7 @@ A fixed array is written after the prologue, inside the frame and so at most 4,0
 | --- | --- |
 | live elements, live buffers | 1,048,576 and 4,096, then E405 |
 | text of one program | 256 MiB, then E504 |
-| frame of one function | the values and arrays that EryIR allows and the words for calls, at most 418,048 bytes, then E505 |
+| frame of one function | the values and arrays that EryIR allows and the words for calls, at most 418,048 bytes, of which 418,040 are the most that are aligned, then E505 |
 | terms of one block | 48 for each instruction, 3 for each value that a call hands over, 12 for each run of discriminants, and those of its values, then E505 |
 | linked file | the object and 1 MiB |
 | linker | the 30 second deadline of the driver |

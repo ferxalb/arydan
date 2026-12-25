@@ -1,0 +1,27 @@
+name: Exhaustive
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * 6'
+permissions:
+  contents: read
+jobs:
+  exhaustive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: campaigns }
+          - { part: mutation }
+          - { part: defects, shard: 0 }
+          - { part: defects, shard: 1 }
+          - { part: defects, shard: 2 }
+          - { part: defects, shard: 3 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cmake
+      - run: cmake -Dpart=${{ matrix.part }} -Dshard=${{ matrix.shard || 0 }} -Dshards=4 -Djobs=4 -Dwork="$RUNNER_TEMP/exhaustive" -P tooling/exhaustive.cmake

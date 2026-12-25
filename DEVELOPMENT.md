@@ -1,6 +1,19 @@
 # Development
 
-Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and at least 32-bit unsigned int. Use the README commands for a single build. On macOS or Linux with a single-configuration generator run `cmake -P tooling/gates.cmake` from the root. It runs the publication check, then builds Release and Debug with ASan + UBSan in separate trees, limits each step to 180 seconds and stops on failure. `heap`, `context`, the four parts of `runtime`, the four campaigns, the native memory, resource, composition, typed, module and stream suites, the mutation and witness suites and four native scalar suites each run as their own step. Use fresh directories for qualification. Format C and headers with clang-format (LLVM style). No package installation step in CMake.
+Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and at least 32-bit unsigned int. Use the README commands for a single build. On macOS or Linux with a single-configuration generator run `cmake -P tooling/gates.cmake` from the root. It runs the publication check, then builds Release and Debug with ASan + UBSan in separate trees and runs every suite of each, two at a time, or as many as `-Djobs=` says. It stops at the first build whose suites fail, after all of them ran. Use fresh directories for qualification. Format C and headers with clang-format (LLVM style). No package installation step in CMake.
+
+## Profiles
+
+[tests/profiles.cmake](tests/profiles.cmake) lists every registered suite once, with its profile and where it exists. A configure fails if a suite is registered and not listed, or listed and not registered. Each suite runs in a directory of its own below `test-work` of the build tree, so suites can run at the same time. One build tree takes one `ctest` at a time.
+
+| Profile | Holds | Command |
+| --- | --- | --- |
+| fast | short suites, for use while working, Release | `ctest --test-dir build --parallel 2 -L '^fast$' --no-tests=error` |
+| pr | what a pull request has to pass. Every suite today | `ctest --test-dir build --parallel 2 -L '^pr$' --no-tests=error` |
+| full | every suite | `ctest --test-dir build --parallel 2 --no-tests=error` |
+| exhaustive | longer runs, Linux x86_64 | `cmake -Dpart=PART -Dwork=DIR -P tooling/exhaustive.cmake` |
+
+`cmake -Dprofile=fast -P tooling/gates.cmake` and `-Dprofile=pr` run the gates with a profile. `PART` of exhaustive is `campaigns`, `mutation` or `defects`: all three together are the exhaustive profile, beside the full gates. Hosted CI runs `pr` for a pull request and `full` for a push to `main` (.github/workflows/ci.yml), and exhaustive weekly and on request (.github/workflows/exhaustive.yml).
 
 Hosted CI runner images carry an older CMake, so .github/workflows/ci.yml fetches one pinned Kitware release of CMake 4.5 per host with the preinstalled GitHub CLI and checks its SHA-256 before unpacking it. CMake is distributed under the BSD 3-Clause license. It is a build tool only and no part of it is stored in this repository. To change the release, update the file names and all three digests together from the published checksum list.
 
@@ -12,7 +25,7 @@ Fuzz compile(bytes,length,&error) with a valid byte buffer and release each retu
 
 ## Campaigns
 
-The `campaign_*` suites compile the C of only a part of their programs, because a C compiler takes about 30 milliseconds for each. To compare all of them with the C backend too, run each campaign by hand from a build directory, with `compiled` as large as `count` and one C file (`units`) for about every 1,000 programs, for example:
+The `campaign_*` suites compile the C of only a part of their programs, because a C compiler takes about 30 milliseconds for each. `-Dpart=campaigns` of the exhaustive profile compares all of them with the C backend too. One campaign can also be run by hand from a build directory, with `compiled` as large as `count` and one C file (`units`) for about every 1,000 programs, for example:
 
 ```sh
 cmake -Dname=memory -Dtool=$PWD/memory_generated -Dcli=$PWD/erydan -Dcc=/usr/bin/cc \
@@ -27,6 +40,8 @@ When the witness refuses a program that it should take, `REASONS=1 witness_test`
 ## Planted defects
 
 A test that cannot fail proves nothing. `cmake -Dwork=DIR -P tests/defects.cmake` copies the sources to DIR, which must not exist, breaks one rule at a time and requires a suite to fail. Four processes with `-Dparts=4` and `-Dpart=0` to `3`, each with its own directory, take more than an hour. `-Donly=` with a list of numbers separated by semicolons repeats only those. Run it on Linux x86_64 after a change to a rule for owners, loans, modules, instances or native code, in the validator, the witness or elsewhere, and add the defect that the change makes possible. It is not a gate, because it tests the tests.
+
+The suite named for a defect is the first that failed, which says nothing about the others. `-Dattribute=ON` also runs every registered suite against each defect and writes all that failed to `DIR/attribution.tsv`. That takes minutes for each defect, so give it a few with `-Donly=`. Do not remove a suite on the strength of first detections.
 
 ## Comparing two builds
 

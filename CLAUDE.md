@@ -24,11 +24,12 @@ build/erydan check examples/calculate.ery --json    # also: inspect, run
 build/erydan build examples/calculate.ery --backend c --out program
 ```
 
+* `tests/profiles.cmake` lists every suite; an unlisted one fails the configure.
 * Anchor `-R` patterns: `memory` alone also matches `memory_native`, `campaign_memory` and `forged_memory`.
 * Suite and target names can differ. `add_test` in CMakeLists.txt gives the target. Suites driven by a `.cmake` script also need `erydan` and their generator, so build everything for those.
 * There is no filter within a suite. To isolate one program, write it to an `.ery` file and use the driver.
 * Warnings are errors, `-Wconversion` and `-Wshadow` included. There is no separate lint step. Format C with clang-format, LLVM style.
-* Source files are listed by hand in CMakeLists.txt. A suite too long to share a step is named twice in tooling/gates.cmake: in the exclusion pattern and in the loop.
+* Source files are listed by hand in CMakeLists.txt. A new suite also gets a line in tests/profiles.cmake.
 * `--backend native` works only in a build on Linux x86_64. Elsewhere, macOS included, the driver refuses it and the native backend is tested as a library without running its code.
 * tests/defects.cmake, larger campaigns and comparison of two builds are run by hand. See DEVELOPMENT.md.
 

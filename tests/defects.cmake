@@ -5,9 +5,17 @@
 # A defect whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
-#   cmake -Dwork=DIR [-Dpart=N -Dparts=M] [-Donly=NUMBER;...] -P tests/defects.cmake
+#   cmake -Dwork=DIR [-Dpart=N -Dparts=M] [-Donly=NUMBER;...] [-Dattribute=ON]
+#     -P tests/defects.cmake
 #
 # DIR must not exist. Parts can run at the same time in different directories.
+#
+# A defect counts as noticed by the suites of its kind, up to the first that
+# fails. That first one says nothing about the others. With attribute=ON every
+# registered suite then also runs against each defect, and DIR/attribution.tsv
+# gets its number, file and all that failed. That takes minutes for each defect,
+# so choose some with only=, and jobs=N for how many run at once. It changes no
+# verdict.
 cmake_minimum_required(VERSION 4.5)
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 if(NOT work OR EXISTS "${work}")
@@ -31,7 +39,7 @@ set(code reach facts reciprocal forged forged_memory forged_streams streams_gene
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
-  streams_test forged_streams_test streams_generated erydan)
+  streams_test forged_streams_test streams_generated closed_probe erydan)
 file(MAKE_DIRECTORY "${work}/cases")
 # Sets `failed` to the first suite that fails, or to nothing. The suites are those
 # of the emitted C (ON), of the front (OFF) or of the native backend (CODE).
@@ -45,6 +53,7 @@ function(suites native)
   endif()
   foreach(suite IN LISTS direct)
     execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -R "^${suite}$"
+      --no-tests=error
       TIMEOUT 200 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
     if(NOT rc EQUAL 0)
       set(failed "${suite}" PARENT_SCOPE)
@@ -59,6 +68,31 @@ function(suites native)
     endif()
   endif()
 endfunction()
+# Builds everything and runs every registered suite. Sets `every_failed` to the
+# names of those that fail.
+function(every_suite)
+  if(NOT jobs)
+    set(jobs 2)
+  endif()
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --parallel ${jobs}
+    TIMEOUT 900 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+  set(log "${build}/Testing/Temporary/LastTestsFailed.log")
+  file(REMOVE "${log}")
+  execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" --parallel ${jobs}
+    --no-tests=error TIMEOUT 3600 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+  set(names "")
+  if(EXISTS "${log}")
+    file(STRINGS "${log}" lines)
+    foreach(line IN LISTS lines)
+      string(REGEX REPLACE "^[0-9]+:" "" name "${line}")
+      list(APPEND names "${name}")
+    endforeach()
+  endif()
+  if(NOT rc EQUAL 0 AND names STREQUAL "")
+    message(FATAL_ERROR "CTest failed and named no suite: ${rc}")
+  endif()
+  set(every_failed "${names}" PARENT_SCOPE)
+endfunction()
 suites(OFF)
 foreach(kind ON CODE)
   if(NOT failed)
@@ -67,6 +101,13 @@ foreach(kind ON CODE)
 endforeach()
 if(failed)
   message(FATAL_ERROR "${failed} fails without a defect")
+endif()
+if(attribute)
+  every_suite()
+  if(NOT every_failed STREQUAL "")
+    message(FATAL_ERROR "${every_failed} fail without a defect")
+  endif()
+  file(WRITE "${work}/attribution.tsv" "defect\tfile\tsuites\n")
 endif()
 set(number 0)
 set(survivors 0)
@@ -95,6 +136,12 @@ function(plant file right wrong)
     suites(ON)
   else()
     suites(OFF)
+  endif()
+  if(attribute)
+    every_suite()
+    string(REPLACE ";" " " all "${every_failed}")
+    file(APPEND "${work}/attribution.tsv" "${number}\t${file}\t${all}\n")
+    message(STATUS "defect ${number}: all that fail: ${all}")
   endif()
   file(WRITE "${work}/src/${file}" "${text}")
   if(failed)

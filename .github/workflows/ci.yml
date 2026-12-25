@@ -1,7 +1,17 @@
 name: C17
-on: [push, pull_request]
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+# A newer commit of a pull request replaces its run. Every commit of main keeps
+# its own group, so none of them is cancelled or left waiting for another.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   gates:
     strategy:
@@ -20,33 +30,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      # The runner images ship an older CMake than the floor. Fetch the pinned
-      # official release, check its digest, then unpack it outside the checkout.
-      - name: Provision CMake
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          case "$RUNNER_OS" in
-            Linux)
-              name=cmake-4.5.2-linux-x86_64 bin=bin
-              sum=0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a ;;
-            macOS)
-              name=cmake-4.5.2-macos-universal bin=CMake.app/Contents/bin
-              sum=55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778 ;;
-            *) exit 1 ;;
-          esac
-          cd "$RUNNER_TEMP"
-          gh release download v4.5.2 --repo Kitware/CMake --pattern "$name.tar.gz"
-          if [ "$RUNNER_OS" = macOS ]; then check="shasum -a 256"; else check=sha256sum; fi
-          echo "$sum *$name.tar.gz" | $check -c -
-          cmake -E tar xf "$name.tar.gz"
-          echo "$RUNNER_TEMP/$name/$bin" >> "$GITHUB_PATH"
-      - name: Confirm CMake
-        shell: bash
-        run: cmake --version | grep -F 'version 4.5.2'
+      - uses: ./.github/actions/cmake
       - run: cmake -P tooling/public.cmake
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSANITIZE=${{ matrix.sanitize }}
       - run: cmake --build build --config Release --parallel 4
-      - run: ctest --test-dir build -C Release --output-on-failure
+      # A pull request runs the pr profile, anything else every suite. As many
+      # places as the host has processors: tests/profiles.cmake weighs them.
+      - name: Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          jobs=4
+          if [ "$RUNNER_OS" = macOS ]; then jobs=3; fi
+          only=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then only=(-L '^pr$'); fi
+          ctest --test-dir build -C Release --parallel "$jobs" --no-tests=error --output-on-failure ${only[@]+"${only[@]}"}

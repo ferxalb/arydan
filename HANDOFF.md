@@ -1,3 +1,16 @@
+# Test infrastructure · 2026-12-25
+
+Maintenance of version 0.9.0. Compiler, language, runtimes and generated code are unchanged. [TEST_AUDIT.md](TEST_AUDIT.md) has the timings, the inventory and what is outstanding.
+
+* **Profiles.** tests/profiles.cmake lists every suite once and a configure fails if the list and the registration differ. Each suite has its own directory. `ctest --parallel` is safe, `driver` runs alone. No suite was removed, shortened or given more time. `pr` holds every suite.
+* **Gates.** tooling/gates.cmake names no suite and takes `-Dprofile=` and `-Djobs=`.
+* **CI.** `pr` for pull requests to `main`, everything for pushes to `main`, no more runs for pushes of other branches. A weekly and manual exhaustive workflow.
+* **`main` did not build after 4d18e8a**: benchmarks/watch.c was not part of `bench_streams`, and tests/conformance/watch.c was not registered. Both are now.
+* **tests/defects.cmake could not run since the closed-stream probe was added**: it did not build the probe that `streams_programs` runs. It does now.
+* **Closed streams**: an open one counts as a skip only in a sanitizer build on macOS.
+
+Not done: no hosted run of this change yet, so macOS is unverified. Only one of the 416 planted defects, number 403, was run, with attribution. `bench.c`, `compare.c` and `native.c` in benchmarks still rely on an inherited SIGALRM, as `bench_streams` did.
+
 # Erydan System Foundation · 2026-12-25
 
 The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-config POSIX generator or follow README.md. CMake 4.5+, a C17 compiler and Git are the only tools the gates need. A Clang sanitizer build also needs Clang's compiler runtime package.

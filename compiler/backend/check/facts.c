@@ -75,7 +75,8 @@ static void order(Witness *w, Term x, int64_t k, Term y) {
     return;
   uint32_t from = number(w, a.node), to = number(w, b.node);
   w->far_from = 0;
-  if (from < ORDER_NODES && to < ORDER_NODES)
+  /* A constant among them may have taken the last place. */
+  if (from < ORDER_NODES && to < ORDER_NODES && w->norders < ORDERS)
     w->order[w->norders++] = (Order){by, from, to};
 }
 /* The best distance from a node to every other. Nothing is below 0, so a node

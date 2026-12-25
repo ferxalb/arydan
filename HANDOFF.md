@@ -8,7 +8,7 @@ Work on top of `61154b8`. Decisions are in docs/adr/022-checked-optimization.md 
 
 Implemented:
 
-* **Every constant divisor of an unsigned division is a multiplication**, with a multiplier of 65 bits where 64 are too few, as for `% 1000003`. The witness finds the divisor from the multiplier and checks the bound that makes it exact in three words. Signed division and division by a value keep the instruction. A quotient and a remainder of the same two values are computed once.
+* **Every constant divisor of an unsigned division is a multiplication**, with a multiplier of 65 bits where 64 are too few, as for `% 1000003`. The witness finds the divisor from the multiplier and checks the bound that makes it exact in three words. Signed division, division by a value and division of one constant by another keep the instruction. A quotient and a remainder of the same two values are computed once.
 * **Loads that repeat a known element are left out** if nothing between them may write it, in one block and in blocks that only it leads to.
 * **Checks that cannot fail are left out**: an index or window bound, a divisor that is not 0, and the carry of 64-bit `+`, `-` and `*`, from checks and branches that come before, and in loops by facts that hold on every way in. No check is moved.
 * **The witness shows each of these by itself**, or refuses the function. Then the function is made once more with every check. A second refusal is E505. No program of the tests, the kernels or the last campaigns needs the second attempt, and tests fail if one does.
@@ -24,9 +24,9 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 * 103,965 generated programs with storage and owners ran, and the evaluator of the test, the interpreter, the C backend and native code agree on each: 26,000 of `memory`, 26,219 of `resource`, 25,746 of `compose` and 26,000 of `typed`. In 82,173 further runs one mapping of the native runtime was refused. 100,000 generated scalar programs in each Release build agree as before.
 * 2,202,553 further programs ran in the evaluator, the interpreter and native code, on the final compiler and with seeds that no earlier run had, and 1,058,449 with a refused mapping. None differed, and none had a function that was made twice.
 * The multipliers were checked for every divisor and dividend of 2 to 11 bits, with every multiplier and shift that code could claim up to 7 bits, and for 64 bits at the dividends where a quotient changes and at random ones, against the division of C and a long division. This is a test over the whole of narrow widths and a sample of 64 bits. For 64 bits the witness checks the bound itself in three words for each multiplier it accepts.
-* `facts` runs 2,379 calls beside the interpreter, 793 of which trap, compares code and span, and tries 631,068 forged pairs of code and claim. It states for each program how many checks and reads are left out and how many are not.
+* `facts` runs 3,315 calls beside the interpreter, 1,729 of which trap, compares code and span, and tries 631,068 forged pairs of code and claim. It states for each program how many checks and reads are left out and how many are not.
 * The `mutants` suites tried 3.9 million changes of code and files, and all 6,738 accepted changes of code and 21,806 accepted files were run and behaved as they must. `witness` tried 1.47 million changes of code, claims, objects and images.
-* The 390 planted defects of tests/defects.cmake, 68 more than before, are each noticed by a suite, all in one run.
+* 390 planted defects of tests/defects.cmake, 68 more than before, are each noticed by a suite, all in one run. The review below added one more, which `facts` notices.
 * Speed, sizes and memory are in benchmarks/results.md. `lend`, `split`, `primes` and `stencil` need 54%, 54%, 49% and 35% less time, `mix` 18% and `bytes` 13%. No kernel is slower. What it costs is below.
 
 Aims and costs, measured against `61154b8`:
@@ -50,6 +50,8 @@ What the campaigns found, all in the new code and before it was finished. In no 
 * The generator and the witness treated constants above 2^61 differently: sums of them, bounds below them, and values that nothing can have.
 
 Each has programs in tests/conformance/facts.c. They were rare: the last ones came less than once in 100,000 programs of `typed`.
+
+What the review of the pull request found: the table of orders in the witness has 640 places, and one write could go past it. A constant above 2^61 brings an order of its own, which could take the last place after the room had been checked. A program with more than 600 orders in one block could reach this, and the write changed other state of the witness, which could in principle have made it accept a check that is missing. No program of the campaigns did. The write is checked now. `facts` fills the table one order at a time, which shows the mistake in Release builds too, and a planted defect repeats it. The gates, the campaigns and the run of all defects above are from before this correction. The pull request records what was repeated after it. The code generated for the twelve kernels is the same, byte for byte.
 
 The unsettled changes of the runtime from the audit of 0.8.0 were about 60 of 536, and no list of them was kept. So the campaign was made anew and wider: each bit, the absence, the constants by one and the conditions of each of the 334 instructions, 10,322 changes. 270 are another form of the same instruction, 9,591 are noticed and 461 are not. Each of those 461 is in tests/conformance/excused.c with its reason, under the model of tests/conformance/world.c:
 

@@ -275,15 +275,16 @@ static void count(void *context, unsigned k, Claim *c) {
 }
 static unsigned long calls, traps;
 static unsigned wrong;
-static void keeps(const Kept *c) {
+/* With `rough`, how much is left out is not looked at. */
+static void keeps(const Kept *c, bool rough) {
   Program *p = build(c->source, 0);
   Observer o = {.context = p, .claimed = count};
   Object object;
   Error e;
   checks = reads = must_check = must_read = 0;
   REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
-  if (checks != c->checks || reads != c->reads || must_check != c->must_check ||
-      must_read != c->must_read || o.repeated) {
+  if ((!rough && (checks != c->checks || reads != c->reads)) ||
+      must_check != c->must_check || must_read != c->must_read || o.repeated) {
     fprintf(stderr,
             "%u checks and %u reads left out, %u and %u not, %u again (%s):\n"
             "%s\n",
@@ -317,6 +318,23 @@ static void keeps(const Kept *c) {
   release(p);
 }
 
+/* The orders of a block fill their table one by one, and then a constant comes
+   that brings one of its own, so in one of these it takes the last place. What
+   follows asks for whatever is known by then. */
+static void crowds(unsigned before) {
+  static char go[4096];
+  size_t n = (size_t)snprintf(go, sizeof go,
+                              "fn go(k:u64)->u64{let m=k&7 let a=array(9) "
+                              "let mut t=0 ");
+  for (unsigned k = 0; k < before; k++)
+    n += (size_t)snprintf(go + n, sizeof go - n, "t=t^a[k] ");
+  for (unsigned k = 0; k < 125; k++)
+    n += (size_t)snprintf(go + n, sizeof go - n, "t=t^(k-(k&m)) ");
+  n += (size_t)snprintf(go + n, sizeof go - n,
+                        "t=t^(k-9223372036854775808) t^a[k]^a[m]^(k-(k&m))}");
+  REQUIRE(n < sizeof go);
+  keeps(&(Kept){0, 0, 2, 2, go}, true);
+}
 /* Two programs that differ in one number. In the first the check or the read
    may be left out. With the number `fine` it still may, and with `wrong` not.
  */
@@ -495,7 +513,9 @@ static void again(void) {
 }
 int main(void) {
   for (unsigned k = 0; k < sizeof kept / sizeof *kept; k++)
-    keeps(&kept[k]);
+    keeps(&kept[k], false);
+  for (unsigned k = 0; k < 24; k++)
+    crowds(k);
   for (unsigned k = 0; k < sizeof forged / sizeof *forged; k++)
     forges(&forged[k]);
   again();

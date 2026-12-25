@@ -394,6 +394,7 @@ plant(${f} "return a * c + (middle >> 32) + (other >> 32);" "return a * c + (mid
 # Why a check or a load may be missing.
 set(f compiler/backend/check/facts.c)
 plant(${f} "if (is_constant(&w->terms, x) && n &&" "if (n &&")
+plant(${f} "to < ORDER_NODES && w->norders < ORDERS)" "to < ORDER_NODES)")
 plant(${f} "!again && far[0] <= 0;" "!again;")
 plant(${f} "UINT64_MAX - w->terms.node[x].value : 0;" "UINT64_MAX : 0;")
 plant(${f} "return left < (uint64_t)FAR ? (int64_t)left : FAR;" "return left ? 0 : 0;")

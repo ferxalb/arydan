@@ -9,6 +9,7 @@
 #include "backend/check/decode.h"
 #include "backend/native/native.h"
 #include "holding.h"
+#include "once.h"
 #include <fcntl.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -120,7 +121,12 @@ static const char bodies[] =
     "let o=a^13 let p=a^14 let q=a^15 let r=k(a%9,b%5) "
     "let s=wrapping_add(c,d) let t=wrapping_mul(e,f) let u=wrapping_sub(g,h) "
     "let v=wrapping_add(i,j) let w=wrapping_mul(k,l) let x=wrapping_sub(m,n) "
-    "let y=wrapping_add(o,p) s^t^u^v^w^x^y^q^r^b}";
+    "let y=wrapping_add(o,p) s^t^u^v^w^x^y^q^r^b}"
+    /* Divisions, checks and loads that are done once. */
+    "fn m(a:u64,b:u64)->u64{let c=b|1 let d=a/c if d>2{return d*7+a%c} d}"
+    "fn n(a:i64,b:i64)->i64{let c=b|1i64 let d=a%c if d>2i64{return d+a/c} d}"
+    "fn o(a:u64,b:u64)->u64{let mut c=[a,b,7,a^b] let d=a%4 let e=c[d] "
+    "c[b%2]=5 let mut f=0 while f<4{c[f]=c[f]^c[d] f=f+1} e^c[d]^c[d]}";
 
 typedef struct {
   uint64_t argument[8];
@@ -359,6 +365,7 @@ static void *duplicate(const void *from, size_t n) {
 }
 static const Program *subject;
 static Claim kept[64];
+static LeftOut left_out[64];
 static void keep(void *context, unsigned k, Claim *c) {
   const Function *f = &subject->ir.f[k];
   unsigned blocks = f->block_end - f->block,
@@ -373,6 +380,7 @@ static void keep(void *context, unsigned k, Claim *c) {
   kept[k].global = duplicate(c->global, c->nglobal * sizeof *c->global);
   kept[k].live =
       duplicate(c->live, (size_t)blocks * c->words * sizeof *c->live);
+  left_out[k] = copy_left_out(&subject->ir, k, c, &kept[k]);
 }
 static void code(unsigned rounds) {
   say(length, "fn main()->u64{0}");
@@ -385,7 +393,8 @@ static void code(unsigned rounds) {
   subject = p;
   Observer o = {.claimed = keep};
   Object object;
-  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+          !o.repeated);
   Layout layout;
   layout_all(&p->ir, &layout);
   Witness *w = witness_open(&p->ir, &layout);
@@ -429,6 +438,7 @@ static void code(unsigned rounds) {
     free((void *)(uintptr_t)kept[k].place);
     free((void *)(uintptr_t)kept[k].global);
     free((void *)(uintptr_t)kept[k].live);
+    free_left_out(&left_out[k]);
   }
   witness_close(w);
   free_object(&object);
@@ -482,7 +492,7 @@ static void linked(char *cli, const char *dir, const char *text, bool every) {
   Error e = {0};
   Program *p = compile((const unsigned char *)source, (unsigned)length, &e);
   Object object;
-  REQUIRE(p && emit_native(p, find_target("x86_64-linux"), &object, &e));
+  REQUIRE(p && emit_once(p, find_target("x86_64-linux"), &object, &e));
   uint64_t value = 0;
   bool ok = evaluate(p, &value, &e);
   if (ok)

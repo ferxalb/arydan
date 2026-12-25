@@ -1,6 +1,6 @@
 # ADR 021 · Accepted for the Native Memory & Ownership Core
 
-Completes [ADR 019](019-native-backend.md), which left storage, structs and owners to a later step, and replaces its scalar profile and its one runtime. Contract: [native backend](../internals/native.md). The language, EryIR 8, the public interface, the schemas and the emitted C do not change.
+Completes [ADR 019](019-native-backend.md), which left storage, structs and owners to a later step, and replaces its scalar profile and its one runtime. Contract: [native backend](../internals/native.md). The language, EryIR 8, the public interface, the schemas and the emitted C do not change. [ADR 022](022-checked-optimization.md) later let code reuse elements and leave out checks.
 
 ## Context
 

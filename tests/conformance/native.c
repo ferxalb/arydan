@@ -6,6 +6,7 @@
 #include "backend/native/native.h"
 #include "../differential/run.h"
 #include "../differential/wide.h"
+#include "once.h"
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -36,7 +37,7 @@ static Program *build(void) {
 }
 static void emit(const Program *p, Object *o) {
   Error e = {0};
-  bool ok = emit_native(p, find_target("x86_64-linux"), o, &e);
+  bool ok = emit_once(p, find_target("x86_64-linux"), o, &e);
   if (!ok)
     fprintf(stderr, "E%u %u %u: %s\n", e.code, e.at.start, e.at.end, e.message);
   REQUIRE(ok && o->size);

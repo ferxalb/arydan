@@ -8,6 +8,7 @@
 #include "backend/check/term.h"
 #include "backend/native/native.h"
 #include "holding.h"
+#include "once.h"
 #include <stdlib.h>
 static const char *source;
 static unsigned function;
@@ -45,11 +46,13 @@ static const char *const programs[] = {
     "fn main()->u64{cast(u64,w(9u32,2u32))+cast(u64,c(5))+"
     "cast(u64,k(77i64))+cast(u64,s(3i32,4))}"};
 enum { PROGRAMS = sizeof programs / sizeof *programs };
-static uint64_t seed = 11;
-static unsigned pick(unsigned n) {
-  seed = seed * UINT64_C(6364136223846793005) + 1;
-  return (unsigned)(seed >> 33) % n;
+static unsigned draw(uint64_t *from, unsigned n) {
+  *from = *from * UINT64_C(6364136223846793005) + 1;
+  return (unsigned)(*from >> 33) % n;
 }
+/* The changes, which are the same where native code cannot run. */
+static uint64_t seed = 11;
+static unsigned pick(unsigned n) { return draw(&seed, n); }
 static unsigned long tried, accepted, ran;
 
 typedef struct {
@@ -61,36 +64,38 @@ static const unsigned char *object_text(const Object *o) {
   return o->bytes + 64;
 }
 #if RUNS_NATIVE
+static uint64_t given = 11;
+static unsigned any(unsigned n) { return draw(&given, n); }
 /* An argument in the canonical form of its type, at an edge or anywhere. */
 static uint64_t argument(unsigned type) {
   if (type == BOOL)
-    return pick(2);
-  uint64_t top = type_mask(type), r = pick(4) ? pick(1u << 31) : UINT64_MAX,
-           v = (r << 33 ^ (uint64_t)pick(1u << 31) << 3 ^ pick(8)) >> pick(64);
-  v = pick(3) ? v & top : (top >> pick(2)) - pick(3);
+    return any(2);
+  uint64_t top = type_mask(type), r = any(4) ? any(1u << 31) : UINT64_MAX,
+           v = (r << 33 ^ (uint64_t)any(1u << 31) << 3 ^ any(8)) >> any(64);
+  v = any(3) ? v & top : (top >> any(2)) - any(3);
   uint64_t sign = type_sign(type);
   return sign && v & sign ? v | ~top : v;
 }
 /* Which functions are tried: the changed one, or go, which reaches it. */
 static bool holds;
 static Loaded sound, damaged;
-/* The changed function against the sound one. */
+/* The changed function against the sound one: n bytes of its code. */
 static void compare(const Setting *s, unsigned k, uint32_t at,
-                    unsigned char byte) {
+                    const unsigned char *bytes, uint32_t n) {
   Object copy = {malloc(s->whole->size), s->whole->size};
   REQUIRE(copy.bytes);
   memcpy(copy.bytes, s->whole->bytes, copy.size);
   REQUIRE(run_load(&sound, s->whole, NULL, 0));
-  copy.bytes[64 + sound.entry[k] + at] = byte;
+  memcpy(copy.bytes + 64 + sound.entry[k] + at, bytes, n);
   REQUIRE(run_load(&damaged, &copy, NULL, 0));
   unsigned called = holds ? s->program->ir.nf - 2 : k;
   const Function *callee = &s->program->ir.f[called];
   run_guarded = holds;
   for (unsigned round = 0; round < (holds ? 60 : 400); round++) {
     uint64_t arguments[8];
-    for (unsigned n = 0; n < 8; n++)
-      arguments[n] = n < callee->arity
-                         ? argument(s->program->ir.ins[callee->first + n].type)
+    for (unsigned a = 0; a < 8; a++)
+      arguments[a] = a < callee->arity
+                         ? argument(s->program->ir.ins[callee->first + a].type)
                          : 0;
     if (holds)
       arguments[0] = round;
@@ -112,6 +117,7 @@ typedef struct {
   Link *links;
   uint32_t *block, *place, *global;
   uint64_t *live;
+  LeftOut out;
   unsigned blocks, values;
 } Damaged;
 static void *duplicate(const void *from, size_t n) {
@@ -133,6 +139,7 @@ static Damaged copy_claim(const Program *p, unsigned k, const Claim *c) {
       duplicate(c->global, c->nglobal * sizeof *c->global);
   d.claim.live = d.live =
       duplicate(c->live, (size_t)d.blocks * c->words * sizeof *c->live);
+  d.out = copy_left_out(&p->ir, k, c, &d.claim);
   return d;
 }
 static void free_copy(Damaged *d) {
@@ -142,6 +149,7 @@ static void free_copy(Damaged *d) {
   free(d->place);
   free(d->global);
   free(d->live);
+  free_left_out(&d->out);
 }
 /* Why changes were refused, each reason once. */
 static const char *reasons[128];
@@ -164,6 +172,21 @@ static bool witnessed(const Setting *s, const Damaged *d) {
   accepted += ok;
   return ok;
 }
+/* A change of several bytes that is accepted. Each of them alone has to be as
+   well, as in the report of a check that cannot fail, which nothing reaches. */
+static void harmless(const Setting *s, Damaged *d, const unsigned char *was,
+                     uint32_t from, uint32_t n) {
+#if RUNS_NATIVE
+  compare(s, function, from, d->code + from, n);
+#endif
+  unsigned char *now = duplicate(d->code + from, n);
+  for (uint32_t k = 0; k < n; k++) {
+    memcpy(d->code + from, was + from, n);
+    d->code[from + k] = now[k];
+    REQUIRE(witnessed(s, d));
+  }
+  free(now);
+}
 static void damage_code(const Setting *s, Damaged *d) {
   for (uint32_t at = 0; at < d->claim.size; at++) {
     unsigned char was = d->code[at];
@@ -171,7 +194,7 @@ static void damage_code(const Setting *s, Damaged *d) {
       d->code[at] = (unsigned char)byte;
       if (byte != was && witnessed(s, d)) {
 #if RUNS_NATIVE
-        compare(s, function, at, d->code[at]);
+        compare(s, function, at, d->code + at, 1);
 #endif
       }
     }
@@ -195,12 +218,65 @@ static void damage_code(const Setting *s, Damaged *d) {
     unsigned char *kept = duplicate(d->code, size);
     for (uint32_t k = 0; k < n; k++)
       d->code[from + k] = (unsigned char)pick(256);
-    if (memcmp(kept, d->code, size) && n > 2)
-      REQUIRE(!witnessed(s, d));
+    if (memcmp(kept, d->code, size) && witnessed(s, d))
+      harmless(s, d, kept, from, n);
     memcpy(d->code, kept, size);
     free(kept);
   }
   REQUIRE(witnessed(s, d));
+}
+/* What is said to be left out, and what is said of the blocks. Each of these
+   may still be true. */
+static void damage_left_out(const Setting *s, Damaged *d,
+                            const uint32_t changes[6]) {
+  LeftOut *o = &d->out;
+  for (size_t b = 0; o->known && b < 64 * o->rows; b++) {
+    o->known[b / 64] ^= UINT64_C(1) << b % 64;
+    witnessed(s, d);
+    o->known[b / 64] ^= UINT64_C(1) << b % 64;
+  }
+  for (size_t k = 0; o->omit && k < o->instructions; k++)
+    for (unsigned bits = 1; bits < 256; bits = 2 * bits + (bits == 4)) {
+      o->omit[k] ^= (unsigned char)bits;
+      witnessed(s, d);
+      o->omit[k] ^= (unsigned char)bits;
+    }
+  uint32_t facts = d->claim.nfacts;
+  for (uint32_t k = 0; k < facts; k++) {
+    const Fact was = o->facts[k];
+    for (unsigned n = 0; n < 6 * 7; n++) {
+      Fact *f = &o->facts[k];
+      uint32_t by = changes[n % 6];
+      switch (n / 6) {
+      case 0:
+        f->block += by;
+        break;
+      case 1:
+        f->kind = (unsigned char)(f->kind + by);
+        break;
+      case 2:
+        f->type = (unsigned char)(f->type + by);
+        break;
+      case 3:
+        f->a += by;
+        break;
+      case 4:
+        f->b += by;
+        break;
+      case 5:
+        f->c += by;
+        break;
+      default:
+        f->k = n % 6 < 3 ? f->k + (n % 6 ? -(int64_t)n : 1)
+                         : (int64_t)((uint64_t)by << 32);
+      }
+      witnessed(s, d);
+      *f = was;
+    }
+    d->claim.nfacts = k; /* the rest are missing */
+    witnessed(s, d);
+    d->claim.nfacts = facts;
+  }
 }
 /* The code is right in all of these, so only what a claim says about calls must
    be refused. The rest must be read without harm. */
@@ -241,6 +317,7 @@ static void damage_claim(const Setting *s, Damaged *d) {
     REQUIRE(!witnessed(s, d));
     d->claim.nlinks++;
   }
+  damage_left_out(s, d, changes);
   /* Places that belong to the caller, or to nothing. */
   for (uint32_t g = 0; g < d->claim.nglobal; g++)
     for (uint32_t place = 0; place < 80; place++) {
@@ -260,7 +337,8 @@ static void every_function(Program *p) {
   Observer o = {.context = p, .claimed = keep};
   Object object;
   Error e;
-  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+          !o.repeated);
   Layout layout;
   layout_all(&p->ir, &layout);
   Setting s = {p, witness_open(&p->ir, &layout), &object};
@@ -315,7 +393,8 @@ static void frames(void) {
   REQUIRE(p);
   Observer o = {.context = p, .claimed = keep};
   Object object;
-  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+          !o.repeated);
   Layout layout;
   layout_all(&p->ir, &layout);
   Setting s = {p, witness_open(&p->ir, &layout), &object};
@@ -368,7 +447,7 @@ static void entered(void) {
       compile((const unsigned char *)source, (unsigned)strlen(source), &e);
   REQUIRE(p);
   Object object;
-  REQUIRE(emit_native(p, find_target("x86_64-linux"), &object, &e));
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &object, &e));
   free_object(&object);
   for (unsigned b = 1; b < p->ir.nb; b++)
     if (p->ir.blocks[b].term == JUMP && p->ir.blocks[b].to <= b)
@@ -458,7 +537,7 @@ static Text whole; /* of the object under test */
 static void object_file(const Program *p) {
   Object o;
   Error e;
-  REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e));
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &o, &e));
   uint64_t table = get(o.bytes + 40, 8), links = get(o.bytes + table + 152, 8),
            nlinks = get(o.bytes + table + 160, 8) / 24,
            symbols = get(o.bytes + table + 216, 8),

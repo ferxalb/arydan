@@ -32,7 +32,8 @@
    first. State that contradicts itself, a release that is not of a live buffer
    or a buffer left when main returns stops the process at ud2.
 
-   No witness reads these bytes. They are part of what is trusted. */
+   No witness reads these bytes. They are part of what is trusted, and the suite
+   `runtime` follows them against what is said here. */
 #include "backend/native/x64/x64.h"
 static const unsigned char runtime[] = {
     /* entry: the stack pointer is at the argument count */

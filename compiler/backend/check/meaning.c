@@ -87,14 +87,24 @@ static bool written(Witness *w, unsigned reg, uint64_t *v) {
 static Term sum(Witness *w, const Inst *i, Term a, Term b) {
   Terms *t = &w->terms;
   Term r = t_make(t, i->op == ADD ? T_ADD : i->op == SUB ? T_SUB : T_MUL, a, b);
-  if (type_bytes(i->type) < 8)
-    return fits(w, r, i->type, 401, i->at) ? r : 0;
   bool sign = is_signed(i->type);
+  if (type_bytes(i->type) < 8) {
+    if (!fits(w, r, i->type, 401, i->at))
+      return 0;
+    if (!sign) /* in 64 bits these are the exact values */
+      learn(w, i->op, r, a, b);
+    return r;
+  }
   Condition over = i->op == ADD   ? sign ? IS_ADD_OVER : IS_CARRY
                    : i->op == SUB ? sign ? IS_SUB_OVER : IS_BELOW
                    : sign         ? IS_MUL_OVER
                                   : IS_HIGH;
-  return guard(w, t_is(t, over, a, b), 401, i->at) ? r : 0;
+  if (sign)
+    return guard(w, t_is(t, over, a, b), 401, i->at) ? r : 0;
+  if (!passes(w, i, OMIT_FIRST, t_is(t, over, a, b), 401))
+    return 0;
+  learn(w, i->op, r, a, b);
+  return r;
 }
 static Term quotient(Witness *w, const Inst *i, Term a, Term b) {
   Terms *t = &w->terms;
@@ -102,10 +112,15 @@ static Term quotient(Witness *w, const Inst *i, Term a, Term b) {
   uint64_t divisor;
   bool constant = written(w, i->arg[1], &divisor);
   uint64_t least = 0 - type_sign(i->type);
-  if ((!constant || !divisor) &&
-      !guard(w, t_is(t, IS_EQUAL, b, t_constant(t, 0)), 402, i->at))
+  Term q = t_make(t, sign ? T_SDIV : T_UDIV, a, b);
+  if (!q)
     return 0;
-  if (sign && (!constant || divisor == UINT64_MAX)) {
+  /* Both checks are those of an earlier division of the same operands. */
+  bool again = omits(w, i, OMIT_FIRST) && t->node[q].divides;
+  if (!again && (!constant || !divisor) &&
+      !passes(w, i, OMIT_FIRST, t_is(t, IS_EQUAL, b, t_constant(t, 0)), 402))
+    return 0;
+  if (!again && sign && (!constant || divisor == UINT64_MAX)) {
     /* a is the least value and b is -1: both terms below are 0. */
     Term first = t_make(t, T_XOR, t_constant(t, least), a),
          second = t_make(t, T_NOT, b, 0);
@@ -113,13 +128,13 @@ static Term quotient(Witness *w, const Inst *i, Term a, Term b) {
     if (!guard(w, t_is(t, IS_EQUAL, both, t_constant(t, 0)), 401, i->at))
       return 0;
   }
-  Term q = t_make(t, sign ? T_SDIV : T_UDIV, a, b);
-  if (!q)
-    return 0;
   /* From here on the division cannot fault. The values of a narrow type never
      reach the one quotient that 64 bits do not hold. */
   t->node[q].divides = true;
-  return whole ? q : t_make(t, sign ? T_SREM : T_UREM, a, b);
+  Term r = whole ? q : t_make(t, sign ? T_SREM : T_UREM, a, b);
+  if (r && !sign)
+    learn(w, i->op, r, a, b);
+  return r;
 }
 static Term shifted(Witness *w, const Inst *i, Term a, Term n) {
   Terms *t = &w->terms;
@@ -127,11 +142,15 @@ static Term shifted(Witness *w, const Inst *i, Term a, Term n) {
   unsigned bits = 8 * type_bytes(i->type);
   uint64_t count;
   if ((!written(w, i->arg[1], &count) || count >= bits) &&
-      !guard(w, t_not(t, t_is(t, IS_BELOW, n, t_constant(t, bits))), 408,
-             i->at))
+      !passes(w, i, OMIT_FIRST,
+              t_not(t, t_is(t, IS_BELOW, n, t_constant(t, bits))), 408))
     return 0;
-  if (i->op == SHR)
-    return t_make(t, sign ? T_SAR : T_SHR, a, n);
+  if (i->op == SHR) {
+    Term r = t_make(t, sign ? T_SAR : T_SHR, a, n);
+    if (r && !sign)
+      learn(w, SHR, r, a, n);
+    return r;
+  }
   Term r = t_make(t, T_SHL, a, n);
   if (bits < 64)
     return fits(w, r, i->type, 401, i->at) ? r : 0;
@@ -179,24 +198,6 @@ static Term converted(Witness *w, const Inst *i, Term a) {
     fine = fits(w, a, to, 407, i->at);
   return fine ? a : 0;
 }
-/* A view is not lent for writing, and what an owner is handed over with is
-   neither the same owner again nor a window into it. */
-static bool apart(Witness *w, const Inst *i, unsigned first) {
-  for (unsigned n = 0; n < i->n; n++) {
-    unsigned type = w->p->ins[first + n].type, of = i->arg[n] - w->f->first;
-    if (type == LOAN && w->p->ins[i->arg[n]].type == VIEW)
-      return refuse(w, "a view is lent for writing");
-    if (!owner_type(w, type))
-      continue;
-    for (unsigned m = 0; m < i->n; m++) {
-      unsigned other = w->p->ins[i->arg[m]].type;
-      if (m != n && (reference(other) || owner_type(w, other)) &&
-          w->root[i->arg[m] - w->f->first] == of)
-        return refuse(w, "an owner is handed over and used at once");
-    }
-  }
-  return true;
-}
 /* Arguments and results go over as words, one for each value. Loans end with
    the call, owners are the callee's from here on, and an owner that comes back
    is the caller's. */
@@ -207,7 +208,7 @@ static bool called(Witness *w, const Inst *i, unsigned at) {
     return false;
   if (e.kind != E_CALL || e.to != i->target)
     return refuse(w, "a call is missing or goes elsewhere");
-  if (!apart(w, i, g->first))
+  if (!kept_apart(w, i, g->first))
     return false;
   uint32_t words = 0;
   for (unsigned n = 0; n < i->n; n++) {
@@ -272,7 +273,10 @@ static Term result(Witness *w, const Inst *i) {
   case NOT:
     return t_make(t, T_XOR, a, t_constant(t, 1));
   case BAND:
-    return t_make(t, T_AND, a, b);
+    r = t_make(t, T_AND, a, b);
+    if (r && !sign)
+      learn(w, BAND, r, a, b);
+    return r;
   case BOR:
     return t_make(t, T_OR, a, b);
   case BXOR:
@@ -347,7 +351,7 @@ bool follow(Witness *w, unsigned at) {
   }
 }
 /* The code goes on to one block, by a jump or because it comes next. */
-static bool proceed(Witness *w, unsigned block) {
+static bool proceed(Witness *w, unsigned block, Term taken) {
   Event e = next_event(w);
   uint32_t start = w->c->block[block - w->f->block];
   if (e.kind == E_REFUSED)
@@ -355,12 +359,12 @@ static bool proceed(Witness *w, unsigned block) {
   if (!(e.kind == E_END && start == w->end) &&
       !(e.kind == E_JUMP && e.to == start && w->at == w->end))
     return refuse(w, "a block does not lead where it must");
-  return reaches(w, block) && keeps(w, block);
+  return reaches(w, block, taken) && keeps(w, block);
 }
 bool conclude(Witness *w, const Block *b) {
   Terms *t = &w->terms;
   if (b->term == JUMP)
-    return proceed(w, b->to);
+    return proceed(w, b->to, 0);
   if (b->term == RETURN) {
     Event e = next_event(w);
     if (e.kind == E_REFUSED)
@@ -386,9 +390,9 @@ bool conclude(Witness *w, const Block *b) {
     return false;
   uint64_t constant;
   if (written(w, b->value, &constant))
-    return proceed(w, constant ? b->to : b->other);
+    return proceed(w, constant ? b->to : b->other, 0);
   if (b->to == b->other)
-    return proceed(w, b->to);
+    return proceed(w, b->to, 0);
   chosen = t_truth(t, chosen);
   /* A check that cannot fail may still stand before the branch. */
   Term other = t_not(t, chosen);
@@ -405,6 +409,6 @@ bool conclude(Witness *w, const Block *b) {
   if (e.kind != E_BRANCH || (!straight && e.when != other) ||
       e.to != w->c->block[there - w->f->block])
     return refuse(w, "a branch tests or reaches something else");
-  return reaches(w, there) && keeps(w, there) &&
-         proceed(w, straight ? b->other : b->to);
+  return reaches(w, there, straight ? chosen : other) && keeps(w, there) &&
+         proceed(w, straight ? b->other : b->to, straight ? other : chosen);
 }

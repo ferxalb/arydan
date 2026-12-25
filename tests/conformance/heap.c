@@ -7,6 +7,7 @@
    interpreter runs. */
 #include "../differential/run.h"
 #include "ir/internal.h"
+#include "once.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +43,7 @@ static uint32_t routine[ROUTINES];
 static void load(const Program *p) {
   Object o;
   Error e;
-  REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e));
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &o, &e));
   REQUIRE(run_load(&loaded, &o, NULL, 0));
   const unsigned char *table = o.bytes + run_get(o.bytes + 40, 8),
                       *symbols = o.bytes + run_get(table + 192 + 24, 8);

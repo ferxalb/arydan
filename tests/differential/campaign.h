@@ -5,6 +5,7 @@
    them itself. */
 #ifndef CAMPAIGN_H
 #define CAMPAIGN_H
+#include "../conformance/once.h"
 #include "mappings.h"
 #include "run.h"
 #include <inttypes.h>
@@ -43,7 +44,7 @@ static bool campaign_native(const Program *p, const char *want,
                             const Mappings *m) {
   Object o;
   Error e;
-  if (!emit_native(p, find_target("x86_64-linux"), &o, &e))
+  if (!emit_once(p, find_target("x86_64-linux"), &o, &e))
     return campaign_differs(e.message, want);
 #if RUNS_NATIVE
   static Loaded loaded;

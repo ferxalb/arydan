@@ -1,5 +1,6 @@
 /* One node for each term, found by hashing. */
 #include "backend/check/term.h"
+#include "backend/check/reciprocal.h"
 #include <stddef.h>
 void terms_clear(Terms *t) {
   for (uint32_t k = 1; k <= t->count; k++)
@@ -43,37 +44,47 @@ static unsigned power(const Terms *t, Term x) {
     k++;
   return k;
 }
-/* x * m >> 64 >> s is x / d for every x if m * d = 2^(64+s) + e with e at most
-   2^s: the error of the quotient is then below 1/d. The d is found from m, and
-   the product is worked out here in full. */
-static uint64_t divisor(uint64_t m, uint64_t s) {
-  if (!s || s > 63 || !(m >> 63))
+/* The constant that x is multiplied by in the upper half of a product. */
+static bool scaled(const Terms *t, Term h, Term x, uint64_t *m) {
+  const Node *n = &t->node[h];
+  Term other = n->a == x ? n->b : n->b == x ? n->a : 0;
+  if (n->kind != T_HIGH || !is_constant(t, other))
+    return false;
+  *m = t->node[other].value;
+  return true;
+}
+/* What a shift by s of this term divides, and by what, or 0. The upper half h
+   of x * m is one form. The other is (x - h) / 2 + h, for a multiplier with a
+   bit more. That is (x + h) / 2, since h is at most x, and x + h is the upper
+   half of x * (2^64 + m), which may have a bit too many for a register. */
+static Term divided(const Terms *t, Term of, uint64_t s, uint64_t *d) {
+  const Node *n = &t->node[of];
+  uint64_t m;
+  if (s > 63)
     return 0;
-  /* m has its top bit set, so d is about 2^(s+1) at most and at least 2^s. */
-  uint64_t rest = UINT64_C(1) << 62, d = 0;
-  for (unsigned k = (unsigned)s + 2; k-- > 0;) {
-    /* Long division of 2^(64+s) + 2^s by m, bit by bit. The first 63 bits are
-       2^62, which is below m, and give nothing. */
-    uint64_t top = rest >> 63, bit = k == (unsigned)s;
-    rest = rest << 1 | bit;
-    if (d >> 63)
-      return 0;
-    d <<= 1;
-    if (top || rest >= m) {
-      rest -= m;
-      d |= 1;
-    }
+  if (n->kind == T_HIGH) {
+    Term x = is_constant(t, n->b) ? n->a : n->b;
+    *d = scaled(t, of, x, &m) ? reciprocal_divisor(64, m, false, (unsigned)s)
+                              : 0;
+    return *d ? x : 0;
   }
-  /* m * d = 2^(64+s) + 2^s - rest, so the excess is 2^s - rest. */
-  return rest <= UINT64_C(1) << s ? d : 0;
+  if (n->kind != T_ADD)
+    return 0;
+  for (unsigned k = 0; k < 2; k++) {
+    Term h = k ? n->a : n->b;
+    const Node *half = &t->node[k ? n->b : n->a];
+    if (half->kind != T_SHR || !holds(t, half->b, 1))
+      continue;
+    const Node *rest = &t->node[half->a];
+    if (rest->kind != T_SUB || rest->b != h || !scaled(t, h, rest->a, &m))
+      continue;
+    *d = reciprocal_divisor(64, m, true, (unsigned)s + 1);
+    return *d ? rest->a : 0;
+  }
+  return 0;
 }
-static uint64_t upper(uint64_t x, uint64_t y) {
-  uint64_t low = UINT32_MAX, a = x >> 32, b = x & low, c = y >> 32, d = y & low,
-           middle = a * d + (b * d >> 32), other = b * c + (middle & low);
-  return a * c + (middle >> 32) + (other >> 32);
-}
-/* What two constants make, for differences, by which the lengths of windows are
-   known, and for the operations by which one quotient may be
+/* What two constants make, for sums and differences, by which the lengths of
+   windows are known, and for the operations by which one quotient may be
    reached in two ways: with both known the magic number below could be taken
    for the dividend. */
 static bool folds(const Terms *t, TermKind kind, Term a, Term b, uint64_t *v) {
@@ -81,7 +92,9 @@ static bool folds(const Terms *t, TermKind kind, Term a, Term b, uint64_t *v) {
     return false;
   uint64_t x = t->node[a].value, y = t->node[b].value;
   if (kind == T_HIGH)
-    *v = upper(x, y);
+    *v = upper_product(x, y);
+  else if (kind == T_ADD)
+    *v = x + y;
   else if (kind == T_SUB)
     *v = x - y;
   else if (kind == T_SHR && y < 64)
@@ -134,20 +147,12 @@ Term t_make(Terms *t, TermKind kind, Term a, Term b) {
     if (is_constant(t, b) && t->node[b].value > 1)
       return t_make(t, T_SUB, a, t_make(t, T_MUL, t_make(t, T_UDIV, a, b), b));
     break;
-  case T_SHR:
-    if (t->node[a].kind == T_HIGH && is_constant(t, b)) {
-      Term x = t->node[a].a, m = t->node[a].b;
-      if (!is_constant(t, m)) {
-        Term swap = x;
-        x = m;
-        m = swap;
-      }
-      uint64_t d =
-          is_constant(t, m) ? divisor(t->node[m].value, t->node[b].value) : 0;
-      if (d)
-        return t_make(t, T_UDIV, x, t_constant(t, d));
-    }
+  case T_SHR: {
+    Term d = is_constant(t, b) ? divided(t, a, t->node[b].value, &v) : 0;
+    if (d)
+      return t_make(t, T_UDIV, d, t_constant(t, v));
     break;
+  }
   default:
     break;
   }

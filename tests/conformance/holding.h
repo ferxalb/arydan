@@ -4,7 +4,9 @@
    trap, and the others in a value that depends on all that was stored. */
 #ifndef HOLDING_H
 #define HOLDING_H
-#include "ir/internal.h"
+#include "backend/check/check.h"
+#include <stdlib.h>
+#include <string.h>
 /* How many values check.h counts in a function: one for a scalar, two for each
    storage, and for a struct one for each scalar and two for each buffer. */
 static unsigned values_in(const IR *p, unsigned type) {
@@ -25,6 +27,35 @@ static unsigned values_of(const IR *p, const Function *f) {
   for (unsigned s = f->slot; s < f->slot_end; s++)
     n += values_in(p, p->slots[s]);
   return n;
+}
+/* What a claim leaves out and why, copied so that it can be changed and outlive
+   the workspace of the generator. */
+typedef struct {
+  uint64_t *known;
+  unsigned char *omit;
+  Fact *facts;
+  size_t rows, instructions; /* words of the first, bytes of the second */
+} LeftOut;
+static void *kept_copy(const void *from, size_t n) {
+  void *to = from && n ? malloc(n) : NULL;
+  if (to)
+    memcpy(to, from, n);
+  return to;
+}
+static LeftOut copy_left_out(const IR *p, unsigned k, const Claim *from,
+                             Claim *to) {
+  const Function *f = &p->f[k];
+  LeftOut o = {.rows = (size_t)(f->block_end - f->block) * from->words,
+               .instructions = f->end - f->first};
+  to->known = o.known = kept_copy(from->known, o.rows * sizeof *o.known);
+  to->omit = o.omit = kept_copy(from->omit, o.instructions);
+  to->facts = o.facts = kept_copy(from->facts, from->nfacts * sizeof *o.facts);
+  return o;
+}
+static void free_left_out(LeftOut *o) {
+  free(o->known);
+  free(o->omit);
+  free(o->facts);
 }
 static const char *const holding[] = {
     /* Arrays, copies, views and loans of a signed type. */

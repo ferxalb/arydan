@@ -106,6 +106,7 @@ struct Selection {
     uint32_t what[2];
   } *trap;
   uint32_t traps, trap_room;
+  unsigned char *draft;  /* the encoder's: all but the jumps */
   uint32_t *label;       /* the encoder's: offsets of blocks and traps */
   Stretch run[VARIANTS]; /* of every enum, each from the lowest up */
   uint16_t first_run[TYPES], runs[TYPES];

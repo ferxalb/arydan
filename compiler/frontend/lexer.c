@@ -3,7 +3,8 @@
 #include <string.h>
 bool fail(Parser *p, unsigned code, Span at, const char *msg) {
   if (!p->err->code) {
-    *p->err = (Error){code, at, msg, p->front ? p->front->scope[p->module].source : 0};
+    *p->err = (Error){code, at, msg,
+                      p->front ? p->front->scope[p->module].source : 0};
     p->mismatch = code == 208 && p->plain && !p->contextual;
   }
   return false;
@@ -16,6 +17,12 @@ static bool utf8_bytes(const unsigned char *src, unsigned length, Error *err) {
     unsigned c = src[i], w = width(c), j = 1;
     if (c < 128) {
       i++;
+      /* Eight at once, as long as all of them are ASCII. */
+      uint64_t next;
+      while (length - i >= sizeof next &&
+             (memcpy(&next, src + i, sizeof next),
+              !(next & UINT64_C(0x8080808080808080))))
+        i += sizeof next;
       continue;
     }
     if (c >= 194 && c <= 244) {
@@ -402,7 +409,8 @@ bool add_name(Parser *p, Span t, unsigned *id) {
   unsigned global;
   bool full;
   if (!intern(&p->front->names, p->src + t.start, n, &global, &full))
-    return fail(p, full ? 2 : 4, t, full ? "symbol limit" : "allocation failed");
+    return fail(p, full ? 2 : 4, t,
+                full ? "symbol limit" : "allocation failed");
   p->global[p->ns] = (uint16_t)global;
   *id = p->ns;
   p->bind[p->ns] = (Bind){0};
@@ -490,7 +498,8 @@ bool type(Parser *p, unsigned char *out) {
   advance(p);
   return true;
 }
-/* A single token at the head of a source, matching advance() without a Parser. */
+/* A single token at the head of a source, matching advance() without a Parser.
+ */
 static bool head_token(const unsigned char *s, unsigned n, unsigned *pos,
                        unsigned *kind, Span *tok, Error *error) {
   unsigned a = *pos;

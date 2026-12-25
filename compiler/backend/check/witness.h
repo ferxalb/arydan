@@ -6,6 +6,7 @@
    and parts.c counts the values. */
 #include "backend/check/check.h"
 #include "backend/check/decode.h"
+#include "backend/check/reciprocal.h"
 #include "backend/check/term.h"
 /* A term that belongs to the block being followed, or to an earlier one. */
 typedef struct {
@@ -39,6 +40,17 @@ typedef struct {
   uint64_t low, span;
 } Stretch;
 #define NO_WINDOW UINT32_MAX
+/* What facts.c has shown in the block being followed. The numbers are above
+   what a maker may count on: see the limits in native/facts.c. */
+enum { ORDERS = 640, ORDER_NODES = 512, ELEMENTS = 16 };
+typedef struct {
+  int64_t by; /* the node `from` and this much more is at most the node `to` */
+  uint32_t from, to;
+} Order;
+typedef struct {
+  Term where, value;
+  unsigned type;
+} Element;
 struct Witness {
   const IR *p;
   const Layout *layout;
@@ -67,6 +79,12 @@ struct Witness {
   uint32_t *window;  /* the next window into the same */
   uint32_t *listed;  /* the next of one of these three lists */
   uint32_t *rank;    /* its number among the arrays */
+  uint32_t *reads;   /* of a LOAD: the first of its block with this value */
+  uint32_t *reading; /* by slot, while `reads` is found */
+  bool read_known;   /* whether `reads` is of this function */
+  uint32_t *open;    /* by block: the innermost region that is open, or 0 */
+  unsigned char *visited;           /* by block, while `open` is found */
+  uint32_t around[REGIONS + 1];     /* by region: the one that it opens in */
   uint32_t owners, buffers, arrays; /* owners, region buffers and arrays */
   uint32_t *slot;                   /* by slot: its first value */
   unsigned char *address;           /* by value: whether it is an address */
@@ -86,6 +104,18 @@ struct Witness {
   unsigned char kept[KEPT];
   uint32_t at, end; /* the next instruction and the end of the block */
   uint32_t link;    /* the next link */
+  /* facts.c */
+  bool learned, learns; /* whether the claim leaves anything out, and whether
+                           this block needs to know why */
+  bool dead;            /* what has been checked in this block cannot be */
+  uint32_t *numbered;   /* by term: its number among the nodes, or any */
+  Order order[ORDERS];
+  Term nodes[ORDER_NODES]; /* the first is the number 0 */
+  int64_t far[ORDER_NODES];
+  Term far_from;             /* `far` is for this node, or for none if 0 */
+  bool far_sound;            /* what `distances` found for it */
+  Element element[ELEMENTS]; /* the oldest first */
+  uint32_t norders, nnodes, nelements;
 };
 typedef enum {
   E_REFUSED,
@@ -156,6 +186,25 @@ Term known_part(Witness *, unsigned reg, uint32_t k);
 static inline void set_value(Witness *w, uint32_t v, Term x) {
   w->value[v] = (Cell){x, w->stamp};
 }
+/* facts.c. Whether the claim says that this is left out. */
+bool omits(const Witness *, const Inst *, unsigned what);
+/* A check of EryIR: the code has it next, or leaves it out and `bad` is shown
+   to be false. After either it is false. */
+bool passes(Witness *, const Inst *, unsigned which, Term bad, unsigned code);
+/* Takes a condition as true, and what an operation says of its result. */
+void assume(Witness *, Term condition);
+void learn(Witness *, unsigned op, Term result, Term a, Term b);
+/* Elements whose value is known in this block. */
+void remember_element(Witness *, Term where, unsigned type, Term value,
+                      bool wrote);
+Term known_element(const Witness *, Term where, unsigned type);
+void forget_elements(Witness *);
+/* The facts of a claim: whether they are well formed, what a block starts with,
+   and whether they hold on the way to a block, with the condition that led
+   there or 0. */
+bool claimed_facts(Witness *);
+bool begin_facts(Witness *, uint32_t block);
+bool facts_hold(Witness *, uint32_t block, Term taken);
 /* storage.c. The operations on storage and structs, true if this is one of them
    and it was carried out. */
 bool follow_storage(Witness *, unsigned at);
@@ -180,6 +229,13 @@ bool keeps(Witness *, unsigned block);
 bool keeps_nothing(Witness *);
 /* Where each array has been made on every path. */
 void find_lifetimes(Witness *);
+/* together.c. That no argument of a call reaches what it takes or may write
+   through another one, and that a view is not lent for writing. `first` is the
+   first parameter. */
+bool kept_apart(Witness *, const Inst *call, unsigned first);
+/* Regions close in the opposite order, every buffer is of the innermost one,
+   and none is open at a return. */
+bool regions_nest(Witness *);
 /* parts.c. How many values a type has. */
 unsigned wide_count(const Witness *, unsigned type);
 static inline unsigned count_of(const Witness *w, unsigned type) {
@@ -197,7 +253,7 @@ bool leaf_at(const Witness *, unsigned reg, unsigned leaf, unsigned member,
              uint32_t *, unsigned *buffer);
 uint32_t number_all(Witness *);
 /* witness.c. The branch that leaves for a block, or for a trap. */
-bool reaches(Witness *, unsigned block);
+bool reaches(Witness *, unsigned block, Term taken);
 /* What a trap at this place is reported as, without its code. */
 void reported(const Witness *, Span, uint64_t half[2]);
 /* Whether a claim has this value in its place when a block starts. */

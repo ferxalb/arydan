@@ -1,8 +1,98 @@
-# Erydan Native Memory & Ownership Core · 2026-12-25
+# Erydan Native Performance & Assurance Core · 2026-12-25
 
 The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-config POSIX generator or follow README.md. CMake 4.5+, a C17 compiler and Git are the only tools the gates need. A Clang sanitizer build also needs Clang's compiler runtime package.
 
-## Last change: Native Memory & Ownership Core, version 0.8.0
+## Last change: Native Performance & Assurance Core, version 0.8.1
+
+Work on top of `61154b8`. Decisions are in docs/adr/022-checked-optimization.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. The language, EryIR 8, the public functions, the schemas, the diagnostics, the emitted C, the bytes of both runtimes and the fuel of the interpreter did not change.
+
+Implemented:
+
+* **Every constant divisor of an unsigned division is a multiplication**, with a multiplier of 65 bits where 64 are too few, as for `% 1000003`. The witness finds the divisor from the multiplier and checks the bound that makes it exact in three words. Signed division, division by a value and division of one constant by another keep the instruction. A quotient and a remainder of the same two values are computed once.
+* **Loads that repeat a known element are left out** if nothing between them may write it, in one block and in blocks that only it leads to.
+* **Checks that cannot fail are left out**: an index or window bound, a divisor that is not 0, and the carry of 64-bit `+`, `-` and `*`, from checks and branches that come before, and in loops by facts that hold on every way in. No check is moved.
+* **The witness shows each of these by itself**, or refuses the function. Then the function is made once more with every check. A second refusal is E505. No program of the tests, the kernels or the last campaigns needs the second attempt, and tests fail if one does.
+* **Fewer moves at joins** in the allocator. There is no splitting of intervals: the program of 95,881 lines spills nothing, and a preference weighted by loops gave no gain and was removed.
+* **The witness checks the nesting of regions and that loans of one call are apart**, which rested on the validator alone.
+* **The bytes of the runtimes run in an emulator** as a permanent suite, with every change of one instruction classified.
+
+File size review: no file of the compiler that changed passes 600 lines. The witness and the generator each got files of their own for what is new: check/facts.c, together.c and reciprocal.c, native/orders.c, facts.c, carry.c and reciprocal.c. In tests, scalar.c (897) and witness.c (861) keep to one subject. runtime.c would have passed 1,200 lines and is four files by responsibility: the processor, the system with its model, the list of excused changes, and the scenarios.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan. The build with Clang's sanitizers first failed: the 20,000 programs of `typed_native` took longer than the 120 seconds of their step, with 107 before this version and 122 now. The second half is now the suite `typed_programs`. After that change the gates ran whole again with both compilers.
+* 103,965 generated programs with storage and owners ran, and the evaluator of the test, the interpreter, the C backend and native code agree on each: 26,000 of `memory`, 26,219 of `resource`, 25,746 of `compose` and 26,000 of `typed`. In 82,173 further runs one mapping of the native runtime was refused. 100,000 generated scalar programs in each Release build agree as before.
+* 2,202,553 further programs ran in the evaluator, the interpreter and native code, on the final compiler and with seeds that no earlier run had, and 1,058,449 with a refused mapping. None differed, and none had a function that was made twice.
+* The multipliers were checked for every divisor and dividend of 2 to 11 bits, with every multiplier and shift that code could claim up to 7 bits, and for 64 bits at the dividends where a quotient changes and at random ones, against the division of C and a long division. This is a test over the whole of narrow widths and a sample of 64 bits. For 64 bits the witness checks the bound itself in three words for each multiplier it accepts.
+* `facts` runs 3,315 calls beside the interpreter, 1,729 of which trap, compares code and span, and tries 631,068 forged pairs of code and claim. It states for each program how many checks and reads are left out and how many are not.
+* The `mutants` suites tried 3.9 million changes of code and files, and all 6,738 accepted changes of code and 21,806 accepted files were run and behaved as they must. `witness` tried 1.48 million changes of code, claims, objects and images.
+* 390 planted defects of tests/defects.cmake, 68 more than before, are each noticed by a suite, all in one run. The review below added one more, which `facts` notices.
+* Speed, sizes and memory are in benchmarks/results.md. `lend`, `split`, `primes` and `stencil` need 54%, 54%, 49% and 35% less time, `mix` 18% and `bytes` 13%. No kernel is slower. What it costs is below.
+
+Aims and costs, measured against `61154b8`:
+
+| Aim | Result |
+| --- | --- |
+| at least 25% less time in `lend`, `split`, `stencil` and `primes` | met: 54%, 54%, 35% and 49% |
+| no loss in `churn`, `relay` and `scan` | met within the noise: ratios 0.992, 0.988 and 1.002 |
+| a complete build of 95,881 lines below 250 ms | **not met reliably**: 239.3 ms in the recorded session, 259.3 ms in an earlier and slower one |
+| no unexplained loss above 5% | two losses above 5%, both explained below |
+| hardware counters | **not recorded**: the host has none to offer, so instructions were counted by a simulator |
+
+* **A complete build takes 15% longer**, 239.3 ms instead of 207.4. `emit_native` alone takes 33% longer: finding what may be left out adds 31 ms, and showing it again in the witness 14 ms, a third more than the witness took. The encoder gives back 7 ms.
+* **The compiler is 17% larger**, 445,312 bytes instead of 381,840, not stripped. The code for the facts, their proof in the witness and the wider multipliers is new.
+
+What the campaigns found, all in the new code and before it was finished. In no case was code accepted that behaves differently. The witness refused, and the function was made with every check:
+
+* A repeated division or read whose first result nothing reads had no place.
+* While uses were counted the generator read the roles of values that the function before had left. So the code of a function could depend on its neighbour.
+* The witness gave an element a new name when it was read again by another name of the same storage.
+* The generator and the witness treated constants above 2^61 differently: sums of them, bounds below them, and values that nothing can have.
+
+Each has programs in tests/conformance/facts.c. They were rare: the last ones came less than once in 100,000 programs of `typed`.
+
+What the review of the pull request found: the table of orders in the witness has 640 places, and one write could go past it. A constant above 2^61 brings an order of its own, which could take the last place after the room had been checked. A program with more than 600 orders in one block could reach this, and the write changed other state of the witness, which could in principle have made it accept a check that is missing. No program of the campaigns did. The write is checked now. `facts` fills the table one order at a time, which shows the mistake in Release builds too, and a planted defect repeats it. The gates, the campaigns and the run of all defects above are from before this correction. The pull request records what was repeated after it. The code generated for the twelve kernels is the same, byte for byte.
+
+What hosted CI found on macOS, where native code does not run: `witness` gave functions random bytes in several places and required that each such change is refused. That was never quite so. In one function the bytes lay in the report of a check that compares 4 with 5, which nothing reaches, and the witness accepted them rightly. The random numbers there were others than on Linux, because arguments for calls were drawn from the same row. Now the changes are the same on every host. An accepted one has to be accepted for each of its bytes alone as well, and on Linux the changed function runs beside the right one.
+
+The unsettled changes of the runtime from the audit of 0.8.0 were about 60 of 536, and no list of them was kept. So the campaign was made anew and wider: each bit, the absence, the constants by one and the conditions of each of the 334 instructions, 10,322 changes. 270 are another form of the same instruction, 9,591 are noticed and 461 are not. Each of those 461 is in tests/conformance/excused.c with its reason, under the model of tests/conformance/world.c:
+
+| Why it makes no difference | Changes |
+| --- | --- |
+| the system looks at whole pages, at an int or at 8 bits | 101 |
+| the condition is the same for every number there can be | 71 |
+| only the lower half counts, or the upper one is 0 | 69 |
+| no mapping has an address between the two | 56 |
+| more room on the stack | 51 |
+| nothing reads what is different | 49 |
+| it is combined with 0 | 39 |
+| never reached: the process has ended, or the system would refuse to take back what it gave | 22 |
+| two numbers of the state are equal there | 3 |
+
+None is unresolved. The reasons are arguments on paper that the suite holds to an exact list. They are no proof.
+
+Limits and unsupported cases:
+
+* Those of 0.8.0 for targets, frames, sizes and large buffers. A buffer above 1,024 bytes still costs a mapping. No kernel spends its time there.
+* Checks stay for signed values, for the overflow of types below 64 bits, for products beyond what bounds of both operands show, and for sums of two unknown values. Loads stay across calls, and in blocks with more than one way in.
+* A block has at most 32 facts and the analysis has fixed tables. What does not fit keeps its checks.
+
+Open proof obligations. Nothing here is formally verified:
+
+* The witness is trusted, and it grew from 3,256 to 4,261 lines: orders, known elements, the division with 65 bits, loans and regions. A mistake in one of these rules could accept code without a check that it needs. Tests plant defects in each of them and try 631,068 forged pairs of code and claim.
+* The bytes of the two runtimes, 1,139 together, are trusted by contract. Emulation and the campaign above are tests and no proof.
+* That EryIR is well formed rests on the validator, as do the limits of a whole program.
+* A buffer held where a program can no longer return is not reported.
+* The proof of the stack rule is an argument on paper, as before.
+* Also trusted: the validator, the C compiler that built Erydan, the kernel with its loader and its mappings, and the processor.
+
+Not run before this commit: hosted CI, and with it macOS. The jobs of the commit are the record of what ran there. Not run at all: arm64 Linux. Hardware counters are not available on the host of the measurements.
+
+Status: GO within the limits above, for native programs on x86_64 Linux. Hosted CI has to pass on the exact commit first. Merging, a tag and a release are for a maintainer to decide.
+
+Next: see the backlog below.
+
+## Earlier change: Native Memory & Ownership Core, version 0.8.0
 
 Work on top of `ebbad38`. Decisions are in docs/adr/021-native-memory.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. The language, EryIR 8, the public functions, the schemas, the diagnostics and the emitted C did not change, and the C backend stays the default.
 
@@ -250,19 +340,19 @@ Disjoint ranges are accepted only when sums of names and numbers prove them. A c
 
 While a binding or function is named like a literal ending, such as `u8` or `x10`, the literals `1u8` and `0x10` read as a number and that name. This is almost always a compile error in new code, but `let u8=2 let x=1u8` is accepted with its earlier meaning. Linux and macOS are the primary platforms. Windows is outside hosted CI.
 
-Memory safety of native output rests on the emitter and the C compiler and is sampled, not proven. Index, slice, arithmetic and conversion checks are dynamic and nothing eliminates them. Structs cannot hold arrays, region buffers or slices and cannot be elements. A struct in the interpreter takes eight bytes per scalar member. The slice freeze is lexical and rejects some safe programs. A region buffer cannot be returned, moved or allocated into an outer region. Allocations in a loop accumulate until their region exits. Fixed arrays and struct values live on the C stack. The program arena is not cleared, so any new consumer of EryIR must stay below the validated counts. Clang reports a self-comparison warning when a program compares an immutable binding with itself; the build succeeds and the result is unaffected. Known limitation: emitting a large multi-module program as one C translation unit (such as the 95,881-line scaling workload, 28.8 MB of C) can exceed the POSIX driver's 30-second C-compiler deadline (GCC `-O0`/`-O2` and Clang `-O2` time out; Clang `-O0` finishes in 25.6 s); keep the deadline unchanged rather than hiding the single-unit scalability bottleneck. Trusted toolchain and output parent, limited process containment, filesystem races, best-effort scratch cleanup, no external IR reader, no proof of translation or artifact safety. Native programs may not terminate. The interpreter budget has no CLI option. Byte spans and function identity associations still depend on correct lowering. Distribution terms are in LICENSE and have had no legal review.
+Memory safety of native output rests on the emitter and the C compiler and is sampled, not proven. Index, slice, arithmetic and conversion checks are dynamic. The C backend eliminates none of them, and native code leaves out those that the witness shows to pass. Structs cannot hold arrays, region buffers or slices and cannot be elements. A struct in the interpreter takes eight bytes per scalar member. The slice freeze is lexical and rejects some safe programs. A region buffer cannot be returned, moved or allocated into an outer region. Allocations in a loop accumulate until their region exits. Fixed arrays and struct values live on the C stack. The program arena is not cleared, so any new consumer of EryIR must stay below the validated counts. Clang reports a self-comparison warning when a program compares an immutable binding with itself; the build succeeds and the result is unaffected. Known limitation: emitting a large multi-module program as one C translation unit (such as the 95,881-line scaling workload, 28.8 MB of C) can exceed the POSIX driver's 30-second C-compiler deadline (GCC `-O0`/`-O2` and Clang `-O2` time out; Clang `-O0` finishes in 25.6 s); keep the deadline unchanged rather than hiding the single-unit scalability bottleneck. Trusted toolchain and output parent, limited process containment, filesystem races, best-effort scratch cleanup, no external IR reader, no proof of translation or artifact safety. Native programs may not terminate. The interpreter budget has no CLI option. Byte spans and function identity associations still depend on correct lowering. Distribution terms are in LICENSE and have had no legal review.
 
 ## Dependency-ordered backlog
 
-1. **Recommended next task**: a rule in the witness for the longer reciprocals of 64-bit constants, then their use in the generator.
+1. **Recommended next task**: decide whether the runtimes stay trusted by digest, or whether the witness should follow their bytes too. They are the largest part of native code that only tests cover. After that, a decision on `emit_x64_body`, whose cases the native backend covers.
 2. Decide whether macOS x86_64 and Linux arm64 hardware need hosted jobs or leave the list of primary targets. Neither has evidence for this version beyond emulation of the second.
 3. Close the interpreter regressions of the Type & Data Core: frame setup classifies each instruction on every run, and calls test for struct values.
 4. Move the checkout action to a release that runs on the current action runtime, since the pinned one draws a deprecation warning.
 5. Arrays of structs and tagged unions, once element access has a rule for aggregates. Owners in elements need a rule for moving one of them first.
 6. Retain declaration spellings and expose a revision-bound read-only symbol and direct-dependency query using the existing schemas. Leave writes disabled.
-7. Add bounded evidence replay before removing any check.
+7. Add bounded evidence replay before the C backend removes any check.
 8. Use the snapshot service for lossless body edits, atomic conflict checks and crash recovery.
 
 ## Native platform design
 
-docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Of it, the native backend exists for x86_64 Linux (ADR 019, ADR 021). The rest is neither implemented nor accepted and changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for the rest.
+docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Of it, the native backend exists for x86_64 Linux (ADR 019, ADR 021, ADR 022). The rest is neither implemented nor accepted and changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for the rest.

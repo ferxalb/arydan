@@ -37,6 +37,29 @@ enum {
 };
 #define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
 #define LINK_TRAP LINK_ROUTINE(ROUTINE_TRAP)
+/* What is missing in the code of an instruction, since it is known. */
+enum {
+  OMIT_FIRST = 1,  /* its first check */
+  OMIT_SECOND = 2, /* its second */
+  OMIT_ACCESS = 4  /* the read of the element: another value has it */
+};
+/* Something that holds whenever a block is entered. */
+enum {
+  FACT_ORDER = 1, /* value a and k more are at most value b, as whole numbers */
+  FACT_ELEMENT,   /* value a is what the storage at address b holds at index c,
+                     or at index k without a c */
+  FACT_DONE       /* the place of register a, counted from the first of the
+                     function, holds the quotient or rest that it will be, for
+                     the operands b and c */
+};
+enum { FACTS = 32 };        /* the most of one block */
+#define NO_VALUE UINT32_MAX /* in an order, the number 0 */
+typedef struct {
+  uint32_t block;
+  unsigned char kind, type; /* the type of an element */
+  uint32_t a, b, c;
+  int64_t k;
+} Fact;
 /* What the maker says about the code of one function. Values are counted in the
    order of the registers of the function, then of its slots. One of them stands
    for a scalar and for a register that holds nothing. Storage is two, its
@@ -61,6 +84,14 @@ typedef struct {
   const uint64_t *live; /* for each block, one bit for each global value that it
                            expects in its place on entry */
   uint32_t words;       /* of one block */
+  /* The rest is what the code leaves out, and why it may. All of it can be
+     absent. */
+  const uint64_t *known;     /* like `live`, for values that are only spoken of
+                                below and that no code of the block reads: they are
+                                known on entry and have no place */
+  const unsigned char *omit; /* by instruction of the function: OMIT_ */
+  const Fact *facts;         /* by increasing block */
+  uint32_t nfacts;
 } Claim;
 typedef struct Witness Witness;
 /* A workspace for the functions of one program, or NULL without memory. */

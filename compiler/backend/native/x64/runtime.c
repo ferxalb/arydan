@@ -9,8 +9,8 @@
    fails ends a successful program with status 2 and leaves a trap at 1.
 
    No witness reads these bytes. They are part of what is trusted, the check of
-   the object knows them by their digest, and tests run all their paths but a
-   write that a signal interrupts. */
+   the object knows them by their digest, and tests run all their paths. The
+   suite `runtime` follows each instruction by itself. */
 #include "backend/native/x64/x64.h"
 #include <string.h>
 static const unsigned char runtime[] = {

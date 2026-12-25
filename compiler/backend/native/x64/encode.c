@@ -3,8 +3,8 @@
 #include "backend/native/x64/x64.h"
 #include <string.h>
 typedef struct {
-  unsigned char at[16];
-  unsigned n;
+  unsigned char *at;
+  uint32_t n;
 } Bytes;
 static void byte(Bytes *b, unsigned v) { b->at[b->n++] = (unsigned char)v; }
 static void wide(Bytes *b, uint64_t v, unsigned bytes) {
@@ -72,7 +72,6 @@ static void encode(Bytes *b, const Machine *m) {
       [M_ADD] = 0,  [M_OR] = 1,  [M_AND] = 4, [M_SUB] = 5, [M_XOR] = 6,
       [M_CMP] = 7,  [M_NOT] = 2, [M_NEG] = 3, [M_MUL] = 4, [M_DIV] = 6,
       [M_IDIV] = 7, [M_SHL] = 4, [M_SHR] = 5, [M_SAR] = 7};
-  b->n = 0;
   switch ((MachineOp)m->op) {
   case M_MOV:
     if (m->from.kind == NUMBER)
@@ -218,18 +217,23 @@ static uint32_t relax(const Selection *s) {
   }
 }
 bool x64_encode(const Selection *s, Work *w, Code *c) {
-  Bytes b;
+  Bytes b = {s->draft, 0};
   uint32_t calls = 0;
   for (uint32_t k = 0; k < s->n; k++) {
     Machine *m = &s->code[k];
-    encode(&b, m);
-    m->length = m->op == M_JUMP ? SHORT : (unsigned char)b.n;
+    uint32_t before = b.n;
+    if (m->op != M_JUMP)
+      encode(&b, m);
+    m->length = (unsigned char)(m->op == M_JUMP ? SHORT : b.n - before);
     calls += m->op == M_CALL;
   }
   uint32_t size = relax(s), end = 0;
   if (!code_reserve(c, size, calls))
     return false;
-  unsigned char *at = c->text + c->size;
+  /* The draft again, with the jumps in their places. */
+  const unsigned char *from = s->draft;
+  uint32_t copied = 0;
+  b.at = c->text + c->size;
   for (uint32_t k = 0; k < s->n; k++) {
     const Machine *m = &s->code[k];
     if (m->op == M_LABEL)
@@ -237,7 +241,10 @@ bool x64_encode(const Selection *s, Work *w, Code *c) {
     end += m->length;
     if (m->op == M_JUMP) {
       uint64_t distance = (uint64_t)s->label[m->label] - end;
-      b.n = 0;
+      b.n = end - m->length;
+      memcpy(b.at + copied, from, b.n - copied);
+      from += b.n - copied;
+      copied = end;
       if (m->length == SHORT)
         byte(&b, m->cc == ALWAYS ? 0xebu : 0x70u | m->cc);
       else if (m->cc == ALWAYS)
@@ -247,13 +254,11 @@ bool x64_encode(const Selection *s, Work *w, Code *c) {
         byte(&b, 0x80 | m->cc);
       }
       wide(&b, distance, m->length == SHORT ? 1 : 4);
-    } else
-      encode(&b, m);
+    }
     if (m->op == M_CALL)
       c->links[c->nlinks++] = (Link){c->size + end - 4, m->label};
-    memcpy(at, b.at, b.n);
-    at += b.n;
   }
+  memcpy(b.at + copied, from, end - copied);
   c->size += size;
   for (uint32_t k = 0; k < w->blocks; k++)
     w->offset[k] = s->label[k];

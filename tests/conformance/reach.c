@@ -168,6 +168,71 @@ static void last_round(IR *p) {
       nothing(&p->ins[k]);
   p->ins[find(p, INDEX, 0)].arg[0] = p->ins[find(p, INDEX, 1)].arg[0];
 }
+#define TWO "fn f(a:mut u64[],b:mut u64[]){a[0]=1 b[0]=2}"
+#define AT_ONCE "storage is lent for writing and used at once"
+static void outer_buffer(IR *p) { p->ins[find(p, ALLOC, 1)].target = 1; }
+static void exits_change(IR *p) {
+  unsigned a = find(p, REGION_EXIT, 0), b = find(p, REGION_EXIT, 1);
+  uint32_t target = p->ins[a].target;
+  p->ins[a].target = p->ins[b].target;
+  p->ins[b].target = target;
+}
+static void no_exit(IR *p) { nothing(&p->ins[find(p, REGION_EXIT, 0)]); }
+static void enters_again(IR *p) { p->ins[find(p, REGION_ENTER, 1)].target = 1; }
+static void enters_elsewhere(IR *p) { /* what was inside of another is not */
+  p->ins[find(p, REGION_ENTER, 2)].target = 2;
+}
+static void no_region(IR *p) {
+  p->ins[find(p, ALLOC, 0)].target = p->ins[find(p, REGION_ENTER, 0)].target =
+      p->ins[find(p, REGION_EXIT, 0)].target = p->nr + 1;
+}
+static void unled(IR *p) { /* nothing leads to the block with the region */
+  Block *b = &p->blocks[p->f[0].block];
+  REQUIRE(b->term == BRANCH);
+  b->term = JUMP;
+  b->to = b->other;
+}
+/* The window that is made second begins one element earlier, or where the
+   storage does. */
+static void overlaps(IR *p) {
+  Inst *i = &p->ins[p->ins[find(p, BORROW, 1)].arg[1]];
+  REQUIRE(i->op == CONSTANT && i->value);
+  i->value--;
+}
+static void first_bound(IR *p) { /* it begins where the first one does */
+  p->ins[find(p, BORROW, 1)].arg[1] = p->ins[find(p, BORROW, 0)].arg[1];
+}
+static void lent_twice(IR *p) {
+  p->ins[find(p, CALL, 0)].arg[1] = p->ins[find(p, CALL, 0)].arg[0];
+}
+static void other_sign(IR *p) { /* n - k where it was n + k */
+  p->ins[p->ins[find(p, BORROW, 1)].arg[1]].op = SUB;
+}
+static void narrower(IR *p) { /* the write of the slot goes between the loads */
+  unsigned store = find(p, STORE, 1);
+  unsigned second = p->ins[find(p, BORROW, 1)].arg[1];
+  REQUIRE(p->ins[second].op == LOAD && store > second);
+  while (store-- > second)
+    exchange(p, store);
+}
+static void view_of_loan(IR *p) { /* what is read lies in what is written */
+  p->ins[find(p, SLICE, 0)].arg[0] = p->ins[find(p, BORROW, 0)].arg[0];
+}
+static void window_of_window(IR *p) { /* the bounds count from elsewhere */
+  p->ins[find(p, BORROW, 0)].arg[0] = p->ins[find(p, SLICE, 0)].arg[0];
+}
+/* The slot is written between the two loads, in a block that comes after both.
+ */
+static void written_later(IR *p) {
+  Block *b = &p->blocks[p->f[p->nf - 2].block];
+  REQUIRE(b[0].term == BRANCH && b[2].term == RETURN);
+  nothing(&p->ins[find(p, DROP, 1)]);
+  p->ins[find(p, BORROW, 1)].arg[1] = find(p, LOAD, 1);
+  b[0].term = JUMP;
+  b[0].to = b[0].other;
+  b[2].term = JUMP;
+  b[2].to = p->f[p->nf - 2].block + 1;
+}
 static const struct {
   const char *source, *reason;
   void (*edit)(IR *);
@@ -261,14 +326,87 @@ static const struct {
     {"fn f(b:mut u8[]){b[0]=1}fn h(v:u8[]){let mut x=array(u8,2) f(x[..])}"
      "fn main()->u64{let y=own(u8,2) h(y[..]) 0}",
      "a view is lent for writing", view_as_loan},
+    {"fn main()->u64{region{let a=alloc(3) region{let b=alloc(4) "
+     "let n=b[0]}} 0}",
+     "a buffer is not of the innermost region", outer_buffer},
+    {"fn main()->u64{region{let a=alloc(3) region{let b=alloc(4)}} 0}",
+     "a region closes before one inside of it", exits_change},
+    {"fn main()->u64{region{let a=alloc(3)} 0}",
+     "a function returns and leaves a region open", no_exit},
+    {"fn f(c:bool)->u64{if c{region{let a=alloc(3)}} 0}fn main()->u64{"
+     "f(true)}",
+     "two ways to a block have other regions open", no_exit},
+    {"fn main()->u64{region{let a=alloc(3) region{let n=1}} 0}",
+     "a region opens that is open", enters_again},
+    {"fn main()->u64{region{region{let n=1}} region{let n=2} 0}",
+     "a region opens inside of two others", enters_elsewhere},
+    {"fn main()->u64{region{let a=alloc(3)} 0}", "a region does not exist",
+     no_region},
+    {"fn f(c:bool)->u64{if c{region{let a=alloc(3)}} 0}fn main()->u64{"
+     "f(true)}",
+     "a region is used where nothing leads", unled},
+    {TWO "fn main()->u64{let mut a=own(4) f(a[..2],a[2..]) 0}", AT_ONCE,
+     overlaps},
+    {TWO "fn main()->u64{let mut a=own(4) let n=len(a)/2 f(a[n..n+1],a[n+1..]) "
+         "0}",
+     AT_ONCE, first_bound},
+    {TWO "fn main()->u64{let mut a=own(4) let mut b=own(4) f(a[..],b[..]) 0}",
+     AT_ONCE, lent_twice},
+    {TWO "fn main()->u64{let mut a=own(4) let n=len(a)/2 let k=n/2 "
+         "f(a[..n],a[n+k..]) 0}",
+     AT_ONCE, other_sign},
+    {TWO "fn main()->u64{let mut a=own(4) let mut n=len(a)/2 let v=a[0] "
+         "f(a[..n],a[n..]) n=v 0}",
+     AT_ONCE, narrower},
+    {"fn f(a:mut u64[],b:u64[]){a[0]=b[0]}fn main()->u64{let mut a=own(4) "
+     "let b=own(4) f(a[..],b[..]) 0}",
+     AT_ONCE, view_of_loan},
+    {"fn f(a:mut u64[],b:u64[]){a[0]=b[0]}fn main()->u64{let a=own(4) let mut "
+     "o=own(4) let v=a[2..] f(o[2..3],v[..1]) 0}",
+     AT_ONCE, window_of_window},
+    {TWO "fn g(c:bool)->u64{let mut a=own(4) let mut n=len(a)/2 let u=n if "
+         "c{let w=n f(a[..u],a[u..]) return w} n=1 n}fn main()->u64{g(true)}",
+     AT_ONCE, written_later},
 };
+/* What the witness has to find apart by itself, or in order. */
+static const char *const fine[] = {
+    TWO "fn main()->u64{let mut a=own(4) f(a[..2],a[2..]) 0}",
+    TWO "fn main()->u64{let mut a=own(4) f(a[3..],a[1..2]) 0}",
+    TWO "fn main()->u64{let mut a=own(9) let n=len(a)/2 let k=n/2 "
+        "f(a[..n-k],a[n..]) f(a[k+n..],a[..n]) f(a[n+k+1..],a[1+k..n+k]) 0}",
+    TWO "fn main()->u64{let mut a=own(9) let mut n=0 while n<8{"
+        "f(a[..n+1],a[n+1..]) n=n+1} 0}",
+    "fn f(a:mut u64[],b:mut u64[],c:mut u64[]){a[0]=1 b[0]=2 c[0]=3}"
+    "fn main()->u64{let mut a=own(9) let i=len(a)/4 let j=len(a)/2 "
+    "f(a[..i],a[j..],a[i..j]) f(a[..i],a[i..j],a[j..]) 0}",
+    "struct P{l:own u64[],r:own u64[]}" TWO
+    "fn main()->u64{let mut p=P{l:own(1),r:own(2)} f(p.l[..],p.r[..]) 0}",
+    "fn f(c:u64)->u64{let mut i=0 while i<c{region{let a=alloc(3) if i==1{"
+    "region{let b=alloc(4)}} else {region{let b=alloc(5)}}} i=i+1} i}"
+    "fn main()->u64{f(3)}",
+};
+static void accepted_meaning(void) {
+  for (number = 0; number < sizeof fine / sizeof *fine; number++) {
+    Program *p = build(fine[number]);
+    Object object;
+    Error e = {0};
+    Observer o = {0};
+    bool made = emit_observed(p, find_target("x86_64-linux"), &object, &e, &o);
+    if (!made)
+      fprintf(stderr, "%s\n", o.reason ? o.reason : "");
+    REQUIRE(made && !o.repeated);
+    free_object(&object);
+    release(p);
+  }
+}
 static void changed_meaning(void) {
   for (number = 0; number < sizeof edits / sizeof *edits; number++) {
     Program *p = build(edits[number].source);
     Object object;
     Error e = {0};
     Observer o = {0};
-    REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+    REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+            !o.repeated);
     free_object(&object);
     edits[number].edit(&p->ir);
     /* Validation refuses it as well, so no such program comes this far. */
@@ -291,6 +429,7 @@ typedef struct {
   uint32_t block[64], place[512], global[512];
   uint64_t live[512];
   Claim claim;
+  LeftOut out;
   unsigned values, blocks;
 } Kept;
 static Kept kept;
@@ -322,6 +461,8 @@ static void keep(void *context, unsigned k, Claim *c) {
     memcpy(kept.live, c->live,
            (size_t)kept.blocks * c->words * sizeof *c->live);
   kept.claim.live = kept.live;
+  free_left_out(&kept.out);
+  kept.out = copy_left_out(&current->ir, k, c, &kept.claim);
 }
 /* The offsets of the instructions of the kept function. */
 static uint32_t at_[2048];
@@ -364,7 +505,8 @@ static void made_again(const char *text) {
   Error e;
   Observer o = {.claimed = keep};
   /* Nobody is told of what is lost where nothing returns. */
-  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+  REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+          !o.repeated);
   free_object(&object);
   uint32_t value = 0;
   for (unsigned r = f->first; r < owner; r++)
@@ -431,7 +573,8 @@ static void changed_code(const char *text) {
     Object object;
     Error e;
     Observer o = {.claimed = keep};
-    REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o));
+    REQUIRE(emit_observed(p, find_target("x86_64-linux"), &object, &e, &o) &&
+            !o.repeated);
     free_object(&object);
     REQUIRE(witness_function(w, wanted, &kept.claim));
     unsigned n = instructions();
@@ -503,6 +646,7 @@ static void changed_code(const char *text) {
   release(p);
 }
 int main(void) {
+  accepted_meaning();
   changed_meaning();
   for (number = 0; number < HOLDING; number++)
     changed_code(holding[number]);

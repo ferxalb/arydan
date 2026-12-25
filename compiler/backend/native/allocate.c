@@ -34,7 +34,7 @@ static void take(Scan *s, uint32_t v, unsigned reg) {
   s->w->place[v] = PLACE_REG + reg;
 }
 static uint32_t owner(const Work *w, uint32_t v) {
-  return w->role[v] == ROLE_SHARED ? w->same[v] : v;
+  return w->role[v] == ROLE_SHARED || w->role[v] == ROLE_ALIAS ? w->same[v] : v;
 }
 static void place(Scan *s, uint32_t v) {
   Work *w = s->w;

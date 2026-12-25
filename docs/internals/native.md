@@ -119,7 +119,7 @@ The state lies in the frame of the entry. No function may name `r15`, form an ad
 
 ## Witness
 
-The witness shares no code, table or conclusion with the generator. It reads the validated EryIR, the final bytes and a claim: where blocks start, which values cross them, where those lie and where arrays lie. The claim is not believed. Each function is checked before the next is made:
+The witness shares no code, table or conclusion with the generator. It reads the validated EryIR, the final bytes and a claim: where blocks start, which values cross them, where those lie and where arrays lie. The claim is not believed, and one with another number of values or blocks than the function has is refused unread. Each function is checked before the next is made:
 
 1. **Bytes.** Only instructions that a function may contain are known, each in one form, the shortest. No address is absolute or relative to the instruction, and only moves, stores, extensions and `lea` may name memory other than a word of the frame.
 2. **Values.** Every register, frame word and flag holds a term over the values that entered the block, or nothing known. Machine code and EryIR are followed together, and each check, call, result and branch condition of EryIR must have the same term as what the code tests, passes or returns. A word that was not written in this block or claimed at its entry cannot be read.

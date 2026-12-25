@@ -27,7 +27,7 @@ function(step)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
 set(direct context whole compose hostile separate flow modules)
-set(code reach forged forged_memory guard heap abi witness native_code oom direct driver mutants)
+set(code reach forged forged_memory guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test erydan)
@@ -253,6 +253,8 @@ plant(${f} "ok = seen[k].device != st.st_dev || seen[k].file != st.st_ino;" "ok 
 plant(${f} "return matches == 1 && spelled;" "return true;")
 # The witness of native code: what holds on entry to a block and at every step.
 set(f compiler/backend/check/witness.c)
+plant(${f} "c->values != values || c->blocks != f->block_end - f->block" "c->blocks != f->block_end - f->block")
+plant(${f} "c->values != values || c->blocks != f->block_end - f->block" "c->values != values")
 plant(${f} "d.b.value != want[k]" "want[k] > UINT32_MAX")
 plant(${f} "d.a.reg != argument_register[k]" "false")
 plant(${f} "(int64_t)to + n + d.distance != last" "false")

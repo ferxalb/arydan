@@ -209,9 +209,11 @@ if(BUILD_TESTING)
       add_executable(mutant_test tests/conformance/mutant.c)
       target_link_libraries(mutant_test PRIVATE ery)
       target_include_directories(mutant_test PRIVATE compiler)
-      add_test(NAME mutants COMMAND mutant_test $<TARGET_FILE:erydan>
-        ${CMAKE_CURRENT_BINARY_DIR})
-      set_tests_properties(mutants PROPERTIES TIMEOUT 170)
+      foreach(part files types owners)
+        add_test(NAME mutants_${part} COMMAND mutant_test $<TARGET_FILE:erydan>
+          ${CMAKE_CURRENT_BINARY_DIR} ${part})
+        set_tests_properties(mutants_${part} PROPERTIES TIMEOUT 170)
+      endforeach()
     endif()
     if(direct)
       # The stand-in for the linker starts the real one. Its writes can be cut.

@@ -538,29 +538,39 @@ static void linked(char *cli, const char *dir, const char *text, bool every) {
   unlink(path);
   free_object(&object);
 }
-/* mutant CLI DIR [TIMES SEED]: TIMES as many random changes, and every value of
+/* mutant CLI DIR [PART]: only `files`, the linked files, `types`, the code of
+   operations, or `owners`, the code that holds storage.
+   mutant CLI DIR TIMES SEED: TIMES as many random changes, and every value of
    every byte of the headers. */
 int main(int argc, char **argv) {
-  if (argc != 3 && argc != 5)
+  if (argc < 3 || argc > 5)
+    return 2;
+  const char *part = argc == 4 ? argv[3] : NULL;
+  bool with_files = !part || !strcmp(part, "files"),
+       with_types = !part || !strcmp(part, "types"),
+       with_owners = !part || !strcmp(part, "owners");
+  if (!with_files && !with_types && !with_owners)
     return 2;
   unsigned times = argc == 5 ? (unsigned)strtoul(argv[3], NULL, 10) : 1;
   seed = argc == 5 ? strtoull(argv[4], NULL, 10) | 1 : seed;
   static const char *const files[] = {
       "fn f(a:u64,b:u64)->u64{a/b}fn main()->u64{f(1234567,11)}",
       "fn f(a:u64,b:u64)->u64{a/b}fn main()->u64{f(1234567,0)}",
-      "fn main()->u64{let mut a=own(200) a[7]=5 region{let b=alloc(u8,3) "
-      "a[len(b)]=2} a[3]+a[7]}",
+      ("fn main()->u64{let mut a=own(200) a[7]=5 region{let b=alloc(u8,3) "
+       "a[len(b)]=2} a[3]+a[7]}"),
       "fn main()->u64{let a=own(200) let b=own(u8,1) a[len(a)]}"};
-  for (unsigned k = 0; k < sizeof files / sizeof *files; k++)
+  for (unsigned k = 0; with_files && k < sizeof files / sizeof *files; k++)
     linked(argv[1], argv[2], files[k], argc == 5);
-  for (unsigned t = 0; t < TYPES_OF; t++) {
+  for (unsigned t = 0; with_types && t < TYPES_OF; t++) {
     operations(t);
     code(2000 * times);
   }
-  length = say(0, "%s", bodies);
-  code(20000 * times);
+  if (with_types) {
+    length = say(0, "%s", bodies);
+    code(20000 * times);
+  }
   holds = run_guarded = true;
-  for (unsigned k = 0; k < HOLDING; k++) {
+  for (unsigned k = 0; with_owners && k < HOLDING; k++) {
     length = say(0, "%.*s", (int)(strstr(holding[k], "fn main") - holding[k]),
                  holding[k]);
     code(4000 * times);

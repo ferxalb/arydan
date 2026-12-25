@@ -46,10 +46,10 @@ static bool prefixed(const Bytes *b, unsigned need, unsigned field, unsigned rm,
 }
 /* What an operand takes in the prefix. */
 static unsigned bits_of(const Where *w) {
-  if (w->at == AT_REG)
-    return w->reg >> 3;
-  return w->at == AT_MEMORY ? w->reg >> 3 | (w->scale ? w->index >> 3 << 1 : 0)
-                            : 0;
+  if (w->at != AT_REG && w->at != AT_MEMORY)
+    return 0;
+  unsigned base = w->reg, index = w->scale ? w->index : 0u;
+  return base >> 3 | (w->at == AT_MEMORY ? index >> 3 << 1 : 0u);
 }
 static bool low_byte(const Where *w) {
   return w->at == AT_REG && w->reg >= 4 && w->reg < 8;

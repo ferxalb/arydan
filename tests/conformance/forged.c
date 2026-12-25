@@ -582,7 +582,9 @@ int main(void) {
         code[c->report + 6 + n] = (unsigned char)(end >> 8 * n);
       }
     }
-    Claim claim = {.code = code,
+    Claim claim = {.values = f->end - f->first + f->slot_end - f->slot,
+                   .blocks = c->blocks,
+                   .code = code,
                    .size = (uint32_t)c->size,
                    .links = &link,
                    .nlinks = c->link != 0,

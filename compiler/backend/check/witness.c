@@ -267,6 +267,8 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
   uint32_t values = number_all(w);
   w->at = w->link = 0;
   w->terms.full = false;
+  if (c->values != values || c->blocks != f->block_end - f->block)
+    return refuse(w, "a claim speaks of another function");
   if (c->nglobal > values || c->nglobal > 64 * (uint64_t)c->words)
     return refuse(w, "a claim names too many values");
   for (uint32_t n = 0; n < c->nglobal; n++)

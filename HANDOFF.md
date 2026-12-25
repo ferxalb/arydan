@@ -1,8 +1,56 @@
-# Erydan Pure Syntax & Safety Core · 2026-12-24
+# Erydan Native Memory & Ownership Core · 2026-12-25
 
 The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-config POSIX generator or follow README.md. CMake 4.5+, a C17 compiler and Git are the only tools the gates need. A Clang sanitizer build also needs Clang's compiler runtime package.
 
-## Last change: Pure Syntax & Safety Core, version 0.7.1
+## Last change: Native Memory & Ownership Core, version 0.8.0
+
+Work on top of `ebbad38`. Decisions are in docs/adr/021-native-memory.md and the contract in docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. The language, EryIR 8, the public functions, the schemas, the diagnostics and the emitted C did not change, and the C backend stays the default.
+
+Implemented:
+
+* **Native code for every operation and type of EryIR 8** on x86_64 Linux: fixed arrays, byte literals, views, loans, regions, owned buffers, enums, structs, owning structs, as parameters and results, across modules and in generic instances. E504 is left for an operation that a later EryIR adds and for programs past a bound.
+* **Values in parts.** A struct is its scalars, addresses and lengths, each with a register or a frame word. It never exists as bytes, so there is no padding to read and no area to hand over.
+* **One private convention** for all signatures, the same as before for scalars.
+* **A second runtime** of 916 bytes for programs that allocate. Others keep the 223 bytes of 0.7.0 and use no memory from the system. Budgets, E405, E406, zeroed memory and the order of releases are those of the other engines.
+* **A model of memory in the witness**, written apart from the generator: where each address comes from, bounds, width, permission, initialization, lifetime and ownership, and the runtimes known by digest and called by contract.
+
+File size review: no file of the compiler passes 450 lines but the older ones of the frontend, and none that changed passes 700. tests/differential/typed.c had 1,448 lines before this change and is now four files by responsibility, the generator (typed_program.c, 876), the evaluator, the sweeps and the comparison. Its programs and results are the same as before the split. witness.c (780), resource.c (733) and compose.c (726) in tests keep to one subject each.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 45 suites in each of the four builds, no suite over its limit.
+* 103,865 generated programs with storage and owners ran, and the evaluator of the test, the interpreter, the C backend and native code agree on each: 26,000 of `memory`, 25,991 of `resource`, 25,874 of `compose` and 26,000 of `typed`. In 81,917 further runs one mapping of the native runtime was refused, and each ended as it must. The gates run the same number natively, but compile the C of 800 of each kind only.
+* 100,000 generated scalar programs in each Release build agree as before.
+* The routines of the runtime agree with a model over 1,215,000 random steps, 2,804 of them with a refused mapping. 147 programs stand on both sides of both budgets for nine element types, empty buffers included. 12,000 random signatures passed 520,388 words, 211,284 of them on the stack.
+* The three `mutants` suites tried 3.8 million changes of code and files. All 10,337 accepted changes of code and all 21,806 accepted files were run and behaved as they must. `witness` tried 1.57 million changes of code, claims, objects and images. Accepted changes of code were run. The other accepted ones are claims that leave the code as it is, and fields that no loader or linker reads.
+* The 318 planted defects of tests/defects.cmake, 117 more than before, are each noticed by a suite. This was not one run. The first round noticed 191. 41 of the rest went unnoticed at first in rules of the witness, which no suite had broken one at a time. The generator never breaks them. forged_memory.c, reach.c, forged.c and witness.c got a case for each, and only the defects not yet noticed were repeated. The last one was repeated by hand. After that round the compiler changed twice: the form of one expression in check/decode.c, and the check of the size of a claim, for which the last two defects stand. The 316 others were not repeated after these.
+* Speed, sizes and memory are in benchmarks/results.md.
+
+What the gates found: the witness read the places of a claim without knowing how many there are. Only a test that hands it the claim of another function did that, and AddressSanitizer reported it. The generator always gives as many as the function has. A claim now says how many values and blocks it speaks of, and one that does not fit is refused before it is read.
+
+Limits and unsupported cases:
+
+* Targets other than `x86_64-linux` are refused with E503. There is no foreign interface, and the convention is not one.
+* Frames of up to 418,048 bytes, 256 MiB of text and the bounds of docs/internals/native.md. A program past one is refused as a whole.
+* A buffer of more than 1,024 bytes costs a mapping and its release, about 3 microseconds together, against 25 nanoseconds for a smaller one.
+* A 64-bit division or remainder by a constant without a short multiplication uses the division instruction. That is most of the distance to optimized C in `stencil`, `lend` and `split`. Elements are loaded again where a C compiler would keep them.
+
+Open proof obligations. Nothing here is formally verified:
+
+* The bytes of the two runtimes, 1,139 together, are trusted. They were reviewed and tested against a model.
+* The witness, its rules for terms and its account of the processor and of EryIR are trusted. No proof covers them.
+* That the innermost open region is the one that EryIR names rests on the validator alone.
+* A buffer held where a program can no longer return is not reported.
+* The proof of the stack rule is an argument on paper, as before.
+* Also trusted: the validator, the C compiler that built Erydan, the kernel with its loader and its mappings, and the processor.
+
+Hosted CI builds and tests each commit on Ubuntu 24 x86_64 and macOS 15 arm64. The first pushed state of this work did not build there with sanitizers or with Clang, for a sign conversion in check/decode.c that GCC reports only without optimization. That is corrected, and the corrected state has passed the local gates and not yet hosted CI. Each hosted job has 20 minutes and now runs ten more suites. Not run for this version: macOS, arm64 Linux.
+
+Status: GO within the limits above, on the condition that hosted CI passes for the commit. Merging, a tag and a release are for a maintainer to decide.
+
+Next: a rule in the witness for the longer reciprocals, reuse of loaded elements where no write lies between, and a decision on `emit_x64_body`, whose cases the native backend covers.
+
+## Earlier change: Pure Syntax & Safety Core, version 0.7.1
 
 Work on top of `b3f3f8a`. Decisions are in docs/adr/020-context.md. Where older sections below disagree with this one, they describe earlier versions. EryIR stays at version 8, and no public function or schema changed.
 
@@ -196,7 +244,7 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 
 ## Dependency-ordered backlog
 
-1. **Recommended next task**: a memory model in the witness of the native backend, then storage in its profile.
+1. **Recommended next task**: a rule in the witness for the longer reciprocals of 64-bit constants, then their use in the generator.
 2. Decide whether macOS x86_64 and Linux arm64 hardware need hosted jobs or leave the list of primary targets. Neither has evidence for this version beyond emulation of the second.
 3. Close the interpreter regressions of the Type & Data Core: frame setup classifies each instruction on every run, and calls test for struct values.
 4. Move the checkout action to a release that runs on the current action runtime, since the pinned one draws a deprecation warning.
@@ -207,4 +255,4 @@ Memory safety of native output rests on the emitter and the C compiler and is sa
 
 ## Native platform design
 
-docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Of it, the native backend for scalar programs exists (ADR 019). The rest is neither implemented nor accepted and changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for the rest.
+docs/design/native/ proposes how to reach the GPU, display and windows of Linux and macOS from Erydan and how to emit machine code without a C compiler. Of it, the native backend exists for x86_64 Linux (ADR 019, ADR 021). The rest is neither implemented nor accepted and changes no backlog item until a maintainer makes the decisions listed there. Platform facts in it were checked against public documentation only: nothing was built or run for the rest.

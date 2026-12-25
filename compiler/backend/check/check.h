@@ -51,6 +51,9 @@ typedef struct {
   uint32_t size;
   const Link *links; /* by increasing `at`, which counts from `code` */
   uint32_t nlinks;
+  /* How many values and blocks it speaks of, which have to be those of the
+     function, since the arrays below are as long as these say. */
+  uint32_t values, blocks;
   const uint32_t *block;  /* where each block starts, and where the last ends */
   const uint32_t *place;  /* by value */
   const uint32_t *global; /* the values that cross from block to block */

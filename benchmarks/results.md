@@ -1,5 +1,82 @@
 # Recorded results
 
+## Native Memory & Ownership Core
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release builds, one machine, one session. "Old" is commit ebbad38, version 0.7.1. Compare within a row only. See [how to reproduce](README.md).
+
+### Native code against C
+
+`bench_native`, medians of 5 rounds with one processor, in milliseconds. The other columns are the time of native code divided by that of C with the same checks: "emitted" is what the C backend writes, "handwritten" the kernel in C. Below 1 native code is faster.
+
+| Kernel | text, bytes | native, ms | GCC `-O0`, emitted / handwritten | GCC `-O2`, emitted / handwritten | Clang `-O0`, emitted / handwritten | Clang `-O2`, emitted / handwritten |
+| --- | --- | --- | --- | --- | --- | --- |
+| `mix` | 463 | 115.66 | 0.61 / 0.54 | 1.51 / 1.51 | 0.54 / 0.52 | 1.46 / 1.44 |
+| `gcd` | 463 | 55.97 | 0.67 / 0.65 | 1.02 / 1.02 | 0.65 / 0.66 | 1.30 / 1.30 |
+| `primes` | 575 | 213.53 | 0.95 / 0.97 | 2.03 / 2.05 | 0.95 / 0.98 | 1.66 / 1.66 |
+| `collatz` | 415 | 37.82 | 0.23 / 0.22 | 1.26 / 1.25 | 0.21 / 0.20 | 1.18 / 1.06 |
+| `scan` | 1316 | 30.65 | 0.52 / 0.52 | 1.01 / 1.01 | 0.52 / 0.52 | 1.01 / 1.01 |
+| `bytes` | 1508 | 27.68 | 0.25 / 0.19 | 2.21 / 1.50 | 0.21 / 0.18 | 1.24 / 1.15 |
+| `stencil` | 751 | 34.71 | 0.79 / 0.48 | 2.15 / 2.13 | 0.75 / 0.58 | 1.56 / 1.58 |
+| `lend` | 911 | 12.70 | 0.48 / 0.21 | 2.74 / 2.83 | 0.45 / 0.21 | 2.83 / 3.05 |
+| `split` | 991 | 9.45 | 0.51 / 0.20 | 2.46 / 2.68 | 0.50 / 0.21 | 2.61 / 2.73 |
+| `churn` | 1284 | 9.51 | 0.51 / 0.49 | 0.66 / 0.71 | 0.49 / 0.48 | 0.68 / 0.73 |
+| `relay` | 1556 | 10.91 | 0.33 / 0.30 | 0.75 / 0.89 | 0.34 / 0.30 | 0.81 / 0.89 |
+| `parcel` | 2068 | 8.50 | 0.36 / 0.37 | 1.11 / 1.56 | 0.18 / 0.36 | 1.18 / 1.48 |
+
+Against optimized C, handwritten with the same checks, native code takes from 0.71 to 3.05 times as long. It is as fast where a loop loads and adds, and faster where buffers come and go, because its runtime is smaller than the one of C. In `stencil`, `lend` and `split` most of the distance is one operation, `% 1000003`. The 64-bit reciprocal of that number needs 65 bits, which the C compiler handles with a longer sequence and native code with the division instruction. The witness knows no rule for that sequence, so the generator may not use it. In `bytes` the C compiler joins comparisons and chooses without a branch. The code of the four scalar kernels is that of version 0.7.1, byte for byte.
+
+### Allocation
+
+The time of one allocation and its release in nanoseconds, with the loop around it, which takes 0.3.
+
+| Elements of 8 bytes | 0 | 8 | 128 | 129 | 65,536 |
+| --- | --- | --- | --- | --- | --- |
+| a region with one buffer | 29.4 | 19.2 | 24.4 | 2,566 | 2,745 |
+| an owned buffer | 25.9 | 16.0 | 20.6 | 2,544 | 2,733 |
+
+128 elements are the most that lie in a block. A larger buffer has its own mapping, whose pages are not touched here. Before there were blocks every buffer cost what the last columns show.
+
+### Construction
+
+`bench_scale 100000`, the scalar program of 95,881 lines, GCC, best of 8 interleaved runs in milliseconds.
+
+| | old | new |
+| --- | --- | --- |
+| front, up to validated EryIR | 68.41 | 68.19 |
+| `emit_native` | 117.61 | 118.69 |
+| of it: liveness and profile | 14.45 | 19.41 |
+| allocation | 6.35 | 7.92 |
+| selection | 19.65 | 18.03 |
+| encoding | 18.96 | 20.27 |
+| witness | 53.42 | 43.64 |
+| object | 1.15 | 1.16 |
+| the linker alone, on that object | | 6.58 |
+| **complete `erydan build --backend native`**, best of 6 | 178 | 183 |
+| object, bytes | 4,690,416 | 4,690,416 |
+| executable, bytes | 4,076,280 | 4,076,280 |
+| peak memory of the process with `emit_native`, KiB | 80,496 | 80,548 |
+
+Liveness and allocation take a quarter to a third longer, because a register may now stand for several values, and the encoder 7%, for its new forms. The whole of `emit_native` takes 0.9% longer, since the witness got faster.
+
+### Programs
+
+A complete run as a process, best of 9, and its peak resident memory. C is the default backend with GCC at `-O2`.
+
+| Kernel | native: file, time, memory | C: file, time, memory |
+| --- | --- | --- |
+| `scan` | 6,240 B, 0.84 ms, 524 KiB | 16,304 B, 1.55 ms, 1,756 KiB |
+| `bytes` | 6,432 B, 0.70 ms, 256 KiB | 16,272 B, 1.03 ms, 1,696 KiB |
+| `split` | 5,744 B, 0.23 ms, 256 KiB | 16,168 B, 0.87 ms, 1,684 KiB |
+| `churn` | 6,176 B, 0.31 ms, 256 KiB | 16,304 B, 0.87 ms, 1,556 KiB |
+| `relay` | 6,512 B, 0.18 ms, 256 KiB | 16,296 B, 0.87 ms, 1,556 KiB |
+| `parcel` | 7,024 B, 0.21 ms, 256 KiB | 16,424 B, 0.84 ms, 1,684 KiB |
+
+These are short programs, so most of the difference is the start of the C library, which native programs do not have.
+
+### Existing paths against the old build
+
+`bench_compare`, GCC, medians. All 81 stages of `core_bench` have ratios from 0.983 to 1.006 over 21 samples. The command line: `version` 0.972, `check` 0.989 and `run` 0.998 over 21 samples, `build` at `-O0` 1.001 and at `-O2` 1.000 over 15. `erydan`, not stripped, grew from 284,584 to 381,840 bytes, of which 95 KB are code and tables of the generator, the runtime and the witness.
+
 ## Pure Syntax & Safety Core
 
 Host and target: Ubuntu 24 x86_64. GCC and Clang, Release builds, one machine, one session. "Old" is commit b3f3f8a, version 0.7.0. Compare within a row only. See [how to reproduce](README.md).

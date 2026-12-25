@@ -211,7 +211,9 @@ int main(void) {
     }
     Witness *w = witness_open(&p->ir, &layout);
     REQUIRE(w);
-    Claim claim = {.code = (const unsigned char *)c->code,
+    Claim claim = {.values = value,
+                   .blocks = blocks,
+                   .code = (const unsigned char *)c->code,
                    .size = (uint32_t)c->size,
                    .links = c->link,
                    .nlinks = c->links,
@@ -225,6 +227,14 @@ int main(void) {
     REQUIRE(accepted == !c->reason);
     REQUIRE(accepted || !strcmp(reason, c->reason));
     refused += !accepted;
+    /* A claim with another number of places or blocks is not even read. */
+    for (unsigned n = 0; n < 2; n++) {
+      Claim shorter = claim;
+      shorter.values -= !n;
+      shorter.blocks -= n;
+      REQUIRE(!witness_function(w, k, &shorter) &&
+              !strcmp(witness_reason(w), "a claim speaks of another function"));
+    }
     witness_close(w);
     release(p);
   }

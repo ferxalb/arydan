@@ -38,6 +38,6 @@ Every program that validation accepts can be built natively for Linux x86_64 wit
 
 The trusted base grew by the runtime of 916 bytes and by the account of memory in the witness.
 
-The speed against optimized C differs with the program and is in the [results](../../benchmarks/results.md). Code that allocates often is faster. Loops over elements reach from equal time to almost three times that of optimized C, mostly where the C compiler divides by a constant for which native code uses the division instruction, or keeps in a register what native code loads again.
+The speed against optimized C differs with the program and is in the [results](../../benchmarks/results.md). Code that allocates often is faster. Loops over elements reach from equal time to about three times that of optimized C, mostly where the C compiler divides by a constant for which native code uses the division instruction, or keeps in a register what native code loads again.
 
 A buffer that a program can never release, because no return follows, is not reported.

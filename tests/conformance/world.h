@@ -18,6 +18,7 @@ enum {
   ARENA = TABLE + ALLOCS * BLOCK,
   LIVE = 1048576,
   PAGE = 4096,
+  ROOM_PAGES = ARENA / PAGE,
   HEADER = 16,
   MAPS = 64,
   TEXT = 64,
@@ -79,6 +80,8 @@ typedef struct {
   unsigned status;
   /* The model. */
   unsigned char *arena; /* its contents, or NULL */
+  unsigned char *room;  /* where the contents are, kept from one to the next */
+  bool touched[ROOM_PAGES]; /* the pages of it that may hold anything but 0 */
   uint64_t arena_at;
   bool taken[ALLOCS]; /* the blocks of live buffers */
   Buffer buffer[ALLOCS + 1];

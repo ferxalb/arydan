@@ -10,19 +10,17 @@
    The peak has a floor of about 400 KiB, which the process had before it became
    the program. */
 #define _GNU_SOURCE
+#include "watch.h"
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-/* No process that is started runs longer, a source or sink included: the alarm
-   outlives execve, and its signal ends the process and the benchmark. */
-enum { DEADLINE = 60 };
+/* No run takes longer, its source and sink included. */
+enum { DEADLINE_MS = 60000 };
 enum { BUFFER = 65536, SIZE = 1 << 28, ROUNDS_LAST = 99 };
 typedef enum { NOTHING, FROM_FILE, THROUGH_PIPES } Feed;
 
@@ -43,19 +41,24 @@ static double median(double *v, int n) {
   qsort(v, (size_t)n, sizeof *v, order);
   return v[n / 2];
 }
-static pid_t start(char *const *arguments, int in, int out) {
-  pid_t child = fork();
-  if (child < 0)
+static Watch watch;
+/* Forks. If that fails nothing that was started stays behind. */
+static pid_t start(void) {
+  pid_t child = watch_start(&watch, DEADLINE_MS);
+  if (child < 0) {
+    watch_kill(&watch);
     stop("fork");
-  if (child == 0) {
+  }
+  return child;
+}
+static void start_program(char *const *arguments, int in, int out) {
+  if (start() == 0) {
     char *environment[] = {"PATH=/usr/bin:/bin", NULL};
-    alarm(DEADLINE);
     if (dup2(in, 0) < 0 || dup2(out, 1) < 0)
       _exit(126);
     execve(arguments[0], arguments, environment);
     _exit(127);
   }
-  return child;
 }
 /* The time of one run in milliseconds. The status has to be 0. */
 static double run(char *const *arguments, Feed feed, const char *input,
@@ -65,7 +68,6 @@ static double run(char *const *arguments, Feed feed, const char *input,
   if (in < 0 || out < 0)
     stop("streams");
   double from = now();
-  pid_t source = 0, sink = 0;
   int before[2] = {in, -1}, after[2] = {-1, out};
   if (feed == THROUGH_PIPES) {
     if (pipe2(before, O_CLOEXEC) || pipe2(after, O_CLOEXEC))
@@ -73,8 +75,7 @@ static double run(char *const *arguments, Feed feed, const char *input,
     unsigned char *buffer = malloc(BUFFER);
     if (!buffer)
       stop("memory");
-    if ((source = fork()) == 0) {
-      alarm(DEADLINE);
+    if (start() == 0) {
       close(before[0]), close(after[0]), close(after[1]);
       for (ssize_t n; (n = read(in, buffer, BUFFER)) > 0;)
         for (ssize_t w, d = 0; d < n; d += w)
@@ -82,8 +83,7 @@ static double run(char *const *arguments, Feed feed, const char *input,
             _exit(1);
       _exit(0);
     }
-    if ((sink = fork()) == 0) {
-      alarm(DEADLINE);
+    if (start() == 0) {
       close(before[0]), close(before[1]), close(after[1]);
       long long all = 0;
       for (ssize_t n; (n = read(after[0], buffer, BUFFER)) > 0;)
@@ -93,17 +93,19 @@ static double run(char *const *arguments, Feed feed, const char *input,
     free(buffer);
     close(before[1]), close(after[0]);
   }
-  pid_t child = start(arguments, before[0], after[1]);
+  start_program(arguments, before[0], after[1]);
   if (feed == THROUGH_PIPES)
     close(before[0]), close(after[1]);
   struct rusage used;
-  int status, other;
-  if (wait4(child, &status, 0, &used) != child || status)
-    stop(arguments[0]);
-  if (source && (waitpid(source, &other, 0) != source || other))
-    stop("source");
-  if (sink && (waitpid(sink, &other, 0) != sink || other))
-    stop("sink");
+  int which = 0;
+  Watched end = watch_end(&watch, &which, &used);
+  if (end != WATCH_DONE) {
+    static const char *const piped[] = {"source", "sink"};
+    fprintf(stderr, "%s", end == WATCH_LATE ? "longer than a minute: " : "");
+    stop(end == WATCH_FAILED && feed == THROUGH_PIPES && which < 2
+             ? piped[which]
+             : arguments[0]);
+  }
   double time = now() - from;
   close(in), close(out);
   *memory = used.ru_maxrss;
@@ -128,6 +130,8 @@ int main(int argc, char **argv) {
   int rounds = atoi(argv[4]);
   if (rounds < 1 || rounds > ROUNDS_LAST)
     stop("rounds");
+  if (!watch_open())
+    stop("signals");
   static const char *const names[] = {"hello", "copy", "count"};
   static const char *const calls[] = {"hello()", "copy(buffer)",
                                       "count(buffer)"};

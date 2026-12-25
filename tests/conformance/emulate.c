@@ -649,12 +649,30 @@ static Ran follow(Emulated *m, const Instruction *i) {
     return UNKNOWN;
   }
 }
+/* The bytes at an offset taken apart before. What take_apart says depends on
+   nothing but these bytes and how many there are, so an entry holds as long as
+   both are the same, whoever changed the code in between. */
+typedef struct {
+  unsigned char bytes[LONGEST];
+  unsigned count; /* 0 for none */
+  bool known;
+  Instruction instruction;
+} Taken;
 Ran emulate(Emulated *m) {
-  Instruction i;
+  static Taken cache[2048];
   if (m->rip >= m->size)
     return STOP_CODE;
-  if (!take_apart(&i, m->code + m->rip, m->size - (size_t)m->rip))
+  const unsigned char *at = m->code + m->rip;
+  size_t left = m->size - (size_t)m->rip;
+  unsigned count = left < LONGEST ? (unsigned)left : LONGEST;
+  Taken *t = &cache[m->rip % (sizeof cache / sizeof *cache)];
+  if (t->count != count || memcmp(t->bytes, at, count)) {
+    memcpy(t->bytes, at, count);
+    t->count = count;
+    t->known = take_apart(&t->instruction, at, left);
+  }
+  if (!t->known)
     return UNKNOWN;
-  m->rip += i.form.length;
-  return follow(m, &i);
+  m->rip += t->instruction.form.length;
+  return follow(m, &t->instruction);
 }

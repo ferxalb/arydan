@@ -715,8 +715,11 @@ static const char *const helpers[] = {"ery_magnitude", "ery_div", "ery_rem",
 static void emit_unit(FILE *unit, const Program *p) {
   char *c = NULL;
   size_t bytes = 0;
-  FILE *memory = tmpfile();
-  if (!memory || !emit_c(p, memory))
+  static FILE *memory; /* one for all, written again from its start */
+  if (!memory && !(memory = tmpfile()))
+    fatal("no file");
+  rewind(memory);
+  if (!emit_c(p, memory))
     fatal("no C");
   bytes = (size_t)ftell(memory);
   c = malloc(bytes + 1);
@@ -724,7 +727,6 @@ static void emit_unit(FILE *unit, const Program *p) {
   if (!c || fread(c, 1, bytes, memory) != bytes)
     fatal("no C");
   c[bytes] = 0;
-  fclose(memory);
   fprintf(unit, "#define main p%" PRIu64 "\n", number);
   for (unsigned k = 0; k < emitted; k++)
     fprintf(unit, "#define f%u p%" PRIu64 "_%u\n", k, number, k);

@@ -41,6 +41,8 @@ unsigned char *reach(void *context, uint64_t at, bool write) {
     uint64_t k = at - w->arena_at;
     if (k >= TABLE && (!write || w->taken[(k - TABLE) / BLOCK]))
       return NULL;
+    if (write)
+      w->touched[k / PAGE] = true;
     return w->arena + k;
   }
   for (unsigned k = 0; k < w->maps; k++)
@@ -62,6 +64,24 @@ void set_word(World *w, uint64_t at, unsigned bytes, uint64_t v) {
     w->stack[at + k - (TOP - STACK_BYTES)] = (unsigned char)(v >> 8 * k);
     w->defined[at + k - (TOP - STACK_BYTES)] = true;
   }
+}
+
+/* The contents of an arena, all 0. A process rarely touches more than a few pages
+   of the four megabytes, so only those are cleared for the next one. */
+static void give_arena(World *w) {
+  if (!w->room && !(w->room = calloc(1, ARENA)))
+    abort();
+  w->arena = w->room;
+}
+static void take_arena(World *w) {
+  if (!w->arena)
+    return;
+  for (unsigned k = 0; k < ROOM_PAGES; k++)
+    if (w->touched[k]) {
+      memset(w->room + (size_t)k * PAGE, 0, PAGE);
+      w->touched[k] = false;
+    }
+  w->arena = NULL;
 }
 
 /* The system. */
@@ -103,9 +123,7 @@ static uint64_t map(World *w) {
   *m = (Map){.at = place(w, bytes), .bytes = bytes};
   if (!w->arena) {
     demand(w, bytes == ARENA, "an arena of another size");
-    w->arena = calloc(1, ARENA);
-    if (!w->arena)
-      abort();
+    give_arena(w);
     w->arena_at = m->at;
   }
   return m->at;
@@ -116,10 +134,8 @@ static uint64_t unmap(World *w) {
     if (w->map[k].at == at && w->map[k].bytes == bytes) {
       if (w->keeps)
         return (uint64_t)-22;
-      if (w->arena && at == w->arena_at) {
-        free(w->arena);
-        w->arena = NULL;
-      }
+      if (w->arena && at == w->arena_at)
+        take_arena(w);
       w->map[k] = w->map[--w->maps];
       return 0;
     }
@@ -293,8 +309,7 @@ void start(World *w, unsigned layout) {
   w->transfer = NULL;
   memset(w->defined, 0, sizeof w->defined);
   memset(w->stack, 0xaa, sizeof w->stack);
-  free(w->arena);
-  w->arena = NULL;
+  take_arena(w);
   memset(w->taken, 0, sizeof w->taken);
   w->maps = w->asked = w->refuse = w->written = w->answers = 0;
   w->buffers = w->large = w->regions = w->records = 0;
@@ -510,6 +525,7 @@ bool makes(World *w, bool owned, uint64_t n, unsigned width, unsigned refuse) {
     for (uint64_t k = 0; k < n << width; k++)
       demand(w, !p[k], "a buffer is not empty");
     memset(p, 0xa5, (size_t)(n << width));
+    w->touched[(TABLE + at) / PAGE] = true; /* a block is within one page */
     w->taken[at / BLOCK] = true;
   }
   w->live += n;

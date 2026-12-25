@@ -115,8 +115,11 @@ static bool campaign_own(const char *s, size_t n) {
   return digits;
 }
 static bool campaign_c(const Program *p) {
-  FILE *memory = tmpfile();
-  if (!memory || !emit_c(p, memory))
+  static FILE *memory; /* one for all, written again from its start */
+  if (!memory && !(memory = tmpfile()))
+    return campaign_differs("no file", "C");
+  rewind(memory);
+  if (!emit_c(p, memory))
     return campaign_differs("no C", "C");
   long bytes = ftell(memory);
   char *c = malloc((size_t)bytes + 1);
@@ -124,7 +127,6 @@ static bool campaign_c(const Program *p) {
   if (!c || fread(c, 1, (size_t)bytes, memory) != (size_t)bytes)
     return campaign_differs("no C", "C");
   c[bytes] = 0;
-  fclose(memory);
   char *at = c;
   while (!strncmp(at, "#include", 8))
     at = strchr(at, '\n') + 1;

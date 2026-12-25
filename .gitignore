@@ -3,7 +3,8 @@
 /archive/
 
 # Local tool and editor state
-.claude/
+.claude/*
+!.claude/settings.json
 .codex/
 .cursor/
 .idea/

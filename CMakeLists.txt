@@ -29,7 +29,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/types.c compiler/frontend/statement.c compiler/frontend/function.c
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
-  compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c
+  compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
   interpreter/eval.c interpreter/owning.c interpreter/host.c compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/x64.c
@@ -348,9 +348,12 @@ if(BUILD_TESTING)
   add_test(NAME streams_generated COMMAND streams_generated ${stream_programs} 2)
   set(stream_suites streams_generated)
   if(NOT WIN32)
+    # Built like the driver, to know what closing a stream does in its process.
+    add_executable(closed_probe tests/differential/closed.c)
     foreach(part programs random)
       add_test(NAME streams_${part} COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
-        -Dgenerator=$<TARGET_FILE:streams_generated> -Droot=${PROJECT_SOURCE_DIR}
+        -Dgenerator=$<TARGET_FILE:streams_generated> -Dclosed=$<TARGET_FILE:closed_probe>
+        -Droot=${PROJECT_SOURCE_DIR}
         -Dnative=${native} -Ddirect=${direct} -Dpart=${part}
         -P ${PROJECT_SOURCE_DIR}/tests/differential/streams.cmake)
       list(APPEND stream_suites streams_${part})

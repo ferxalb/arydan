@@ -4,7 +4,7 @@ The active compiler is C17. Run `cmake -P tooling/gates.cmake` with a single-con
 
 ## Last change: System Foundation, version 0.9.0
 
-Work on top of `4c00637`. Decisions are in docs/adr/023-standard-streams.md and the contracts in docs/language/streams.md, docs/internals/ir.md and docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. Programs that do not import `std::io` keep their meaning, fuel, C and native code.
+Work on top of `4c00637`. Decisions are in docs/adr/023-standard-streams.md and the contracts in docs/language/streams.md, docs/internals/ir.md and docs/internals/native.md. Where older sections below disagree with this one, they describe earlier versions. Programs that do not import `std::io` keep their meaning and fuel, and, unless they are built with `--app`, their C and native code.
 
 Implemented:
 
@@ -20,7 +20,8 @@ File size review: tests/conformance/witness.c has 909 lines, over the 700 at whi
 
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
-* **All 57 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. Release ran whole inside `cmake -P tooling/gates.cmake` with both compilers. In the sanitizer half the script stopped twice and was not started again from the beginning. With Clang the runtime package of the sanitizers was missing on the host. With GCC `streams` and `forged_streams` failed, because the tests did not free their copies of a program. The two tests were corrected and run again in all four builds, and the rest of the sanitizer half ran with the commands and the step limit of the script, several suites at a time. So no single run of the script went through from start to end. No file of the compiler changed after the runs began.
+* **All 57 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. Release ran whole inside `cmake -P tooling/gates.cmake` with both compilers. In the sanitizer half the script stopped twice and was not started again from the beginning. With Clang the runtime package of the sanitizers was missing on the host. With GCC `streams` and `forged_streams` failed, because the tests did not free their copies of a program. The two tests were corrected and run again in all four builds, and the rest of the sanitizer half ran with the commands and the step limit of the script, several suites at a time. So no single run of the script went through from start to end. After those runs a review moved `uses_streams` and `reaches_stream` from the interpreter to compiler/ir/streams.c, without a change to what they do, since the native backend must not depend on the interpreter. The build and the 31 suites that the script runs as one step passed again with GCC, Release and sanitizers.
+* Hosted CI on the first commit of this version passed on Ubuntu 24 x86_64, Release and sanitizers, and on macOS 15 arm64 Release. The sanitizer build on macOS failed one line of `streams_programs`: the interpreter with a closed standard output had one. Release passed that line, so the suspect is a descriptor that the runtime of the sanitizer opens before `main`. tests/differential/closed.c now asks a program without Erydan, and each line that closes a stream is also tried with one that is open the wrong way round. The jobs of the last commit are the record of what passed.
 * `streams_generated`: 100,000 random programs with 721,231 transfers, 22,258 of which trapped, agree in the test's own model, the interpreter and native code.
 * `streams_programs` and `streams_random` run the three examples, hand-written programs and 24 generated ones in the interpreter, as C and natively, with files, pipes, a closed pipe, closed streams and a full device.
 * `forged_streams`: 31 host operations by hand, of which 24 are wrong and refused, each for the reason that is written beside it. `witness` tried 1,912,304 changes. It accepted 76,906 as harmless and ran 5,428 of them.
@@ -33,7 +34,7 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 Limits:
 
 * Standard streams only. No files, arguments, environment, time or network, no closing or waiting for one of several streams, and no text type or formatting.
-* There is no buffer in the library: each transfer is a system call. A program keeps its own buffer, as copy.ery and count.ery do.
+* There is no buffer in the library: each transfer of a slice that is not empty is a system call, or several if signals interrupt it. A program keeps its own buffer, as copy.ery and count.ery do.
 * The interpreter's budget of 10,000,000 units ends `count` on inputs of 64 KiB and more with E003. `copy` has room for some tens of MiB.
 * `std::io` is reachable from every module of a program that has permission. Effects are reported for the whole program. Declared bounds and capabilities are not implemented.
 * `--native` needs a Linux x86_64 host. Emitted C with streams needs a POSIX host.
@@ -44,7 +45,7 @@ Open proof obligations, beside those of 0.8.1:
 * The bytes of all four runtimes are trusted by contract. The emulation and the change of every instruction are tests and no proof.
 * That the system moves no more bytes than it was asked for, and only those of the slice, rests on the kernel.
 
-Not run: hosted CI and with it macOS, arm64 Linux, and the campaigns of millions of programs of 0.8.1, which this change gave no reason to repeat.
+Not run: arm64 Linux, and the campaigns of millions of programs of 0.8.1, which this change gave no reason to repeat.
 
 Status: GO within the limits above, for programs with standard streams on x86_64 Linux. Hosted CI has to pass on the exact commit first. Merging, a tag and a release are for a maintainer to decide.
 

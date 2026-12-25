@@ -20,6 +20,9 @@
 #include <time.h>
 #include <unistd.h>
 
+/* No process that is started runs longer, a source or sink included: the alarm
+   outlives execve, and its signal ends the process and the benchmark. */
+enum { DEADLINE = 60 };
 enum { BUFFER = 65536, SIZE = 1 << 28, ROUNDS_LAST = 99 };
 typedef enum { NOTHING, FROM_FILE, THROUGH_PIPES } Feed;
 
@@ -46,6 +49,7 @@ static pid_t start(char *const *arguments, int in, int out) {
     stop("fork");
   if (child == 0) {
     char *environment[] = {"PATH=/usr/bin:/bin", NULL};
+    alarm(DEADLINE);
     if (dup2(in, 0) < 0 || dup2(out, 1) < 0)
       _exit(126);
     execve(arguments[0], arguments, environment);
@@ -70,6 +74,7 @@ static double run(char *const *arguments, Feed feed, const char *input,
     if (!buffer)
       stop("memory");
     if ((source = fork()) == 0) {
+      alarm(DEADLINE);
       close(before[0]), close(after[0]), close(after[1]);
       for (ssize_t n; (n = read(in, buffer, BUFFER)) > 0;)
         for (ssize_t w, d = 0; d < n; d += w)
@@ -78,6 +83,7 @@ static double run(char *const *arguments, Feed feed, const char *input,
       _exit(0);
     }
     if ((sink = fork()) == 0) {
+      alarm(DEADLINE);
       close(before[0]), close(before[1]), close(after[1]);
       long long all = 0;
       for (ssize_t n; (n = read(after[0], buffer, BUFFER)) > 0;)

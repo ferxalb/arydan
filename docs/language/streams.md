@@ -45,7 +45,7 @@ A program sees a status and a count, never a number of the host's errors.
 * **An empty slice** asks the host for nothing. The result is `Ok` with 0, also at the end of the input and on a closed stream.
 * **An interrupted operation** is made again before the program sees anything.
 * **A closed pipe** is the status `Closed`. The program is not ended by a signal.
-* **A write that moves nothing** is `Failed`, so `write_all` ends. In the interpreter so is an answer larger than what was offered.
+* **A write that moves nothing** is `Failed`, so `write_all` ends. In the interpreter so is an answer larger than what was offered, which no `Host` may give. What such a host wrote into the slice stays there.
 * After a failed `read` the elements are what they were. After a successful one the first `count` have changed and no others.
 * Streams that would block and are set not to wait give `Failed`.
 

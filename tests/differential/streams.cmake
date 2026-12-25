@@ -1,7 +1,8 @@
 # Programs that use the standard streams, through the shipped driver: as the
 # interpreter runs them, as C and as native code, with files, pipes and streams
-# that are closed or full. Inputs: cli, root, generator, native (there is a C
-# compiler) and direct (the driver links native code).
+# that are closed or full. Inputs: cli, root, generator, closed (closed.c, built
+# like cli), native (there is a C compiler) and direct (the driver links native
+# code).
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/stream-cases-${part}")
@@ -27,8 +28,41 @@ function(made source name)
   file(CHMOD "${work}/${name}-run" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 endfunction()
 # A line of the shell in which P is the program, its input and output redirected
-# there, against a status and files with what it has to have written.
+# there, against a status and files with what it has to have written. A line that
+# closes streams is also run with streams that are open the wrong way round, which
+# fail as closed ones do and keep their numbers. The interpreter runs in cli. If
+# another program that was built like it finds one of the closed ones open, the
+# line says nothing about Erydan, and only the second form of it counts.
 function(does name way line status)
+  if(line MATCHES "&-")
+    string(REPLACE "<&-" "0>sunk" other "${line}")
+    string(REPLACE "2>&-" "2<empty" other "${other}")
+    string(REPLACE ">&-" "1<empty" other "${other}")
+    does(${name} ${way} "${other}" ${status})
+    if(way STREQUAL "run")
+      set(shut "")
+      set(numbers "")
+      if(line MATCHES "<&-")
+        string(APPEND shut " <&-")
+        string(APPEND numbers " 0")
+      endif()
+      if(line MATCHES "[^2]>&-")
+        string(APPEND shut " >&-")
+        string(APPEND numbers " 1")
+      endif()
+      if(line MATCHES "2>&-")
+        string(APPEND shut " 2>&-")
+        string(APPEND numbers " 2")
+      endif()
+      execute_process(COMMAND sh -c "'${closed}'${numbers}${shut}" TIMEOUT 30 RESULT_VARIABLE rc)
+      if(rc EQUAL 1)
+        message(STATUS "${name}: descriptors${numbers} are not closed in a process like the interpreter's")
+        return()
+      elseif(NOT rc EQUAL 0)
+        message(FATAL_ERROR "the probe of closed streams ended with ${rc}")
+      endif()
+    endif()
+  endif()
   execute_process(COMMAND sh -c "${line}" WORKING_DIRECTORY "${work}"
     TIMEOUT 30 RESULT_VARIABLE rc)
   if(NOT rc STREQUAL "${status}")

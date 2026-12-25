@@ -66,9 +66,9 @@ MAKE may have more operands than an instruction holds, so its operands are regis
 
 These three are the only instructions that reach the host. The stream is the opcode, so no operand names a descriptor or a call of the system. The operand is a PARAM of the same function, whole. The instruction has no other operand and no target.
 
-Each makes one transfer between the elements of that window, from the first on, and the standard input, output or error. The result is the number of bytes that moved, at most the length of the window, or HOST_CLOSED (2^64 - 1) if nobody reads the stream, or HOST_FAILED (2^64 - 2) for every other failure. A write that moves nothing gives HOST_FAILED. The interpreter gives it too for an answer larger than the window, which a system does not give. For an empty window nothing is asked and the result is 0. For READ_IN another 0 is the end of the input. READ_IN writes the elements that the result counts and no others, and it is a write to its origin like SET. None of the three can trap.
+Each makes one transfer between the elements of that window, from the first on, and the standard input, output or error. The result is the number of bytes that moved, at most the length of the window, or HOST_CLOSED (2^64 - 1) if nobody reads the stream, or HOST_FAILED (2^64 - 2) for every other failure. A write that moves nothing gives HOST_FAILED. The interpreter gives it too for an answer larger than the window, which a system does not give. For an empty window nothing is asked and the result is 0. For READ_IN another 0 is the end of the input. READ_IN writes the elements that the result counts and no others, and it is a write to its origin like SET. None of the three can trap. In the interpreter its budget may end the run at one, with E003 and before the host is asked, as at any instruction.
 
-They are observable. Each runs exactly once where control reaches it, in program order with all others and with traps, whether or not its result is used.
+They are observable. Each that is not ended so runs exactly once where control reaches it, in program order with all others and with traps, whether or not its result is used.
 
 They came with EryIR 9. Operations, types and their numbers of EryIR 8 are unchanged, and a program without these three is the same in both.
 

@@ -20,7 +20,7 @@ A program could compute and print one number. To be of use it has to read and wr
 
 **Permission is a value.** `evaluate` has no host and refuses such a program. `evaluate_with` takes functions for reading and writing from its caller. The driver passes the real streams for `run --app` and nothing else does. Tests pass a script, so every partial transfer and failure is one that a test chose. What the host answers is checked like other input.
 
-**The version of EryIR rises, and what was there stays.** The three operations follow the last one of EryIR 8, whose numbers and meanings are the same. The C that is emitted for a program without streams is the same byte for byte, and so are both native runtimes.
+**The version of EryIR rises, and what was there stays.** The three operations follow the last one of EryIR 8, whose numbers and meanings are the same. The C that is emitted for a program without streams that is no application is the same byte for byte, and so are both native runtimes.
 
 **Two more runtimes, each in two forms.** Programs that need no stream keep the runtimes they had. The others get versions 3 and 4, which are versions 1 and 2 with one more step at the start and three more routines. An application differs in three constants. The witness names each form by its digest and requires the one that was asked for, so a program cannot end in the way of the other mode.
 

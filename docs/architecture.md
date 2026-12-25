@@ -66,7 +66,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | frontend/expr.c, access.c, call.c | operators and literals, what a name with fields and subscripts means, calls and their loans |
 | frontend/owner.c, apart.c | moves, replacement and release, which slices of a call are separate |
 | ir/validate.c, rules.c | tables, order and limits, each instruction by itself |
-| ir/graph.c, arena.c | imports and identities, where the tables live |
+| ir/graph.c, arena.c, streams.c | imports and identities, where the tables live, which streams a program can reach |
 | driver/main.c, modules.c, inspect.c, sha256.c, posix.c, streams.c | commands, module files, observations, revisions, the C compiler and the linker, the streams of `run --app` |
 | ir/flow.c, separate.c | what depends on paths, what one call may reach twice |
 | interpreter/eval.c, owning.c, host.c | the frame and dispatch loop, instructions on structs that own buffers, host operations |

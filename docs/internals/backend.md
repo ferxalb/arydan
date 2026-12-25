@@ -34,7 +34,7 @@ EXTRACT and REPLACE become one assignment to a member. A REPLACE of something th
 
 ## Standard streams
 
-Only a program with a host operation carries `ery_read`, `ery_write` or both, and what they need of `errno.h`, `signal.h` and `unistd.h`, which makes its C need a POSIX host. They ask `read` or `write` again after an interruption and give a count, HOST_CLOSED for `EPIPE` on a write or HOST_FAILED, also for a write of nothing. `main` ignores SIGPIPE before it calls the entry. As an [application](../language/streams.md#applications) the hosted main returns the statuses 0 to 121 and prints nothing but a trap, on standard error. The C of every other program is what it was.
+Only a program with a host operation carries `ery_read`, `ery_write` or both, and what they need of `errno.h`, `signal.h` and `unistd.h`, which makes its C need a POSIX host. They ask `read` or `write` again after an interruption and give a count, HOST_CLOSED for `EPIPE` on a write or HOST_FAILED, also for a write of nothing. `main` ignores SIGPIPE before it calls the entry. As an [application](../language/streams.md#applications) the hosted main returns the statuses 0 to 121 and prints nothing but a trap, on standard error. The C of a program without host operations that is no application is what it was.
 
 ## Driver
 

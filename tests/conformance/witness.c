@@ -46,11 +46,13 @@ static const char *const programs[] = {
     "fn main()->u64{cast(u64,w(9u32,2u32))+cast(u64,c(5))+"
     "cast(u64,k(77i64))+cast(u64,s(3i32,4))}"};
 enum { PROGRAMS = sizeof programs / sizeof *programs };
-static uint64_t seed = 11;
-static unsigned pick(unsigned n) {
-  seed = seed * UINT64_C(6364136223846793005) + 1;
-  return (unsigned)(seed >> 33) % n;
+static unsigned draw(uint64_t *from, unsigned n) {
+  *from = *from * UINT64_C(6364136223846793005) + 1;
+  return (unsigned)(*from >> 33) % n;
 }
+/* The changes, which are the same where native code cannot run. */
+static uint64_t seed = 11;
+static unsigned pick(unsigned n) { return draw(&seed, n); }
 static unsigned long tried, accepted, ran;
 
 typedef struct {
@@ -62,36 +64,38 @@ static const unsigned char *object_text(const Object *o) {
   return o->bytes + 64;
 }
 #if RUNS_NATIVE
+static uint64_t given = 11;
+static unsigned any(unsigned n) { return draw(&given, n); }
 /* An argument in the canonical form of its type, at an edge or anywhere. */
 static uint64_t argument(unsigned type) {
   if (type == BOOL)
-    return pick(2);
-  uint64_t top = type_mask(type), r = pick(4) ? pick(1u << 31) : UINT64_MAX,
-           v = (r << 33 ^ (uint64_t)pick(1u << 31) << 3 ^ pick(8)) >> pick(64);
-  v = pick(3) ? v & top : (top >> pick(2)) - pick(3);
+    return any(2);
+  uint64_t top = type_mask(type), r = any(4) ? any(1u << 31) : UINT64_MAX,
+           v = (r << 33 ^ (uint64_t)any(1u << 31) << 3 ^ any(8)) >> any(64);
+  v = any(3) ? v & top : (top >> any(2)) - any(3);
   uint64_t sign = type_sign(type);
   return sign && v & sign ? v | ~top : v;
 }
 /* Which functions are tried: the changed one, or go, which reaches it. */
 static bool holds;
 static Loaded sound, damaged;
-/* The changed function against the sound one. */
+/* The changed function against the sound one: n bytes of its code. */
 static void compare(const Setting *s, unsigned k, uint32_t at,
-                    unsigned char byte) {
+                    const unsigned char *bytes, uint32_t n) {
   Object copy = {malloc(s->whole->size), s->whole->size};
   REQUIRE(copy.bytes);
   memcpy(copy.bytes, s->whole->bytes, copy.size);
   REQUIRE(run_load(&sound, s->whole, NULL, 0));
-  copy.bytes[64 + sound.entry[k] + at] = byte;
+  memcpy(copy.bytes + 64 + sound.entry[k] + at, bytes, n);
   REQUIRE(run_load(&damaged, &copy, NULL, 0));
   unsigned called = holds ? s->program->ir.nf - 2 : k;
   const Function *callee = &s->program->ir.f[called];
   run_guarded = holds;
   for (unsigned round = 0; round < (holds ? 60 : 400); round++) {
     uint64_t arguments[8];
-    for (unsigned n = 0; n < 8; n++)
-      arguments[n] = n < callee->arity
-                         ? argument(s->program->ir.ins[callee->first + n].type)
+    for (unsigned a = 0; a < 8; a++)
+      arguments[a] = a < callee->arity
+                         ? argument(s->program->ir.ins[callee->first + a].type)
                          : 0;
     if (holds)
       arguments[0] = round;
@@ -168,6 +172,21 @@ static bool witnessed(const Setting *s, const Damaged *d) {
   accepted += ok;
   return ok;
 }
+/* A change of several bytes that is accepted. Each of them alone has to be as
+   well, as in the report of a check that cannot fail, which nothing reaches. */
+static void harmless(const Setting *s, Damaged *d, const unsigned char *was,
+                     uint32_t from, uint32_t n) {
+#if RUNS_NATIVE
+  compare(s, function, from, d->code + from, n);
+#endif
+  unsigned char *now = duplicate(d->code + from, n);
+  for (uint32_t k = 0; k < n; k++) {
+    memcpy(d->code + from, was + from, n);
+    d->code[from + k] = now[k];
+    REQUIRE(witnessed(s, d));
+  }
+  free(now);
+}
 static void damage_code(const Setting *s, Damaged *d) {
   for (uint32_t at = 0; at < d->claim.size; at++) {
     unsigned char was = d->code[at];
@@ -175,7 +194,7 @@ static void damage_code(const Setting *s, Damaged *d) {
       d->code[at] = (unsigned char)byte;
       if (byte != was && witnessed(s, d)) {
 #if RUNS_NATIVE
-        compare(s, function, at, d->code[at]);
+        compare(s, function, at, d->code + at, 1);
 #endif
       }
     }
@@ -199,8 +218,8 @@ static void damage_code(const Setting *s, Damaged *d) {
     unsigned char *kept = duplicate(d->code, size);
     for (uint32_t k = 0; k < n; k++)
       d->code[from + k] = (unsigned char)pick(256);
-    if (memcmp(kept, d->code, size) && n > 2)
-      REQUIRE(!witnessed(s, d));
+    if (memcmp(kept, d->code, size) && witnessed(s, d))
+      harmless(s, d, kept, from, n);
     memcpy(d->code, kept, size);
     free(kept);
   }

@@ -4,6 +4,7 @@ set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 option(SANITIZE "Enable ASan and UBSan" OFF)
+option(EXHAUSTIVE "Larger campaigns, for tooling/exhaustive.cmake" OFF)
 if(MSVC)
   add_compile_options(/W4 /WX)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -260,7 +261,7 @@ if(BUILD_TESTING)
       target_include_directories(mutant_test PRIVATE compiler)
       foreach(part files types owners)
         add_test(NAME mutants_${part} COMMAND mutant_test $<TARGET_FILE:erydan>
-          ${CMAKE_CURRENT_BINARY_DIR} ${part})
+          ${CMAKE_CURRENT_BINARY_DIR}/test-work/mutants_${part} ${part})
         set_tests_properties(mutants_${part} PROPERTIES TIMEOUT 170)
       endforeach()
     endif()
@@ -354,12 +355,26 @@ if(BUILD_TESTING)
       add_test(NAME streams_${part} COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
         -Dgenerator=$<TARGET_FILE:streams_generated> -Dclosed=$<TARGET_FILE:closed_probe>
         -Droot=${PROJECT_SOURCE_DIR}
-        -Dnative=${native} -Ddirect=${direct} -Dpart=${part}
+        -Dnative=${native} -Ddirect=${direct} -Dpart=${part} -Dsanitized=${SANITIZE}
         -P ${PROJECT_SOURCE_DIR}/tests/differential/streams.cmake)
       list(APPEND stream_suites streams_${part})
     endforeach()
   endif()
   set_tests_properties(${stream_suites} PROPERTIES TIMEOUT 120)
+  if(NOT WIN32)
+    # A stream that stays open where no sanitizer of macOS is must not pass.
+    add_test(NAME streams_probe COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Dclosed=false -Droot=${PROJECT_SOURCE_DIR} -Dpart=programs -Dsanitized=OFF
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/streams.cmake)
+    set_tests_properties(streams_probe PROPERTIES TIMEOUT 120
+      PASS_REGULAR_EXPRESSION "only a sanitizer of macOS may")
+  endif()
+  if(UNIX)
+    # The deadline that the benchmarks share, under inherited signal settings.
+    add_executable(watch_test tests/conformance/watch.c benchmarks/watch.c)
+    add_test(NAME watch COMMAND watch_test)
+    set_tests_properties(watch PROPERTIES TIMEOUT 120)
+  endif()
   add_executable(scalar_generated tests/differential/scalar.c)
   target_link_libraries(scalar_generated PRIVATE once ery)
   # Sanitizers slow the generator, the C and the builds, so they get a part.
@@ -394,16 +409,24 @@ if(BUILD_TESTING)
     list(GET campaign 1 programs)
     list(GET campaign 2 least)
     math(EXPR programs "${programs} / ${campaign_share}")
+    set(compiled 800)
+    set(units 8)
+    set(limit 170)
+    if(EXHAUSTIVE) # the C of all of them, about 1,000 to a file
+      set(compiled ${programs})
+      math(EXPR units "(${programs} + 999) / 1000")
+      set(limit 3600)
+    endif()
     if(SANITIZE) # a part of a small number varies more
       math(EXPR least "${least} * 9 / 100")
     endif()
     add_test(NAME campaign_${name} COMMAND ${CMAKE_COMMAND}
       -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:${name}_generated>
       -Dname=${name} -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict}
-      -Ddirect=${direct} -Dfirst=100000 -Dcount=${programs} -Dcompiled=800
-      -Dunits=8 -Dhosted=40 -Dleast=${least}
+      -Ddirect=${direct} -Dfirst=100000 -Dcount=${programs} -Dcompiled=${compiled}
+      -Dunits=${units} -Dhosted=40 -Dleast=${least}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/campaign.cmake)
-    set_tests_properties(campaign_${name} PROPERTIES TIMEOUT 170)
+    set_tests_properties(campaign_${name} PROPERTIES TIMEOUT ${limit})
   endforeach()
   if(native)
     add_executable(bench_runner benchmarks/bench.c)
@@ -422,7 +445,7 @@ if(BUILD_TESTING)
     if(direct)
       add_executable(bench_native benchmarks/native.c)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
-      add_executable(bench_streams benchmarks/streams.c)
+      add_executable(bench_streams benchmarks/streams.c benchmarks/watch.c)
     endif()
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)
@@ -443,4 +466,9 @@ if(BUILD_TESTING)
       -P ${PROJECT_SOURCE_DIR}/tests/differential/x64.cmake)
     set_tests_properties(x64_native PROPERTIES TIMEOUT 50)
   endif()
+endif()
+
+if(BUILD_TESTING)
+  # Last: it checks that every suite above is listed, and states how each runs.
+  include(tests/profiles.cmake)
 endif()

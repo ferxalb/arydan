@@ -21,8 +21,8 @@ bool watch_open(void);
    ends itself by an alarm a second after it, should the parent be gone. */
 pid_t watch_start(Watch *, unsigned milliseconds);
 /* Waits for all. WATCH_DONE if each has status 0. Else all are killed, with
-   what they started in their group, and waited for. `which` is the number of the
-   first that failed, in order of start, and `used` is of the last started. */
+   what they started in their group, and waited for. `which` is the number of
+   the first that failed, in order of start, and `used` that of the last. */
 Watched watch_end(Watch *, int *which, struct rusage *used);
 /* Kills and waits for all that is left. */
 void watch_kill(Watch *);

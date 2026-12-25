@@ -1,0 +1,157 @@
+# The one list of the registered suites: which profile runs each, where it is
+# registered, and how CTest has to schedule it. Include after the last add_test.
+#
+# A configure fails unless the suites that were registered are exactly those
+# that this table expects on the host. A new suite has to be listed here, and one
+# that is lost or renamed is missed.
+#
+# Profiles, as CTest labels. FULL is every suite, so it takes no label.
+#   fast  quick checks while working: ctest -L '^fast$'
+#   pr    what a pull request has to pass: ctest -L '^pr$'
+# `fast` is part of `pr`. tooling/exhaustive.cmake goes beyond FULL.
+#
+# Each line is name, tier, cost, need. The tier is fast, pr or full. The cost is
+# roughly the seconds of a Release run, by which CTest starts long suites first.
+# It changes no result and no limit.
+set(suites
+  core:fast:1:all
+  protocol:fast:1:all
+  control:fast:1:all
+  memory:fast:1:all
+  resource:fast:1:all
+  compose:fast:1:all
+  hostile:fast:1:all
+  separate:fast:1:all
+  native_code:fast:2:all
+  reciprocal:fast:2:all
+  facts:fast:1:all
+  witness:pr:6:all
+  forged:fast:1:all
+  forged_memory:fast:1:all
+  forged_streams:fast:1:all
+  streams:fast:1:all
+  reach:fast:1:all
+  heap:fast:1:all
+  runtime_0:pr:26:all
+  runtime_1:pr:27:all
+  runtime_2:pr:25:all
+  runtime_3:pr:25:all
+  abi:fast:1:all
+  guard:fast:1:all
+  oom:fast:1:linux
+  infer:fast:1:all
+  context:fast:3:all
+  whole:fast:1:all
+  types:fast:1:all
+  mutate:pr:6:all
+  modules:fast:1:all
+  flow:fast:3:all
+  mutants_files:fast:4:direct
+  mutants_types:fast:2:direct
+  mutants_owners:fast:4:direct
+  driver:fast:7:native
+  native:fast:6:all
+  modules_native:fast:1:all
+  memory_native:pr:8:all
+  resource_native:pr:12:all
+  compose_native:pr:16:all
+  typed_native:pr:13:all
+  typed_programs:pr:6:all
+  direct:fast:1:all
+  streams_generated:pr:12:all
+  streams_programs:fast:2:posix
+  streams_random:fast:2:posix
+  scalar_native_0:pr:29:all
+  scalar_native_1:pr:29:all
+  scalar_native_2:pr:29:all
+  scalar_native_3:pr:29:all
+  campaign_memory:pr:14:all
+  campaign_resource:pr:17:all
+  campaign_compose:pr:30:all
+  campaign_typed:pr:21:all
+  x64_selection:fast:1:all
+  x64_native:fast:1:x64
+  watch:fast:9:posix
+  streams_probe:fast:2:posix)
+
+# Where a suite exists, stated apart from the conditions that register it.
+set(need_all TRUE)
+set(need_posix FALSE)
+set(need_native FALSE)
+set(need_linux FALSE)
+set(need_direct FALSE)
+set(need_x64 FALSE)
+if(UNIX)
+  set(need_posix TRUE)
+  if(NOT CMAKE_CROSSCOMPILING)
+    set(need_native TRUE)
+    if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND
+       CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+      set(need_x64 TRUE)
+    endif()
+  endif()
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(need_linux TRUE)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
+     CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_CROSSCOMPILING)
+    set(need_direct TRUE)
+  endif()
+endif()
+
+get_property(registered DIRECTORY PROPERTY TESTS)
+set(expected "")
+foreach(suite IN LISTS suites)
+  if(NOT suite MATCHES "^([a-z0-9_]+):(fast|pr|full):([0-9]+):([a-z0-9]+)$")
+    message(FATAL_ERROR "tests/profiles.cmake: not a line of the table: ${suite}")
+  endif()
+  set(name ${CMAKE_MATCH_1})
+  set(tier ${CMAKE_MATCH_2})
+  set(cost ${CMAKE_MATCH_3})
+  if(NOT DEFINED need_${CMAKE_MATCH_4})
+    message(FATAL_ERROR "tests/profiles.cmake: unknown need: ${suite}")
+  endif()
+  if(NOT need_${CMAKE_MATCH_4})
+    continue()
+  endif()
+  if(name IN_LIST expected)
+    message(FATAL_ERROR "tests/profiles.cmake: listed twice: ${name}")
+  endif()
+  list(APPEND expected ${name})
+  if(NOT name IN_LIST registered)
+    message(FATAL_ERROR "expected suite is not registered: ${name}")
+  endif()
+
+  set(labels "")
+  if(tier STREQUAL "fast")
+    set(labels fast pr)
+  elseif(tier STREQUAL "pr")
+    set(labels pr)
+  endif()
+  # A directory of its own, so that suites can run at the same time. One build
+  # tree still takes one ctest at a time.
+  set(work "${CMAKE_CURRENT_BINARY_DIR}/test-work/${name}")
+  file(MAKE_DIRECTORY "${work}")
+  set_tests_properties(${name} PROPERTIES LABELS "${labels}" COST ${cost}
+    WORKING_DIRECTORY "${work}")
+  get_test_property(${name} TIMEOUT limit)
+  if(limit STREQUAL "NOTFOUND")
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  endif()
+endforeach()
+foreach(name IN LISTS registered)
+  if(NOT name IN_LIST expected)
+    message(FATAL_ERROR "suite is not listed in tests/profiles.cmake: ${name}")
+  endif()
+endforeach()
+
+# Suites that start four compilers at once take more than one place.
+foreach(name IN LISTS expected)
+  if(name MATCHES "^(scalar_native|campaign)_")
+    set_tests_properties(${name} PROPERTIES PROCESSORS 2)
+  endif()
+endforeach()
+# It times its stand-in tools against one second, which a full host can exceed.
+if("driver" IN_LIST expected)
+  set_tests_properties(driver PROPERTIES RUN_SERIAL TRUE)
+endif()

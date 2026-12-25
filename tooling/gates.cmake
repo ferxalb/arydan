@@ -1,22 +1,45 @@
+# The gates on a POSIX host: the publication check, then a Release and a
+# sanitizer build, each with the suites of a profile. No step needs a person, and
+# no suite is named here: tests/profiles.cmake has them.
+#
+#   cmake [-Dprofile=fast|pr|full] [-Djobs=N] [-Dprefix=DIR/] -P tooling/gates.cmake
+#
+# profile  full (the default) is every suite. fast leaves out the sanitizer build.
+# jobs     how many places CTest and the build have, 2 unless stated.
+# prefix   put before the names build-release and build-sanitizer.
 cmake_minimum_required(VERSION 4.5)
-function(gate)
-  execute_process(COMMAND ${ARGV} TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+if(NOT DEFINED profile)
+  set(profile full)
+endif()
+if(NOT DEFINED jobs)
+  set(jobs 2)
+endif()
+if(NOT profile MATCHES "^(fast|pr|full)$" OR NOT jobs MATCHES "^[1-9][0-9]*$")
+  message(FATAL_ERROR "profile is fast, pr or full, and jobs a positive number")
+endif()
+# A limit of a step only ends one that hangs. Each suite has its own in CTest.
+function(gate seconds)
+  execute_process(COMMAND ${ARGN} TIMEOUT ${seconds} COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
-gate("${CMAKE_COMMAND}" -P tooling/public.cmake)
-foreach(mode release sanitizer)
+set(only "")
+if(NOT profile STREQUAL "full")
+  set(only -L "^${profile}$")
+endif()
+set(modes release sanitizer)
+if(profile STREQUAL "fast")
+  set(modes release)
+endif()
+gate(180 "${CMAKE_COMMAND}" -P tooling/public.cmake)
+foreach(mode IN LISTS modes)
   set(dir "${prefix}build-${mode}")
   if(mode STREQUAL "release")
-    gate("${CMAKE_COMMAND}" -S . -B "${dir}" -DCMAKE_BUILD_TYPE=Release -DSANITIZE=OFF)
+    gate(180 "${CMAKE_COMMAND}" -S . -B "${dir}" -DCMAKE_BUILD_TYPE=Release -DSANITIZE=OFF)
   else()
-    gate("${CMAKE_COMMAND}" -S . -B "${dir}" -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=ON)
+    gate(180 "${CMAKE_COMMAND}" -S . -B "${dir}" -DCMAKE_BUILD_TYPE=Debug -DSANITIZE=ON)
   endif()
-  gate("${CMAKE_COMMAND}" --build "${dir}" --parallel 4)
-  # The longest suites are steps of their own so that each fits the step limit.
-  gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure
-    -E "^(campaign_[a-z]+|heap|runtime_[0-3]|context|memory_native|resource_native|compose_native|typed_native|typed_programs|modules_native|streams_[a-z]+|mutate|mutants_[a-z]+|native_code|witness|scalar_native_[0-3])$")
-  foreach(suite heap runtime_0 runtime_1 runtime_2 runtime_3 context campaign_memory campaign_resource campaign_compose campaign_typed memory_native resource_native compose_native typed_native typed_programs modules_native
-      streams_generated streams_programs streams_random
-      mutate mutants_files mutants_types mutants_owners native_code witness scalar_native_0 scalar_native_1 scalar_native_2 scalar_native_3)
-    gate("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --output-on-failure -R "^${suite}$")
-  endforeach()
+  gate(900 "${CMAKE_COMMAND}" --build "${dir}" --parallel ${jobs})
+  # All suites in one run. One that fails does not keep the others from running.
+  gate(3600 "${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" --parallel ${jobs} ${only}
+    --no-tests=error --output-on-failure)
 endforeach()
+message(STATUS "gates passed: profile ${profile}")

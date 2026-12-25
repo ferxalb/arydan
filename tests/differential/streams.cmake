@@ -2,7 +2,7 @@
 # interpreter runs them, as C and as native code, with files, pipes and streams
 # that are closed or full. Inputs: cli, root, generator, closed (closed.c, built
 # like cli), native (there is a C compiler) and direct (the driver links native
-# code).
+# code). sanitized (the build has sanitizers).
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/stream-cases-${part}")
@@ -56,6 +56,11 @@ function(does name way line status)
       endif()
       execute_process(COMMAND sh -c "'${closed}'${numbers}${shut}" TIMEOUT 30 RESULT_VARIABLE rc)
       if(rc EQUAL 1)
+        # Seen only in the sanitizer build on macOS. Anywhere else an open
+        # stream here would drop coverage without anyone noticing.
+        if(NOT (sanitized AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin"))
+          message(FATAL_ERROR "${name}: descriptors${numbers} are open, which only a sanitizer of macOS may cause")
+        endif()
         message(STATUS "${name}: descriptors${numbers} are not closed in a process like the interpreter's")
         return()
       elseif(NOT rc EQUAL 0)

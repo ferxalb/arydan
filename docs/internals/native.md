@@ -41,7 +41,7 @@ The list in native/profile.c is written out. An operation or type that a later E
 | link | driver/posix.c | the file | an executable, by the configured linker |
 | image check | check/object.c | the executable and the object | accepted or E505 |
 
-Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal bytes, whichever compiler built Erydan. A program that the scalar backend of version 0.7.1 could build gives the bytes that it gave.
+Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal objects, whichever compiler built Erydan. How an executable is laid out around that text is up to the configured linker. A program that the scalar backend of version 0.7.1 could build gives the bytes that it gave.
 
 **Values.** A register or slot of EryIR is one value if it is a scalar, two if it is storage, an address and then a length, and for a struct one for each scalar in it and two for each buffer, in order of declaration with nested structs expanded. A struct never exists as bytes. It has no address and no padding, so nothing can read padding, and one that is passed or replaced is only a few moves. Element widths and the layouts that `sizeof` and `alignof` report are those of [memory](../language/memory.md#layout).
 

@@ -14,19 +14,29 @@ Implemented:
 * **A second runtime** of 916 bytes for programs that allocate. Others keep the 223 bytes of 0.7.0 and use no memory from the system. Budgets, E405, E406, zeroed memory and the order of releases are those of the other engines.
 * **A model of memory in the witness**, written apart from the generator: where each address comes from, bounds, width, permission, initialization, lifetime and ownership, and the runtimes known by digest and called by contract.
 
-File size review: no file of the compiler passes 450 lines but the older ones of the frontend, and none that changed passes 700. tests/differential/typed.c had 1,448 lines before this change and is now four files by responsibility, the generator (typed_program.c, 876), the evaluator, the sweeps and the comparison. Its programs and results are the same as before the split. witness.c (780), resource.c (733) and compose.c (726) in tests keep to one subject each.
+File size review: no file of the compiler passes 450 lines but the older ones of the frontend, and none that changed passes 700. tests/differential/typed.c had 1,448 lines before this change and is now four files by responsibility, the generator (typed_program.c, 876), the evaluator, the sweeps and the comparison. Its programs and results are the same as before the split. witness.c (801), resource.c (733) and compose.c (726) in tests keep to one subject each.
 
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 45 suites in each of the four builds, no suite over its limit.
-* 103,865 generated programs with storage and owners ran, and the evaluator of the test, the interpreter, the C backend and native code agree on each: 26,000 of `memory`, 25,991 of `resource`, 25,874 of `compose` and 26,000 of `typed`. In 81,917 further runs one mapping of the native runtime was refused, and each ended as it must. The gates run the same number natively, but compile the C of 800 of each kind only.
+* On the implementation of commit `f33ecef`, which later commits change only in documents: 103,865 generated programs with storage and owners ran, and the evaluator of the test, the interpreter, the C backend and native code agree on each: 26,000 of `memory`, 25,991 of `resource`, 25,874 of `compose` and 26,000 of `typed`. In 81,917 further runs one mapping of the native runtime was refused, and each ended as it must. The gates run the same number natively, but compile the C of 800 of each kind only.
 * 100,000 generated scalar programs in each Release build agree as before.
 * The routines of the runtime agree with a model over 1,215,000 random steps, 2,804 of them with a refused mapping. 147 programs stand on both sides of both budgets for nine element types, empty buffers included. 12,000 random signatures passed 520,388 words, 211,284 of them on the stack.
 * The three `mutants` suites tried 3.8 million changes of code and files. All 10,337 accepted changes of code and all 21,806 accepted files were run and behaved as they must. `witness` tried 1.57 million changes of code, claims, objects and images. Accepted changes of code were run. The other accepted ones are claims that leave the code as it is, and fields that no loader or linker reads.
-* The 318 planted defects of tests/defects.cmake, 117 more than before, are each noticed by a suite. This was not one run. The first round noticed 191. 41 of the rest went unnoticed at first in rules of the witness, which no suite had broken one at a time. The generator never breaks them. forged_memory.c, reach.c, forged.c and witness.c got a case for each, and only the defects not yet noticed were repeated. The last one was repeated by hand. After that round the compiler changed twice: the form of one expression in check/decode.c, and the check of the size of a claim, for which the last two defects stand. The 316 others were not repeated after these.
+* The 322 planted defects of tests/defects.cmake, 121 more than before, are each noticed by a suite, all in one run on the same commit. When the first 316 were planted 41 went unnoticed, in rules of the witness that no suite had broken one at a time, and each got a case.
+* The suite `guard` entered native functions 304,944 times at every distance from a guard page. 234,665 runs were stopped by that page and none wrote below it. The frames go up to 418,040 bytes, with struct arguments and results and routines of the runtime below them.
 * Speed, sizes and memory are in benchmarks/results.md.
 
 What the gates found: the witness read the places of a claim without knowing how many there are. Only a test that hands it the claim of another function did that, and AddressSanitizer reported it. The generator always gives as many as the function has. A claim now says how many values and blocks it speaks of, and one that does not fit is refused before it is read.
+
+What the audit before the merge found. It read the witness and the 916 bytes of the runtime against their contracts:
+
+* **Three gaps in the witness, all closed.** With EryIR changed behind the validator it accepted a call that took one owner twice, one that took an owner and a window into it, and one that gave a view to a parameter that is written. The validator refuses all three, so no program was ever miscompiled, but the witness is documented to show ownership and permission by itself. It does now, with four cases in reach.c and four planted defects.
+* **The runtime agrees with its contracts.** All 267 instructions of its listing are those that another disassembler reads from the bytes. An emulator of these instructions, which allows a load or store only where the contracts do, ran every one of them in 4.5 million calls of its routines, with refused mappings, all 4,096 buffers in use, and interrupted, partial and failed writes. It found nothing. No region can be the 65th that is open, since a program has at most 64 and no function calls itself.
+* **The decoder agrees with that disassembler** on all 320,376 instructions that it accepted of 53 million byte strings, over every prefix, opcode and operand byte.
+* A program with a frame of 157 KB, started as a process with 645 different stacks, gave its result or was stopped by the system, and nothing else.
+
+The emulator and the comparison of decoders were written for the audit and are not in the repository.
 
 Limits and unsupported cases:
 
@@ -37,16 +47,16 @@ Limits and unsupported cases:
 
 Open proof obligations. Nothing here is formally verified:
 
-* The bytes of the two runtimes, 1,139 together, are trusted. They were reviewed and tested against a model.
+* The bytes of the two runtimes, 1,139 together, are trusted. They were reviewed, emulated and tested against a model, which is no proof.
 * The witness, its rules for terms and its account of the processor and of EryIR are trusted. No proof covers them.
-* That the innermost open region is the one that EryIR names rests on the validator alone.
+* That EryIR is well formed, that the innermost open region is the one it names and that two loans of one call do not overlap rest on the validator alone.
 * A buffer held where a program can no longer return is not reported.
 * The proof of the stack rule is an argument on paper, as before.
 * Also trusted: the validator, the C compiler that built Erydan, the kernel with its loader and its mappings, and the processor.
 
-Hosted CI builds and tests each commit on Ubuntu 24 x86_64 and macOS 15 arm64. The first pushed state of this work did not build there with sanitizers or with Clang, for a sign conversion in check/decode.c that GCC reports only without optimization. That is corrected, and the corrected state has passed the local gates and not yet hosted CI. Each hosted job has 20 minutes and now runs ten more suites. Not run for this version: macOS, arm64 Linux.
+Hosted CI builds and tests each commit on Ubuntu 24 x86_64 and macOS 15 arm64. Commit `f33ecef` passes there on both, with and without sanitizers, in at most 10 minutes of the 20 that a job has. Native programs do not run on macOS, where the suites for them say so. Not run for this version: arm64 Linux.
 
-Status: GO within the limits above, on the condition that hosted CI passes for the commit. Merging, a tag and a release are for a maintainer to decide.
+Status: GO within the limits above. Merging, a tag and a release are for a maintainer to decide.
 
 Next: a rule in the witness for the longer reciprocals, reuse of loaded elements where no write lies between, and a decision on `emit_x64_body`, whose cases the native backend covers.
 

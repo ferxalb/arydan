@@ -82,6 +82,15 @@ static OUTLINE bool part(const IR *p, const Layout *l, const Function *f,
   return get ? is_value(p, member) && !is_owner(p, l, member)
              : supplies(p, l, f, i->arg[1], at, member);
 }
+/* A host operation reaches the bytes of one parameter and nothing else: no
+   stream, address or length is an operand. Only a loan can be read into. */
+static bool host(const IR *p, const Function *f, unsigned at, const Inst *i) {
+  unsigned r = i->arg[0];
+  return i->n == 1 && i->type == U64 && !i->elem && !i->target && local(f, r) &&
+         r < at && p->ins[r].op == PARAM && p->ins[r].elem == U8 &&
+         (p->ins[r].type == LOAN ||
+          (i->op != READ_IN && p->ins[r].type == VIEW));
+}
 static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
                    const Inst *i) {
   switch (i->op) {
@@ -132,6 +141,10 @@ static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
   case EXTRACT:
   case REPLACE:
     return part(p, l, f, at, i);
+  case READ_IN:
+  case WRITE_OUT:
+  case WRITE_ERR:
+    return host(p, f, at, i);
   default:
     return false;
   }

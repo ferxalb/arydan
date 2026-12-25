@@ -75,7 +75,8 @@ typedef struct {
   const unsigned char *src;
   unsigned length; /* of src */
   unsigned module;
-  unsigned limit;    /* items of the module in reach */
+  bool library;   /* of the standard library, which has the host operations */
+  unsigned limit; /* items of the module in reach */
   unsigned declared; /* functions and generics of the module so far */
   unsigned ordinal;  /* of the current function, which numbers its variables */
   uint32_t functions[FUNCS];          /* by ordinal */

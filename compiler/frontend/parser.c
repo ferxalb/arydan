@@ -99,6 +99,7 @@ Parser *new_parser(Frontend *f, unsigned module, unsigned numbers) {
   p->limit = UINT32_MAX;
   unsigned source = f->scope[module].source;
   p->src = f->source[source].text;
+  p->library = source >= f->given;
   p->length = (unsigned)f->source[source].bytes;
   p->err = f->err;
   layout_all(f->ir, &p->layout);
@@ -180,8 +181,14 @@ static bool module_body(Parser *p) {
   for (unsigned k = 0, n = s->count; k < n; k++) {
     unsigned id;
     advance(p);
+    const bool standard = p->kind == TK_ID && word(p, "std");
     if (!name(p, &id))
       return false;
+    if (standard && p->kind == TK_PATH) {
+      advance(p);
+      if (!name(p, &id))
+        return false;
+    }
   }
   do {
     if (!item(p))
@@ -224,6 +231,7 @@ bool parse(IR *ir, const Source *source, unsigned count, Error *err) {
   bool ok = link_modules(&f, count) && program(&f) && !err->code;
   forget_names(&f.names);
   free(f.scope);
+  free(f.joined);
   free(f.generic);
   free(f.instance);
   return ok;

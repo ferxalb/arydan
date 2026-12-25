@@ -2,7 +2,7 @@
 
 ```ebnf
 file      = { import }, item, { item }, EOF ;
-import    = "import", id ;
+import    = "import", ( id | "std", "::", id ) ;
 item      = [ "pub" ], ( struct | enum | [ "generic" ], function ) ;
 struct    = "struct", id, "{", field, { ",", field }, [ "," ], "}" ;
 field     = id, ":", ( type | owned ) ;
@@ -72,6 +72,7 @@ Maximal ASCII tokens in UTF-8. Reserved words: `fn let mut if else while return 
 ## Words that are not reserved
 
 * `struct`, `enum`, `pub` and `generic` mean something only where an item may start, and `import` only at the head of a file.
+* `std` means the library only after `import` and before `::`. `import std` alone names the module of the file `std.ery`.
 * The primitive type names are types only where a type is expected. In `array(T, n)`, `alloc(T, n)` and `own(T, n)` a type name is an element type only when a comma follows it.
 * `cast`, `sizeof`, `alignof`, `own`, `move` and the `wrapping_` names are builtins only when no earlier function has that name.
 * In a parameter, result or field type `own` is part of the type only when another word follows it. A type may still be named `own`.

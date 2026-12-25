@@ -28,6 +28,7 @@ typedef struct {
   uint32_t runtime;   /* its entry */
   uint32_t main;      /* where the runtime calls */
   bool stateful;      /* it has the memory of regions and owners */
+  uint32_t further;   /* how much, for the version that it has */
   unsigned functions;
 } Loaded;
 static jmp_buf run_out;
@@ -52,7 +53,9 @@ enum {
   RUN_VERSION_2 = 916,
   RUN_MAP = 0x114,
   RUN_UNMAP = 0x133,
-  RUN_CLEANUP = 0x33c
+  RUN_CLEANUP = 0x33c,
+  RUN_STREAMS = 1082, /* with the streams, all of these are further on */
+  RUN_FURTHER = 0x3f
 };
 /* The mappings it asks for. Each ends where a page without access begins, so
    no element after the last can be reached. */
@@ -100,6 +103,28 @@ RUN_ALIGNED static uint64_t run_unmap(uint64_t address, uint64_t bytes) {
   run_broken("what is released is no mapping");
   return 0;
 }
+/* The transfers of a program, which go to the host of the test. */
+static const Host *run_host;
+static uint64_t run_transfer(int stream, unsigned char *at, uint64_t n) {
+  if (!n)
+    return 0;
+  if (!run_host)
+    run_broken("a stream is used that is not there");
+  uint64_t moved =
+      stream == STREAM_IN
+          ? run_host->read(run_host->context, at, (size_t)n)
+          : run_host->write(run_host->context, (Stream)stream, at, (size_t)n);
+  return moved;
+}
+RUN_ALIGNED static uint64_t run_read(unsigned char *at, uint64_t n) {
+  return run_transfer(STREAM_IN, at, n);
+}
+RUN_ALIGNED static uint64_t run_write(unsigned char *at, uint64_t n) {
+  return run_transfer(STREAM_OUT, at, n);
+}
+RUN_ALIGNED static uint64_t run_error(unsigned char *at, uint64_t n) {
+  return run_transfer(STREAM_ERR, at, n);
+}
 /* Calls a function with eight arguments and everything else in registers set to
    patterns, and counts the kept registers that came back changed. */
 uint64_t run_probe(const void *function, const uint64_t *arguments,
@@ -139,7 +164,7 @@ static uint64_t run_get(const unsigned char *at, unsigned bytes) {
   return v;
 }
 /* A jump to a routine of the test, wherever that is. */
-enum { RUN_JUMP = 12, RUN_JUMPS = 64 };
+enum { RUN_JUMP = 12, RUN_JUMPS = 64, RUN_WAYS = 3 };
 static void run_jump(unsigned char *at, const void *to) {
   static const unsigned char code[RUN_JUMP] = {0x48, 0xb8, 0, 0, 0,    0,
                                                0,    0,    0, 0, 0xff, 0xe0};
@@ -154,7 +179,8 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
                       *text = table + 64, *rela = table + 128,
                       *symbols = b + run_get(table + 192 + 24, 8);
   size_t size = run_get(text + 32, 8),
-         need = (size + (RUN_JUMPS + 1) * RUN_JUMP + 4095) & ~(size_t)4095;
+         need = (size + (RUN_JUMPS + 1 + RUN_WAYS) * RUN_JUMP + 4095) &
+                ~(size_t)4095;
   uint64_t count = run_get(table + 192 + 32, 8) / 24;
   if (need > l->room) {
     if (l->text)
@@ -175,7 +201,9 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
     if (++trap_symbol >= count)
       return false;
   l->runtime = (uint32_t)run_get(symbols + 24 * (count - 1) + 8, 8);
-  l->stateful = size - l->runtime == RUN_VERSION_2;
+  const size_t runtime = size - l->runtime;
+  l->stateful = runtime == RUN_VERSION_2 || runtime == RUN_STREAMS;
+  l->further = runtime == RUN_STREAMS ? RUN_FURTHER : 0;
   void (*report)(uint32_t, uint32_t) = run_trap;
   uint64_t (*map)(uint64_t, uint64_t) = run_map,
                             (*unmap)(uint64_t, uint64_t) = run_unmap;
@@ -184,13 +212,27 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
   run_jump(l->text + run_get(symbols + 24 * trap_symbol + 8, 8), to_c);
   if (l->stateful) {
     memcpy(&to_c, &map, sizeof to_c);
-    run_jump(l->text + l->runtime + RUN_MAP, to_c);
+    run_jump(l->text + l->runtime + l->further + RUN_MAP, to_c);
     memcpy(&to_c, &unmap, sizeof to_c);
-    run_jump(l->text + l->runtime + RUN_UNMAP, to_c);
+    run_jump(l->text + l->runtime + l->further + RUN_UNMAP, to_c);
   }
   for (unsigned k = 0; k < replaced && k < RUN_JUMPS; k++)
     if (instead[k])
       run_jump(l->text + size + (k + 1) * RUN_JUMP, instead[k]);
+  /* The routines of the streams are too short for a jump, so calls of them go
+     to one behind the text. */
+  static const char *const way[RUN_WAYS] = {"ery_read", "ery_write",
+                                            "ery_error"};
+  uint64_t (*const transfer[RUN_WAYS])(unsigned char *, uint64_t) = {
+      run_read, run_write, run_error};
+  uint64_t way_symbol[RUN_WAYS] = {0};
+  for (unsigned k = 0; k < RUN_WAYS; k++) {
+    memcpy(&to_c, &transfer[k], sizeof to_c);
+    run_jump(l->text + size + (RUN_JUMPS + 1 + k) * RUN_JUMP, to_c);
+    for (uint64_t j = trap_symbol; j < count; j++)
+      if (!strcmp(names + run_get(symbols + 24 * j, 4), way[k]))
+        way_symbol[k] = j;
+  }
   l->functions = trap_symbol - 1 < 64 ? (unsigned)trap_symbol - 1 : 64;
   for (unsigned k = 0; k < l->functions; k++)
     l->entry[k] = (uint32_t)run_get(symbols + 24 * (k + 1) + 8, 8);
@@ -200,6 +242,9 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
     uint64_t to = run_get(symbols + 24 * symbol + 8, 8);
     if (symbol < trap_symbol && symbol - 1 < replaced && instead[symbol - 1])
       to = size + symbol * RUN_JUMP;
+    for (unsigned k = 0; k < RUN_WAYS; k++)
+      if (symbol == way_symbol[k])
+        to = size + (RUN_JUMPS + 1 + k) * RUN_JUMP;
     l->main = (uint32_t)to; /* of the last link, in the end */
     uint32_t distance = (uint32_t)(to - at - 4);
     memcpy(l->text + at, &distance, 4);
@@ -222,7 +267,7 @@ static Outcome run_call(const Loaded *l, uint32_t entry,
     run_outcome.held = (unsigned)run_state[2] + (unsigned)run_state[4];
   }
   if (l->stateful)
-    run_probe(l->text + l->runtime + RUN_CLEANUP, none, &broken);
+    run_probe(l->text + l->runtime + l->further + RUN_CLEANUP, none, &broken);
   run_outcome.maps = run_made;
   run_outcome.kept = run_held;
   return run_outcome;

@@ -69,21 +69,29 @@ enum {
   WADD,
   WSUB,
   WMUL,
-  CAST,     /* from the type elem to type */
-  SIZE_OF,  /* of the type target */
-  ALIGN_OF, /* of the type target */
-  MAKE,     /* struct from the registers at operands[arg[0]] */
-  FIELD,    /* member target of a struct */
-  INSERT,   /* copy of a struct with member target replaced */
-  BORROW,   /* a LOAN, only ever an argument of a call */
-  NEW,      /* zeroed buffer that its register owns */
-  MOVE,     /* what another register owns, which gives it up */
-  REFILL,   /* puts what arg[1] owns into arg[0], which owns nothing */
-  DROP,     /* releases a buffer, or all of a struct, last member first */
-  EXTRACT,  /* a copy of the member of an owning struct at leaf target */
-  REPLACE,  /* arg[1] becomes that member, and what it owned is released */
+  CAST,      /* from the type elem to type */
+  SIZE_OF,   /* of the type target */
+  ALIGN_OF,  /* of the type target */
+  MAKE,      /* struct from the registers at operands[arg[0]] */
+  FIELD,     /* member target of a struct */
+  INSERT,    /* copy of a struct with member target replaced */
+  BORROW,    /* a LOAN, only ever an argument of a call */
+  NEW,       /* zeroed buffer that its register owns */
+  MOVE,      /* what another register owns, which gives it up */
+  REFILL,    /* puts what arg[1] owns into arg[0], which owns nothing */
+  DROP,      /* releases a buffer, or all of a struct, last member first */
+  EXTRACT,   /* a copy of the member of an owning struct at leaf target */
+  REPLACE,   /* arg[1] becomes that member, and what it owned is released */
+  READ_IN,   /* standard input into the parameter arg[0], a LOAN of u8 */
+  WRITE_OUT, /* the parameter arg[0], a slice of u8, to standard output */
+  WRITE_ERR, /* the same to standard error */
   OPCODES
 };
+/* The host operations. Each asks the host once for a transfer of at most the
+   whole parameter and gives the bytes moved, or HOST_CLOSED or HOST_FAILED. */
+static inline bool is_host(unsigned op) {
+  return op >= READ_IN && op <= WRITE_ERR;
+}
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most names and numbers a bound may be a sum of, for two ranges to be
    shown apart by it. */
@@ -298,7 +306,8 @@ typedef struct {
   unsigned fail_at; /* 1-based allocation that reports host failure, 0 never */
   unsigned allocations, releases;
   unsigned abandoned; /* buffers still owned when the program returned */
-  uint64_t order; /* a digest of the lengths released, in order of release */
+  uint64_t order;   /* a digest of the lengths released, in order of release */
+  const Host *host; /* the standard streams, or NULL for a pure program */
 } Run;
 bool evaluate_run(const Program *, Run *, uint64_t *, Error *);
 #endif

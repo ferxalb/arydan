@@ -1,0 +1,4 @@
+/* Made from compiler/std by CMakeLists.txt. */
+#include "std/library.h"
+static const unsigned char io[] = {@IO_BYTES@};
+const Source library[LIBRARY] = {{"std::io", io, sizeof io}};

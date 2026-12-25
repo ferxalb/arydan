@@ -2,7 +2,7 @@
 
 ## Modules
 
-A module is one file. The root is the file named to the compiler. Every other module `name` is the file `name.ery` in the root's directory. There are no subdirectories and no search path.
+A module is one file. The root is the file named to the compiler. Every other module `name` is the file `name.ery` in the root's directory. There are no subdirectories and no search path. `import std::io` names a [module of the library](streams.md), which is no file.
 
 ```erydan
 import shapes
@@ -24,10 +24,11 @@ pub fn area(b: Box) { cast(u64, b.w * b.h) }
 * The signature of a `pub` function and the fields of a `pub` struct name no private type.
 * Imports form no cycle. A module is read once, after everything it imports, so within a program as within a file a name is used only after its declaration.
 * Two types of the same name in two modules are two types. A type reached through two import paths is one.
+* A module of the library comes before every module that is a file, wherever its import stands, so `std::io` has number 0 in EryIR, inspection and traps. It counts towards the limits, once however many modules import it. In inspection its name is `std::io`. It imports nothing, and an error is never reported in it.
 * `root` cannot be imported. It names the root module in inspection.
 * The types of a function without annotations are decided by its own module alone. A caller in another module never changes them.
 
-The order of modules is fixed by the import lines: depth first from the root, imports in written order. It determines the module numbers in EryIR, in inspection and in native trap output. Nothing else about the files, such as their dates or the order a directory lists them, has any effect.
+The order of modules is fixed by the import lines: after those of the library, depth first from the root, imports in written order. It determines the module numbers in EryIR, in inspection and in native trap output. Nothing else about the files, such as their dates or the order a directory lists them, has any effect.
 
 ### Files
 

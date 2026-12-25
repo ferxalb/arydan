@@ -128,6 +128,12 @@ static void wishes(Work *w, const Registers *r) {
       wish(w, r, 0, value_of(w, i->arg[0]));
       prefer(w, v + 1, owner(w, value_of(w, i->arg[0])));
       break;
+    case READ_IN:
+    case WRITE_OUT:
+    case WRITE_ERR:
+      wish(w, r, 0, value_of(w, i->arg[0]));
+      wish(w, r, 1, value_of(w, i->arg[0]) + 1);
+      break;
     case DROP:
       wish(w, r, 0, value_of(w, i->arg[0]) + buffer_part(w, i->arg[0], 0));
       break;

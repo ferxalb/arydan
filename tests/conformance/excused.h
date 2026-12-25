@@ -16,10 +16,13 @@ typedef enum {
   COUNTS,  /* two numbers of the state are the same here */
   NEVER,   /* it cannot be reached: the process has ended, or the system would
               refuse to take back a mapping that it gave */
+  ALIKE, /* another way through the code does the same: it makes an address or a
+            0 again, ends in another routine that has nothing to do, or gives
+            120 as a result or as what stands for one */
   REASONS
 } Reason;
 extern const char *const reason_names[REASONS];
 /* The reason why a change of the instruction at an offset makes no difference,
    or REASONS if none is known. The names of changes are those of runtime.c. */
-Reason excuse(bool stateful, size_t at, const char *name);
+Reason excuse(bool stateful, bool host, size_t at, const char *name);
 #endif

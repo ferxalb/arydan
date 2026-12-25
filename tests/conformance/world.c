@@ -128,7 +128,8 @@ static uint64_t unmap(World *w) {
 }
 static uint64_t take_text(World *w) {
   uint64_t at = w->m.reg[SI], n = w->m.reg[DX], most = n;
-  demand(w, (uint32_t)w->m.reg[DI] == 1 && n && n < TEXT, "another write");
+  demand(w, (uint32_t)w->m.reg[DI] == (w->application ? 2 : 1) && n && n < TEXT,
+         "another write");
   demand(w, !w->maps, "text before memory is released");
   unsigned turn = w->answers++;
   switch ((unsigned)w->writes) {
@@ -163,19 +164,53 @@ static uint64_t take_text(World *w) {
   }
   return most;
 }
+/* The one signal that is ignored, and nothing else of the action set. */
+static uint64_t ignore(World *w) {
+  uint64_t *r = w->m.reg, action[4] = {0};
+  demand(w,
+         w->host && !w->ignores && (uint32_t)r[DI] == 13 && !r[DX] &&
+             r[10] == 8,
+         "another signal");
+  for (unsigned k = 0; k < sizeof action; k++) {
+    const unsigned char *p = reach(w, r[SI] + k, false);
+    demand(w, p, "an action that is not there");
+    action[k / 8] |= (uint64_t)*p << k % 8 * 8;
+  }
+  demand(w, action[0] == 1 && !action[1] && !action[2] && !action[3],
+         "another action");
+  w->ignores = true;
+  return 0;
+}
+static uint64_t transfer(World *w) {
+  Transfer *t = w->transfer;
+  const uint64_t *r = w->m.reg;
+  demand(w,
+         r[AX] == t->call && (uint32_t)r[DI] == t->stream && r[SI] == t->at &&
+             r[DX] == t->n,
+         "another transfer");
+  demand(w, t->asked < t->answers, "a transfer after the last");
+  return t->answer[t->asked++];
+}
 typedef enum { RETURNED, IN_MAIN, ENDED, BROKEN } End;
 /* False once the process has ended. */
 static bool answer(World *w) {
   uint64_t *r = w->m.reg, value;
   switch (r[AX]) {
+  case 0:
+    demand(w, w->transfer, "a read that nothing asks for");
+    value = transfer(w);
+    break;
   case 1:
-    value = take_text(w);
+    value = w->transfer ? transfer(w) : take_text(w);
     break;
   case 9:
     value = map(w);
     break;
   case 11:
     value = unmap(w);
+    break;
+  case 13:
+    value = ignore(w);
     break;
   case 231:
     demand(w, !w->maps, "an end before memory is released");
@@ -254,6 +289,8 @@ void start(World *w, unsigned layout) {
   w->m.reg[SP] = TOP - 64 - 8 * pick(w, 40);
   w->limit = w->m.reg[SP];
   w->state = w->foreign = 0;
+  w->ignores = false;
+  w->transfer = NULL;
   memset(w->defined, 0, sizeof w->defined);
   memset(w->stack, 0xaa, sizeof w->stack);
   free(w->arena);
@@ -273,6 +310,7 @@ void start(World *w, unsigned layout) {
                 ? UINT64_C(0xffe00000)
                 : UINT64_C(0x13000) + (layout == 3 ? UINT64_C(1) << 40 : 0);
   demand(w, run(w) == IN_MAIN, "main is not called");
+  demand(w, w->ignores == w->host, "a closed pipe would end the process");
   uint64_t sp = w->m.reg[SP];
   demand(w, sp % 16 == 8 && !w->m.reg[BP], "main is called in another state");
   if (w->stateful) {
@@ -347,9 +385,9 @@ uint32_t routine[ROUTINES];
 /* A text and a status end the process, or it stops. */
 static void ends(World *w, End end, const char *text, unsigned status) {
   demand(w, end == ENDED, "the process does not end");
-  bool failing = w->writes >= FAILING ||
-                 (w->writes == LATER && strlen(text) > 2) ||
-                 w->writes == NONE_TAKEN;
+  bool failing = *text && (w->writes >= FAILING ||
+                           (w->writes == LATER && strlen(text) > 2) ||
+                           w->writes == NONE_TAKEN);
   size_t n = !failing ? strlen(text) : w->writes == LATER ? 2u : 0u;
   demand(w, w->written == n && !memcmp(w->text, text, n), "another text");
   demand(w, w->status == (failing && !status ? 2 : status), "another status");
@@ -366,7 +404,7 @@ void traps(World *w, uint32_t at, unsigned code, uint32_t first,
   End end =
       call(w, routine[at],
            (Arguments){first | (uint64_t)code << 20, last, any(w), any(w)});
-  ends(w, end, text, 1);
+  ends(w, end, text, w->application ? 121 : 1);
 }
 void returns(World *w, uint64_t value) {
   char text[TEXT];
@@ -379,6 +417,8 @@ void returns(World *w, uint64_t value) {
   End end = run(w);
   if (w->buffers || w->regions)
     demand(w, end == BROKEN, "a buffer is left and nothing stops");
+  else if (w->application)
+    ends(w, end, "", value < 120 ? (unsigned)value : 120);
   else
     ends(w, end, text, 0);
 }
@@ -444,7 +484,7 @@ bool makes(World *w, bool owned, uint64_t n, unsigned width, unsigned refuse) {
                last & 0xfffff, (last >> 20) - 1);
     else
       snprintf(text, sizeof text, "E%u %u %u\n", code, first, last);
-    ends(w, end, text, 1);
+    ends(w, end, text, w->application ? 121 : 1);
     demand(w, w->asked == asked + (over ? 0 : refuse), "it asks for more");
     return false;
   }
@@ -478,6 +518,18 @@ bool makes(World *w, bool owned, uint64_t n, unsigned width, unsigned refuse) {
   w->peak = w->buffers > w->peak ? w->buffers : w->peak;
   agree(w);
   return true;
+}
+void moves(World *w, unsigned at, Transfer t, uint64_t expected) {
+  w->transfer = &t;
+  demand(w,
+         call(w, routine[at], (Arguments){t.at, t.n, any(w), any(w)}) ==
+             RETURNED,
+         "a transfer does not come back");
+  demand(w, t.asked == t.answers, "a transfer gives up too early");
+  demand(w, w->m.reg[AX] == expected, "a transfer says something else");
+  w->transfer = NULL;
+  if (w->stateful)
+    agree(w);
 }
 /* The number that the last buffer made has. */
 uint32_t record_of(const World *w) {

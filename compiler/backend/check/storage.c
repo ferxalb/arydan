@@ -161,6 +161,35 @@ static bool allocated(Witness *w, const Inst *i, unsigned at) {
   set_value(w, v + 1, n);
   return true;
 }
+/* A transfer between a standard stream and the bytes of a parameter: the
+   routine of this operation and no other, once and in its turn, with the
+   address and the length that the parameter came with. That the parameter is a
+   slice of u8, and exclusive where its bytes change, is asked again here and
+   not taken from the validator. What was known of any element is gone, and
+   after a read every window of the same storage as well. */
+static bool transferred(Witness *w, const Inst *i, unsigned at) {
+  const unsigned reg = i->arg[0], routine = i->op == READ_IN ? ROUTINE_READ
+                                            : i->op == WRITE_OUT
+                                                ? ROUTINE_WRITE
+                                                : ROUTINE_ERROR;
+  if (i->n != 1 || reg < w->f->first || reg >= at || i->type != U64)
+    return refuse(w, "a transfer has no parameter");
+  const Inst *bytes = &w->p->ins[reg];
+  if (bytes->op != PARAM || bytes->elem != U8 ||
+      (bytes->type != LOAN && (i->op == READ_IN || bytes->type != VIEW)))
+    return refuse(w, "a transfer reaches what it may not");
+  const Term where = known_part(w, reg, 0), length = known_part(w, reg, 1);
+  if (!where || !length || !runtime(w, routine))
+    return false;
+  if (w->reg[R_DI] != where || w->reg[R_SI] != length)
+    return refuse(w, "a transfer is asked for other bytes");
+  returned(w, 0);
+  if (i->op == READ_IN)
+    changed(w, reg, 0);
+  const uint32_t v = value_at(w, at);
+  set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
+  return true;
+}
 /* The last declared buffer goes first. */
 static bool released(Witness *w, unsigned reg, unsigned first, unsigned n) {
   for (unsigned k = first + n; k-- > first;) {
@@ -303,6 +332,10 @@ bool follow_storage(Witness *w, unsigned at) {
     return true;
   case REPLACE:
     return replaced(w, i);
+  case READ_IN:
+  case WRITE_OUT:
+  case WRITE_ERR:
+    return transferred(w, i, at);
   default:
     return refuse(w, "an operation is outside what the witness knows");
   }

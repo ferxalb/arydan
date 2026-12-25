@@ -319,12 +319,12 @@ static const unsigned char runtime[] = {
     0x49, 0xc7, 0x07, 0x00, 0x00, 0x00, 0x00, /* movq $0x0,(%r15) */
     0xc3,                                     /* ret */
 };
-const Runtime64 x64_memory_runtime = {runtime,
-                                      sizeof runtime,
-                                      0x1e,
-                                      {[ROUTINE_TRAP] = 0x53,
-                                       [ROUTINE_ENTER] = 0x13f,
-                                       [ROUTINE_LEAVE] = 0x158,
-                                       [ROUTINE_ALLOC] = 0x189,
-                                       [ROUTINE_NEW] = 0x1a8,
-                                       [ROUTINE_DROP] = 0x2b4}};
+const Runtime64 x64_memory_runtime = {.bytes = runtime,
+                                      .size = sizeof runtime,
+                                      .main = 0x1e,
+                                      .routine = {[ROUTINE_TRAP] = 0x53,
+                                                  [ROUTINE_ENTER] = 0x13f,
+                                                  [ROUTINE_LEAVE] = 0x158,
+                                                  [ROUTINE_ALLOC] = 0x189,
+                                                  [ROUTINE_NEW] = 0x1a8,
+                                                  [ROUTINE_DROP] = 0x2b4}};

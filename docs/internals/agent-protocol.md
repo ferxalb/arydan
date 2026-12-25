@@ -4,13 +4,17 @@
 
 Implemented check, inspect, run and diagnostic responses cover a single file or a root module and its local imports. Inspect v1 gives the resolved entry identity, identifier span, result type, atom count and external effects without a revision. Diagnostics include an empty repairs list; errors reported in an imported module use [diagnostic v2](../../schemas/diagnostic.v2.json) with a `module` field, while single-file and root diagnostics remain [v1](../../schemas/diagnostic.v1.json). A suggestion will be an untrusted proposal requiring independent approval and checks.
 
-Inspect has five versions. Version 1 is what `inspect FILE --json` prints and has not changed. `inspect FILE --json --schema 2` prints [version 2](../../schemas/inspect.v2.json): every function in source order with its symbol, name span, parameters and result. Each parameter has its type, whether that type was inferred and its access: `copy` for a scalar, struct or enum, `shared` for a read-only slice, `exclusive` for a slice the function may write until it returns. A struct or enum is given by its declared name. Types are as decided, never as guessed, so a file with an undecided type yields a diagnostic instead.
+Inspect has six versions. Version 1 is what `inspect FILE --json` prints and has not changed. `inspect FILE --json --schema 2` prints [version 2](../../schemas/inspect.v2.json): every function in source order with its symbol, name span, parameters and result. Each parameter has its type, whether that type was inferred and its access: `copy` for a scalar, struct or enum, `shared` for a read-only slice, `exclusive` for a slice the function may write until it returns. A struct or enum is given by its declared name. Types are as decided, never as guessed, so a file with an undecided type yields a diagnostic instead.
 
 `inspect FILE --json --schema 3` prints [version 3](../../schemas/inspect.v3.json). It has the form of version 2 and two additions: the access `move`, for a parameter that takes ownership of an owned buffer, and the results `T[]`, for a function that returns one, and `()`, for a function that returns nothing. Version 2 cannot state these signatures, so asking for it on such a file returns E013 and exit status 2.
 
 `inspect FILE --json --schema 4` prints [version 4](../../schemas/inspect.v4.json), adding `returns.owned` and `move` on structs that own buffers. Version 3 cannot state an owning struct, so asking for it returns E013.
 
 `inspect FILE --json --schema 5` prints [version 5](../../schemas/inspect.v5.json), adding `modules` in dependency order (each with `id`, `name`, `imports` and `sha256:` byte revision), per-function `module`, `name`, `public` and `specialized`, and module-qualified names for declared types. Multi-module programs and programs with generic specializations require version 5; asking for versions 2 to 4 returns E013. An unknown version is an invocation error (E012).
+
+`inspect FILE --json --schema 6` prints [version 6](../../schemas/inspect.v6.json). It has the form of version 5. `effects` lists the [standard streams](../language/streams.md) that `main` can reach, a subset of `stderr`, `stdin` and `stdout` in that order, and a module of the library is named `std::io`. The versions before it cannot state a program that imports the library and return E013 for one, version 1 included.
+
+`run FILE --json` answers a program that uses the streams with E015 and exit status 2, since its output would mix with the record. `run FILE --app` runs it and prints no JSON after the start. `build --app --json` prints the [third form of the build record](../../schemas/build.v3.json), for either backend.
 
 ## Future snapshot transactions
 

@@ -1,4 +1,4 @@
-/* The bytes of both native runtimes, followed instruction by instruction in the
+/* The bytes of every native runtime, followed instruction by instruction in the
    processor of emulate.c against what they promise. Every byte of memory that a
    routine touches has to be one that its contract gives it, every system call
    one that is described, and what comes back has to agree with a model of the
@@ -16,9 +16,22 @@
 #include <string.h>
 /* Texts and the ways a write can go. */
 static void texts(World *w) {
-  static const uint64_t values[] = {
-      UINT64_C(42949672960),         0, 9,  10,        99, 100,
-      UINT64_C(1234567890123456789), 1, 42, UINT64_MAX};
+  static const uint64_t values[] = {UINT64_C(42949672960),
+                                    0,
+                                    9,
+                                    10,
+                                    99,
+                                    100,
+                                    UINT64_C(1234567890123456789),
+                                    1,
+                                    42,
+                                    UINT64_MAX,
+                                    118,
+                                    119,
+                                    120,
+                                    121,
+                                    122,
+                                    256};
   for (unsigned way = 0; way < WRITES; way++) {
     for (unsigned k = 0; k < sizeof values / sizeof *values; k++) {
       start(w, 0);
@@ -312,8 +325,78 @@ static void misuse(World *w) {
   demand(w, record_of(w) == 0, "the first record is not 0");
 }
 
+/* Each transfer that the routines of the streams can be asked for, with every
+   kind of answer, and what the contract makes of it. */
+static void transfers(World *w) {
+  enum { INTERRUPTED_CALL = -4, PIPE = -32 };
+  static const struct {
+    unsigned at, call, stream;
+  } way[] = {
+      {ROUTINE_READ, 0, 0}, {ROUTINE_WRITE, 1, 1}, {ROUTINE_ERROR, 1, 2}};
+  static const uint64_t lengths[] = {0,
+                                     1,
+                                     2,
+                                     255,
+                                     65536,
+                                     LIVE,
+                                     UINT64_C(1) << 31,
+                                     UINT64_C(1) << 32,
+                                     (UINT64_C(1) << 32) + 1};
+  static const uint64_t places[] = {8, UINT64_C(0x7fff12345679),
+                                    UINT64_C(0x100000000)};
+  static const int errors[] = {PIPE, -1, -5, -9, -11, -33, -31, -3, -4095};
+  start(w, 0);
+  for (unsigned k = 0; k < 3; k++)
+    for (unsigned size = 0; size < sizeof lengths / sizeof *lengths; size++)
+      for (unsigned p = 0; p < 3; p++) {
+        const uint64_t n = lengths[size];
+        Transfer t = {way[k].call, way[k].stream, places[p], n, {0}, 0, 0};
+        if (!n) {
+          moves(w, way[k].at, t, 0);
+          continue;
+        }
+        for (unsigned waits = 0; waits < 4; waits += 3) {
+          t.answers = waits + 1;
+          for (unsigned j = 0; j < waits; j++)
+            t.answer[j] = (uint64_t)(int64_t)INTERRUPTED_CALL;
+          const uint64_t some[] = {n, 1, n - n / 2};
+          for (unsigned j = 0; j < 3; j++) {
+            t.answer[waits] = some[j];
+            moves(w, way[k].at, t, some[j]);
+          }
+          t.answer[waits] = 0;
+          moves(w, way[k].at, t, k ? HOST_FAILED : 0);
+          for (unsigned j = 0; j < sizeof errors / sizeof *errors; j++) {
+            t.answer[waits] = (uint64_t)(int64_t)errors[j];
+            moves(w, way[k].at, t,
+                  k && errors[j] == PIPE ? HOST_CLOSED : HOST_FAILED);
+          }
+        }
+      }
+  returns(w, 0);
+  if (!w->stateful)
+    return;
+  start(w, 1); /* the state of the memory stays what it is */
+  makes(w, true, 10, 0, 0);
+  moves(w, ROUTINE_READ, (Transfer){0, 0, w->buffer[0].at, 10, {7}, 1, 0}, 7);
+  moves(w, ROUTINE_WRITE, (Transfer){1, 1, w->buffer[0].at, 7, {7}, 1, 0}, 7);
+  drops(w, 0);
+  traps(w, ROUTINE_TRAP, 401, 5, 6);
+}
+/* The constants of a runtime of the streams that an application has otherwise:
+   which bits of them. */
+static struct {
+  uint32_t at;
+  unsigned char bits;
+} difference[3];
+static void change_mode(World *w) {
+  w->application = !w->application;
+  for (unsigned k = 0; k < 3; k++)
+    w->code[difference[k].at] ^= difference[k].bits;
+}
+
 /* All of it. `rounds`: how many random programs. NULL, or what was wrong. */
-static const char *all(World *w, unsigned rounds) {
+static const char *everything(World *w, unsigned rounds) {
   w->bad = NULL;
   w->random = 7;
   if (setjmp(w->out))
@@ -322,6 +405,8 @@ static const char *all(World *w, unsigned rounds) {
   w->edge = false;
   texts(w);
   lengths(w);
+  if (w->host)
+    transfers(w);
   if (!w->stateful)
     return NULL;
   sizes(w);
@@ -335,27 +420,58 @@ static const char *all(World *w, unsigned rounds) {
   crowd(w);
   return NULL;
 }
+/* The same for both ends that a runtime of the streams can have. */
+static const char *all(World *w, unsigned rounds) {
+  const char *wrong = everything(w, rounds);
+  if (wrong || !w->host)
+    return wrong;
+  change_mode(w);
+  wrong = everything(w, rounds);
+  change_mode(w);
+  return wrong;
+}
 static World world;
-static unsigned char bytes[1024];
+static unsigned char bytes[CODE];
 static size_t size;
 static uint32_t call_of_main;
-static void take(World *w, bool stateful) {
+/* The bytes for what a program needs, with a call to where `main` would be. */
+static size_t runtime_for(Needs needs, unsigned char to[CODE]) {
   Code c = {0};
   uint32_t entry = 0;
-  if (!x64_runtime(&c, stateful, 0, &entry, routine) || entry ||
-      c.size > sizeof bytes || c.nlinks != 1) {
+  if (!x64_runtime(&c, needs, 0, &entry, routine) || entry || c.size > CODE ||
+      c.nlinks != 1) {
     fprintf(stderr, "the runtime has another form\n");
     exit(1);
   }
-  size = c.size;
   call_of_main = c.links[0].at;
-  memcpy(bytes, c.text, size);
-  uint32_t to = (uint32_t)size + 64 - (call_of_main + 4);
+  memcpy(to, c.text, c.size);
+  uint32_t far = c.size + 64 - (call_of_main + 4);
   for (unsigned k = 0; k < 4; k++)
-    bytes[call_of_main + k] = (unsigned char)(to >> 8 * k);
+    to[call_of_main + k] = (unsigned char)(far >> 8 * k);
   free(c.text);
   free(c.links);
+  return c.size;
+}
+static void take(World *w, bool stateful, bool host) {
+  static unsigned char other[CODE];
+  size = runtime_for((Needs){stateful, host, MODE_RESULT}, bytes);
+  if (host) {
+    unsigned n = 0;
+    if (runtime_for((Needs){stateful, host, MODE_APPLICATION}, other) != size)
+      exit(1);
+    for (uint32_t k = 0; k < size; k++)
+      if (bytes[k] != other[k]) {
+        if (n == 3) {
+          fprintf(stderr, "an application has other code\n");
+          exit(1);
+        }
+        difference[n].at = k;
+        difference[n++].bits = bytes[k] ^ other[k];
+      }
+  }
   w->stateful = stateful;
+  w->host = host;
+  w->application = false;
   w->m =
       (Emulated){.code = w->code, .size = size, .reach = reach, .context = w};
   memcpy(w->code, bytes, size);
@@ -374,14 +490,14 @@ static void attempt(World *w, size_t at, unsigned length, char what,
   else {
     char name[16];
     snprintf(name, sizeof name, "%c%u", what, which);
-    Reason known = excuse(w->stateful, at, name);
+    Reason known = excuse(w->stateful, w->host, at, name);
     const char *wrong = all(w, 3);
     if (!wrong)
       unnoticed[known < REASONS ? known : 0]++;
     if (!wrong != (known < REASONS)) {
-      fprintf(stderr, "%s runtime, %03zx, %s: %s\n",
-              w->stateful ? "second" : "first", at, name,
-              wrong ? wrong : "nothing notices it");
+      fprintf(stderr, "%s runtime%s, %03zx, %s: %s\n",
+              w->stateful ? "second" : "first", w->host ? " of streams" : "",
+              at, name, wrong ? wrong : "nothing notices it");
       failures++;
     }
   }
@@ -424,8 +540,8 @@ static void change_all(World *w, unsigned part, unsigned parts) {
 int main(int argc, char **argv) {
   unsigned part = argc > 2 ? (unsigned)atoi(argv[1]) : 0,
            parts = argc > 2 ? (unsigned)atoi(argv[2]) : 1;
-  for (unsigned k = 0; k < 2; k++) {
-    take(&world, k);
+  for (unsigned k = 0; k < 4; k++) {
+    take(&world, k % 2, k / 2);
     memset(world.seen, 0, sizeof world.seen);
     world.steps = 0;
     const char *wrong = all(&world, 300);
@@ -439,8 +555,9 @@ int main(int argc, char **argv) {
         printf("never run: %zx\n", at);
       at += form_at(bytes, size, at).length;
     }
-    printf("%s: %zu bytes, %u instructions, %lu steps\n",
-           k ? "memory" : "plain", size, instructions, world.steps);
+    printf("%s%s: %zu bytes, %u instructions, %lu steps\n",
+           k % 2 ? "memory" : "plain", k / 2 ? ", streams" : "", size,
+           instructions, world.steps);
     fflush(stdout);
     change_all(&world, part, parts);
   }

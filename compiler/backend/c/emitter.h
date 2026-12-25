@@ -18,6 +18,7 @@ typedef struct {
   bool handles;         /* a struct has a buffer in it */
   unsigned module;      /* of the function being written */
   unsigned modules;
+  Mode mode;
 } Unit;
 /* The buffers a register, parameter or result of this type owns. */
 static inline unsigned owned_by(const Unit *u, unsigned type) {
@@ -54,4 +55,6 @@ void runtime(const Unit *);
 void owned(const Unit *);
 void allocators(const Unit *, bool words, bool typed);
 void helpers(FILE *);
+/* What reaches the operating system beyond the C library. */
+void streams(FILE *, bool reads, bool writes);
 #endif

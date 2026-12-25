@@ -58,26 +58,30 @@ void runtime(const Unit *u) {
             "if(++k<%u)goto next;\n"
             "}\n",
             u->p->nr ? "ery_release(0);\n" : "", u->owners + u->transit);
+  const bool raw = u->mode == MODE_APPLICATION;
+  const char *print = raw ? "fprintf(stderr," : "printf(";
+  const int status = raw ? STATUS_TRAP : 1;
   /* The root module goes without its number, as every trap of one file does. */
   char report[160];
   int plain = snprintf(report, sizeof report,
-                       "printf(\"E%%u %%u %%u\\n\",code,start,end);");
+                       "%s\"E%%u %%u %%u\\n\",code,start,end);", print);
   if (u->modules > 1)
     snprintf(report + plain, sizeof report - (size_t)plain,
-             "else printf(\"E%%u %%u %%u m%%u\\n\",code,start,end,ery_file);");
+             "else %s\"E%%u %%u %%u m%%u\\n\",code,start,end,ery_file);",
+             print);
   if (u->modules > 1) {
     char root[64];
     snprintf(root, sizeof root, "if(ery_file==%u)", u->modules - 1);
     fprintf(out, "static unsigned ery_file;\n");
     fprintf(out,
             "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
-            "%s\n%s%s\nexit(1);\n}\n",
-            u->unwind, root, report);
+            "%s\n%s%s\nexit(%d);\n}\n",
+            u->unwind, root, report, status);
   } else
     fprintf(out,
             "static void ery_fail(unsigned code,unsigned start,unsigned end){\n"
-            "%s\n%s\nexit(1);\n}\n",
-            u->unwind, report);
+            "%s\n%s\nexit(%d);\n}\n",
+            u->unwind, report, status);
 }
 /* Making and releasing owned buffers. The budget is the one regions use. The C
    compiler cannot see that ery_fail never returns, so the size is bounded again
@@ -166,4 +170,29 @@ void helpers(FILE *out) {
         "return y!=0&&x>limit/y;\n"
         "}\n",
         out);
+}
+/* One transfer each, as compiler/ir/internal.h states it. An interrupted call
+   is repeated, and no error number goes further than this. */
+void streams(FILE *out, bool reads, bool writes) {
+  if (reads)
+    fputs("static uint64_t ery_read(void *p,uint64_t n){\n"
+          "ssize_t r;\n"
+          "if(!n)return 0;\n"
+          "again:;\n"
+          "r=read(0,p,(size_t)n);\n"
+          "if(r<0&&errno==EINTR)goto again;\n"
+          "return r<0?UINT64_MAX-1:(uint64_t)r;\n"
+          "}\n",
+          out);
+  if (writes)
+    fputs("static uint64_t ery_write(int to,const void *p,uint64_t n){\n"
+          "ssize_t r;\n"
+          "if(!n)return 0;\n"
+          "again:;\n"
+          "r=write(to,p,(size_t)n);\n"
+          "if(r<0&&errno==EINTR)goto again;\n"
+          "if(r>0)return (uint64_t)r;\n"
+          "return r<0&&errno==EPIPE?UINT64_MAX:UINT64_MAX-1;\n"
+          "}\n",
+          out);
 }

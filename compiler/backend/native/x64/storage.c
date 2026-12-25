@@ -205,6 +205,18 @@ static void allocation(Selection *s, const Inst *i, unsigned at) {
   if (located(s->w, v + 1))
     move(s, target(s, v + 1), value(s, i->arg[0]));
 }
+/* The bytes of a slice go to the runtime, which asks the system. */
+static void host(Selection *s, const Inst *i, unsigned at) {
+  Moves m = {.s = s};
+  x64_together(&m, reg(RDI), part(s, i->arg[0], 0));
+  x64_together(&m, reg(RSI), part(s, i->arg[0], 1));
+  x64_finish(&m);
+  x64_routine(s, i->op == READ_IN     ? ROUTINE_READ
+                 : i->op == WRITE_OUT ? ROUTINE_WRITE
+                                      : ROUTINE_ERROR);
+  if (located(s->w, value_of(s->w, at)))
+    move(s, target(s, value_of(s->w, at)), reg(RAX));
+}
 /* Buffers go in the reverse of the order in which they are declared. */
 static void drop(Selection *s, unsigned r, unsigned first, unsigned count) {
   for (unsigned k = first + count; k-- > first;) {
@@ -248,6 +260,11 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
   case ALLOC:
   case NEW:
     allocation(s, i, at);
+    return true;
+  case READ_IN:
+  case WRITE_OUT:
+  case WRITE_ERR:
+    host(s, i, at);
     return true;
   case ARRAY:
   case COPY:

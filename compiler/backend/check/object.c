@@ -155,18 +155,29 @@ static bool relocation(const Relocatable *o, uint64_t k, uint64_t *at,
    part of a runtime that is known, so no link can lead into the middle of one.
  */
 typedef struct {
-  uint32_t size, main, routine[ROUTINES], digest[8];
+  uint32_t size, main;
+  Mode mode;
+  uint32_t routine[ROUTINES], digest[8];
 } Known;
+#define STREAMS_ALONE                                                          \
+  [ROUTINE_TRAP] = 0x62, [ROUTINE_READ] = 0x11e, [ROUTINE_WRITE] = 0x144,      \
+  [ROUTINE_ERROR] = 0x14c
+#define STREAMS_AND_MEMORY                                                     \
+  [ROUTINE_TRAP] = 0x92, [ROUTINE_ENTER] = 0x17e, [ROUTINE_LEAVE] = 0x197,     \
+  [ROUTINE_ALLOC] = 0x1c8, [ROUTINE_NEW] = 0x1e7, [ROUTINE_DROP] = 0x2f3,      \
+  [ROUTINE_READ] = 0x3d3, [ROUTINE_WRITE] = 0x3f9, [ROUTINE_ERROR] = 0x401
 static const Known known_runtime[] = {
     /* Version 1, for programs that do not allocate. */
     {223,
      7,
+     MODE_RESULT,
      {[ROUTINE_TRAP] = 0x23},
      {0x50306bb3, 0x01b4fa04, 0x4989b1fc, 0x08944bc2, 0x0e127e73, 0xa60e9a34,
       0xb09dea78, 0x83afc1de}},
     /* Version 2, with the memory of regions and owners. */
     {916,
      30,
+     MODE_RESULT,
      {[ROUTINE_TRAP] = 0x53,
       [ROUTINE_ENTER] = 0x13f,
       [ROUTINE_LEAVE] = 0x158,
@@ -174,7 +185,35 @@ static const Known known_runtime[] = {
       [ROUTINE_NEW] = 0x1a8,
       [ROUTINE_DROP] = 0x2b4},
      {0xed7a076f, 0xb0fe525d, 0x734548be, 0xdbdd07ed, 0x029847bf, 0x5497dd80,
-      0x0d40b5ae, 0xe644ce32}}};
+      0x0d40b5ae, 0xe644ce32}},
+    /* Version 3, version 1 with the standard streams, as each mode has it. */
+    {389,
+     42,
+     MODE_RESULT,
+     {STREAMS_ALONE},
+     {0x8008e038, 0xc9910cd3, 0xad927498, 0x79011d04, 0x5a9e480f, 0x079f8471,
+      0x5f0b7db1, 0x62de8674}},
+    {389,
+     42,
+     MODE_APPLICATION,
+     {STREAMS_ALONE},
+     {0xaaea5100, 0x9d04d62e, 0x54f65b81, 0xa499cc88, 0x5370f27b, 0x6fd24c66,
+      0x287b3c5d, 0x143461d4}},
+    /* Version 4, version 2 with them. */
+    {1082,
+     65,
+     MODE_RESULT,
+     {STREAMS_AND_MEMORY},
+     {0xdfe2e97d, 0x92156c4f, 0x5148e6de, 0x5436c073, 0xc3a11b3e, 0x2950b6c5,
+      0x91a77c89, 0x4c46cef7}},
+    {1082,
+     65,
+     MODE_APPLICATION,
+     {STREAMS_AND_MEMORY},
+     {0x19322461, 0xb5ec885d, 0x6634fd29, 0x253c219e, 0xa6d72cde, 0x518061af,
+      0xc50d5903, 0x08b83a88}}};
+#undef STREAMS_ALONE
+#undef STREAMS_AND_MEMORY
 static const Known *recognized(const Text *t) {
   uint32_t is[8];
   digest(t->text + t->entry, t->size - t->entry, is);
@@ -206,7 +245,8 @@ bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
       past = t->end[k];
   }
   const Known *runtime = recognized(t);
-  if (!runtime)
+  /* One that ends the process in the other way is not what was asked for. */
+  if (!runtime || runtime->mode != t->mode)
     return false;
   /* The runtime calls main and nothing else. */
   if (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||

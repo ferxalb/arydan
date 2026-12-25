@@ -553,10 +553,12 @@ static bool head_token(const unsigned char *s, unsigned n, unsigned *pos,
   *pos = b;
   return true;
 }
-/* The names after "import" at the head of a source. "import" is a word only
-   there, so it remains an ordinary name everywhere else. */
-bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
-             unsigned *count, Error *error) {
+/* The names after "import" at the head of a source, and whether each comes
+   after "std::". "import" is a word only there, so it remains an ordinary name
+   everywhere else, and so does "std" where no "::" follows. */
+bool head_imports(const unsigned char *source, size_t bytes,
+                  Span names[MODULES], bool standard[MODULES], unsigned *count,
+                  Error *error) {
   *error = (Error){0};
   *count = 0;
   if (bytes > BYTES) {
@@ -581,11 +583,39 @@ bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
       *error = (Error){103, id, "expected identifier", 0};
       return false;
     }
+    unsigned after = pos;
+    Span path;
+    Error unread;
+    bool standard_ =
+        id.end - id.start == 3 && !memcmp(source + id.start, "std", 3) &&
+        head_token(source, n, &after, &kind, &path, &unread) && kind == TK_PATH;
+    if (standard_) {
+      pos = after;
+      if (!head_token(source, n, &pos, &kind, &id, error))
+        return false;
+      if (kind != TK_ID) {
+        *error = (Error){103, id, "expected identifier", 0};
+        return false;
+      }
+    }
     if (*count == MODULES) {
       *error = (Error){2, id, "module limit", 0};
       return false;
     }
+    standard[*count] = standard_;
     names[(*count)++] = id;
   }
+  return true;
+}
+bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
+             unsigned *count, Error *error) {
+  bool standard[MODULES];
+  unsigned all;
+  *count = 0;
+  if (!head_imports(source, bytes, names, standard, &all, error))
+    return false;
+  for (unsigned k = 0; k < all; k++)
+    if (!standard[k])
+      names[(*count)++] = names[k];
   return true;
 }

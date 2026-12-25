@@ -1,5 +1,30 @@
 # Recorded results
 
+## System Foundation
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release build with GCC, one machine, one session. Compare within a program only. See [how to reproduce](README.md#programs-with-streams).
+
+`bench_streams`, medians of 15 rounds. `copy` and `count` read 256 MiB. "Pipes" is `copy` between two processes, whose time is in it.
+
+| Program | Made by | build, ms | file, bytes | run, ms | pipes, ms | peak, KiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `hello` | native | 3.61 | 5,856 | 0.17 | | 424 |
+| `hello` | C backend, GCC | 42.77 | 16,112 | 0.87 | | 1,256 |
+| `hello` | C by hand, GCC | 32.51 | 16,152 | 0.86 | | 1,520 |
+| `hello` | C by hand, Clang | 55.79 | 16,136 | 0.89 | | 1,252 |
+| `copy` | native | 3.88 | 6,824 | 33.61 | 117.34 | 428 |
+| `copy` | C backend, GCC | 54.29 | 16,560 | 34.38 | 117.12 | 1,520 |
+| `copy` | C by hand, GCC | 36.03 | 16,192 | 34.27 | 118.91 | 1,520 |
+| `copy` | C by hand, Clang | 57.23 | 16,280 | 34.79 | 114.98 | 1,520 |
+| `count` | native | 4.16 | 7,496 | 120.81 | | 428 |
+| `count` | C backend, GCC | 73.08 | 16,696 | 120.57 | | 1,520 |
+| `count` | C by hand, GCC | 45.82 | 16,248 | 108.69 | | 1,520 |
+| `count` | C by hand, Clang | 71.44 | 16,280 | 125.05 | | 1,524 |
+
+`copy` spends its time in the system, so all four are the same: about 8 GB a second from a file in memory and 2.3 GB through two pipes. `count` handles about 2.2 GB a second. Native code needs 11% more time for it than C by hand from GCC and 3% less than from Clang. Native programs are static and the others are not, which is most of the difference in `hello`, in size and in memory. The peak has a floor of about 400 KiB from the measuring process, so the native figures are upper bounds.
+
+The compiler itself did not get slower. The program of 9,597 lines of `bench_scale`, best of 3 runs of 5: compile 4.55 ms before and 4.55 now, native code with its check 11.04 and 11.14, and the object has the same size.
+
 ## Native Performance & Assurance Core
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release builds with GCC, one machine, one session, one processor. "Old" is commit 61154b8, version 0.8.0. Compare within a row only. See [how to reproduce](README.md).

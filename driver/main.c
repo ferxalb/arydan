@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #ifdef MODULE_HOST
 #include "modules.h"
+#include "streams.h"
 #endif
 #ifdef HOST_CC
 #include "build.h"
@@ -19,14 +20,23 @@ typedef struct {
   bool record;        /* print the build record */
   bool direct;        /* machine code instead of C */
   const char *target; /* its name, as given */
+  Mode mode;
 } Build;
+/* What a command line asks for. */
+typedef struct {
+  Build build;
+  unsigned version; /* of inspection */
+  bool application; /* run with the standard streams of this process */
+} Request;
 /* Options after the output of a build, each at most once. Only the C compiler
    has levels. */
-static bool options(int argc, char **argv, Build *b) {
+static bool options(int argc, char **argv, int k, Build *b) {
   bool chosen = false;
-  for (int k = b->direct ? 9 : 7; k < argc; k++) {
+  for (; k < argc; k++) {
     if (!strcmp(argv[k], "--json") && !b->record)
       b->record = true;
+    else if (!strcmp(argv[k], "--app") && b->mode == MODE_RESULT)
+      b->mode = MODE_APPLICATION;
     else if (!strcmp(argv[k], "--opt") && !b->direct && !chosen &&
              k + 1 < argc) {
       chosen = true;
@@ -40,6 +50,60 @@ static bool options(int argc, char **argv, Build *b) {
   }
   return true;
 }
+/* build <file>, then a backend in full or --native, which is machine code for
+   the one target there is, then the output and the options.
+   --app may stand before the output too. */
+static bool build(int argc, char **argv, Build *b) {
+  int k = 5;
+  if (argc < 4)
+    return false;
+  if (!strcmp(argv[3], "--native")) {
+    b->direct = true;
+    b->target = "x86_64-linux";
+    k = 4;
+  } else if (argc < 5 || strcmp(argv[3], "--backend"))
+    return false;
+  else if (!strcmp(argv[4], "native")) {
+    if (argc < 7 || strcmp(argv[5], "--target"))
+      return false;
+    b->direct = true;
+    b->target = argv[6];
+    k = 7;
+  } else if (strcmp(argv[4], "c"))
+    return false;
+  if (argc > k && !strcmp(argv[k], "--app")) {
+    b->mode = MODE_APPLICATION;
+    k++;
+  }
+  if (argc < k + 2 || strcmp(argv[k], "--out"))
+    return false;
+  b->out = argv[k + 1];
+  return options(argc, argv, k + 2, b);
+}
+static bool request(int argc, char **argv, Request *r) {
+  *r = (Request){.build = {.level = "-O2"}, .version = 1};
+  if (argc < 4)
+    return false;
+  if (!strcmp(argv[1], "build"))
+    return build(argc, argv, &r->build);
+  bool inspects = !strcmp(argv[1], "inspect"), runs = !strcmp(argv[1], "run");
+  if (argc == 4 && runs && !strcmp(argv[3], "--app"))
+    return r->application = true;
+  if (strcmp(argv[3], "--json"))
+    return false;
+  if (argc == 4)
+    return inspects || runs || !strcmp(argv[1], "check");
+  /* Inspection stays at version 1 unless a caller asks for a later one. */
+  if (argc != 6 || !inspects || strcmp(argv[4], "--schema") ||
+      strlen(argv[5]) != 1 || !strchr("23456", argv[5][0]))
+    return false;
+  r->version = (unsigned)(argv[5][0] - '0');
+  return true;
+}
+/* Version 3 of the record only says that the program is an application. */
+static const char *application(const Build *b) {
+  return b->mode == MODE_APPLICATION ? "\"mode\":\"application\"," : "";
+}
 /* Machine code, linked for this host. Nothing exists at the output unless every
    step and check succeeded. */
 static int build_direct(const Program *p, const Build *b,
@@ -47,17 +111,17 @@ static int build_direct(const Program *p, const Build *b,
   Error e = {503, {0, 0}, "native target is unknown", 0};
   const Target *t = find_target(b->target);
   Object o;
-  if (!t || !emit_native(p, t, &o, &e))
+  if (!t || !emit_native_mode(p, t, b->mode, &o, &e))
     return report(e, sources);
 #ifdef HOST_LD
   Linked linked = link_native(&o, b->out);
   if (linked == LINK_DONE && b->record) {
     char digest[65];
     sha256_hex(o.bytes, o.size, digest);
-    printf(
-        "{\"backend\":\"native\",\"kind\":\"build\",\"object\":{\"bytes\":%zu,"
-        "\"sha256\":\"%s\"},\"ok\":true,\"target\":\"%s\",\"version\":2}\n",
-        o.size, digest, t->name);
+    printf("{\"backend\":\"native\",\"kind\":\"build\",%s\"object\":{"
+           "\"bytes\":%zu,\"sha256\":\"%s\"},\"ok\":true,\"target\":\"%s\","
+           "\"version\":%u}\n",
+           application(b), o.size, digest, t->name, b->mode ? 3u : 2u);
   }
   free_object(&o);
   if (linked == LINK_DONE)
@@ -72,17 +136,18 @@ static int build_direct(const Program *p, const Build *b,
 #endif
   return report(e, sources);
 }
-static int execute(const Program *p, const char *cmd, const Build *b,
-                   const Source *sources, unsigned version) {
+static int execute(const Program *p, const char *cmd, const Request *r,
+                   const Source *sources) {
+  const Build *b = &r->build;
   if (b->out && b->direct)
     return build_direct(p, b, sources);
   if (b->out) {
 #ifdef HOST_CC
-    if (native(p, b->out, b->level)) {
+    if (native(p, b->mode, b->out, b->level)) {
       if (b->record)
         printf("{\"backend\":\"c\",\"flags\":[\"-std=c17\",\"%s\"],\"kind\":"
-               "\"build\",\"ok\":true,\"version\":1}\n",
-               b->level);
+               "\"build\",%s\"ok\":true,\"version\":%u}\n",
+               b->level, application(b), b->mode ? 3u : 1u);
       return 0;
     }
     return report(
@@ -94,6 +159,14 @@ static int execute(const Program *p, const char *cmd, const Build *b,
         sources);
 #endif
   }
+  if (r->application)
+#ifdef MODULE_HOST
+    return run_application(p);
+#else
+    return report(
+        (Error){502, {0, 0}, "native driver unsupported on this host", 0},
+        sources);
+#endif
   if (!strcmp(cmd, "run")) {
     Error e;
     uint64_t value;
@@ -102,8 +175,8 @@ static int execute(const Program *p, const char *cmd, const Build *b,
     printf("{\"backend\":\"interpreter\",\"kind\":\"run\",\"ok\":true,"
            "\"value\":\"%" PRIu64 "\",\"version\":1}\n",
            value);
-  } else if (!strcmp(cmd, "inspect") && version > 1) {
-    return inspect(p, sources, version);
+  } else if (!strcmp(cmd, "inspect") && (r->version > 1 || uses_streams(p))) {
+    return inspect(p, sources, r->version);
   } else if (!strcmp(cmd, "inspect")) {
     Span s = entry(p);
     printf("{\"effects\":[],\"kind\":\"inspect\",\"ok\":true,\"returns\":"
@@ -114,27 +187,19 @@ static int execute(const Program *p, const char *cmd, const Build *b,
     puts("{\"kind\":\"check\",\"ok\":true,\"version\":1}");
   return 0;
 }
+/* The library follows the sources of a program, as errors and modules may name
+   it. A full table has no room, and then nothing can be imported from it. */
+static void with_library(Source *sources, unsigned count) {
+  for (unsigned k = 0; count + k < MODULES && standard_source(k); k++)
+    sources[count + k] = *standard_source(k);
+}
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.8.1");
+    puts("erydan 0.9.0");
     return 0;
   }
-  Build how = {.level = "-O2"};
-  how.direct = argc >= 5 && !strcmp(argv[4], "native");
-  bool build =
-      argc >= 7 && !strcmp(argv[1], "build") && !strcmp(argv[3], "--backend") &&
-      (how.direct ? argc >= 9 && !strcmp(argv[5], "--target") &&
-                        !strcmp(argv[7], "--out")
-                  : !strcmp(argv[4], "c") && !strcmp(argv[5], "--out")) &&
-      options(argc, argv, &how);
-  /* Inspection stays at version 1 unless a caller asks for a later one. */
-  bool detailed = argc == 6 && !strcmp(argv[1], "inspect") &&
-                  !strcmp(argv[3], "--json") && !strcmp(argv[4], "--schema") &&
-                  strlen(argv[5]) == 1 && strchr("2345", argv[5][0]);
-  if (!build && !detailed &&
-      !(argc == 4 && !strcmp(argv[3], "--json") &&
-        (!strcmp(argv[1], "check") || !strcmp(argv[1], "inspect") ||
-         !strcmp(argv[1], "run"))))
+  Request how;
+  if (!request(argc, argv, &how))
     return report((Error){12, {0, 0}, "invalid command or options", 0}, NULL);
   Error e = {10, {0, 0}, "cannot read file", 0};
   struct stat st;
@@ -155,22 +220,18 @@ int main(int argc, char **argv) {
   int bad = ferror(in);
   if (fclose(in) || bad)
     return report(e, NULL);
-  if (build) {
-    how.out = argv[how.direct ? 8 : 6];
-    how.target = argv[6];
-  }
-  unsigned version = detailed ? (unsigned)(argv[5][0] - '0') : 1;
   /* A file that imports nothing is compiled as it is. One whose head cannot be
      read is too, and the compiler reports why. */
-  Source one = {.text = buf, .bytes = n};
+  Source one[MODULES] = {{.text = buf, .bytes = n}};
+  with_library(one, 1);
   Span at[MODULES];
   unsigned count;
   Error head;
   if (!imports(buf, n, at, &count, &head) || !count) {
     Program *p = compile(buf, n, &e);
     if (!p)
-      return report(e, &one);
-    int status = execute(p, argv[1], &how, &one, version);
+      return report(e, one);
+    int status = execute(p, argv[1], &how, one);
     release(p);
     return status;
   }
@@ -187,10 +248,12 @@ int main(int argc, char **argv) {
   l->count = 1;
   int status;
   Program *p = NULL;
-  if (load_modules(l, argv[2], &e))
+  if (load_modules(l, argv[2], &e)) {
+    with_library(l->source, l->count);
     p = compile_modules(l->source, l->count, &e);
+  }
   if (p) {
-    status = execute(p, argv[1], &how, l->source, version);
+    status = execute(p, argv[1], &how, l->source);
     release(p);
   } else
     status = report(e, l->source);
@@ -199,6 +262,6 @@ int main(int argc, char **argv) {
   return status;
 #else
   return report(
-      (Error){14, at[0], "module loading unsupported on this host", 0}, &one);
+      (Error){14, at[0], "module loading unsupported on this host", 0}, one);
 #endif
 }

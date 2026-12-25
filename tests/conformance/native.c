@@ -454,6 +454,17 @@ static void parameters(void) {
 /* Every operation and type of EryIR is taken. The programs below have all of
    them between them, each gives its value, and each still has its C. */
 static bool taken[OPCODES], held[TYPE_FIRST];
+/* Permission for streams that no program here uses with a byte. */
+static uint64_t no_read(void *context, unsigned char *bytes, size_t n) {
+  (void)context, (void)bytes, (void)n;
+  REQUIRE(false);
+  return 0;
+}
+static uint64_t no_write(void *context, Stream to, const unsigned char *bytes,
+                         size_t n) {
+  (void)to;
+  return no_read(context, (unsigned char[1]){bytes[0]}, n);
+}
 static void covers(const char *source, uint64_t value) {
   length = 0;
   say("%s", source);
@@ -474,7 +485,8 @@ static void covers(const char *source, uint64_t value) {
   free_object(&o);
   uint64_t says = 0;
   Error e;
-  REQUIRE(evaluate(p, &says, &e) && says == value);
+  REQUIRE(evaluate_with(p, &(Host){NULL, no_read, no_write}, &says, &e) &&
+          says == value);
   FILE *f = tmpfile();
   REQUIRE(f && emit_c(p, f) && !fclose(f));
   release(p);
@@ -506,6 +518,12 @@ static void coverage(void) {
          "fn n(){}fn main()->u64{n() let r=g(-1i8,6u8,5i64) "
          "cast(u64,r[0])*10+cast(u64,r[1])}",
          46);
+  covers("import std::io fn main(){let mut b=array(u8,2) "
+         "let r=io::read(b[..0]) let w=io::write(b[1..1]) "
+         "let e=io::write_err(b[2..]) "
+         "if r.status!=io::Status::Ok||w.status!=io::Status::Ok"
+         "||e.status!=io::Status::Ok{return 1} r.count+w.count+e.count+5}",
+         5);
   for (unsigned op = PARAM; op < OPCODES; op++)
     if (!taken[op])
       fprintf(stderr, "operation %u is in no program\n", op);

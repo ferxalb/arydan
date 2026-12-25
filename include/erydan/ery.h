@@ -62,10 +62,15 @@ typedef struct {
 } Source;
 /* Compiles the root and what it imports. Nothing is read from anywhere else. */
 Program *compile_modules(const Source *, unsigned count, Error *);
-/* The names that a source imports, in written order, so that a caller can gather
-   the sources. Reads only the import lines. False with a diagnostic. */
+/* The names that a source imports, in written order, so that a caller can
+   gather the sources. Reads only the import lines and leaves out the standard
+   library, which the compiler has. False with a diagnostic. */
 bool imports(const unsigned char *, size_t, Span names[MODULES],
              unsigned *count, Error *);
+/* Module k of the standard library, or NULL. A program that imports any of it
+   has all of it, as sources that follow the caller's in this order. An error or
+   a module may name one of them. */
+const Source *standard_source(unsigned k);
 void release(Program *);
 Span entry(const Program *);
 unsigned terms(const Program *);
@@ -111,8 +116,42 @@ typedef struct {
 } Signature;
 unsigned functions(const Program *);
 Signature signature(const Program *, unsigned function); /* in call order */
+/* The standard streams, as a program that imports std::io reaches them. Nothing
+   else of the host is reachable, and which stream is meant is part of the
+   program, never a value that it computes. */
+typedef enum { STREAM_IN, STREAM_OUT, STREAM_ERR } Stream;
+/* What a transfer gives in place of a count: nobody reads the stream any more,
+   or anything else went wrong. No error number of the host is ever seen. */
+#define HOST_CLOSED UINT64_MAX
+#define HOST_FAILED (UINT64_MAX - 1)
+/* The caller's streams. Each function transfers at most n bytes, n being at
+   least 1, and gives how many, or one of the two above. No bytes read is the
+   end of the input. An interrupted transfer is the function's to repeat. */
+typedef struct {
+  void *context;
+  uint64_t (*read)(void *context, unsigned char *, size_t n);
+  uint64_t (*write)(void *context, Stream, const unsigned char *, size_t n);
+} Host;
+/* Whether any function of the program has an operation on a standard stream,
+   which is so whenever a module imports std::io. */
+bool uses_streams(const Program *);
+/* Whether main can reach an operation on this one. */
+bool reaches_stream(const Program *, Stream);
+/* Runs a program. One that uses the streams is refused before it starts, as
+   nothing here permits that. */
 bool evaluate(const Program *, uint64_t *, Error *);
-bool emit_c(const Program *, FILE *);
+/* The same with permission to use these streams and no others. */
+bool evaluate_with(const Program *, const Host *, uint64_t *, Error *);
+/* What the process made from a program does with the result of main. */
+typedef enum {
+  MODE_RESULT, /* prints it in decimal. The status is 0, and 1 after a trap */
+  MODE_APPLICATION /* prints nothing. It is the status, or STATUS_RANGE if it is
+                      larger than STATUS_LAST. A trap is reported on standard
+                      error with STATUS_TRAP */
+} Mode;
+enum { STATUS_LAST = 119, STATUS_RANGE = 120, STATUS_TRAP = 121 };
+bool emit_c(const Program *, FILE *); /* MODE_RESULT */
+bool emit_c_mode(const Program *, Mode, FILE *);
 /* Experimental System V AMD64 assembly body for a validated main. */
 bool emit_x64_body(const Program *, FILE *);
 /* A machine that native code can be made for. Every part is stated, and nothing
@@ -146,6 +185,7 @@ typedef struct {
    has accepted. False with a diagnostic and no object for a program or target
    that is not taken. Nothing is ever emitted in part. */
 bool emit_native(const Program *, const Target *, Object *, Error *);
+bool emit_native_mode(const Program *, const Target *, Mode, Object *, Error *);
 /* Whether an executable file holds exactly the code of that object, linked at
    its entry, and no other code, writable memory or loader. */
 bool matches_object(const Object *, const unsigned char *image, size_t);

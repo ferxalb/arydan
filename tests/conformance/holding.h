@@ -5,6 +5,7 @@
 #ifndef HOLDING_H
 #define HOLDING_H
 #include "backend/check/check.h"
+#include "ir/internal.h"
 #include <stdlib.h>
 #include <string.h>
 /* How many values check.h counts in a function: one for a scalar, two for each
@@ -98,4 +99,35 @@ static const char *const holding[] = {
     "r+cast(u64,x[99])+cast(u64,z[k%4])+cast(u64,z[19])}"
     "fn main()->u64{go(1)}"};
 enum { HOLDING = sizeof holding / sizeof *holding };
+/* Programs that move bytes, with the operations that stand for their lengths,
+   as stream.h puts them into the function `into`: next to loads of the same
+   bytes before and after, of a slice that stays as it is, and with owners. */
+static const struct {
+  const char *source;
+  unsigned into;
+  unsigned char op[4];
+  unsigned count;
+} moving[] = {
+    {"fn keep(b:mut u8[],c:u8[],n:u64)->u64{let old=b[0] let same=c[1] "
+     "let r=len(b) let now=b[0] let w=len(b) let e=len(c) let last=b[n] "
+     "wrapping_add(wrapping_mul(wrapping_add(wrapping_mul(r,7),w),5),e)"
+     "^cast(u64,old)<<8^cast(u64,now)<<16^cast(u64,last)<<24"
+     "^cast(u64,same)<<32^cast(u64,c[1])<<40}"
+     "fn go(k:u64)->u64{let mut a=array(u8,4) a[0]=cast(u8,k&63) "
+     "let c=[1u8,2u8,3u8] let r=keep(a[..3],c,k%4) r^cast(u64,a[2])<<48}"
+     "fn main()->u64{go(1)}",
+     0,
+     {READ_IN, WRITE_OUT, WRITE_ERR},
+     3},
+    {"fn fill(b:mut u8[])->u64{let mut i=0 let mut t=0 while i<3{let r=len(b) "
+     "t=wrapping_add(wrapping_mul(t,9),r) i=i+1} t}"
+     "fn tell(b:own u8[])->own u8[]{move(b)}"
+     "fn go(k:u64)->u64{let mut a=own(u8,k%5) let t=fill(a) let "
+     "b=tell(move(a)) "
+     "t^cast(u64,b[k%3])<<56}"
+     "fn main()->u64{go(1)}",
+     0,
+     {READ_IN},
+     1}};
+enum { MOVING = sizeof moving / sizeof *moving };
 #endif

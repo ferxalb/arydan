@@ -345,6 +345,10 @@ static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
     write_element(m->r[i->arg[0]].cells, x, i->elem, v[i->arg[2]]);
     return true;
   }
+  case READ_IN:
+  case WRITE_OUT:
+  case WRITE_ERR:
+    return host_transfer(m, i, j);
   default:
     return storage(m, i, j);
   }
@@ -549,6 +553,11 @@ static bool call(Machine *m, unsigned k, uint64_t *result) {
 bool evaluate_run(const Program *program, Run *run, uint64_t *result,
                   Error *e) {
   const IR *p = &program->ir;
+  if (!run->host && uses_streams(program)) {
+    *e = (Error){
+        15, {0, 0}, "program needs permission for the standard streams", 0};
+    return false;
+  }
   Layout layout;
   if (p->nt)
     layout_all(p, &layout);

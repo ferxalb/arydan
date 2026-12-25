@@ -1,0 +1,33 @@
+pub enum Status: u8 { Ok = 0, End = 1, Closed = 2, Failed = 3 }
+
+pub struct Result { count: u64, status: Status }
+
+fn outcome(moved: u64) {
+    if moved == 0xffffffffffffffff { return Result { count: 0, status: Status::Closed } }
+    if moved == 0xfffffffffffffffe { return Result { count: 0, status: Status::Failed } }
+    Result { count: moved, status: Status::Ok }
+}
+
+pub fn read(bytes: mut u8[]) {
+    let moved = host_read(bytes)
+    if moved == 0 && len(bytes) > 0 { return Result { count: 0, status: Status::End } }
+    outcome(moved)
+}
+
+pub fn write(bytes: u8[]) {
+    outcome(host_write(bytes))
+}
+
+pub fn write_err(bytes: u8[]) {
+    outcome(host_error(bytes))
+}
+
+pub fn write_all(bytes: u8[]) {
+    let mut done = 0
+    while done < len(bytes) {
+        let part = write(bytes[done..])
+        if part.status != Status::Ok { return Result { count: done, status: part.status } }
+        done = done + part.count
+    }
+    Result { count: done, status: Status::Ok }
+}

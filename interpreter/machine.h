@@ -1,8 +1,9 @@
 #ifndef MACHINE_H
 #define MACHINE_H
-/* The interpreter's state, shared by its two parts. eval.c owns it: it makes
+/* The interpreter's state, shared by its parts. eval.c owns it: it makes
    the frame, runs the dispatch loop and frees everything. owning.c carries out
-   the instructions on owning structs. Neither keeps anything between runs. */
+   the instructions on owning structs and host.c those on the standard streams.
+   None keeps anything between runs. */
 #include "ir/internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +124,8 @@ static inline bool move(Machine *m, uint64_t *to, const uint64_t *from,
   memcpy(to, from, n * sizeof *to);
   return true;
 }
+/* host.c */
+bool host_transfer(Machine *, const Inst *, unsigned at);
 /* owning.c */
 bool owning(Machine *, const Inst *, unsigned at);
 bool carry(Machine *, unsigned to, unsigned from, unsigned type, Span);

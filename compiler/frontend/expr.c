@@ -82,6 +82,21 @@ static unsigned convertible(const IR *ir, unsigned to) {
     return INTEGER | backed_by(to);
   return is_enum(ir, to) ? 1u << ir->types[to - TYPE_FIRST].backing : 0;
 }
+/* A transfer between a standard stream and a parameter that is a slice of u8.
+   Reading writes to its elements, as any store does. */
+static bool host_operation(Parser *p, unsigned op, Span at, Value *out,
+                           unsigned depth) {
+  Value bytes;
+  if (!expression(p, &bytes, depth + 1) || !need(p, ')'))
+    return false;
+  if (!require(p, &bytes, VIEW, bytes.at) || !unify(&p->types, bytes.elem, U8))
+    return fail(p, 208, bytes.at, "type mismatch");
+  if (op == READ_IN)
+    written(p, bytes.root);
+  Inst i = {.op = (unsigned char)op, .type = U64, .at = at, .n = 1};
+  i.arg[0] = bytes.reg;
+  return emit(p, i, out);
+}
 /* The builtin a call names when no earlier function has that name. The '(' is
    consumed. Returns false through *known when it is no builtin. */
 static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
@@ -95,9 +110,16 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
                 : spelled(p, id, "own")          ? NEW
                 : spelled(p, id, "move")         ? MOVE
                                                  : 0;
+  if (!op && p->library)
+    op = spelled(p, id, "host_read")    ? READ_IN
+         : spelled(p, id, "host_write") ? WRITE_OUT
+         : spelled(p, id, "host_error") ? WRITE_ERR
+                                        : 0;
   *known = op != 0;
   if (!op)
     return false;
+  if (is_host(op))
+    return host_operation(p, op, at, out, depth);
   if (op == MOVE)
     return transfer(p, at, out);
   if (op == NEW) {

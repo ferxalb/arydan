@@ -11,6 +11,7 @@ typedef struct {
   "b24 b25 b26 b27 b28 b29 b30 b31 b32 b33 b34 b35 b36 b37 b38 b39 "           \
   "b40 b41 b42 b43 b44 b45 b46 b47"
 #define MORE "b24 b25 b26 b27 b28 b29 c0 c1"
+enum { NEW = 0x1000 }; /* of those that only a runtime of the streams has */
 static const Excuse excused[] = {
     {0x002, 0, ROOM, "b24 b25 b26 b28 b29 b30 c1"},
     {0x00e, 0, ROOM, MORE},
@@ -176,6 +177,27 @@ static const Excuse excused[] = {
     {0x382, 1, SYSTEM, "c0"},
     {0x387, 1, UNREAD, "b0"},
     {0x38c, 1, UNREAD, MANY " b48 b49 b50 b51 b52 b53 b54 b55 b3 b10 n0 c0 c1"},
+    {NEW + 0x025, 0, ROOM, "b0 b17 b18 b19 b20 b29 b31 n0"},
+    {NEW + 0x033, 0, HALF, "b0"},
+    {NEW + 0x035, 0, NUMBERS, "b1 q2 q10"},
+    {NEW + 0x037, 0, SYSTEM, MANY},
+    {NEW + 0x03d, 0, ALIKE, "c1"},
+    {NEW + 0x041, 0, HALF, "b3"},
+    {NEW + 0x045, 0, ROOM, "b0"},
+    {NEW + 0x123, 0, NUMBERS, "b1 q2 q10"},
+    {NEW + 0x123, 0, ALIKE, "b8 c1"},
+    {NEW + 0x12b, 0, COUNTS, "b11"},
+    {NEW + 0x131, 0, HALF, "b3"},
+    {NEW + 0x135, 0, ALIKE, "b9"},
+    {NEW + 0x13a, 0, NUMBERS, "b2 q4"},
+    {NEW + 0x157, 0, NUMBERS, "b1 q2 q10"},
+    {NEW + 0x15f, 0, HALF, "b3"},
+    {NEW + 0x169, 0, HALF, "b3"},
+    {NEW + 0x174, 0, HALF, "b3"},
+    {NEW + 0x174, 0, UNREAD, "b19 b20 b21"},
+    {NEW + 0x181, 0, HALF, "b8"},
+    {NEW + 0x03c, 1, ROOM, "b0 b17 b18 b19 b20 b29 n0"},
+    {NEW + 0x37f, 1, ALIKE, "b13"},
 };
 const char *const reason_names[REASONS] = {"only the lower half counts",
                                            "room on the stack",
@@ -185,11 +207,39 @@ const char *const reason_names[REASONS] = {"only the lower half counts",
                                            "no address between them",
                                            "never read",
                                            "equal counts",
-                                           "never reached"};
-Reason excuse(bool stateful, size_t at, const char *name) {
+                                           "never reached",
+                                           "another way to the same"};
+/* A runtime of the streams is the other one with more behind the first
+   instructions, before the decimal text, and at the end. What both have stands
+   in the list as it is in the other. What is new has NEW added to its offset,
+   and where it is the same in both of them, as in the one without memory. */
+typedef struct {
+  bool stateful;
+  size_t at;
+} Place;
+static Place without_streams(bool stateful, size_t at) {
+  if (!stateful)
+    return (Place){false, at < 0x06                  ? at
+                          : at < 0x4a || at >= 0x11e ? NEW + at
+                                                     : at - 0x3f};
+  if (at >= 0x3d3)
+    return (Place){false, NEW + at - 0x2b5};
+  if (at >= 0x5e && at < 0x7a)
+    return (Place){false, NEW + at - 0x30};
+  return (Place){true, at < 0x1d   ? at
+                       : at < 0x45 ? NEW + at
+                       : at < 0x5e ? at - 0x23
+                                   : at - 0x3f};
+}
+Reason excuse(bool stateful, bool host, size_t at, const char *name) {
   size_t n = strlen(name);
+  const Place other = host ? without_streams(stateful, at) : (Place){0};
   for (size_t k = 0; k < sizeof excused / sizeof *excused; k++) {
-    if (excused[k].at != at || excused[k].stateful != stateful)
+    const Excuse *e = &excused[k];
+    bool same = e->stateful == stateful && e->at == (host ? NEW + at : at);
+    if (host && e->stateful == other.stateful && e->at == other.at)
+      same = true;
+    if (!same)
       continue;
     for (const char *p = excused[k].changes; (p = strstr(p, name)); p += n)
       if ((p == excused[k].changes || p[-1] == ' ') && (!p[n] || p[n] == ' '))

@@ -20,7 +20,7 @@ A target of `--backend native` names architecture, convention, system, object fo
 
 | `--target` | Convention, object, runtime | State |
 | --- | --- | --- |
-| `x86_64-linux` | [a private convention](native.md#conventions), ELF64, baseline features, `write`, `exit_group` and for buffers `mmap` and `munmap` | supported for [all of EryIR 8](native.md#coverage). Built and executed on Linux x86_64 of its own architecture, without emulation |
+| `x86_64-linux` | [a private convention](native.md#conventions), ELF64, baseline features, `write`, `exit_group`, for buffers `mmap` and `munmap` and for streams `read` and `rt_sigaction` | supported for [all of EryIR 9](native.md#coverage). Built and executed on Linux x86_64 of its own architecture, without emulation |
 | `aarch64-linux` | AAPCS64, ELF64 | named, refused with E503 |
 | `x86_64-macos` | System V AMD64, Mach-O | named, refused with E503 |
 | `aarch64-macos` | AAPCS64 of Darwin, Mach-O | named, refused with E503 |

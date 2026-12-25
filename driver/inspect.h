@@ -5,6 +5,7 @@
 #include "erydan/ery.h"
 /* Prints a diagnostic and returns the exit status it calls for. */
 int report(Error, const Source *);
-/* Inspection versions 2 to 5. */
+/* Inspection versions 2 to 6. A program that uses the standard streams needs 6,
+   and any earlier one, 1 included, is reported as E013. */
 int inspect(const Program *, const Source *, unsigned version);
 #endif

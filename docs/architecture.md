@@ -16,15 +16,17 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | --- | --- | --- | --- | --- |
 | driver | arguments, paths, the sources of the modules (`Loaded`), JSON output, child processes | driver | one command | the command line, [JSON schemas](../schemas) |
 | compile.c | the program allocation, the order of the stages | see `IR` below | until `release` | include/erydan/ery.h |
+| compiler/std | the source of the standard library, which the build turns into bytes of the compiler | nobody | the compiler | library.h, `standard_source` |
 | compiler/frontend | tokens, scope, bindings, owners and loans in the source (`Parser`); names, module items, generics and instances (`Frontend`) | frontend | one call of `parse` | parser.h, program.h, `parse` in internal.h |
 | compiler/semantic | variables and constraints of inference (`Types`) | the solver, on calls from the frontend | inside `Parser` | infer.h |
 | compiler/ir | the program form (`IR`), type facts, layout, the verdict on both | the frontend writes `IR` until `parse` returns, then nobody | the program allocation | internal.h |
 | validator, in compiler/ir | dataflow states and origins (`Flow`) | validator | one call of `validate` | validator.h, `validate` in internal.h |
-| interpreter | registers, slots, buffers and fuel of a run (`Machine`) | interpreter | one run | machine.h, `evaluate` |
+| interpreter | registers, slots, buffers and fuel of a run (`Machine`) | interpreter | one run | machine.h, `evaluate`, `evaluate_with` |
+| standard streams of a run in the interpreter | what they are (`Host`) | the caller, which for the driver is driver/streams.c | one run | `Host` in include/erydan/ery.h |
 | compiler/backend/c | nothing beyond its position in the output (`Unit`) | backend | one call of `emit_c` | emitter.h, `emit_c` |
 | compiler/backend/x64.c | register selection for a leaf | backend | one call of `emit_x64_body` | `emit_x64_body` |
 | compiler/backend/native | the targets; places, frames and machine instructions of one function (`Work`, `Selection`); text, links and object of a program (`Code`, `Object`) | native backend. The object is the caller's once it is returned | one function, one call of `emit_native`; the object until `free_object` | native.h, `emit_native`, `find_target` |
-| compiler/backend/native/x64 | the convention, encodings and both runtimes of x86-64 | its files | as above | x64.h, build.h, and the functions that native.h declares for it |
+| compiler/backend/native/x64 | the convention, encodings and the runtimes of x86-64 | its files | as above | x64.h, build.h, and the functions that native.h declares for it |
 | compiler/backend/check | terms, machine state, the model of memory and the verdict on code, object and image (`Witness`) | witness | one call of `emit_native` or `matches_object` | check.h |
 | runtime of a native program | the arena, records, counters and mappings | its own routines, which the entry and generated code call | from the first buffer to the end of the process | the [contracts](internals/native.md#contracts) |
 
@@ -47,6 +49,8 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | which checks and reads native code leaves out | the claim that native/carry.c fills while a function is made | the witness shows each again and refuses it otherwise |
 | which value lies in which register | the allocator's table while a function is made | the witness takes it as a claim and checks each use of it against the bytes |
 | how many values a type has and where a part lies | `layout.c` counts leaves and buffers | native/parts.c numbers them for the generator, check/parts.c for the witness, each from the type table |
+| which streams a program can reach | the host operations in EryIR | `uses_streams` and `reaches_stream` look for them. Nothing records it |
+| how a process ends | `Mode`, a parameter of `emit_c`, `emit_native` and the check of an object, with the statuses in ery.h | the C and both forms of a runtime follow it, the witness requires it |
 | which buffers a running native program holds | the records of its runtime | generated code keeps addresses and no record |
 | the machine code of a function | the bytes of the text | the witness decodes them. It never sees the instructions they came from |
 | what a target is | one entry of native/target.c | asked through `find_target`, never derived from the host |
@@ -62,10 +66,10 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | frontend/expr.c, access.c, call.c | operators and literals, what a name with fields and subscripts means, calls and their loans |
 | frontend/owner.c, apart.c | moves, replacement and release, which slices of a call are separate |
 | ir/validate.c, rules.c | tables, order and limits, each instruction by itself |
-| ir/graph.c, arena.c | imports and identities, where the tables live |
-| driver/main.c, modules.c, inspect.c, sha256.c, posix.c | commands, module files, observations, revisions, the C compiler and the linker |
+| ir/graph.c, arena.c, streams.c | imports and identities, where the tables live, which streams a program can reach |
+| driver/main.c, modules.c, inspect.c, sha256.c, posix.c, streams.c | commands, module files, observations, revisions, the C compiler and the linker, the streams of `run --app` |
 | ir/flow.c, separate.c | what depends on paths, what one call may reach twice |
-| interpreter/eval.c, owning.c | the frame and dispatch loop, instructions on structs that own buffers |
+| interpreter/eval.c, owning.c, host.c | the frame and dispatch loop, instructions on structs that own buffers, host operations |
 | backend/native/native.c, target.c, profile.c, elf.c | the order of the stages and their workspace, targets, what is refused, the object file |
 | backend/native/parts.c | what values registers and slots are, and what each instruction reads, writes and copies |
 | backend/native/live.c, allocate.c | what needs a place and for how long, which place |
@@ -73,7 +77,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | backend/native/reciprocal.c | the multiplier that divides by a constant |
 | backend/native/x64/select.c, encode.c | scalar operations and control flow, and the bytes of all instructions |
 | backend/native/x64/call.c, storage.c | how functions begin, end and call, storage with structs and owners |
-| backend/native/x64/runtime.c, memory.c | the runtime of programs without and with buffers |
+| backend/native/x64/runtime.c, memory.c, host.c | the runtime of programs without and with buffers, and the same with streams or as applications |
 | backend/check/witness.c, decode.c, machine.c | blocks and edges, bytes to instructions, what each instruction does |
 | backend/check/meaning.c, storage.c | what each operation of EryIR means, for scalars and calls, and for storage, structs and owners |
 | backend/check/facts.c | why a check or a read may be missing: orders, known elements and the facts of a claim |
@@ -88,6 +92,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 
 ```text
 driver -> include/erydan/ery.h
+frontend -> std
 compile.c -> frontend -> semantic -> ir
 compile.c -> interpreter -> ir
 driver -> backend/c, backend/native (through ery.h) -> ir
@@ -97,4 +102,4 @@ backend/native -> backend/check -> ir
 
 An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backends and the validator do not know each other or the frontend. backend/check knows nothing of backend/native: it takes bytes and a claim and gives a verdict. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.
 
-See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [ADR 021](adr/021-native-memory.md), [ADR 022](adr/022-checked-optimization.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).
+See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [ADR 021](adr/021-native-memory.md), [ADR 022](adr/022-checked-optimization.md), [ADR 023](adr/023-standard-streams.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).

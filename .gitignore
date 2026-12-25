@@ -23,3 +23,5 @@ core.[0-9]*
 # Private research notes
 /research/
 /docs/research/
+
+proto/http-bench

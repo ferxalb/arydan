@@ -6,6 +6,9 @@ fn go(p: mut u8[], port: u16, a: u32, i: u64) {
     if quiet.status != net::Status::Expired || p[0] != 0 { return 1 }
     let c = net::connect(p[3..], a, port)
     if c.status != net::Status::Ok && c.status != net::Status::Again { return 2 }
+    let came = net::readable(p[0..1], soon)
+    let there = net::writable(p[3..4], soon)
+    if came.status != net::Status::Ok || there.status != net::Status::Ok { return 10 }
     p[0] = 1
     p[3] = 3
     p[2] = 7

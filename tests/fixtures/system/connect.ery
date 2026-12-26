@@ -1,0 +1,84 @@
+import std::net
+
+fn is(r: net::Result, count: u64, status: net::Status) { r.count == count && r.status == status }
+
+fn settle(socket: mut u8[], address: u32, port: u16) {
+    let until = net::deadline(10000)
+    let mut r = net::connect(socket, address, port)
+    while r.status == net::Status::Again && net::now() < until { r = net::connect(socket, address, port) }
+    r
+}
+
+fn refused(address: u32, port: u16) {
+    let mut i = 0
+    while i < 10 {
+        let mut s = net::socket()
+        if !is(settle(s, address, port), 0, net::Status::Refused) { return 1 }
+        if !is(net::writable(s, 0), 0, net::Status::Missing) { return 2 }
+        if !is(net::connect_until(s, address, port, net::deadline(10000)), 0, net::Status::Refused) { return 3 }
+        let l = net::listen(s, address, 0u16)
+        if l.status != net::Status::Ok { return 4 }
+        if !is(net::readable(s, 0), 0, net::Status::Expired) { return 5 }
+        i = i + 1
+    }
+    0
+}
+
+fn among(cells: mut u8[], address: u32, port: u16, open: u16) {
+    let bad = net::connect(cells[1..], address, port)
+    let good = net::connect(cells[2..], address, open)
+    if good.status != net::Status::Ok && good.status != net::Status::Again { return 10 }
+    let until = net::deadline(10000)
+    if bad.status == net::Status::Again {
+        let mut told = false
+        while !told {
+            cells[0] = 1
+            cells[1] = 2
+            let w = net::wait(cells, until)
+            if w.status != net::Status::Ok { return 11 }
+            told = cells[1] == 2
+        }
+        if !is(net::connect(cells[1..], address, port), 0, net::Status::Refused) { return 14 }
+    } else {
+        if bad.status != net::Status::Refused { return 15 }
+    }
+    if !is(net::close(cells[1..]), 0, net::Status::Missing) { return 16 }
+    if good.status == net::Status::Again && !is(settle(cells[2..], address, open), 0, net::Status::Ok) { return 17 }
+    if !is(net::connect(cells[2..], address, open), 0, net::Status::Busy) { return 18 }
+    if !is(net::accept_until(cells[0..1], cells[3..], until), 0, net::Status::Ok) { return 19 }
+    0
+}
+
+fn late(listener: u8[], address: u32, port: u16) {
+    let mut near = net::socket()
+    let mut far = net::socket()
+    let mut b = array(u8, 4)
+    let soon = net::deadline(10000)
+    let begun = net::connect(near, address, port)
+    if begun.status != net::Status::Ok && begun.status != net::Status::Again { return 20 }
+    if !is(net::accept_until(listener, far, soon), 0, net::Status::Ok) { return 21 }
+    if !is(net::send_until(far, b"bye", soon), 3, net::Status::Ok) { return 22 }
+    if !is(net::close(far), 0, net::Status::Ok) { return 23 }
+    if begun.status == net::Status::Again {
+        if !is(net::writable(near, soon), 0, net::Status::Ok) { return 24 }
+        if !is(net::connect(near, address, port), 0, net::Status::Ok) { return 25 }
+    }
+    if !is(net::receive_until(near, b, soon), 3, net::Status::Ok) || b[2] != 101 { return 26 }
+    if !is(net::receive_until(near, b, soon), 0, net::Status::End) { return 27 }
+    0
+}
+
+fn main() {
+    let address = net::address(127, 0, 0, 1)
+    let mut cells = own(u8, 4)
+    let bound = net::listen(cells, address, 0u16)
+    let mut gone = net::socket()
+    let was = net::listen(gone, address, 0u16)
+    if bound.status != net::Status::Ok || was.status != net::Status::Ok { return 30 }
+    if !is(net::close(gone), 0, net::Status::Ok) { return 31 }
+    let a = refused(address, cast(u16, was.count))
+    if a != 0 { return a }
+    let b = among(cells, address, cast(u16, was.count), cast(u16, bound.count))
+    if b != 0 { return b }
+    late(cells[0..1], address, cast(u16, bound.count))
+}

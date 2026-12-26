@@ -75,12 +75,22 @@ fn fill(listener: u8[], address: u32, port: u16) {
     }
     let mut sent = 0
     let mut part = net::send(near, b)
-    while part.status == net::Status::Ok {
-        sent = sent + part.count
-        part = net::send(near, b[sent % 65536..])
+    let mut full = false
+    let mut tries = 0
+    while !full {
+        while part.status == net::Status::Ok {
+            sent = sent + part.count
+            part = net::send(near, b[sent % 65536..])
+        }
+        if part.status != net::Status::Again || sent < 65536 { return 42 }
+        full = is(net::writable(near, net::deadline(20)), 0, net::Status::Expired)
+        if !full {
+            if tries == 100 { return 43 }
+            tries = tries + 1
+            part = net::send(near, b[sent % 65536..])
+        }
     }
-    if part.status != net::Status::Again || sent < 65536 { return 42 }
-    if !is(net::writable(near, 0), 0, net::Status::Expired) { return 43 }
+    if !is(net::writable(near, 0), 0, net::Status::Expired) { return 47 }
     let mut got = 0
     let mut c = own(u8, 4099)
     while got < sent {

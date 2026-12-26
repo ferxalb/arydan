@@ -8,6 +8,8 @@ file(MAKE_DIRECTORY "${work}")
 set(server "${root}/examples/system/server.ery")
 set(loopback "${root}/tests/fixtures/system/loopback.ery")
 set(wait "${root}/tests/fixtures/system/wait.ery")
+set(connect "${root}/tests/fixtures/system/connect.ery")
+set(exhaust "${root}/tests/fixtures/system/exhaust.ery")
 set(out "${work}/program")
 function(refused status pattern)
   expect(${status} "${pattern}" ${ARGN})
@@ -33,6 +35,7 @@ does(2 "E012" "${cli}" run "${loopback}" --allow-net --app)
 does(2 "E016" "${cli}" run "${root}/examples/system/filecat.ery" --app --allow-net -- x)
 does(0 "^$" "${cli}" run "${loopback}" --app --allow-net)
 does(0 "^$" "${cli}" run "${wait}" --app --allow-net)
+does(0 "^$" "${cli}" run "${connect}" --app --allow-net)
 does(0 "^$" "${cli}" run "${loopback}" --app --allow-files --allow-net)
 does(0 "^$" "${cli}" run "${loopback}" --app --allow-net --allow-files)
 foreach(schema 2 3 4 5 6 7)
@@ -43,6 +46,10 @@ expect(0 "^{\"effects\":\\[\"arguments\",\"clock\",\"listen\",\"stdout\"\\].*\"v
 expect(0 "^{\"effects\":\\[\"clock\",\"connect\",\"listen\"\\]" inspect "${loopback}" --json --schema 8)
 does(0 "^$" "${CMAKE_COMMAND}" -E env ERY_BUDGET=1
   "${client}" "${cli}" run "${server}" --app --allow-net --)
+# A program that has descriptors for the streams, a listener and six more. Who
+# connected before they ran out is served once there is room again.
+set(few /bin/sh -c "exec 3>&- 4>&- 5>&- 6>&- && ulimit -n 10 && exec \"$0\" \"$@\"")
+does(0 "^$" ${few} "${cli}" run "${exhaust}" --app --allow-net)
 # A host that has no memory for a wait on more than one socket ends no server:
 # it looks at each socket itself until the wait works again. Only a host that
 # lets a process be starved of it shows that.
@@ -85,6 +92,12 @@ while(kinds)
   file(REMOVE "${out}")
   expect(0 "" build "${wait}" ${to} --app --allow-net --out "${out}" --json)
   does(0 "^$" "${out}")
+  file(REMOVE "${out}")
+  expect(0 "" build "${connect}" ${to} --app --allow-net --out "${out}" --json)
+  does(0 "^$" "${out}")
+  file(REMOVE "${out}")
+  expect(0 "" build "${exhaust}" ${to} --app --allow-net --out "${out}" --json)
+  does(0 "^$" ${few} "${out}")
   file(REMOVE "${out}")
   expect(0 "\"permissions\":\\[\"files\",\"network\"\\].*\"version\":5}\n$"
     build "${server}" ${to} --app --allow-files --allow-net --out "${out}" --json)

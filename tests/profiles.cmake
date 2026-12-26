@@ -74,7 +74,8 @@ set(suites
   access_generated:pr:7:all
   access_programs:fast:3:posix
   network_generated:pr:17:all
-  network_programs:pr:25:posix
+  network_programs:pr:30:posix
+  ready:fast:8:native
   library_programs:fast:3:posix
   scalar_native_0:pr:29:all
   scalar_native_1:pr:29:all

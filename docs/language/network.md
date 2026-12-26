@@ -77,7 +77,7 @@ All but the first two and the clock give a `net::Result { count: u64, status: St
 
 Every one of them is a value that the program goes on with. None is a trap, no number of the host's error is visible, and a lost connection sends no signal. An empty slice to send or receive moves nothing and is `Ok`.
 
-`Exhausted` leaves the listener as it was, and the connection that was not taken still waits in the host's queue. So a server that gets it should accept nothing for a moment, as server.ery does, and not turn in its loop. `Exhausted` from `net::wait` means that the host has no memory to wait for that many. No byte says anything then, so server.ery pauses in a wait for one socket, asks each for what it wants without waiting, and goes on.
+`Exhausted` leaves the listener as it was, and the connection that was not taken still waits in the host's queue. On macOS it can be lost if another process takes the last file of the whole system in that very moment. So a server that gets it should accept nothing for a moment, as server.ery does, and not turn in its loop. `Exhausted` from `net::wait` means that the host has no memory to wait for that many. No byte says anything then, so server.ery pauses in a wait for one socket, asks each for what it wants without waiting, and goes on.
 
 ## Waiting
 

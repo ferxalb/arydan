@@ -40,7 +40,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/c/access.c
-  compiler/backend/c/network.c
+  compiler/backend/c/network.c compiler/backend/c/ready.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
   compiler/backend/check/term.c
@@ -487,6 +487,14 @@ if(BUILD_TESTING)
       -Dnative=${native} -Ddirect=${direct}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/network.cmake)
     set_tests_properties(network_programs PROPERTIES TIMEOUT 170)
+    if(native)
+      # What a wait of generated C answers, beside `poll`.
+      add_test(NAME ready COMMAND ${CMAKE_COMMAND} -Dcc=${CMAKE_C_COMPILER}
+        -Dtool=$<TARGET_FILE:generated_tool> -Droot=${PROJECT_SOURCE_DIR} -Dstrict=${strict}
+        "-Dsanitize=${generated_sanitize}" -Drounds=3000
+        -P ${PROJECT_SOURCE_DIR}/tests/differential/ready.cmake)
+      set_tests_properties(ready PROPERTIES TIMEOUT 170)
+    endif()
     add_test(NAME library_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dcc=${CMAKE_C_COMPILER} -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
       -Ddirect=${direct} -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)

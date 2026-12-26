@@ -1,0 +1,43 @@
+import std::net
+
+fn is(r: net::Result, count: u64, status: net::Status) { r.count == count && r.status == status }
+
+fn go(listener: u8[], cells: mut u8[], address: u32, port: u16) {
+    let soon = net::deadline(10000)
+    let mut n = 0
+    let mut last = net::connect_until(cells[n..n + 1], address, port, soon)
+    while last.status == net::Status::Ok && n < 30 {
+        n = n + 1
+        last = net::connect_until(cells[n..n + 1], address, port, soon)
+    }
+    if last.status != net::Status::Exhausted || n < 3 { return 2 }
+    let mut far = net::socket()
+    let mut tries = 0
+    while tries < 5 {
+        if !is(net::accept(listener, far), 0, net::Status::Exhausted) { return 3 }
+        tries = tries + 1
+    }
+    if !is(net::close(cells[n - 1..n]), 0, net::Status::Ok) { return 4 }
+    let mut k = 0
+    let mut word = array(u8, 1)
+    while k < n - 1 {
+        if !is(net::accept_until(listener, far, soon), 0, net::Status::Ok) { return 5 }
+        word[0] = cast(u8, k + 65)
+        if !is(net::send_until(far, word, soon), 1, net::Status::Ok) { return 6 }
+        word[0] = 0
+        if !is(net::receive_until(cells[k..k + 1], word, soon), 1, net::Status::Ok) { return 7 }
+        if word[0] != cast(u8, k + 65) { return 8 }
+        if !is(net::close(far), 0, net::Status::Ok) { return 9 }
+        k = k + 1
+    }
+    0
+}
+
+fn main() {
+    let address = net::address(127, 0, 0, 1)
+    let mut listener = net::socket()
+    let mut cells = own(u8, 31)
+    let bound = net::listen(listener, address, 0u16)
+    if bound.status != net::Status::Ok { return 1 }
+    go(listener, cells, address, cast(u16, bound.count))
+}

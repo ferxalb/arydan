@@ -1,5 +1,30 @@
 # Recorded results
 
+## Waiting on macOS in generated C
+
+Host and target: macOS 26 x86_64. The C backend at `-O2`, Clang, one machine, one session. The server is examples/system/server.ery with 63 places, built by the driver of `34616f9` and by the same with the change. The client has a thread for each active connection, asks for `/health` as fast as it is answered, and shares machine and loopback with the server. The builds took turns in alternating order, and the old one ran twice in each round as a control. Medians, with the smallest and largest of the rounds. Delays are in microseconds, and CPU is that of the server for one request, its start included, read from a clock with steps of 10 ms.
+
+| Active, idle connections, rounds | Build | requests/s | p50 | p99 | CPU, us |
+| --- | --- | --- | --- | --- | --- |
+| 63, 0, 9 | old | 183,607 (175,816 to 185,305) | 340 | 420 (379 to 581) | 5.84 |
+| | old again | 183,716 (167,215 to 184,736) | 340 | 401 (380 to 675) | 5.84 |
+| | new | 183,003 (164,970 to 183,988) | 342 | 399 (364 to 608) | 5.84 |
+| 8, 55, 5 | old | 105,657 (101,531 to 107,709) | 62 | 124 (122 to 134) | 11.76 |
+| | old again | 104,319 (97,143 to 105,412) | 63 | 125 (124 to 153) | 11.76 |
+| | new | 170,831 (167,812 to 172,586) | 37 | 64 (61 to 70) | 7.84 |
+| 1, 62, 5 | old | 35,888 (34,962 to 36,536) | 26 | 60 (55 to 66) | 37.04 |
+| | old again | 35,365 (34,881 to 36,593) | 26 | 59 (44 to 64) | 37.04 |
+| | new | 45,305 (43,529 to 45,551) | 21 | 46 (42 to 52) | 22.22 |
+| 1, 0, 5 | old | 43,664 (42,719 to 43,722) | 22 | 46 (45 to 48) | 19.80 |
+| | old again | 43,206 (42,970 to 43,391) | 22 | 45 (43 to 47) | 19.80 |
+| | new | 43,101 (42,551 to 43,569) | 23 | 45 (31 to 49) | 19.80 |
+
+A `poll` of 63 sockets of which one is ready takes 16.5 microseconds there, and the same question to a queue 0.6.
+
+An earlier form that always asked the queue gave 191,263 requests with all 63 active, 3% more, with a p99 of 629 (615 to 645) beside 362 and 381 for `poll`. It was rejected for that. With 32 active and 31 idle it was 311 beside 224.
+
+The client was one written for this comparison and is not in the repository. No fixed rate was offered, and rounds took about a second. This is a local profile and qualifies no release.
+
 ## Native Performance Core
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release builds with GCC, one machine, one session, the versions taking turns. The host is slower than that of the section below, so compare within this one only. See [how to reproduce](README.md#a-server). The C is `http_c.c` at `-O2`.

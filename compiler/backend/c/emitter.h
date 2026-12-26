@@ -4,8 +4,8 @@
    types, the functions and their control flow, scalar.c arithmetic and
    conversions, storage.c whatever reaches or hands on storage, runtime.c the
    functions that the generated code calls, access.c those for arguments and
-   files and network.c those for sockets. All of them read validated EryIR and
-   append to one stream. */
+   files, network.c those for sockets and ready.c how they are waited for. All
+   of them read validated EryIR and append to one stream. */
 #include "ir/internal.h"
 #include <inttypes.h>
 typedef struct {
@@ -70,4 +70,7 @@ void access_operation(const Unit *, const Inst *, unsigned j);
 void socket_places(FILE *);
 void network_functions(const Unit *);
 void network_operation(const Unit *, const Inst *, unsigned j);
+/* ready.c */
+void queue_choice(FILE *);
+void queue_functions(FILE *);
 #endif

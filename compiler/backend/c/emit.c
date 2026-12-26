@@ -374,7 +374,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   u.unwind = u.owners ? "ery_unwind();" : p->nr ? "ery_release(0);" : "";
   const bool host = reads || writes, files = reach.reads || reach.creates,
              access = files || reach.arguments || u.network;
-  if (files) /* where some systems keep the flag that follows no link */
+  if (files || u.network) /* where some systems keep O_NOFOLLOW and queues */
     fputs("#ifdef __APPLE__\n#define _DARWIN_C_SOURCE\n#endif\n", out);
   if (host || access || mode == MODE_APPLICATION)
     fputs("#define _POSIX_C_SOURCE 200809L\n#include <signal.h>\n", out);
@@ -391,6 +391,8 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
         "#include <string.h>\n",
         out);
+  if (u.network)
+    queue_choice(out);
   if (structs)
     fputs("#include <stddef.h>\n", out);
   if (p->nr || u.owners)

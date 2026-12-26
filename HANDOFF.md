@@ -1,3 +1,26 @@
+# Sockets on macOS · 2026-12-26
+
+On top of `34616f9`. The C backend and, for two repairs, the host of the interpreter. EryIR, the native backend, its runtimes and the schemas are as they were.
+
+Changed: a program with `net::wait` keeps a kqueue on macOS and tells it only what changed since the last wait. `poll` stays the reference, asks for a single socket, answers after any failure of the queue, and is used while a quarter of the asked sockets or more had an answer the last time. compiler/backend/c/ready.c has the rules. `-DERY_KQUEUE=0` for the C compiler leaves only `poll`, which is also all there is on every other system.
+
+Measured on macOS 26 x86_64, see benchmarks/results.md: 62% more requests and half the p99 with 8 of 63 connections active, 26% more with one, no difference with all 63 or with one alone. A queue without the rule of a quarter was rejected: the p99 of a full server was 629 microseconds and not 365.
+
+**Two older defects of sockets on macOS are repaired**, in the interpreter's host (driver/network.c) and in generated C. `network_programs` failed there for them:
+
+* A refused connection was given as `Ok`: macOS answers a second `connect` with EISCONN then too. A connection that was begun is now asked whether it is ready, and then for its error with SO_ERROR.
+* `accept` without a free descriptor dropped the connection, against docs/language/network.md. Whether there is one is asked first, with a kqueue that is closed at once, and the queue of the waits gives its own back for it. Another process can still take the last entry of the system's table between the two calls. As on Linux the answer is `Exhausted` also if nobody waits. It costs a few microseconds for each new connection, 66 to 69 before and 70 to 75 now in a client that connects for each request, and nothing for a request.
+
+All of it is for macOS only. The C of server.ery without the parts for macOS compiles to the same instructions as that of `34616f9`.
+
+Two programs of the tests took for granted what no contract says, and failed at times on macOS: loopback.ery that a full socket is full at once (5 of 60 runs), wait.ery that two sockets are ready in one answer. They wait for it now. The checks stayed.
+
+Tested on macOS 26 x86_64, Release: `ready`, `network_programs`, `network`, `forged_network`, `network_generated` and `http` pass, the first two with ASan and UBSan too. tests/fixtures/system/connect.ery and exhaust.ery fail on `34616f9` in both engines. `ready` compares waits with `poll` on real sockets, for both ways to wait, and covers deadlines, signals, the end of connections, refusals, descriptors that are used again, the last descriptor, a queue that fails and load that goes from none to all sockets and back while connections come and go. Fourteen defects planted by hand in the generated C are each noticed. They are not in tests/defects.cmake, which runs on Linux, where this code is not compiled. Choosing the queue or `poll` at other times changes no answer, and no suite notices it.
+
+Not run: Linux, arm64, the full gates, a fixed rate of requests and long runs.
+
+Next: the hosted jobs of both systems.
+
 # Build and Validation Performance, unfinished · 2026-12-26
 
 Work in progress on top of `976e021`. No compiler source changed.

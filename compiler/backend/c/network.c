@@ -17,6 +17,7 @@ void socket_places(FILE *out) {
           "}\n"
           "static uint64_t ery_shut(size_t k){\n"
           "ery_cell[k]=0;\n"
+          "ERY_FORGET(k);\n"
           "return close(ery_socket[k])!=0?UINT64_C(%d)<<%d:0;\n"
           "}\n"
           "static uint64_t ery_within(const void *p,const void *in){\n"
@@ -113,7 +114,9 @@ static void opening(FILE *out) {
           "if(ery_place(p)<%d)return ERY_NET(%d);\n"
           "k=ery_place(0);\n"
           "if(k==%d)return ERY_NET(%d);\n"
+          "open:;\n"
           "fd=socket(AF_INET,SOCK_STREAM,0);\n"
+          "if(fd<0&&ery_spare(errno))goto open;\n"
           "if(fd<0)return ery_lost(fd,errno);\n"
           "a=ery_named(at);\n"
           "if(!ery_prepared(fd)||"
@@ -142,14 +145,20 @@ static void opening(FILE *out) {
           "}else{\n"
           "k=ery_place(0);\n"
           "if(k==%d)return ERY_NET(%d);\n"
+          "open:;\n"
           "fd=socket(AF_INET,SOCK_STREAM,0);\n"
+          "if(fd<0&&ery_spare(errno))goto open;\n"
           "if(fd<0)return ery_lost(fd,errno);\n"
           "if(!ery_prepared(fd))return ery_lost(fd,errno);\n"
           "}\n"
           "a=ery_named(at);\n"
+          "#ifdef __APPLE__\n"
+          "if(ery_place(p)<%d)r=ery_progress(fd);else\n"
+          "#endif\n"
           "r=connect(fd,(const struct sockaddr*)&a,sizeof a)==0?0:errno;\n"
           "if(r!=0&&r!=EISCONN&&r!=EINPROGRESS&&r!=EALREADY&&r!=EINTR){\n"
           "ery_cell[k]=0;\n"
+          "ERY_FORGET(k);\n"
           "return ery_lost(fd,r);\n"
           "}\n"
           "ery_socket[k]=fd;\n"
@@ -157,7 +166,8 @@ static void opening(FILE *out) {
           "ery_cell[k]=p;\n"
           "return ery_begun[k]!=0?ERY_NET(%d):0;\n"
           "}\n",
-          NET_INVALID, SOCKETS, NET_BUSY, SOCKETS, NET_EXHAUSTED, NET_AGAIN);
+          NET_INVALID, SOCKETS, NET_BUSY, SOCKETS, NET_EXHAUSTED, SOCKETS,
+          NET_AGAIN);
   fprintf(out,
           "static uint64_t ery_accept(const void *l,uint64_t m,const void *p,"
           "uint64_t n){\n"
@@ -170,6 +180,7 @@ static void opening(FILE *out) {
           "if(ery_place(p)<%d)return ERY_NET(%d);\n"
           "k=ery_place(0);\n"
           "if(k==%d)return ERY_NET(%d);\n"
+          "if(!ery_room())return ery_error(errno);\n"
           "again:;\n"
           "fd=accept(ery_socket[from],0,0);\n"
           "if(fd<0&&errno==EINTR)goto again;\n"
@@ -202,18 +213,20 @@ static void moving(FILE *out, bool sends) {
           SOCKETS, NET_MISSING, sends ? "write" : "read");
 }
 /* A wait goes in steps that `poll` can state, each rounded up so that it does
-   not end before the deadline. */
+   not end before the deadline. One socket is always asked by `poll`: the queue
+   gains nothing there, and keeps what the others asked. */
 static void waiting(FILE *out) {
   fprintf(
       out,
       "static uint64_t ery_poll(uint64_t until,struct pollfd *f,size_t n){\n"
       "uint64_t at,left;\n"
-      "int r;\n"
+      "int r,ms;\n"
       "again:;\n"
       "at=ery_clock();\n"
       "left=until>at?until-at:0;\n"
       "left=left/1000000+(left%%1000000!=0);\n"
-      "r=poll(f,(nfds_t)n,(int)(left<1000000?left:1000000));\n"
+      "ms=(int)(left<1000000?left:1000000);\n"
+      "r=n>1?ery_ready(f,n,ms):poll(f,(nfds_t)n,ms);\n"
       "if(r>0)return (uint64_t)r;\n"
       "if(r<0&&errno!=EINTR)return ery_error(errno);\n"
       "if(r==0&&left<1000000)return ERY_NET(%d);\n"
@@ -273,6 +286,7 @@ static void waiting(FILE *out) {
           NET_TO_RECEIVE, NET_TO_SEND);
 }
 void network_functions(const Unit *u) {
+  queue_functions(u->out);
   failures(u->out);
   cells(u);
   opening(u->out);

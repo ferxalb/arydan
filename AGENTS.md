@@ -129,3 +129,28 @@ Documentation describes Erydan: its behavior, contracts, limits and the requirem
 ## Done
 
 A change is done when the gates and publication check pass, documents match behavior, HANDOFF.md records what remains and the report names anything skipped or uncertain.
+
+## Performance and portability
+
+* Before optimizing, name the workload, suspected cost, observable contract,
+  independent reference and rollback criterion. Measure one change at a time.
+  Preserve written order, the first trap and its span, ownership, bounded
+  memory and independent verification. Never specialize for a benchmark input.
+* Rebuild from declared inputs. Record revision, local changes, target, backend,
+  flags and workload. Identify the executable actually run. Distinguish generated
+  C, mixed host code, native execution, cross emission and emulation.
+* A timed comparison must use equivalent work and checks. Validate results
+  independently. Reject incomplete runs, failed warmups, timeouts and invalid
+  sample counts before reporting statistics. Keep setup and warmup outside
+  steady-state timing. Label measurements that include startup separately.
+* Compare each platform against its own matched baseline. Alternate run order,
+  repeat independent trials and measure variation with identical binaries.
+  Report inconclusive differences as such. Investigate regressions separately
+  by platform and workload. Never average away a failing target or a worse tail.
+* For servers report throughput, CPU per response and tail latency together.
+  Exercise sparse and saturated connections, fixed arrival rates, slow readers,
+  partial writes, disconnects and deadline expiry before accepting an I/O change.
+* For compiler changes track build time, verification cost, code size and peak
+  memory beside execution cost. For changes to tests preserve independent cases,
+  mutation detection and deadlines. Keep sustained load explicit and bounded.
+  A short local profile never qualifies a release.

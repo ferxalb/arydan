@@ -78,3 +78,57 @@ build/bench_http 5 2 63 40000 ./server build/http_c
 ```
 
 It needs four processors with nothing else to do. Client and server share one machine and its loopback, so most of the time is the system's, and the rates say little of a network.
+
+## Accepting a performance change
+
+State the expected benefit and the smallest meaningful change before the run.
+Use a separate build tree per revision and configuration. Rebuild both from
+their own sources. Never select a cached executable by a version label alone.
+Record the source revision and whether it was modified, target, backend, build
+mode, flags, input, work count and metric units. Follow the publication limits
+in AGENTS.md. A local experiment with unrecorded inputs cannot qualify a release.
+
+### Correctness before timing
+
+* Compare results to an independent expectation, including error cases,
+  boundary sizes and the first trap with its span. Run the interpreter and
+  each executable backend where applicable. Keep the validator and witness
+  enabled. Classify a cross-built artifact as emitted until run on its target.
+* Check arithmetic for sample storage and counters. Bound setup, workers,
+  children and teardown. If a required worker fails, reject the run even
+  during warmup. Never replace a missing value with zero.
+* For a fixed request count, connect and warm up every worker, then release
+  them together. Measure through the final response. Require exactly the
+  requested number of valid samples. For a timed window report completions,
+  offered load and how outstanding requests are treated. Reject empty samples.
+* Compare the same protocol, payload, checks, concurrency, connection reuse
+  and transport. Label mixed implementations by both the application code
+  and the event loop. Never combine their measurements with whole programs.
+
+### Deciding from the measurements
+
+Run the baseline against itself first. Alternate baseline and candidate in
+paired trials, reversing which goes first. Keep trial summaries, including
+outliers. For each metric report the median paired change and spread, sample
+count and variation of the control. If the direction changes across trials or
+the effect is within control variation, record it as unresolved. Repeat on a
+quiet host before claiming a gain or loss. A single smoke run checks wiring.
+
+For each host and target compare with the previous revision and with the
+equivalent C built locally. Report throughput, CPU per operation, latency
+percentiles and peak memory separately. Compare tail latency at a common
+offered rate as well as at saturation. Check for a saturated client. Record
+the cost of compilation, verification and the size of the final program.
+A repeatable regression outside the declared budget blocks acceptance until
+resolved or explicitly reviewed and documented by a maintainer.
+
+### Evidence by subsystem
+
+| Change | Inspect | Exercise |
+| --- | --- | --- |
+| Register allocation | Stack traffic, frame size and moves across calls | Register pressure, nested loops and calls |
+| Bounds and arithmetic | Checks retained and independently justified omissions | Empty ranges, extrema, competing traps and aliasing |
+| Inlining and layout | Calls, branches and text growth | Hot paths and uncommon errors |
+| Bulk operations | Instructions per byte and code size | Zero, vector width plus or minus one, alignment and guarded ends |
+| Socket wait | Work per wait and per ready socket | One and 63 connections, sparse slots, backpressure, expiry and reuse |
+| Verification | Time and peak memory per suite | Same inputs, mutations, rejection reasons and deadlines |

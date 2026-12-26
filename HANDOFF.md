@@ -41,7 +41,9 @@ Open proof obligations, beside those of 0.9.0:
 * That the system puts the arguments where its interface says and ends each with a null, and that `openat` follows no link when it is told so, rests on the kernel.
 * The frontend marks the bytes of ARG_GET and READ_FILE as written, and no test can see whether it does: only the library can name these operations, and nothing in it follows them. The validator's own rule for the same has planted defects.
 
-Not done: macOS and arm64 have not run this version. The longer campaigns of tooling/exhaustive.cmake were not run.
+Hosted CI on `18b512a`: Ubuntu 24 x86_64 passed, Release and sanitizers. On macOS 15 arm64 the Release job got no host and never started, and the sanitizer build failed one line of `access_programs`. The test took `ulimit -f 1` for 512 bytes, which is 1,024 in the shell there, so its file of 1,000 bytes met no limit. It has 1,500 now, and the suite passes with a shell of either kind on Ubuntu 24 x86_64. The compiler did not change. The jobs of the last commit are the record of what passed.
+
+Not done: The longer campaigns of tooling/exhaustive.cmake were not run.
 
 # Test infrastructure · 2026-12-25
 

@@ -111,7 +111,7 @@ execute_process(COMMAND sh -c "mkfifo pipe && ln ten hard && printf 'a\\000\\377
   head -c 1048576 /dev/zero >exact && cat exact empty >over && printf x >>over"
   WORKING_DIRECTORY "${work}/in" COMMAND_ERROR_IS_FATAL ANY)
 string(REPEAT "n" 255 longest)
-string(REPEAT "d" 1000 thousand)
+string(REPEAT "d" 1500 many)
 execute_process(COMMAND id -u OUTPUT_VARIABLE user OUTPUT_STRIP_TRAILING_WHITESPACE)
 foreach(way IN LISTS ways)
   # Arguments: none, an empty one, bytes that are no text, one that is an option
@@ -179,9 +179,10 @@ foreach(way IN LISTS ways)
   does(${way} 0 "0123456789" "cat ten")
   does(${way} 2 "" "@filecopy ten")
   # A limit of the system in the middle of a file is an answer, not the end of
-  # the process, and what was written stays.
-  does(${way} 0 "" "(ulimit -f 1; @makes new ${thousand} | cat >../got)
-    n=$(wc -c <new); test $n -gt 0 && test $n -lt 1000 && echo 7 $n | tr -s ' ' | cmp - ../got && rm new")
+  # the process, and what was written stays. The limit is 512 bytes in some
+  # shells and 1,024 in others.
+  does(${way} 0 "" "(ulimit -f 1; @makes new ${many} | cat >../got)
+    n=$(wc -c <new); test $n -gt 0 && test $n -lt 1500 && echo 7 $n | tr -s ' ' | cmp - ../got && rm new")
   does(${way} 7 "" "ulimit -n 20; @many")
   # Without a file descriptor to be had, which a loader of libraries needs too.
   if(way STREQUAL "direct")

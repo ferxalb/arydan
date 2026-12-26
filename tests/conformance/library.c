@@ -34,13 +34,6 @@ static void say(const char *format, ...) {
   REQUIRE(n >= 0 && (size_t)n < sizeof text - length);
   length += (size_t)n;
 }
-static uint64_t seed = 11;
-static uint64_t random64(void) {
-  seed ^= seed << 13;
-  seed ^= seed >> 7;
-  return seed ^= seed << 17;
-}
-static unsigned pick(unsigned n) { return (unsigned)(random64() >> 33) % n; }
 static Source root(void) {
   return (Source){"root", (const unsigned char *)text, length};
 }
@@ -437,6 +430,13 @@ static void forged(void) {
 }
 
 #if CALLS
+static uint64_t seed = 11;
+static uint64_t random64(void) {
+  seed ^= seed << 13;
+  seed ^= seed >> 7;
+  return seed ^= seed << 17;
+}
+static unsigned pick(unsigned n) { return (unsigned)(random64() >> 33) % n; }
 /* Calls `f` with 17 words as C would hand them over and gives rax and rdx in
    `said`. Registers of the caller hold noise and are put into `after`. */
 typedef struct {

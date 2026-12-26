@@ -1,5 +1,36 @@
 # Recorded results
 
+## Files and Process Core
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release build with GCC, one machine, one session. Compare within a program only. See [how to reproduce](README.md#programs-with-arguments-and-files).
+
+`bench_files`, medians of 25 rounds. `filecat` and `filecopy` take a file of 1 MiB, and `load` reads it 1,024 times.
+
+| Program | Made by | build, ms | file, bytes | run, ms | peak, KiB |
+| --- | --- | --- | --- | --- | --- |
+| `args` | native | 3.24 | 8,448 | 0.14 | 548 |
+| `args` | C backend, GCC | 65.67 | 16,864 | 0.75 | 1,520 |
+| `args` | C by hand, GCC | 41.58 | 16,344 | 0.75 | 1,520 |
+| `args` | C by hand, Clang | 66.56 | 16,328 | 0.75 | 1,520 |
+| `number` | native | 3.34 | 8,304 | 0.13 | 548 |
+| `number` | C backend, GCC | 56.37 | 16,376 | 0.73 | 1,380 |
+| `number` | C by hand, GCC | 39.19 | 16,192 | 0.74 | 1,252 |
+| `number` | C by hand, Clang | 62.65 | 16,280 | 0.74 | 1,252 |
+| `filecat` | native | 3.14 | 8,104 | 0.35 | 1,036 |
+| `filecat` | C backend, GCC | 68.71 | 17,048 | 0.97 | 2,288 |
+| `filecat` | C by hand, GCC | 40.82 | 16,544 | 0.97 | 2,160 |
+| `filecat` | C by hand, Clang | 60.20 | 16,584 | 0.97 | 2,160 |
+| `filecopy` | native | 3.09 | 7,720 | 0.48 | 1,036 |
+| `filecopy` | C backend, GCC | 73.59 | 17,144 | 1.11 | 2,288 |
+| `filecopy` | C by hand, GCC | 44.26 | 16,568 | 1.09 | 2,160 |
+| `filecopy` | C by hand, Clang | 62.59 | 16,584 | 1.11 | 2,160 |
+| `load` | native | 3.16 | 7,256 | 53.92 | 1,036 |
+| `load` | C backend, GCC | 63.21 | 16,808 | 54.39 | 2,160 |
+| `load` | C by hand, GCC | 40.78 | 16,368 | 54.84 | 2,160 |
+| `load` | C by hand, Clang | 60.41 | 16,376 | 54.85 | 2,160 |
+
+`load` reads about 20 GB a second from a file in memory whoever made it, since the system does the work. The short runs differ by what a process needs to start: native programs are static and the others are not, which is also most of the difference in size and memory. The peak has a floor of about 400 KiB from the measuring process.
+
 ## System Foundation
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release build with GCC, one machine, one session. Compare within a program only. See [how to reproduce](README.md#programs-with-streams).

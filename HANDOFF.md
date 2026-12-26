@@ -22,8 +22,8 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 * `access_programs` runs the examples and hand-written programs in the interpreter, as C and natively with real files, links, pipes, devices, limits of the process and, for the first two, failures of each call of the system.
 * `forged_access`: 55 functions by hand, of which 43 are wrong and refused, each for the reason written beside it. `witness` tried 2,364,020 changes. It accepted 103,523 as harmless and ran 5,703 of them.
 * `runtime` made 29,334 changes to the bytes of the six runtimes. 745 are another form of the same instruction, 27,381 are noticed and 1,208 are listed with a reason in tests/conformance/excused.c.
-* 82 new defects in tests/defects.cmake, 417 to 498. Two went unnoticed, 467 and 495. Each led to a new test and has to be planted again. The others were noticed by a suite. The older defects in files that this version changed are being planted again and have no result yet.
-* `bench_files` compares the programs with C. Its results are not recorded yet.
+* 82 new defects in tests/defects.cmake, 417 to 498, and the 151 older ones in files that this version changed were planted. Each is noticed by a suite, but for 495, which led to a new case in forged_access.c and has to be planted again. The first runs missed five of the new ones. Each led to a new test: a count cut to 16 bits, creating told as reading, a permission without `--app` after the output, the argument behind the last in generated C, and facts on a stale window in the native generator.
+* Speed, sizes and memory are in benchmarks/results.md. Native runs take less time than the same programs in C, because they start faster, and files are read at the same speed.
 
 Limits:
 

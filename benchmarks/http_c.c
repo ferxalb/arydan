@@ -373,19 +373,30 @@ static int serve(int listener, uint64_t connections, unsigned places) {
     const uint64_t left = soonest > t ? soonest - t : 0;
     const struct timespec wait = {(time_t)(left / 1000000000),
                                   (long)(left % 1000000000)};
+    bool blind = false;
     if (ppoll(asked, 1 + used, soonest == UINT64_MAX ? NULL : &wait, NULL) <
             0 &&
-        errno != EINTR)
-      return 4;
+        errno != EINTR) {
+      if (errno != ENOMEM)
+        return 4;
+      /* No memory to wait for all: a pause, and then a look at each. */
+      struct pollfd one = {.fd = listener, .events = POLLOUT};
+      poll(&one, 1, 10);
+      blind = true;
+      for (unsigned k = 0; k <= used; k++)
+        asked[k].revents = asked[k].events;
+    }
     t = now();
     for (unsigned k = 0; k < used; k++) {
       Place *p = &place[k];
       if (!p->phase)
         continue;
       const int fd = asked[1 + k].fd;
-      if (asked[1 + k].revents ? ready(p, fd, input[k], output[k], t)
-          : t >= p->until      ? late(p, fd, input[k], output[k], t)
-                               : true)
+      bool stays =
+          !asked[1 + k].revents || ready(p, fd, input[k], output[k], t);
+      if (stays && (blind || !asked[1 + k].revents) && t >= p->until)
+        stays = late(p, fd, input[k], output[k], t);
+      if (stays)
         continue;
       close(fd);
       asked[1 + k].fd = -1;

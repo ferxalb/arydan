@@ -158,6 +158,10 @@ static void encode(Bytes *b, const Machine *m) {
     byte(b, 0x48);
     byte(b, m->op == M_FILL ? 0xab : 0xa5);
     return;
+  case M_PUT:
+    memcpy(b->at + b->n, x64_bulk, BULK_BYTES);
+    b->n += BULK_BYTES;
+    return;
   case M_CALL:
     byte(b, 0xe8);
     wide(b, 0, 4);

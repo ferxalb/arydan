@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.10.0 LANGUAGES C)
+project(erydan VERSION 0.11.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -57,7 +57,9 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
   compiler/backend/native/x64/library.c compiler/backend/native/library.c
-  compiler/backend/native/elf.c
+  compiler/backend/native/elf.c compiler/backend/native/image.c
+  compiler/backend/native/x64/bulk.c
+  compiler/backend/check/bulk.c
   compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 # The standard library is Erydan text that the compiler holds as bytes.
@@ -150,6 +152,18 @@ if(BUILD_TESTING)
   target_link_libraries(witness_test PRIVATE once ery)
   target_include_directories(witness_test PRIVATE compiler)
   add_test(NAME witness COMMAND witness_test)
+  add_executable(bulk_test tests/conformance/bulk.c tests/conformance/emulate.c)
+  target_link_libraries(bulk_test PRIVATE once ery)
+  target_include_directories(bulk_test PRIVATE compiler)
+  add_test(NAME bulk COMMAND bulk_test)
+  add_executable(image_test tests/conformance/image.c)
+  target_link_libraries(image_test PRIVATE ery)
+  target_include_directories(image_test PRIVATE compiler)
+  add_test(NAME image COMMAND image_test)
+  add_executable(spared_test tests/conformance/spared.c)
+  target_link_libraries(spared_test PRIVATE once ery)
+  target_include_directories(spared_test PRIVATE compiler)
+  add_test(NAME spared COMMAND spared_test)
   add_executable(forged_test tests/conformance/forged.c)
   target_link_libraries(forged_test PRIVATE ery)
   target_include_directories(forged_test PRIVATE compiler)
@@ -457,8 +471,14 @@ if(BUILD_TESTING)
   if(NOT WIN32)
     # Real sockets of this host, with a client that sends what no program should.
     add_executable(network_client tests/differential/client.c)
+    # And of a host without memory to wait for more than one of them.
+    set(starved "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      add_executable(starved tests/differential/starved.c)
+      set(starved $<TARGET_FILE:starved>)
+    endif()
     add_test(NAME network_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
-      -Dclient=$<TARGET_FILE:network_client> -Droot=${PROJECT_SOURCE_DIR}
+      -Dclient=$<TARGET_FILE:network_client> -Dstarved=${starved} -Droot=${PROJECT_SOURCE_DIR}
       -Dnative=${native} -Ddirect=${direct}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/network.cmake)
     set_tests_properties(network_programs PROPERTIES TIMEOUT 170)

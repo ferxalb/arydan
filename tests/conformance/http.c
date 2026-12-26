@@ -480,6 +480,15 @@ static void responses(void) {
        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"},
       {"204", "", "", "false", "false", "HTTP/1.1 204 No Content\r\n\r\n"},
       {"304", "", "", "false", "false", "HTTP/1.1 304 \r\n\r\n"},
+      /* These two have no body, whatever the caller hands over: a client would
+         take it for the start of the next answer. */
+      {"204", "A: b\\r\\n", "hello", "false", "false",
+       "HTTP/1.1 204 No Content\r\nA: b\r\n\r\n"},
+      {"204", "", "hello", "true", "true",
+       "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"},
+      {"304", "", "hello", "false", "false", "HTTP/1.1 304 \r\n\r\n"},
+      {"304", "", "hello", "false", "true",
+       "HTTP/1.1 304 \r\nConnection: close\r\n\r\n"},
       {"400", "", "", "false", "true",
        "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: "
        "close\r\n\r\n"},

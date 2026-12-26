@@ -64,7 +64,7 @@ static int constant_bytes(unsigned op, unsigned extension, unsigned word,
     return extension > 1 ? 0 : op == 0xf6 ? 1 : z;
   if (op == 0xfe || op == 0xff)
     return extension < 2 || (op == 0xff && extension == 6) ? 0 : -1;
-  if (op == 0x105 || op == 0x10b || op == 0x11f ||
+  if (op == 0x105 || op == 0x10b || op == 0x110 || op == 0x111 || op == 0x11f ||
       (op >= 0x140 && op < 0x150) || (op >= 0x1c8 && op < 0x1d0) ||
       (op >= 0x190 && op < 0x1a0) || op == 0x1af || op == 0x1b6 ||
       op == 0x1b7 || op == 0x1be || op == 0x1bf)
@@ -77,8 +77,8 @@ static bool has_operand(unsigned op) {
   return op == 0x63 || op == 0x69 || op == 0x6b || (op >= 0x80 && op < 0x90) ||
          op == 0xc0 || op == 0xc1 || op == 0xc6 || op == 0xc7 ||
          (op >= 0xd0 && op <= 0xd3) || op == 0xf6 || op == 0xf7 || op == 0xfe ||
-         op == 0xff || (op >= 0x11f && op < 0x150) ||
-         (op >= 0x190 && op < 0x1c8);
+         op == 0xff || op == 0x110 || op == 0x111 ||
+         (op >= 0x11f && op < 0x150) || (op >= 0x190 && op < 0x1c8);
 }
 static void operand(Instruction *i, Bytes *b) {
   unsigned byte = take(b), mode = byte >> 6, low = byte & 7;
@@ -441,6 +441,24 @@ static Ran fill(Emulated *m, const Instruction *i, unsigned bytes) {
   }
   return RAN;
 }
+/* movups, either way. */
+static Ran sixteen(Emulated *m, const Instruction *i) {
+  if (i->wide16 || i->repeat || !m->vector)
+    return UNKNOWN;
+  unsigned char *v = m->vector[i->reg], *p[16], *other = m->vector[i->rm];
+  for (unsigned k = 0; k < 16; k++) {
+    p[k] = i->memory ? m->reach(m->context, address(m, i) + k, i->op & 1)
+                     : &other[k];
+    if (!p[k])
+      return BAD_MEMORY;
+  }
+  for (unsigned k = 0; k < 16; k++)
+    if (i->op & 1)
+      *p[k] = v[k];
+    else
+      v[k] = *p[k];
+  return RAN;
+}
 /* What is behind 0f. */
 static Ran second(Emulated *m, const Instruction *i, unsigned bytes) {
   bool bad = false;
@@ -448,8 +466,8 @@ static Ran second(Emulated *m, const Instruction *i, unsigned bytes) {
   switch (i->op & 0xf0) {
   case 0x00:
     return i->op == 0x105 ? STOP_SYSTEM : STOP_TRAP;
-  case 0x10: /* it does nothing */
-    return RAN;
+  case 0x10: /* 1f does nothing */
+    return i->op == 0x11f ? RAN : sixteen(m, i);
   case 0x40:
     if (!read_operand(m, i, bytes, &a))
       return BAD_MEMORY;

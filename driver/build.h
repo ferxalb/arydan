@@ -13,6 +13,8 @@ typedef enum {
 } Linked;
 /* Through the host linker. Only where one was configured. */
 Linked link_native(const Object *, const char *out);
+/* A program that is complete, as a new file that can run. No tool is needed. */
+bool publish_program(const Object *image, const char *out);
 /* The bytes of a library and its header, both or neither. No tool is needed.
    `root` is the source of the root module. */
 bool publish_library(const Program *, const Source *root,

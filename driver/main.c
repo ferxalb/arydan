@@ -20,6 +20,7 @@ typedef struct {
   char *level;        /* the optimization flag given to the C compiler */
   bool record;        /* print the build record */
   bool direct;        /* machine code instead of C */
+  bool alone;         /* and no linker either */
   const char *target; /* its name, as given */
   Mode mode;
   bool files; /* the application may use files */
@@ -55,6 +56,8 @@ static bool options(int argc, char **argv, int k, Build *b) {
   for (; k < argc; k++) {
     if (!strcmp(argv[k], "--json") && !b->record)
       b->record = true;
+    else if (!strcmp(argv[k], "--no-linker") && b->direct && !b->alone)
+      b->alone = true;
     else if (!strcmp(argv[k], "--app") && b->mode == MODE_RESULT)
       b->mode = MODE_APPLICATION;
     else if (permission(argv[k], &b->files, &b->net))
@@ -170,6 +173,38 @@ static unsigned record_version(const Build *b, unsigned otherwise) {
          : b->mode == MODE_APPLICATION ? 3
                                        : otherwise;
 }
+/* Machine code as a whole program, on any host that has files. */
+static int build_alone(const Program *p, const Build *b,
+                       const Source *sources) {
+#ifdef HOST_CC
+  Error e = {503, {0, 0}, "native target is unknown", 0};
+  const Target *t = find_target(b->target);
+  Object o, image;
+  if (!t || !emit_program(p, t, b->mode, &o, &image, &e))
+    return report(e, sources);
+  const bool done = publish_program(&image, b->out);
+  if (done && b->record) {
+    char object[65], whole[65];
+    sha256_hex(o.bytes, o.size, object);
+    sha256_hex(image.bytes, image.size, whole);
+    printf(
+        "{\"backend\":\"native\",\"image\":{\"bytes\":%zu,\"sha256\":"
+        "\"%s\"},\"kind\":\"build\",%s\"object\":{\"bytes\":%zu,"
+        "\"sha256\":\"%s\"},\"ok\":true,%s\"target\":\"%s\",\"version\":7}\n",
+        image.size, whole, application(b), o.size, object, permissions(b),
+        t->name);
+  }
+  free_object(&o);
+  free_object(&image);
+  if (done)
+    return 0;
+  e = (Error){501, {0, 0}, "native build failed or destination exists", 0};
+#else
+  (void)p, (void)b;
+  Error e = {502, {0, 0}, "native driver unsupported on this host", 0};
+#endif
+  return report(e, sources);
+}
 /* Machine code, linked for this host. Nothing exists at the output unless every
    step and check succeeded. */
 static int build_direct(const Program *p, const Build *b,
@@ -253,7 +288,7 @@ static int execute(const Program *p, const char *cmd, const Request *r,
         (Error){17, {0, 0}, "program needs permission for the network", 0},
         sources);
   if (b->out && b->direct)
-    return build_direct(p, b, sources);
+    return b->alone ? build_alone(p, b, sources) : build_direct(p, b, sources);
   if (b->out) {
 #ifdef HOST_CC
     if (native(p, b->mode, b->out, b->level)) {
@@ -311,7 +346,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.10.0");
+    puts("erydan 0.11.0");
     return 0;
   }
   Request how;

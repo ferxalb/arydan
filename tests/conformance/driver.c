@@ -228,6 +228,39 @@ static void direct(const Program *p) {
   free_object(&o);
 }
 #endif
+/* A program that needs no linker is a new file too, or no file at all. */
+static void whole(const Program *p) {
+  Object o, image;
+  Error e;
+  REQUIRE(emit_program(p, find_target("x86_64-linux"), MODE_RESULT, &o, &image,
+                       &e));
+  unlink("driver-output");
+  REQUIRE(publish_program(&image, "driver-output") && scratch() == 0);
+  struct stat is;
+  REQUIRE(!stat("driver-output", &is) && is.st_nlink == 1 &&
+          is.st_size == (off_t)image.size && !access("driver-output", X_OK));
+  REQUIRE(!publish_program(&image, "driver-output") && scratch() == 0);
+#if WRAPS_WRITE
+  shortest = 1;
+  unsigned failed = 0;
+  for (int k = 1;; k += k < 8 ? 1 : 61) {
+    until_failure = k;
+    unlink("driver-output");
+    const bool done = publish_program(&image, "driver-output");
+    REQUIRE(done == (until_failure != 0));
+    REQUIRE((access("driver-output", F_OK) == 0) == done && scratch() == 0);
+    if (done)
+      break;
+    failed++;
+  }
+  REQUIRE(failed > 10);
+  until_failure = shortest = 0;
+#endif
+  unlink("driver-output");
+  REQUIRE(!publish_program(&image, "no-such-directory/output"));
+  free_object(&o);
+  free_object(&image);
+}
 int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "-std=c17"))
     return compiler(argv[2]);
@@ -260,6 +293,7 @@ int main(int argc, char **argv) {
   REQUIRE(f && fgets(got, sizeof got, f) && !fclose(f));
   REQUIRE(!strcmp(got, "kept"));
   REQUIRE(!unlink("driver-output"));
+  whole(p);
 #ifdef HOST_LD
   direct(p);
 #endif

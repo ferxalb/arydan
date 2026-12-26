@@ -1,4 +1,4 @@
-# EryIR 11
+# EryIR 12
 
 A program is a module table, a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each table in order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.
 
@@ -119,6 +119,14 @@ NET_LISTEN, NET_CONNECT, NET_WAIT, NET_ACCEPT, NET_RECEIVE and NET_CLOSE are wri
 
 They came with EryIR 11. Operations, types and their numbers of EryIR 10 are unchanged, and a program without these ten is the same in both.
 
+### Bulk bytes
+
+PUT_BYTES takes a PARAM that is a `LOAN` of `u8`, a place `u64`, and another PARAM of the same function that is a `VIEW` or `LOAN` of `u8`, and gives a `bool`. If the place is at most the length of the first and all elements of the second fit from there to its end, it writes them there and gives true. Otherwise it writes nothing and gives false. The question is asked without a sum that could wrap, so every place has an answer. An empty slice fits at each place up to the length.
+
+It never traps and reaches no host. It is a write to the origin of its first operand like SET, whatever it gives. The two slices share no element, since each call shows that of an exclusive slice and every other argument, and the operands are not the same PARAM. The interpreter takes a unit of its budget for it and, if the bytes fit, one for each 8 of them, rounded up, before it writes any.
+
+It came with EryIR 12. Operations, types and their numbers of EryIR 11 are unchanged, and a program without it is the same in both. Only the library can name it, as `bulk_put`, for [`text::put`](../language/text.md) and the answers of `std::http`.
+
 * **Terminators.** JUMP target. BRANCH condition, true target, false target. RETURN value, which is 0 in a function that returns `UNIT`. A function records its result type and, for `HEAP`, the element type.
 
 A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or a `LOAN` parameter of its own, shared for the call. It passes a `LOAN` to the second. It passes an owner of the same type to the third, whose register then owns nothing. The element types are equal in every case. Immutable bindings alias registers without copies. `let mut` uses a slot. A field store is LOAD, a FIELD per outer level, an INSERT per level and STORE. `&&` and `||` lower to a BRANCH around the right operand with the result in a private slot. There are no block parameters. A `region` block is a REGION_ENTER and REGION_EXIT pair in the ordinary block graph, and a RETURN inside regions is preceded by their exits, innermost first. Every release of an owned buffer is a DROP or part of a REPLACE in the block graph, so an emitter or interpreter decides nothing about lifetimes. An assignment to an owner is a DROP of what it still owns and a REFILL. An assignment to a field of one is a single REPLACE, however deep the field, since the struct stays in its register.
@@ -147,6 +155,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * element types are integers or `bool`, and INDEX, SET, SLICE, BORROW, COPY, MOVE, REFILL, CALL, PARAM and RETURN agree on them;
 * registers and slots named belong to the same function, and a storage operand precedes its use in instruction order;
 * SET and BORROW name writable storage, LEN, INDEX and SLICE readable storage, COPY reads a fixed array and the extents of all ARRAY and COPY instructions sum to at most 4,096;
+* PUT_BYTES names two different earlier PARAMs of its function with elements `u8`, the first a `LOAN`, and a `u64` between them, gives `bool` and states nothing else;
 * READ_IN, WRITE_OUT and WRITE_ERR name an earlier PARAM of their function, a `LOAN` for the first and a `VIEW` or `LOAN` for the others, with elements `u8`, and state nothing else;
 * ARG_GET, READ_FILE and CREATE_FILE name earlier PARAMs of their function in the same way, a `LOAN` for what is written, the index of ARG_GET is an earlier `u64`, the two of READ_FILE are not the same PARAM, and all four state no element type and no target;
 * CLOCK has no operand. The other operations on sockets name an earlier `u64` where one stands above and earlier PARAMs with elements `u8`, a `LOAN` where one is asked for. The two of NET_ACCEPT and NET_RECEIVE are not the same PARAM. All give a `u64` and state no element type and no target. That two different parameters are separate when one is a `LOAN` is the rule for every CALL below;

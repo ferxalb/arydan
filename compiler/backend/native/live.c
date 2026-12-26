@@ -435,6 +435,8 @@ static void spoken(Work *w, bool marked) {
             speak(w, slot_of(w, i) + n, b, marked);
         continue;
       }
+      if (i->op == CALL) /* it reads nothing that is left out */
+        continue;
       if (!w->omit[k - f->first] && !divided_before(w, k) &&
           w->role[value_of(w, k)] != ROLE_ALIAS)
         continue;

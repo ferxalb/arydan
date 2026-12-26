@@ -337,6 +337,38 @@ static void forged(void) {
   t.nexported--;
   REQUIRE(!witness_exports(&t));
   t = r.t;
+  /* A text whose entries lie outside of it is refused before a byte of one is
+     read. The text ends where its allocation does, so a sanitizer sees any
+     other order. */
+  {
+    unsigned char *copy = malloc(r.t.size);
+    REQUIRE(copy);
+    memcpy(copy, r.t.text, r.t.size);
+    t = r.t;
+    t.text = copy;
+    REQUIRE(witness_object(&t, o.bytes, o.size));
+    static const uint32_t far[] = {0, 1, 16, 4096, 1u << 30, UINT32_MAX - 15};
+    for (uint32_t k = 0; k < t.nexported; k++) {
+      const uint32_t start = r.start[t.nf + k], end = r.end[t.nf + k];
+      for (unsigned x = 0; x < sizeof far / sizeof *far; x++) {
+        /* The entry of the runtime lies as far out, or the check of an entry
+           against it would hide the one against the text. */
+        t.entry = UINT32_MAX;
+        r.start[t.nf + k] =
+            far[x] > UINT32_MAX - t.size ? far[x] : t.size + far[x];
+        r.end[t.nf + k] = UINT32_MAX;
+        REQUIRE(!witness_exports(&t) && !witness_object(&t, o.bytes, o.size));
+        t.entry = r.t.entry;
+        REQUIRE(!witness_exports(&t) && !witness_object(&t, o.bytes, o.size));
+      }
+      r.start[t.nf + k] = start;
+      r.end[t.nf + k] = end;
+    }
+    t.entry = t.size + 1;
+    REQUIRE(!witness_exports(&t) && !witness_object(&t, o.bytes, o.size));
+    free(copy);
+    t = r.t;
+  }
   for (uint32_t k = 0; k < t.nexported; k++) {
     const uint32_t is = r.exported[k];
     for (uint32_t f = 0; f < t.nf; f++) {

@@ -217,10 +217,18 @@ static void host(Selection *s, const Inst *i, unsigned at) {
   if (located(s->w, value_of(s->w, at)))
     move(s, target(s, value_of(s->w, at)), reg(RAX));
 }
-/* The same for arguments, files and sockets, with every value of the operands
-   in the registers of a call. */
+/* Every value of the operands in the registers of a call. */
+static void hand_over(Selection *s, const Inst *i) {
+  static const unsigned char to[] = {RDI, RSI, RDX, RCX, R8};
+  Moves m = {.s = s};
+  unsigned word = 0;
+  for (unsigned n = 0; n < i->n; n++)
+    for (unsigned k = 0; k < parts_of(s->w, s->p->ins[i->arg[n]].type); k++)
+      x64_together(&m, reg(to[word++]), part(s, i->arg[n], k));
+  x64_finish(&m);
+}
+/* The same for arguments, files and sockets. */
 static void access(Selection *s, const Inst *i, unsigned at) {
-  static const unsigned char to[] = {RDI, RSI, RDX, RCX};
   static const unsigned char routine[] = {
       [ARG_COUNT - ARG_COUNT] = ROUTINE_COUNT,
       [ARG_GET - ARG_COUNT] = ROUTINE_ARGUMENT,
@@ -237,15 +245,17 @@ static void access(Selection *s, const Inst *i, unsigned at) {
       [NET_SEND - ARG_COUNT] = ROUTINE_SEND,
       [NET_CLOSE - ARG_COUNT] = ROUTINE_CLOSE};
   const Work *w = s->w;
-  Moves m = {.s = s};
-  unsigned word = 0;
-  for (unsigned n = 0; n < i->n; n++)
-    for (unsigned k = 0; k < parts_of(w, s->p->ins[i->arg[n]].type); k++)
-      x64_together(&m, reg(to[word++]), part(s, i->arg[n], k));
-  x64_finish(&m);
+  hand_over(s, i);
   x64_routine(s, routine[i->op - ARG_COUNT]);
   if (located(w, value_of(w, at)))
     move(s, target(s, value_of(w, at)), reg(RAX));
+}
+/* A copy of bytes, which is one fixed piece of code: see bulk.c. */
+static void copy_bytes(Selection *s, const Inst *i, unsigned at) {
+  hand_over(s, i);
+  one(s, M_PUT, reg(RAX));
+  if (located(s->w, value_of(s->w, at)))
+    move(s, target(s, value_of(s->w, at)), reg(RAX));
 }
 /* Buffers go in the reverse of the order in which they are declared. */
 static void drop(Selection *s, unsigned r, unsigned first, unsigned count) {
@@ -311,6 +321,9 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
   case NET_SEND:
   case NET_CLOSE:
     access(s, i, at);
+    return true;
+  case PUT_BYTES:
+    copy_bytes(s, i, at);
     return true;
   case ARRAY:
   case COPY:
@@ -445,6 +458,8 @@ uint32_t x64_most(const Selection *s, const Inst *i) {
   case REPLACE:
     n = 2 * parts_of(w, s->p->ins[i->arg[0]].type);
     break;
+  case PUT_BYTES: /* counted as if its bytes were short instructions */
+    return EACH + BULK_BYTES / 8;
   default:
     return EACH;
   }

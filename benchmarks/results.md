@@ -1,5 +1,69 @@
 # Recorded results
 
+## Native Performance Core
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release builds with GCC, one machine, one session, the versions taking turns. The host is slower than that of the section below, so compare within this one only. See [how to reproduce](README.md#a-server). The C is `http_c.c` at `-O2`.
+
+Instructions outside the system for one request of `/health` over one connection, 2,000 requests with the start of the server in them, counted by an instruction-level simulator:
+
+| Made by | instructions |
+| --- | --- |
+| native, 0.10.0 | 7,436 |
+| native, 0.11.0 | 4,948 |
+| C backend, GCC | 2,717 |
+| C by hand, GCC | 2,173 |
+| C by hand, Clang | 2,158 |
+
+Of the 2,480 that are gone, 1,500 are bytes of answers and calls that gave a constant, which any program gains that uses `http::respond` or names constants by functions. The other 980 are examples/system/server.ery itself, which no longer searches all its places in each turn. The largest part left, 640, is the routine for a wait, which looks at all 64 sockets.
+
+`bench_http`, medians over loopback. The server has one processor. Delays are in microseconds, and CPU is that of the server for one request, the system's part included.
+
+| Load, rounds of 2 seconds | Made by | requests/s | p50 | p99 | p99.9 | CPU, us | peak, KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 63 connections, at once, 15 | native, 0.10.0 | 80,883 | 766 | 1,188 | 1,507 | 12.36 | 340 |
+| | native, 0.11.0 | 82,851 | 741 | 1,311 | 1,589 | 12.06 | 336 |
+| | C by hand, GCC | 85,856 | 725 | 1,327 | 1,491 | 11.64 | 2,012 |
+| 16 connections, at once, 15 | native, 0.10.0 | 86,164 | 170 | 369 | 391 | 11.60 | 128 |
+| | native, 0.11.0 | 96,074 | 160 | 342 | 371 | 10.42 | 124 |
+| | C by hand, GCC | 108,870 | 135 | 297 | 332 | 9.20 | 1,804 |
+| 63 connections, at once, 5 | native, 0.10.0 | 76,236 | 819 | 905 | 1,638 | 13.11 | 340 |
+| | native, 0.11.0 | 79,981 | 762 | 1,425 | 1,638 | 12.50 | 336 |
+| | C backend, GCC | 79,585 | 750 | 1,466 | 1,565 | 12.56 | 1,712 |
+| | C by hand, GCC | 84,296 | 733 | 1,303 | 1,516 | 11.86 | 2,008 |
+| | C by hand, Clang | 86,468 | 717 | 1,425 | 1,499 | 11.56 | 2,024 |
+| 16 connections, at once, 5 | native, 0.10.0 | 96,559 | 153 | 322 | 363 | 10.37 | 128 |
+| | native, 0.11.0 | 94,778 | 140 | 311 | 350 | 10.56 | 124 |
+| | C backend, GCC | 93,360 | 144 | 309 | 332 | 10.73 | 1,524 |
+| | C by hand, GCC | 85,795 | 167 | 352 | 377 | 11.65 | 1,804 |
+| | C by hand, Clang | 88,942 | 164 | 348 | 420 | 11.24 | 1,800 |
+| 63 connections, 40,000 a second, 5 | native, 0.10.0 | 40,000 | 21.6 | 54.0 | 877 | 14.33 | 340 |
+| | native, 0.11.0 | 40,000 | 21.0 | 52.2 | 860 | 14.01 | 336 |
+| | C backend, GCC | 40,000 | 20.9 | 53.0 | 893 | 13.41 | 1,712 |
+| | C by hand, GCC | 40,000 | 20.7 | 53.5 | 938 | 13.37 | 2,012 |
+| | C by hand, Clang | 40,000 | 20.9 | 52.0 | 926 | 13.21 | 2,012 |
+
+The system does most of the work, so a third fewer instructions are 2 and 5% more requests with 63 connections in two runs. In a third, two files with the same machine code differed by 5%, so this gain is not shown to be more than noise. With 16 the runs contradict each other: in the longer one the new version is 12% ahead of the old and 12% behind C, in the shorter one 2% behind the old and 10% ahead of C. Nothing can be said of that load but that all are close. With 63 connections native code is 3 to 5% behind C by hand from GCC in each run, and 8% behind that from Clang. The p99 of 0.11.0 with 63 connections at once is above that of 0.10.0 in both runs. In the third run it was 1,212 and 934 for the same machine code, so it varies by much, and whether it is worse is open. The p99.9 are within what varies between runs. No server grew in memory.
+
+Time of a build, medians, the ways taking turns:
+
+| Program | 0.10.0 | 0.11.0 | 0.11.0, `--no-linker` |
+| --- | --- | --- | --- |
+| examples/primes.ery, ms | 3.59 | 3.79 | 1.62 |
+| examples/system/server.ery, ms | 8.17 | 8.09 | 5.28 |
+| 95,881 lines in 127 modules, ms | 227 | 231 | 214 |
+| peak for the last, KiB | 60,660 | 61,212 | 61,208 |
+
+| File of the server | bytes |
+| --- | --- |
+| native, 0.10.0 | 37,728 |
+| native, 0.11.0 | 36,528 |
+| native, 0.11.0, `--no-linker`, without symbols | 32,768 |
+| C backend, GCC | 38,376 |
+| C by hand, GCC | 21,376 |
+| C by hand, Clang | 21,520 |
+
+`bench_scale` with `native`: the stages up to the object take 12 ms for 9,597 lines and 133 ms for 95,881, of which the witness has 52 and all that finds facts, orders and lives 39. That is why code is still made by one thread: see HANDOFF.md.
+
 ## Native Interop and Network Core
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release build with GCC, one machine, one session. See [how to reproduce](README.md#a-server). The C is `http_c.c` at `-O2`.

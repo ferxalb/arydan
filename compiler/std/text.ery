@@ -57,3 +57,7 @@ pub fn format_u64(value: u64, buffer: mut u8[]) {
     }
     Digits { count: count, status: Status::Ok }
 }
+
+pub fn put(buffer: mut u8[], at: u64, bytes: u8[]) {
+    bulk_put(buffer, at, bytes)
+}

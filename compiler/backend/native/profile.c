@@ -71,6 +71,7 @@ static bool operation(const Inst *i) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
+  case PUT_BYTES:
     return true;
   default:
     return false;

@@ -188,6 +188,16 @@ void helpers(FILE *out) {
         "}\n",
         out);
 }
+/* All bytes or none. An address of no bytes never reaches memcpy. */
+void bulk(FILE *out) {
+  fputs("static uint64_t ery_put(void *to,uint64_t have,uint64_t at,const void "
+        "*from,uint64_t n){\n"
+        "if(at>have||n>have-at)return 0;\n"
+        "if(n)memcpy((unsigned char *)to+at,from,(size_t)n);\n"
+        "return 1;\n"
+        "}\n",
+        out);
+}
 /* One transfer each, as compiler/ir/internal.h states it. An interrupted call
    is repeated, and no error number goes further than this. */
 void streams(FILE *out, bool reads, bool writes) {

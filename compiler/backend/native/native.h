@@ -133,9 +133,29 @@ Words words_of(const Work *, const Function *callee);
 static inline bool plain(unsigned op) {
   return op <= NOT || (op >= BAND && op <= ALIGN_OF);
 }
+/* The instruction whose constant is all that a call can give, or NULL: its
+   function takes nothing, has no slot and no more than that instruction and the
+   return of it. A call like that needs no code, as long as anything may be left
+   out. */
+static inline const Inst *constant_call(const Work *w, const Inst *i) {
+  if (i->op != CALL || i->n || w->every_check)
+    return NULL;
+  const Function *g = &w->p->f[i->target];
+  const Block *b = &w->p->blocks[g->block];
+  const Inst *only = &w->p->ins[g->first];
+  bool gives = !g->arity && g->slot == g->slot_end &&
+               g->block_end - g->block == 1 && g->end - g->first == 1 &&
+               b->term == RETURN && b->value == g->first && g->returns != UNIT;
+  return gives && (only->op == CONSTANT || only->op == SIZE_OF ||
+                   only->op == ALIGN_OF)
+             ? only
+             : NULL;
+}
 /* The constant that a scalar register is, wherever it is defined. */
 static inline bool constant_value(const Work *w, unsigned reg, uint64_t *v) {
   const Inst *i = &w->p->ins[reg];
+  if (i->op == CALL && !(i = constant_call(w, i)))
+    return false;
   if (i->op == CONSTANT)
     *v = i->value;
   else if (i->op == SIZE_OF)
@@ -219,6 +239,8 @@ bool x64_export(Code *, const IR *, uint32_t function);
 bool x64_library_runtime(Code *, uint32_t *entry, uint32_t routine[ROUTINES]);
 /* elf.c */
 bool write_elf(const Text *, unsigned char **out, size_t *size);
+/* image.c. Only for a process. */
+bool write_image(const Text *, unsigned char **out, size_t *size);
 
 /* The stages of emit_native, for measurements. `begin` is called as each one
    starts, and with STAGES at the end. */

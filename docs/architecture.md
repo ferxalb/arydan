@@ -29,7 +29,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | compiler/backend/x64.c | register selection for a leaf | backend | one call of `emit_x64_body` | `emit_x64_body` |
 | compiler/backend/native | the targets; places, frames and machine instructions of one function (`Work`, `Selection`); text, links and object of a program (`Code`, `Object`) | native backend. The object is the caller's once it is returned | one function, one call of `emit_native`; the object until `free_object` | native.h, `emit_native`, `find_target` |
 | compiler/backend/native/x64 | the convention, encodings and the runtimes of x86-64 | its files | as above | x64.h, build.h, and the functions that native.h declares for it |
-| compiler/backend/check | terms, machine state, the model of memory and the verdict on code, object and image (`Witness`) | witness | one call of `emit_native` or `matches_object` | check.h |
+| compiler/backend/check | terms, machine state, the model of memory and the verdict on code, object and image (`Witness`) | witness | one call of `emit_native`, `emit_program` or `matches_object` | check.h |
 | a library for C | nothing. The state of a call lies in the frame of its entry, and exports and header are computed from EryIR | nobody | one call | `emit_library`, `emit_header` in include/erydan/ery.h |
 | runtime of a native program | the arena, records, counters and mappings | its own routines, which the entry and generated code call | from the first buffer to the end of the process | the [contracts](internals/native.md#contracts) |
 
@@ -47,9 +47,10 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | the type of a value | the solver while the file is read, then `Inst.type` and `Inst.elem` | open types are never seen outside the frontend |
 | size, offset, place of a member or buffer | `layout.c`, computed from the type table | each stage computes its own `Layout` and stores none in EryIR |
 | whether a struct owns something | the fields of its declaration | asked through `is_owner` |
+| what a copy of many bytes does | the contract of PUT_BYTES in ir.md | the interpreter and emitted C use `memcpy` after the check. native/x64/bulk.c and check/bulk.c each have the bytes of native code, and no register or length in them varies |
 | who owns a buffer at a point | the instructions that make, move and drop it | the parser tracks it to place them, the validator proves it, the engines carry it out, the witness follows it in native code |
 | that two loans are separate | the instructions that compute their bounds | proven by the parser, the validator and the witness, recorded nowhere |
-| which checks and reads native code leaves out | the claim that native/carry.c fills while a function is made | the witness shows each again and refuses it otherwise |
+| which checks, reads and calls native code leaves out | the claim that native/carry.c fills while a function is made | the witness shows each again and refuses it otherwise |
 | which value lies in which register | the allocator's table while a function is made | the witness takes it as a claim and checks each use of it against the bytes |
 | how many values a type has and where a part lies | `layout.c` counts leaves and buffers | native/parts.c numbers them for the generator, check/parts.c for the witness, each from the type table |
 | which streams, arguments and files a program can reach | the operations for them in EryIR | `uses_streams`, `uses_effect` and those that ask what `main` reaches look for them. The witness looks for itself before it accepts a runtime. Nothing records it |

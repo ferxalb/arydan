@@ -417,8 +417,9 @@ bool claimed_facts(Witness *w) {
   const Claim *c = w->c;
   uint32_t n = w->f->end - w->f->first;
   w->learned = c->nfacts != 0;
+  /* A call that is left out needs no reason but its function. */
   for (uint32_t k = 0; c->omit && k < n && !w->learned; k++)
-    w->learned = c->omit[k];
+    w->learned = c->omit[k] & ~OMIT_CALL;
   for (uint32_t k = 0; k < c->nfacts; k++) {
     const Fact *f = &c->facts[k];
     bool values = (f->b < c->values || f->b == NO_VALUE) &&
@@ -465,7 +466,7 @@ static bool must_learn(const Witness *w, uint32_t block) {
   if (!w->learned)
     return false;
   for (unsigned k = b->first; c->omit && k < b->end; k++)
-    if (c->omit[k - w->f->first])
+    if (c->omit[k - w->f->first] & ~OMIT_CALL)
       return true;
   return (b->term != RETURN && has_facts(c, b->to - w->f->block)) ||
          (b->term == BRANCH && has_facts(c, b->other - w->f->block));

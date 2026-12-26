@@ -1,3 +1,57 @@
+# Native Performance Core · 2026-12-26
+
+Version 0.11.0, on top of `3318f1f`. Decisions are in docs/adr/027-bulk-bytes.md and 028-direct-executable.md, the contracts in docs/internals/ir.md, docs/internals/native.md and docs/language/text.md, and what they do not protect from in docs/security-model.md. Where older sections below disagree with this one, they describe earlier versions.
+
+Repaired, each from a test that failed without its repair, and each with a planted defect:
+
+* **`witness_object` read a library's entry out of bounds** when the entry lay past the text. compiler/backend/check/library.c compares it first. Test: `library`.
+* **`http::respond` wrote a body for 204 and 304.** It writes none now. Test: `http`.
+* **server.ery ended with 4 when the system had no memory for a wait.** It pauses and goes on without the wait, looking at every place in turn. benchmarks/http_c.c does the same. Test: `network_programs`, where tests/differential/starved.c refuses the calls of the system.
+
+Implemented:
+
+* **PUT_BYTES, EryIR 12**, puts the bytes of one parameter into another or none if they do not fit. It never traps. `text::put` and `std::http` use it. Native code copies 16 bytes at a time with one sequence of 141 bytes, which the witness knows only as a whole. Both operands have to be parameters, so the rule for loans of a call shows that they are apart.
+* **Calls that give a constant are left out** if the function takes nothing and has no instruction but its constant. The witness looks at that function itself.
+* **`--no-linker`** writes the ELF64 executable for Linux x86_64 without a tool. The witness checks the file as the linker's is checked and knows every byte of it. Without the option nothing about a build changed. Objects and libraries are as before.
+* **server.ery** no longer searches all its places in each turn.
+* **Schema** build 7, for `--no-linker`. No published version changed.
+* **`emit_program`** in include/erydan/ery.h gives the object and the executable at once.
+
+Measured, and what was decided by it. Numbers are in benchmarks/results.md:
+
+* A request of server.ery costs 4,948 instructions outside the system, 7,436 before. The goal was fewer than 5,000. The same in C by hand costs 2,170, so more than twice as many are left, and 640 of them are the routine for a wait, which looks at all 64 sockets.
+* That was 2 and 5% more requests with 63 connections in two runs, as the system does most of the work. Two copies of the same machine code differed by 5% in a third, so the gain is not shown to be more than noise. The p99 with that load was higher than that of 0.10.0 in both runs, 1,311 to 1,188 and 1,425 to 905 microseconds. Whether that is noise is open. Native code is 3 to 5% behind C by hand from GCC there, and 8% behind that from Clang. With 16 connections two runs contradict each other, and no order can be given.
+* `rep movsb` was not taken. It is ahead only from about 4 KB on. Words of 8 bytes are never ahead of SSE2 by more than the noise.
+* **Code is still made by one thread.** All stages up to the object take 12 ms for 9,597 lines and 133 ms for 95,881, and the server's build is 5 ms without a linker. Threads would save at most a few milliseconds for the programs that exist, and would need an arena, working memory and a witness for each. So artifacts for several counts of workers were not compared: there is one.
+
+File size review: interpreter/eval.c has 740 lines, 727 before, for the new operation. tests/conformance/emulate.c has 710, 692 before, and one subject, a processor for tests. No new file passes 700, and none 1,000.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* **All 74 suites pass in three of four builds, and 73 in the fourth**: GCC, Release and Debug with ASan and UBSan, and Clang, Release. In the run of Clang's sanitizers `witness` was ended by its limit of 170 seconds, and passed afterwards alone in 130. With GCC `cmake -P tooling/gates.cmake` ran from start to end without a failure. With Clang the same builds and suites ran by the commands of that script and not by the script. That host needs 135 to 150 seconds for `witness` alone with version 0.10.0 too, and this version took 6 to 14% longer than it side by side. The limit was not changed. It has no room left there.
+* Programs that use neither `std::http`, `text::put` nor a function for a constant are what they were: of 390 builds of the sources of 0.10.0, native and through C, 346 give the same executable byte for byte, 30 are refused with the same message, and 14 of parts.ery, number.ery, args.ery and server.ery differ. The four examples were measured only as a server.
+* `bulk` follows the bytes of the copy in an emulation for 79,092 combinations of length, room and place, up to 4,096 bytes, and runs them on the host beside pages that may not be touched. It offers 36,117 false claims and changed bytes, every other value of each of the 141 bytes among them, and each is refused for the reason beside it.
+* `image` changes the file of `--no-linker` in each bit and each field, and cuts it. Everything is refused. `direct` and `network_programs` build and run their programs also without a linker.
+* `spared` has functions that are nearly constant, and claims that leave out a call of them.
+* 50 new defects in tests/defects.cmake, 534 to 583, are each noticed by a suite. So are the three older ones whose text had changed, 388, 389 and 507. The first runs missed fourteen. Thirteen led to a new test or a sharper defect, and one was taken out: that the generator asks for the check of an executable can be noticed by no test, as its writer makes none that is wrong. The other 531 older defects were checked to still name text in the sources and were not run again.
+* Five minutes at full load with 63 connections, made without a linker: 25.6 million answers, each right, a peak of 336 KiB and no growth.
+
+Limits, beside those of 0.10.0:
+
+* A copy inside of one buffer, and a loop over bytes in a program, stay loops.
+* 141 bytes of code for each place that copies.
+* A file made with `--no-linker` has no symbols and no sections.
+* A server without memory for a wait pauses for up to 10 ms in each turn, and all places are looked at in each turn until a wait succeeds.
+
+Open proof obligations, beside those of 0.10.0:
+
+* That the 141 bytes do what PUT_BYTES says is trusted by contract. The witness compares them and does not follow them. `bulk` follows them in an emulation of a processor, which is a test and no proof.
+* That the kernel loads the file of `--no-linker` as its headers say. `direct` runs every program so, on one system.
+
+Not run: macOS. No such host was there, so nothing of this version or of 0.10.0's last repair for it has been built on one. The longer campaigns of tooling/exhaustive.cmake were not run either.
+
+Next: the macOS jobs. Then the p99 with 63 connections, in more and longer runs on a quiet host. Then the routine for a wait, which is the largest part of a request that is left, and whose change means new runtimes and new digests. A decision whether servers need more than 63 connections belongs to it.
+
 # Native Interop and Network Core · 2026-12-26
 
 Version 0.10.0, on top of `7cc6d6a`. Decisions are in docs/adr/025-sockets.md and 026-c-libraries.md, the contracts in docs/language/network.md, docs/language/library.md, docs/internals/ir.md and docs/internals/native.md, and what they do not protect from in docs/security-model.md. Where older sections below disagree with this one, they describe earlier versions.
@@ -49,7 +103,7 @@ Open proof obligations, beside those of 0.9.1:
 
 Hosted CI on `1bd69fc`: Ubuntu 24 x86_64 passed, Release and sanitizers, all 71 suites in each. On macOS 15 arm64 both jobs got no host in two attempts and never started. The only one that did start, sanitizers on `ab42777`, stopped at tests/differential/client.c, whose strict POSIX names hid two constants there. `1bd69fc` asks for the names of the system, and no macOS host has built it yet. So no test of this version has run on macOS. What to look at first there is a second `connect` after a refusal, which tests/fixtures/system/loopback.ery asks for. The jobs of the last commit are the record of what passed.
 
-A review of the code after `1bd69fc`, by reading the entries of libraries, the witness, the runtime with sockets, the interpreter, the C backend, the validator's rules, `std::net`, `std::http` and the server, found this. It was done by the same author as the change and is no independent audit. Nothing of it is repaired:
+A review of the code after `1bd69fc`, by reading the entries of libraries, the witness, the runtime with sockets, the interpreter, the C backend, the validator's rules, `std::net`, `std::http` and the server, found this. It was done by the same author as the change and is no independent audit. All three are repaired in version 0.11.0, see above:
 
 * **`http::respond` writes the body for 204 and 304**, which have none, and rightly no `Content-Length`. On a connection that stays open the client takes those bytes for the start of the next answer. Seen with a program. server.ery sends neither code. Until it is repaired, give those codes an empty body.
 * **`witness_object` reads the entries of a library before it knows that they lie in the text.** `witness_exports` compares `end` with `entry`, and only the loop after it compares `entry` with `size`. A `Text` whose entry lies past its text is read out of bounds, seen with AddressSanitizer on a forged one. The generator makes none, so no source is known to lead there, but the witness must not rely on that. `entry <= size` belongs before the call, with a forged case in tests/conformance/library.c.

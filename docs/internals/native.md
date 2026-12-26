@@ -1,10 +1,10 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md), [ADR 024](../adr/024-arguments-and-files.md), [ADR 025](../adr/025-sockets.md) and [ADR 026](../adr/026-c-libraries.md) record the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it, or `emit_program` makes [one without](#without-a-linker). No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md), [ADR 024](../adr/024-arguments-and-files.md), [ADR 025](../adr/025-sockets.md), [ADR 026](../adr/026-c-libraries.md), [ADR 027](../adr/027-bulk-bytes.md) and [ADR 028](../adr/028-direct-executable.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
-erydan build FILE --backend native --target x86_64-linux [--app] --out PROGRAM [--json]
-erydan build FILE --native [--app] --out PROGRAM [--json]
+erydan build FILE --backend native --target x86_64-linux [--app] --out PROGRAM [--no-linker] [--json]
+erydan build FILE --native [--app] --out PROGRAM [--no-linker] [--json]
 erydan build FILE --native (--library | --object) --out OUT --header HEADER [--json]
 ```
 
@@ -12,7 +12,7 @@ erydan build FILE --native (--library | --object) --out OUT --header HEADER [--j
 
 ## Coverage
 
-Every operation of EryIR 11 on every type that validation lets it have:
+Every operation of EryIR 12 on every type that validation lets it have:
 
 | Group | Operations |
 | --- | --- |
@@ -24,6 +24,7 @@ Every operation of EryIR 11 on every type that validation lets it have:
 | streams | READ_IN, WRITE_OUT, WRITE_ERR |
 | arguments, files | ARG_COUNT, ARG_GET, READ_FILE, CREATE_FILE |
 | sockets, clock | CLOCK, NET_LISTEN, NET_CONNECT, NET_WAIT, NET_READABLE, NET_WRITABLE, NET_ACCEPT, NET_RECEIVE, NET_SEND, NET_CLOSE |
+| bulk bytes | PUT_BYTES |
 
 Terminators are JUMP, BRANCH and RETURN. Types are all integer widths, `bool`, enums, structs, owning structs, views, loans, region buffers, owned buffers and fixed arrays, as parameters and results wherever EryIR allows them, in one module or across modules, and in instances of generic functions.
 
@@ -38,14 +39,15 @@ The list in native/profile.c is written out. An operation or type that a later E
 | liveness | native/live.c | one function | which values need a place, their intervals, what lives across blocks |
 | facts | native/orders.c, facts.c, carry.c | one function | which checks, reads and divisions the code can do without, and what holds at each block for that |
 | allocation | native/allocate.c | intervals | a register or a frame word for each value, an area for each array, and the frame |
-| selection | native/x64/select.c, call.c, storage.c | EryIR with places | machine instructions with final operands |
+| selection | native/x64/select.c, call.c, storage.c, bulk.c | EryIR with places | machine instructions with final operands |
 | encoding | native/x64/encode.c | machine instructions | bytes, and links for calls |
-| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
+| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, bulk.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
 | runtime | native/x64/runtime.c, memory.c, host.c, access.c, network.c | | the entry, the trap routine, for programs that allocate the buffers, for those with streams the transfers, and for others arguments, files and sockets |
 | library | native/library.c, native/x64/library.c, check/library.c | a program without operations on the host | what it exports, the header, the entries for C and their runtime, and the check of these |
 | object | native/elf.c | text and links | an ELF64 relocatable file |
 | object check | check/object.c, digest.c | the file and what the witness saw | accepted or E505 |
 | link | driver/posix.c | the file | an executable, by the configured linker |
+| or image | native/image.c | text and links | an executable without a linker |
 | image check | check/object.c | the executable and the object | accepted or E505 |
 
 Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal objects, whichever compiler built Erydan. How an executable is laid out around that text is up to the configured linker.
@@ -58,7 +60,7 @@ Functions go through the stages up to the witness one at a time. The workspace i
 
 **Allocation.** Linear scan. A value has one place for its whole life, so no code ever moves it between two. Twelve registers are lent out, eleven in programs that allocate, where `r15` belongs to the runtime: `rsi`, `rdi`, `r8` to `r11`, and `rbx`, `rbp`, `r12` to `r15`, which a function saves if it uses them. A value that lives across a call gets one of the latter or a frame word. `rax`, `rcx` and `rdx` never hold a value between instructions. When registers run out the value goes to the frame that is touched least for the time it lives, with a use counted eight times for each loop around it, up to five.
 
-**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division of a value by a constant is a multiplication, with one more bit where the constant needs it, and a shift for a power of two. Its remainder is what is left after that quotient, and a quotient and a remainder of the same two values are computed once. A check, a read of an element or a division is left out only as [below](#what-may-be-left-out). No operation is moved, so the order of traps is that of EryIR. Nothing is assumed about loans that may not overlap.
+**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division of a value by a constant is a multiplication, with one more bit where the constant needs it, and a shift for a power of two. Its remainder is what is left after that quotient, and a quotient and a remainder of the same two values are computed once. A check, a read of an element, a division or a call is left out only as [below](#what-may-be-left-out). No operation is moved, so the order of traps is that of EryIR. Nothing is assumed about loans that may not overlap.
 
 **Encoding.** Every instruction has one form, the shortest. A jump starts short and grows if it must. After eight rounds the rest grow at once.
 
@@ -229,9 +231,27 @@ A program's object must have the runtime with exactly the routines that its oper
 
 For the ten operations it requires the same: the routine of the operation, the endpoint or time in its register, the address and the whole length of each parameter, of the right kind and not the same one where two are named and one is written. After an operation with a loan no window made before from its storage may be used. The object must have a runtime with sockets if and only if the program has such an operation.
 
+### Copies of bytes
+
+PUT_BYTES is one fixed sequence of 141 bytes, the same at every place. native/x64/bulk.c has it for the generator with a comment for each instruction, and check/bulk.c once more for the witness. It takes the address and length of what is written in `rdi` and `rsi`, the place in `rdx`, and the address and length of what is read in `rcx` and `r8`, and gives 1 or 0 in `rax`.
+
+* The place is compared with the length and then the length of the source with the rest, before any address is formed.
+* 16 bytes and more go 16 at a time through `xmm0`, by `movups`, which needs no alignment. The last 16 go once more as a whole, over bytes that are there already.
+* 8 to 15 bytes are two moves of 8 that overlap, 4 to 7 two of 4, and 1 to 3 the first, the last and the middle one.
+
+So no byte outside of either slice is read or written, whatever the length, and no word of the stack. `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9`, `xmm0` and the flags hold nothing known afterwards, all of which a call may change too. No other generated code or runtime uses an `xmm` register.
+
+The witness does not follow the sequence: it has a loop and instructions that the decoder refuses. It takes the 141 bytes as one step if all of them are there, within one block, and refuses everything else that begins like them. No jump can lead into the middle, since each goes to the start of a block or to a trap. Then it requires, from EryIR alone:
+
+* two parameters that are not the same one, the first a loan and both of `u8`, whatever validation said, so the check of each call has shown them apart;
+* each of the five registers to be the address, the length or the place that the operation names;
+* the result to be a new value that nothing is known of, and no element and no window into what is written to be known after it.
+
+What the 141 bytes do is trusted like the contract of a routine, and tests follow them through every length up to 70 and longer ones with an account of each byte.
+
 ### What may be left out
 
-A claim may say that a check of an instruction is missing, or its read of an element, and it may state facts for the start of a block. All of it is refused unless the witness shows it, from EryIR and the terms that the code has computed.
+A claim may say that a check of an instruction is missing, or its read of an element, or a call, and it may state facts for the start of a block. All of it is refused unless the witness shows it, from EryIR and the terms that the code has computed.
 
 **Orders.** An order says that a value and a constant are at most another value, as whole numbers without sign. A block starts with the orders claimed for it. A check that passed adds one, whether the code has it or not, and so do the branch that was taken and the operations whose result has an evident bound: addition, subtraction, remainder, division, shift and `&`. A check may be missing if the longest path along the orders, from 0 too, shows that it passes. An addition or a multiplication may do without its check of the carry only in 64 bits, if bounds of both operands or an order above one of them exclude it. Orders that contradict each other mean that the block is never reached.
 
@@ -239,16 +259,18 @@ A claim may say that a check of an instruction is missing, or its read of an ele
 
 **Elements.** What is read or written at an address stays known until a write that may reach it. Two addresses are apart only if they lie in different arrays of the frame, or in the same storage at the same index but for constants, at least a width from each other. A read may be missing if the address, as a term, and the type are the same. A call, an allocation, a fill, a copy, a release, a replacement and the end of a region forget every element.
 
+**Calls.** A call may be missing if it hands over nothing and its function has no slot, one block and one instruction, which is CONSTANT, SIZE_OF or ALIGN_OF and what it returns. The witness looks at the function in EryIR for each such call, and the result is that constant wherever it is used. Such a function cannot trap, write or go on without end, so nothing else is lost with it. The function itself stays in the text.
+
 **Bounds.** A block has at most 32 facts, the witness keeps at most 640 orders over 512 values and 16 elements, and the generator fewer. What does not fit is not left out. An order whose constant passes 2^61 is not used.
 
-**When a claim is refused.** The generator makes the function once more with every check, read and division, and the witness judges that code as it does any other. A second refusal is E505. Lack of memory is reported as such and never leads to either.
+**When a claim is refused.** The generator makes the function once more with every check, read, division and call, and the witness judges that code as it does any other. A second refusal is E505. Lack of memory is reported as such and never leads to either.
 
-What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of types below 64 bits, and reads across calls.
+What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of types below 64 bits, reads across calls, and calls of functions with parameters or more than one instruction.
 
 ### What it does not cover
 
 * The rules for terms, the account of each instruction and of each operation, and the decoder, which are trusted.
-* The bytes of the runtimes. The witness compares them and does not follow them. Tests run them in an emulator beside a model.
+* The bytes of the runtimes and of a copy of bytes. The witness compares them and does not follow them. Tests run them in an emulator beside a model, and the copy also between pages without access.
 * That EryIR is well formed: the types of operands, parameters and slots, and the place of each operation.
 
 * A buffer that is still held where the program can no longer return. Nobody is told of it, it cannot be used wrongly, and a trap releases it.
@@ -256,6 +278,24 @@ What is not left out, though it could be: checks of products beyond 64-bit bound
 * What else lies in the file on the first and last page of the text. The system maps whole pages, so such bytes can be executable, but no checked instruction leads to them and the runtime ends the process.
 * Termination and time, and the depth of the stack, which validation bounds by calls, names and array elements.
 * The kernel with its loader and its mappings, the processor and the file after it is published.
+
+## Without a linker
+
+With `--no-linker` native/image.c writes the executable from the text and links of the object, and no tool is started. The file has:
+
+| Bytes | |
+| --- | --- |
+| 0 to 63 | the header: ELF64, x86-64, an executable at a fixed address, its entry, and two segments |
+| 64 to 119 | the segment of the code, from 4,096 in the file at `0x401000`, to be read and run |
+| 120 to 175 | a stack that does not run |
+| 176 to 4,095 | 0 |
+| from 4,096 | the text of the object with the distance of each call filled in, and `int3` to the end of its last page |
+
+It has no section, symbol, note, data, interpreter or date. Only the pages of the code are mapped, and each byte of them is in the file, so nothing else can be executable, as it can in [a file of a linker](#what-it-does-not-cover).
+
+The object is made and checked as always. The file then has to pass the check of a linker's file against that object, which compares the code, each link and the entry. For a linker's file that check has to allow what linkers do differently. For this one there is a second one, `witness_direct`, that states each field of the headers, the zeros and the size, so one object has one file and any other bit is E505. What the driver publishes are those bytes.
+
+The driver takes the option on every host with files, also where no linker for the target is there, and the bytes are the same. The [record](../../schemas/build.v7.json) has the digests of both.
 
 ## Libraries
 
@@ -300,6 +340,7 @@ A fixed array is written after the prologue, inside the frame and so at most 4,0
 | frame of one function | the values and arrays that EryIR allows and the words for calls, at most 418,048 bytes, of which 418,040 are the most that are aligned, then E505 |
 | terms of one block | 48 for each instruction, 3 for each value that a call hands over, 12 for each run of discriminants, and those of its values, then E505 |
 | linked file | the object and 1 MiB |
+| file without a linker | 4,096 bytes and the text, rounded up to 4,096 |
 | linker | the 30 second deadline of the driver |
 | mapped by a running program | the arena of 4,259,840 bytes, of which a page is used once it is touched, and each larger buffer rounded up to pages |
 

@@ -313,6 +313,10 @@ typedef struct {
    that is not taken. Nothing is ever emitted in part. */
 bool emit_native(const Program *, const Target *, Object *, Error *);
 bool emit_native_mode(const Program *, const Target *, Mode, Object *, Error *);
+/* The same, and with it the executable file that a linker would make of the
+   object, with the pages of its code and nothing else. Both or neither. */
+bool emit_program(const Program *, const Target *, Mode, Object *object,
+                  Object *image, Error *);
 /* The same for a library, which another program calls through the convention of
    C: every public function of the root module but main, as ery_ and its name.
    `root` is the source that the program was compiled from, as nothing of it is

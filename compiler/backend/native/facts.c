@@ -331,8 +331,11 @@ void infer_instruction(Inference *s, unsigned at) {
     s->nedges = s->helds = s->divideds = 0;
     s->fresh = false;
     return;
-  case MOVE:
   case CALL:
+    if (constant_call(w, i)) /* it does nothing */
+      return;
+    /* fallthrough */
+  case MOVE:
   case REGION_EXIT:
   case ALLOC:
   case NEW:
@@ -358,6 +361,7 @@ void infer_instruction(Inference *s, unsigned at) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
+  case PUT_BYTES:
     /* Whatever may write, release, or give up storage. */
     s->helds = 0;
     /* fallthrough */

@@ -1,3 +1,15 @@
+# Build and Validation Performance, unfinished · 2026-12-26
+
+Work in progress on top of `976e021`. No compiler source changed.
+
+Changed: scalar and campaign suites run `ERYDAN_LANES` C compilers at once, 2 unless stated, instead of 4, and take as many of CTest's places. gates.cmake uses Ninja where it is found and says how long each step took. The publication check reads a staged blob only where it differs from the working file. `sockets`, `watch` and `access_generated` moved from `fast` to `pr`. The machinery of tests/defects.cmake is in tests/harness.cmake: a suite that could not run no longer counts as noticing a defect, and `-Dhistory=FILE` asks the last suite that noticed first.
+
+Measured on Ubuntu 24 x86_64, pinned to two processors. Before the change the full gates took 1354 s: Release tests 560 s, sanitizer tests 761 s. After it the 49 fast suites took 30 s.
+
+Not verified: tests/defects.cmake has not completed a run since its change. Its first try stopped before planting anything, and only the repaired part, which targets each suite starts, was then checked alone. The full gates, the sanitizer build, macOS and a run without Ninja were not run.
+
+Open: the goal of a 70% shorter full run is not met and was not measured. Most of its processor time is C compilation of generated programs and the emulation of the runtimes. DEVELOPMENT.md describes the new options.
+
 # Native Performance Core · 2026-12-26
 
 Version 0.11.0, on top of `3318f1f`. Decisions are in docs/adr/027-bulk-bytes.md and 028-direct-executable.md, the contracts in docs/internals/ir.md, docs/internals/native.md and docs/language/text.md, and what they do not protect from in docs/security-model.md. Where older sections below disagree with this one, they describe earlier versions.

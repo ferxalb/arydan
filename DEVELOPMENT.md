@@ -13,6 +13,8 @@ Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and
 | full | every suite | `ctest --test-dir build --parallel 2 --no-tests=error` |
 | exhaustive | longer runs, Linux x86_64 | `cmake -Dpart=PART -Dwork=DIR -P tooling/exhaustive.cmake` |
 
+The gates and the profiles use two places unless `-Djobs=` or `--parallel` says otherwise, which is meant for working on a machine that does other things too. `cmake -Djobs=4 -P tooling/gates.cmake` uses four. A scalar or campaign suite runs `ERYDAN_LANES` C compilers at once, 2 unless the configure says otherwise, and takes as many places. The gates keep their build trees, so a second run builds only what changed. They use Ninja where it is found, and CMake's `CMAKE_C_COMPILER_LAUNCHER` in the environment names a compiler cache. Neither is a requirement.
+
 `cmake -Dprofile=fast -P tooling/gates.cmake` and `-Dprofile=pr` run the gates with a profile. `PART` of exhaustive is `campaigns`, `mutation` or `defects`: all three together are the exhaustive profile, beside the full gates. Hosted CI runs `pr` for a pull request and `full` for a push to `main` (.github/workflows/ci.yml), and exhaustive weekly and on request (.github/workflows/exhaustive.yml).
 
 Hosted CI runner images carry an older CMake, so .github/workflows/ci.yml fetches one pinned Kitware release of CMake 4.5 per host with the preinstalled GitHub CLI and checks its SHA-256 before unpacking it. CMake is distributed under the BSD 3-Clause license. It is a build tool only and no part of it is stored in this repository. To change the release, update the file names and all three digests together from the published checksum list.
@@ -42,6 +44,8 @@ When the witness refuses a program that it should take, `REASONS=1 witness_test`
 ## Planted defects
 
 A test that cannot fail proves nothing. `cmake -Dwork=DIR -P tests/defects.cmake` copies the sources to DIR, which must not exist, breaks one rule at a time and requires a suite to fail. Four processes with `-Dparts=4` and `-Dpart=0` to `3`, each with its own directory, take more than an hour. `-Donly=` with a list of numbers separated by semicolons repeats only those. Run it on Linux x86_64 after a change to a rule for owners, loans, modules, instances or native code, in the validator, the witness or elsewhere, and add the defect that the change makes possible. It is not a gate, because it tests the tests.
+
+A suite that could not run, or whose output says that the host failed it, notices nothing, and a defect that no other suite notices is then undecided and fails the run. A run writes `DIR/history.tsv`, and `-Dhistory=` with such a file asks the suite that noticed each defect first. It changes the order and no verdict. tests/harness.cmake has both rules.
 
 The suite named for a defect is the first that failed, which says nothing about the others. `-Dattribute=ON` also runs every registered suite against each defect and writes all that failed to `DIR/attribution.tsv`. That takes minutes for each defect, so give it a few with `-Donly=`. Do not remove a suite on the strength of first detections.
 

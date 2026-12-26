@@ -8,7 +8,7 @@ Measured on Ubuntu 24 x86_64, pinned to two processors. Before the change the fu
 
 Not verified: tests/defects.cmake has not completed a run since its change. Its first try stopped before planting anything, and only the repaired part, which targets each suite starts, was then checked alone. The full gates, the sanitizer build, macOS and a run without Ninja were not run.
 
-Open: the goal of a 70% shorter full run is not met and was not measured. Most of its processor time is C compilation of generated programs and the emulation of the runtimes. DEVELOPMENT.md does not describe the new options yet.
+Open: the goal of a 70% shorter full run is not met and was not measured. Most of its processor time is C compilation of generated programs and the emulation of the runtimes. DEVELOPMENT.md describes the new options.
 
 # Native Performance Core · 2026-12-26
 

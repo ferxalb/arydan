@@ -22,7 +22,7 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 * `access_programs` runs the examples and hand-written programs in the interpreter, as C and natively with real files, links, pipes, devices, limits of the process and, for the first two, failures of each call of the system.
 * `forged_access`: 55 functions by hand, of which 43 are wrong and refused, each for the reason written beside it. `witness` tried 2,364,020 changes. It accepted 103,523 as harmless and ran 5,703 of them.
 * `runtime` made 29,334 changes to the bytes of the six runtimes. 745 are another form of the same instruction, 27,381 are noticed and 1,208 are listed with a reason in tests/conformance/excused.c.
-* 82 new defects in tests/defects.cmake, 417 to 498, and the 151 older ones in files that this version changed were planted. Each is noticed by a suite, but for 495, which led to a new case in forged_access.c and has to be planted again. The first runs missed five of the new ones. Each led to a new test: a count cut to 16 bits, creating told as reading, a permission without `--app` after the output, the argument behind the last in generated C, and facts on a stale window in the native generator.
+* All 498 defects in tests/defects.cmake were planted in Release builds with GCC, in several runs, and each is noticed by a suite: the 416 older ones, and 82 new ones, 416 to 497 as the script counts them from 0. The first runs missed five of the new ones. Each led to a new test: a count cut to 16 bits, creating told as reading, a permission without `--app` after the output, the argument behind the last in generated C, and facts on a stale window in the native generator.
 * Speed, sizes and memory are in benchmarks/results.md. Native runs take less time than the same programs in C, because they start faster, and files are read at the same speed.
 
 Limits:
@@ -41,7 +41,7 @@ Open proof obligations, beside those of 0.9.0:
 * That the system puts the arguments where its interface says and ends each with a null, and that `openat` follows no link when it is told so, rests on the kernel.
 * The frontend marks the bytes of ARG_GET and READ_FILE as written, and no test can see whether it does: only the library can name these operations, and nothing in it follows them. The validator's own rule for the same has planted defects.
 
-Not done: macOS and arm64 have not run this version. The 416 older planted defects were checked to still name text in the sources exactly once. The longer campaigns of tooling/exhaustive.cmake were not run.
+Not done: macOS and arm64 have not run this version. The longer campaigns of tooling/exhaustive.cmake were not run.
 
 # Test infrastructure · 2026-12-25
 

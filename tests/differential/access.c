@@ -315,7 +315,7 @@ static void one(uint64_t which, unsigned long natives) {
   place(&p->ir);
   other = begun;
   const Files files = access_files(&other);
-  const Grants grants = {NULL, &files, words, model.words};
+  const Grants grants = {NULL, &files, words, model.words, NULL};
   uint64_t v = 0;
   const bool ok = evaluate_granted(p, &grants, &v, &e);
   const Node *t = model.trap;

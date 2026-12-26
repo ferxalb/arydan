@@ -2,7 +2,8 @@
 #define MACHINE_H
 /* The interpreter's state, shared by its parts. eval.c owns it: it makes
    the frame, runs the dispatch loop and frees everything. owning.c carries out
-   the instructions on owning structs and host.c those on the standard streams.
+   the instructions on owning structs, host.c those on the standard streams,
+   access.c those on arguments and files and network.c those on sockets.
    None keeps anything between runs. */
 #include "ir/internal.h"
 #include <stdlib.h>
@@ -13,6 +14,12 @@ typedef struct {
   void *cells;
   uint64_t n;
 } Ref;
+/* A place for a socket: the byte of a buffer that it belongs to, or NULL, and
+   whether a connection was begun that nobody has seen the end of. */
+typedef struct {
+  const void *cell;
+  bool begun;
+} Socket;
 typedef struct {
   const IR *p;
   Error *e;
@@ -42,7 +49,11 @@ typedef struct {
   Ref *part;
   uint32_t *first;
   unsigned parts;
+  bool networked; /* only then can a buffer have sockets */
+  Socket socket[SOCKETS];
 } Machine;
+/* network.c: what every buffer goes through that is released. */
+void close_sockets(Machine *, const Ref *);
 static inline bool stop(Machine *m, unsigned code, Span at,
                         const char *message) {
   *m->e = (Error){code, at, message, m->source};
@@ -73,6 +84,8 @@ static inline void discard(Machine *m, Ref *from) {
   m->owned--;
   m->live -= gone.n;
   if (gone.n) {
+    if (m->networked)
+      close_sockets(m, &gone);
     free(gone.cells);
     released(m, gone.n);
   }
@@ -128,6 +141,8 @@ static inline bool move(Machine *m, uint64_t *to, const uint64_t *from,
 bool host_transfer(Machine *, const Inst *, unsigned at);
 /* access.c */
 bool host_access(Machine *, const Inst *, unsigned at);
+/* network.c */
+bool host_network(Machine *, const Inst *, unsigned at);
 /* owning.c */
 bool owning(Machine *, const Inst *, unsigned at);
 bool carry(Machine *, unsigned to, unsigned from, unsigned type, Span);

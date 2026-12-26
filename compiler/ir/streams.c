@@ -1,5 +1,5 @@
-/* Which standard streams, arguments and files a program can reach. Asked of the
-   instructions each time and recorded nowhere. */
+/* What of the host a program can reach: streams, arguments, files, sockets and
+   the clock. Asked of the instructions each time and recorded nowhere. */
 #include "ir/internal.h"
 bool uses_streams(const Program *program) {
   const IR *p = &program->ir;
@@ -8,15 +8,25 @@ bool uses_streams(const Program *program) {
       return true;
   return false;
 }
-static bool belongs(unsigned op, Effect effect) {
-  return effect == EFFECT_ARGUMENTS   ? op == ARG_COUNT || op == ARG_GET
-         : effect == EFFECT_READ_FILE ? op == READ_FILE
-                                      : op == CREATE_FILE;
+bool uses_network(const Program *program) {
+  const IR *p = &program->ir;
+  for (unsigned j = 0; j < p->count; j++)
+    if (is_net(p->ins[j].op))
+      return true;
+  return false;
 }
+/* The first and last operation of each effect. */
+static const unsigned char range[][2] = {
+    [EFFECT_ARGUMENTS] = {ARG_COUNT, ARG_GET},
+    [EFFECT_READ_FILE] = {READ_FILE, READ_FILE},
+    [EFFECT_CREATE_FILE] = {CREATE_FILE, CREATE_FILE},
+    [EFFECT_CLOCK] = {CLOCK, CLOCK},
+    [EFFECT_LISTEN] = {NET_LISTEN, NET_LISTEN},
+    [EFFECT_CONNECT] = {NET_CONNECT, NET_CONNECT}};
 bool uses_effect(const Program *program, Effect effect) {
   const IR *p = &program->ir;
   for (unsigned j = 0; j < p->count; j++)
-    if (belongs(p->ins[j].op, effect))
+    if (p->ins[j].op >= range[effect][0] && p->ins[j].op <= range[effect][1])
       return true;
   return false;
 }
@@ -41,9 +51,5 @@ bool reaches_stream(const Program *program, Stream stream) {
   return reaches(&program->ir, op[stream], op[stream]);
 }
 bool reaches_effect(const Program *program, Effect effect) {
-  static const unsigned char range[][2] = {
-      [EFFECT_ARGUMENTS] = {ARG_COUNT, ARG_GET},
-      [EFFECT_READ_FILE] = {READ_FILE, READ_FILE},
-      [EFFECT_CREATE_FILE] = {CREATE_FILE, CREATE_FILE}};
   return reaches(&program->ir, range[effect][0], range[effect][1]);
 }

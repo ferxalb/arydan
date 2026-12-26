@@ -1,3 +1,56 @@
+# Native Interop and Network Core · 2026-12-26
+
+Version 0.10.0, on top of `7cc6d6a`. Decisions are in docs/adr/025-sockets.md and 026-c-libraries.md, the contracts in docs/language/network.md, docs/language/library.md, docs/internals/ir.md and docs/internals/native.md, and what they do not protect from in docs/security-model.md. Where older sections below disagree with this one, they describe earlier versions.
+
+Implemented:
+
+* **`std::net`**: TCP over IPv4 with sockets that belong to bytes of buffers, a monotonic clock, and waiting for one or for up to 64 sockets until a time. Every failure is a value. Nothing else waits. **`std::http`**: a strict and bounded parser for heads of HTTP/1.1 and 1.0, and answers. Both are written in Erydan.
+* **EryIR 11** adds ten operations. Everything of EryIR 10 keeps its number and meaning. The validator, the interpreter, the C backend, the native backend and the witness know them. There is no fallback between backends.
+* **Permission** `--app --allow-net` in `run` and `build`, and `Net` in `Grants` for callers of the library. E017 without it.
+* **Two more native runtimes**, 2,588 and 2,976 bytes, known to the witness by digest. The six older ones are the same bytes as before.
+* **examples/system/server.ery**: `GET /health` on 127.0.0.1 with one thread, up to 63 connections, a time for each and fixed buffers. Built natively it is one static ELF64 executable without a C library.
+* **Libraries for C**: `--library` or `--object` with `--header`. Integers, `bool` and slices of integers. A trap is returned and ends no process, state lies on the stack of each call, and nothing of the process is touched but by `mmap` and `munmap`. The witness checks each entry and the object. examples/library has clients in C, C++, Rust and Zig.
+* **Schemas** inspect 8, build 5 and build 6. No published version changed.
+
+Allocation, as it is and was not changed: buffers of at most 1,024 bytes come from blocks of an arena that is mapped once and reused, larger ones have a mapping each. At most 4,096 live buffers and 1,048,576 live elements, then E405, which is a trap. A mapping that the system refuses is E406, also a trap. So a server that must go on takes its buffers at the start, as server.ery does. It makes 4 mappings then and none for a request, a connection or a refused connection.
+
+A defect found on the way: `relevant` in compiler/backend/native/facts.c shifted by the number of an operation, which passes 63 since EryIR 11. The sanitizer builds found it. What it decided wrongly was only whether a value is looked at for facts, and the witness judges those.
+
+File size review: tests/conformance/sockets.c has 978 lines and one subject, the bytes of the runtimes with sockets beside a model. Its list of excused changes is a file of its own. tests/conformance/network.c has 923 and one subject, `std::net` under a network of the test, with the validator's rules at the end. tests/conformance/witness.c has 985, 961 before, for the runtimes and sockets among the programs that it attacks. The next addition there needs a split. interpreter/eval.c has 727, 706 before, for the permission and the release of sockets. What the operations do is interpreter/network.c. tests/conformance/modules.c has 738, 723 before, for the limit of modules. No file passes 1,000.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* **All 71 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. With GCC `cmake -P tooling/gates.cmake` ran once from start to end without a failure. With Clang the same builds and suites ran by the commands of that script and not by the script. Afterwards one test was added to `library`, which passes in all four.
+* Programs without sockets are what they were: of 360 builds of the repository's older sources, native and through C, 343 give the same executable byte for byte as version 0.9.1 and 17 are refused with the same message. Inspection versions 1 to 7 of all 61 sources are the same.
+* `network_generated`: 60,000 random programs, 8,241 of which trapped, agree in the test's own model, the interpreter and native code, with 5,678 waits for several sockets.
+* `network_programs`: the server meets 118 connections of a client that is mostly not polite, natively, through C and in the interpreter, and once more with too few descriptors.
+* `sockets` follows the bytes of the runtimes beside a model. Of 1,995 changes 86 are not noticed and listed with a reason.
+* `library`: 57,600 calls through the convention of C, and every change of a byte of an entry refused. `library_programs` had clients in C, C++, Rust and Zig. Hosts without the last two leave them out.
+* 36 new defects in tests/defects.cmake, 498 to 533, are each noticed by a suite. So are the ten older ones whose text had changed. The first runs missed three: a process with the runtime of a library, a public `main` that is exported, and the state's register in a library that makes no buffer. Each led to a new test. The other 488 older defects were checked to still name text in the sources and were not run again.
+* Five minutes at full load: 30 million answers, each right, and no growth of memory. Speed, sizes and memory are in benchmarks/results.md. With 63 connections the native server is 6 to 7% behind the same in C.
+* Generator and witness were counted apart for a build of server.ery, 22.3 million instructions: the witness takes 27%, all that finds facts and orders for the generator up to 30%, and no function by itself 5%. No change promised a gain that could be measured without a risk, so none was made. Nothing about how code is generated is faster than in 0.9.1.
+
+Limits:
+
+* 64 sockets for a program, and so 63 connections beside a listener. One thread. `ppoll` looks at all of them in each wait.
+* The clock is a call of the system each time, as the runtime has no use of the vDSO.
+* No TLS, names of hosts, IPv6, datagrams, options of sockets or half-closed connections. No chunked bodies, `Expect` or HTTP/2, and a target in the absolute form is refused. A head that comes in many parts is read again from its start for each, up to 8,192 bytes.
+* server.ery is an example. Its 63 places can be held by slow clients for five seconds each. It has no signal to end it but the default ones, and closes nothing gracefully then.
+* The interpreter's budget ends a server after some requests.
+* A call into a library that makes a buffer maps and unmaps its arena, 4,259,840 bytes of addresses, every time. Take buffers from the caller where that counts.
+* A library cannot check the pointers of its caller, that slices are apart, or the room on the stack. It has no unwind information, no structs, enums, callbacks or owned results, and no operation on the host. It exists for Linux x86_64 only, and `--backend c` makes none.
+* The permission for the network is one for all addresses and all modules.
+
+Open proof obligations, beside those of 0.9.1:
+
+* The bytes of the three new runtimes are trusted by contract, as the others. The emulation and the change of every instruction are tests and no proof.
+* That the convention of C is as native/x64/library.c and check/library.c both have it rests on the calls of the tests. The header is not checked by the witness.
+* That the system keeps to nonblocking sockets, one-shot counts and the monotonic clock rests on the kernel.
+
+Not run: macOS, in no form, as no host was there. The C backend and the driver use only POSIX for sockets, and driver/network.c and the emitted C set no option that macOS lacks, but nobody has seen it pass. Hosted CI has not run on this change. The longer campaigns of tooling/exhaustive.cmake were not run. No comparison with a server in Blood was made, as no toolchain for it was there.
+
+Next: let the hosted jobs run, macOS above all. Then a decision whether servers need more than 63 connections, which asks for another operation than NET_WAIT. For libraries, structs of scalars are the next thing that C could state.
+
 # Files and Process Core · 2026-12-26
 
 Version 0.9.1, on top of `1c457cf`. Decisions are in docs/adr/024-arguments-and-files.md, the contracts in docs/language/files.md, docs/language/text.md, docs/internals/ir.md and docs/internals/native.md, and what they do not protect from in docs/security-model.md. Where older sections below disagree with this one, they describe earlier versions.

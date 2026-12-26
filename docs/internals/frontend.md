@@ -26,10 +26,14 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E014 | a module's file is missing, is not an ordinary file of its own or is spelled differently |
 | E015 | the program uses the standard streams and is run without permission for them |
 | E016 | the program has an operation on arguments or files and is run without permission for it, or has one on files and is built without. The message says which |
+| E017 | the program has an operation on sockets or the clock and is run or built without permission for the network |
 | E501 / E502 | build failure or existing destination, unsupported native driver |
 | E503 | native target that is unknown, not implemented or without a linker on this host |
 | E504 | program outside the profile of the native backend, or too large for it |
 | E505 | native code, object or executable refused by its independent check. An error of the compiler and not of the program |
+| E506 | a library has a public function whose parameters or result have no form in C |
+| E507 | a library has an operation on its host |
+| E508 | a library has no function to export |
 | E218 | malformed integer literal |
 | E239 | malformed escape in a byte literal, or a byte literal that is not closed on its line |
 | E240 | byte literal bound by `let mut` |
@@ -52,6 +56,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E237 | generic declaration that is not supported: `main`, or no parameter without a type |
 | E238 | a source that no import reaches, only through the library interface |
 | E407 / E408 / E409 | value not representable in the type, shift count out of range, invalid enum discriminant |
+| E410 | a slice from C with more than 1,048,576 elements. Only a call into a [library](../language/library.md) gives it |
 
 E205 also covers a name that a module does not have, and E202 such a type. E207 also covers a duplicate type, field or variant name. E104 covers a path that reaches the closing brace without a result in a function that returns one elsewhere or by its declaration, and a discriminant that is not a number. E211 is unassigned.
 

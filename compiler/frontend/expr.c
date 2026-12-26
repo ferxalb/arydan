@@ -97,27 +97,35 @@ static bool host_operation(Parser *p, unsigned op, Span at, Value *out,
   i.arg[0] = bytes.reg;
   return emit(p, i, out);
 }
-/* The operations on arguments and files: a number or bytes that are read, then
-   bytes that are read or written. */
+/* The operations on arguments, files, sockets and the clock: nothing, one slice
+   of bytes, or a number or bytes and then bytes that are read or written. */
 static bool access_operation(Parser *p, unsigned op, Span at, Value *out,
                              unsigned depth) {
+  const bool number = op == ARG_GET || (op >= NET_LISTEN && op <= NET_WRITABLE),
+             writes = op != CREATE_FILE && op != NET_READABLE &&
+                      op != NET_WRITABLE && op != NET_SEND;
   Inst i = {.op = (unsigned char)op, .type = U64, .at = at};
-  if (op == ARG_COUNT)
+  if (op == ARG_COUNT || op == CLOCK)
     return need(p, ')') && emit(p, i, out);
   Value first, bytes;
   if (!expression(p, &first, depth + 1) ||
-      !require(p, &first, op == ARG_GET ? U64 : VIEW, first.at) ||
-      !need(p, ',') || !expression(p, &bytes, depth + 1) || !need(p, ')') ||
-      !require(p, &bytes, VIEW, bytes.at))
+      !require(p, &first, number ? U64 : VIEW, first.at))
     return false;
-  if ((op != ARG_GET && !unify(&p->types, first.elem, U8)) ||
+  if (op == NET_CLOSE)
+    bytes = first;
+  else if (!need(p, ',') || !expression(p, &bytes, depth + 1) ||
+           !require(p, &bytes, VIEW, bytes.at))
+    return false;
+  if (!need(p, ')'))
+    return false;
+  if ((!number && !unify(&p->types, first.elem, U8)) ||
       !unify(&p->types, bytes.elem, U8))
     return fail(p, 208, bytes.at, "type mismatch");
-  if (op != CREATE_FILE)
+  if (writes)
     written(p, bytes.root);
-  i.n = 2;
+  i.n = op == NET_CLOSE ? 1 : 2;
   i.arg[0] = first.reg;
-  i.arg[1] = bytes.reg;
+  i.arg[1] = op == NET_CLOSE ? 0 : bytes.reg;
   return emit(p, i, out);
 }
 /* The builtin a call names when no earlier function has that name. The '(' is
@@ -141,13 +149,23 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
          : spelled(p, id, "host_argument")    ? ARG_GET
          : spelled(p, id, "host_read_file")   ? READ_FILE
          : spelled(p, id, "host_create_file") ? CREATE_FILE
+         : spelled(p, id, "host_clock")       ? CLOCK
+         : spelled(p, id, "host_listen")      ? NET_LISTEN
+         : spelled(p, id, "host_connect")     ? NET_CONNECT
+         : spelled(p, id, "host_wait")        ? NET_WAIT
+         : spelled(p, id, "host_readable")    ? NET_READABLE
+         : spelled(p, id, "host_writable")    ? NET_WRITABLE
+         : spelled(p, id, "host_accept")      ? NET_ACCEPT
+         : spelled(p, id, "host_receive")     ? NET_RECEIVE
+         : spelled(p, id, "host_send")        ? NET_SEND
+         : spelled(p, id, "host_close")       ? NET_CLOSE
                                               : 0;
   *known = op != 0;
   if (!op)
     return false;
   if (is_host(op))
     return host_operation(p, op, at, out, depth);
-  if (is_access(op))
+  if (is_access(op) || is_net(op))
     return access_operation(p, op, at, out, depth);
   if (op == MOVE)
     return transfer(p, at, out);

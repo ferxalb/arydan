@@ -183,7 +183,7 @@ typedef struct {
   uint32_t size, room;
   Link *links;
   uint32_t nlinks, link_room;
-  uint32_t *start, *end; /* by function */
+  uint32_t *start, *end; /* by function, then by entry of a library */
   bool full;             /* over a limit rather than out of memory */
 } Code;
 enum { TEXT_MOST = 1 << 28 }; /* bytes of native code in one program */
@@ -204,11 +204,19 @@ typedef struct {
   bool memory;  /* regions or owned buffers */
   bool streams; /* host operations */
   Mode mode;
-  /* Either of these comes with the first two. */
-  bool arguments, files;
+  /* Any of these comes with the first two, and the others with the first. */
+  bool arguments, files, network;
 } Needs;
 bool x64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]);
+/* library.c. The functions of the root module that a library exports, in order
+   or a diagnostic. */
+bool exports_of(const Program *, const Source *root, uint32_t list[FUNCS],
+                uint32_t *count, Error *);
+/* x64/library.c. The entry of a function for C, and the runtime of a library
+   behind all of them. */
+bool x64_export(Code *, const IR *, uint32_t function);
+bool x64_library_runtime(Code *, uint32_t *entry, uint32_t routine[ROUTINES]);
 /* elf.c */
 bool write_elf(const Text *, unsigned char **out, size_t *size);
 

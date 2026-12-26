@@ -1,4 +1,4 @@
-# EryIR 10
+# EryIR 11
 
 A program is a module table, a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each table in order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.
 
@@ -78,7 +78,7 @@ They came with EryIR 9. Operations, types and their numbers of EryIR 8 are uncha
 
 ### Arguments and files
 
-These four are all else that reaches the host. An operand that is a slice is a PARAM of the same function, whole. No operand names a descriptor, a flag or a call of the system. ARG_COUNT gives the number of arguments. The others give an outcome in the upper 32 bits of the result and a count of bytes in the lower.
+These four reach the arguments and the working directory. An operand that is a slice is a PARAM of the same function, whole. No operand names a descriptor, a flag or a call of the system. ARG_COUNT gives the number of arguments. The others give an outcome in the upper 32 bits of the result and a count of bytes in the lower.
 
 | Outcome | ARG_GET | READ_FILE | CREATE_FILE |
 | --- | --- | --- | --- |
@@ -95,6 +95,29 @@ These four are all else that reaches the host. An operand that is a slice is a P
 What a name is and when a file has which outcome is stated for [programs](../language/files.md#files). ARG_GET and READ_FILE write the first elements of their last operand, as many as the outcome says and no others, and each is a write to its origin like SET. The interpreter gives 7 with 0 for an answer of its host that this table does not allow. None can trap. Its budget may end the run at one before the host is asked. They are observable, as the operations on streams are, and stand in one order with them.
 
 They came with EryIR 10. Operations, types and their numbers of EryIR 9 are unchanged, and a program without these four is the same in both.
+
+### Sockets and the clock
+
+These ten are all else that reaches the host. A **cell** is a PARAM of the same function that is a slice of `u8`. The first byte of its window is what a socket belongs to. No operand names a descriptor or a call of the system. CLOCK gives nanoseconds of a clock that does not run backwards. The others give an outcome in the upper 32 bits of the result and a count in the lower.
+
+| Operation | `arg[0]`, `arg[1]` | Does |
+| --- | --- | --- |
+| CLOCK | | reads the clock |
+| NET_LISTEN, NET_CONNECT | endpoint `u64`, `LOAN` cell | puts a listener or a new connection there. The count of the first is the port. The second with a cell whose connection is under way asks after it |
+| NET_WAIT | time `u64`, `LOAN` | waits for every socket whose cell is a byte of the window, as that byte asks, and writes what it found into those bytes |
+| NET_READABLE, NET_WRITABLE | time `u64`, cell | waits for one |
+| NET_ACCEPT | cell, `LOAN` cell | a connection of the first into the second |
+| NET_RECEIVE | cell, `LOAN` | bytes into the window |
+| NET_SEND | cell, slice | bytes of the window |
+| NET_CLOSE | `LOAN` cell | closes the socket |
+
+An endpoint is an IPv4 address above 16 bits of port, and a larger number is invalid. The outcomes are 0 done, 1 nothing now, 2 closed, 3 expired, 4 refused, 5 in use, 6 exhausted, 7 failed, 8 missing, 9 busy and 10 invalid, with the meaning that [programs](../language/network.md#sockets-belong-to-bytes) see. NET_RECEIVE with 0 bytes into a window that is not empty is the end of what comes.
+
+A buffer can hold sockets if it is an owner's or a region's and has at most 1,024 elements. A cell elsewhere is invalid, and so is an empty one. Whatever releases the buffer, DROP, REGION_EXIT, REPLACE, a trap or the end of the program, closes its sockets first, in the order of their places. MOVE does not. A program has 64 places.
+
+NET_LISTEN, NET_CONNECT, NET_WAIT, NET_ACCEPT, NET_RECEIVE and NET_CLOSE are writes to the origin of their `LOAN` like SET. Of those only NET_WAIT and NET_RECEIVE change elements. The interpreter gives 7 with 0 for an answer of its host that contradicts the request. None can trap. They cost what [arguments and files](#arguments-and-files) cost, are observable, and stand in one order with all others.
+
+They came with EryIR 11. Operations, types and their numbers of EryIR 10 are unchanged, and a program without these ten is the same in both.
 
 * **Terminators.** JUMP target. BRANCH condition, true target, false target. RETURN value, which is 0 in a function that returns `UNIT`. A function records its result type and, for `HEAP`, the element type.
 
@@ -125,7 +148,8 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * registers and slots named belong to the same function, and a storage operand precedes its use in instruction order;
 * SET and BORROW name writable storage, LEN, INDEX and SLICE readable storage, COPY reads a fixed array and the extents of all ARRAY and COPY instructions sum to at most 4,096;
 * READ_IN, WRITE_OUT and WRITE_ERR name an earlier PARAM of their function, a `LOAN` for the first and a `VIEW` or `LOAN` for the others, with elements `u8`, and state nothing else;
-* ARG_GET, READ_FILE and CREATE_FILE name earlier PARAMs of their function in the same way, a `LOAN` for what is written, the index of ARG_GET is an earlier `u64`, the two of READ_FILE are not the same PARAM, and all four state no element type and no target. That two different parameters are separate when one is a `LOAN` is the rule for every CALL below;
+* ARG_GET, READ_FILE and CREATE_FILE name earlier PARAMs of their function in the same way, a `LOAN` for what is written, the index of ARG_GET is an earlier `u64`, the two of READ_FILE are not the same PARAM, and all four state no element type and no target;
+* CLOCK has no operand. The other operations on sockets name an earlier `u64` where one stands above and earlier PARAMs with elements `u8`, a `LOAN` where one is asked for. The two of NET_ACCEPT and NET_RECEIVE are not the same PARAM. All give a `u64` and state no element type and no target. That two different parameters are separate when one is a `LOAN` is the rule for every CALL below;
 * every region from 1 to the region count has exactly one REGION_ENTER;
 * CALL names an earlier function and matches its arity, parameter types and access, and result type, and a function of another module only if it is public and the caller's module imports that module;
 * the arguments of every CALL are [separate](#separation);
@@ -134,7 +158,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * every block is entered with one region state along all edges, ALLOC names the innermost open region, REGION_EXIT closes the innermost region and no region is open at RETURN;
 * along every path to a use, the register has been defined (equivalently, its definition dominates the use) and the slot has been stored;
 * no use of a register follows the exit of the region that owns its storage, unless the register was defined again;
-* no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, READ_IN, ARG_GET, READ_FILE, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
+* no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, READ_IN, ARG_GET, READ_FILE, one of the operations on sockets with a `LOAN`, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
 * the [ownership rules](#ownership) hold on every path;
 * 1 + instruction count + sum of callee costs at every call site ≤ 4,194,304, and no chain of calls has more than 64 functions active.
 

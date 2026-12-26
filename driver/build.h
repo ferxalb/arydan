@@ -1,8 +1,8 @@
 #ifndef ERYDAN_DRIVER_BUILD_H
 #define ERYDAN_DRIVER_BUILD_H
-/* Complete builds on a POSIX host. Both work in a private directory beside the
-   output, start one tool with a fixed environment and a deadline, and never
-   replace a file. */
+/* Complete builds on a POSIX host. They work in a private directory beside each
+   output and never replace a file. The two that make a program start one tool,
+   with a fixed environment and a deadline. */
 #include "erydan/ery.h"
 /* Through the host C compiler, at an optimization level such as "-O2". */
 bool native(const Program *, Mode, const char *out, char *level);
@@ -13,4 +13,9 @@ typedef enum {
 } Linked;
 /* Through the host linker. Only where one was configured. */
 Linked link_native(const Object *, const char *out);
+/* The bytes of a library and its header, both or neither. No tool is needed.
+   `root` is the source of the root module. */
+bool publish_library(const Program *, const Source *root,
+                     const unsigned char *bytes, size_t n, const char *out,
+                     const char *header);
 #endif

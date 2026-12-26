@@ -1,0 +1,118 @@
+import std::args
+import std::net
+
+fn is(r: net::Result, count: u64, status: net::Status) { r.count == count && r.status == status }
+
+fn churn(address: u32) {
+    let mut i = 0
+    while i < 200 {
+        let mut s = net::socket()
+        let l = net::listen(s, address, 0u16)
+        if l.status != net::Status::Ok { return i + 1 }
+        if i % 2 == 0 { let c = net::close(s) }
+        i = i + 1
+    }
+    region {
+        let mut k = 0
+        while k < 64 {
+            let mut s = alloc(u8, 1)
+            let l = net::listen(s, address, 0u16)
+            if l.status != net::Status::Ok { return 1000 + k }
+            k = k + 1
+        }
+        let mut s = alloc(u8, 1)
+        let l = net::listen(s, address, 0u16)
+        if l.status != net::Status::Exhausted { return 2000 }
+    }
+    0
+}
+
+fn talk(listener: mut u8[], address: u32, port: u16) {
+    let mut near = net::socket()
+    let mut far = net::socket()
+    let mut b = array(u8, 8)
+    let soon = net::deadline(10000)
+    if !is(net::accept(listener, far), 0, net::Status::Again) { return 10 }
+    if !is(net::readable(listener, 0), 0, net::Status::Expired) { return 11 }
+    let start = net::now()
+    if !is(net::accept_until(listener, far, start + 30000000), 0, net::Status::Expired) { return 12 }
+    if net::now() < start + 30000000 { return 13 }
+    if !is(net::connect_until(near, address, port, soon), 0, net::Status::Ok) { return 14 }
+    if !is(net::connect(near, address, port), 0, net::Status::Busy) { return 15 }
+    if !is(net::accept_until(listener, far, soon), 0, net::Status::Ok) { return 16 }
+    if !is(net::receive(far, b), 0, net::Status::Again) { return 17 }
+    if !is(net::receive_until(far, b, net::deadline(20)), 0, net::Status::Expired) { return 18 }
+    if !is(net::send_until(near, b"ping", soon), 4, net::Status::Ok) { return 19 }
+    if !is(net::receive_until(far, b[..3], soon), 3, net::Status::Ok) { return 20 }
+    if b[0] != 112 || b[2] != 110 || b[3] != 0 { return 21 }
+    if !is(net::receive_until(far, b[3..], soon), 1, net::Status::Ok) || b[3] != 103 { return 22 }
+    if !is(net::writable(far, 0), 0, net::Status::Ok) { return 23 }
+    if !is(net::close(near), 0, net::Status::Ok) { return 24 }
+    if !is(net::close(near), 0, net::Status::Missing) { return 25 }
+    if !is(net::receive_until(far, b, soon), 0, net::Status::End) { return 26 }
+    let mut tries = 0
+    let mut last = net::send_until(far, b"pong", soon)
+    while last.status == net::Status::Ok && tries < 100 {
+        let pause = net::accept_until(listener, near, net::deadline(5))
+        last = net::send_until(far, b"pong", soon)
+        tries = tries + 1
+    }
+    if last.status != net::Status::Closed { return 27 }
+    0
+}
+
+fn fill(listener: u8[], address: u32, port: u16) {
+    let mut near = net::socket()
+    let mut far = net::socket()
+    let soon = net::deadline(10000)
+    if !is(net::connect_until(near, address, port, soon), 0, net::Status::Ok) { return 40 }
+    if !is(net::accept_until(listener, far, soon), 0, net::Status::Ok) { return 41 }
+    let mut b = own(u8, 65536)
+    let mut i = 0
+    while i < len(b) {
+        b[i] = cast(u8, i % 251)
+        i = i + 1
+    }
+    let mut sent = 0
+    let mut part = net::send(near, b)
+    while part.status == net::Status::Ok {
+        sent = sent + part.count
+        part = net::send(near, b[sent % 65536..])
+    }
+    if part.status != net::Status::Again || sent < 65536 { return 42 }
+    if !is(net::writable(near, 0), 0, net::Status::Expired) { return 43 }
+    let mut got = 0
+    let mut c = own(u8, 4099)
+    while got < sent {
+        let more = net::receive_until(far, c, soon)
+        if more.status != net::Status::Ok { return 44 }
+        let mut j = 0
+        while j < more.count {
+            if c[j] != cast(u8, (got + j) % 65536 % 251) { return 45 }
+            j = j + 997
+        }
+        got = got + more.count
+    }
+    if got != sent { return 46 }
+    0
+}
+
+fn main() {
+    let address = net::address(127, 0, 0, 1)
+    let mut listener = net::socket()
+    let bound = net::listen(listener, address, 0u16)
+    if bound.status != net::Status::Ok || bound.count == 0 || bound.count > 65535 { return 1 }
+    let port = cast(u16, bound.count)
+    let mut second = net::socket()
+    if !is(net::listen(second, address, port), 0, net::Status::InUse) { return 2 }
+    if !is(net::listen(second, net::address(192, 0, 2, 1), 0u16), 0, net::Status::Failed) { return 3 }
+    let a = talk(listener, address, port)
+    if a != 0 { return a }
+    let b = fill(listener, address, port)
+    if b != 0 { return b }
+    if !is(net::close(listener), 0, net::Status::Ok) { return 4 }
+    if !is(net::connect_until(second, address, port, net::deadline(10000)), 0, net::Status::Refused) { return 5 }
+    let c = churn(address)
+    if c != 0 { return 100 + c % 100 }
+    0
+}

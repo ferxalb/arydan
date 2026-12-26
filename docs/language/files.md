@@ -91,10 +91,10 @@ Checking, inspecting and compiling never look at an argument of the program or a
 | `build ... --app --out PATH` | those of the process | refused, E016 |
 | `build ... --app --allow-files --out PATH` | those of the process | those of its working directory |
 
-A program is refused if it imports the module, whether or not it gets to a call. `--allow-files` stands after `--app` in `run` and nowhere without it. Everything after `--` is the program's, whatever it looks like. An application that uses arguments or files is not ended by the signal for a file that has reached its limit. The write fails instead.
+A program is refused if it imports the module, whether or not it gets to a call. `--allow-files` stands after `--app` in `run` and nowhere without it, before or after [`--allow-net`](network.md#permission). Everything after `--` is the program's, whatever it looks like. An application that uses arguments or files is not ended by the signal for a file that has reached its limit. The write fails instead.
 
 In the interpreter a call costs one unit for each 8 bytes, or part of them, of the buffer and of the path, whether or not they are used, before anything is asked of the host. A large buffer that is offered often uses up the [budget](semantics.md#termination-and-interpreter-budget).
 
 ## Not provided
 
-Open files, positions, appending, replacing, renaming and removing. Directories and their entries, other directories than the current one, links, rights and times. The name of the program, the environment and other processes. Networks.
+Open files, positions, appending, replacing, renaming and removing. Directories and their entries, other directories than the current one, links, rights and times. The name of the program, the environment and other processes. For networks and the clock see [sockets](network.md).

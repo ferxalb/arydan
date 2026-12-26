@@ -21,11 +21,11 @@ int report(Error e, const Source *sources) {
   printf("\"ok\":false,\"repairs\":[],\"span\":{\"end\":%u,\"start\":%u},"
          "\"version\":%u}\n",
          e.at.end, e.at.start,
-         !e.source                             ? 1u
+         !e.source                            ? 1u
          : of_library(sources[e.source].name) ? 3u
-                                               : 2u);
+                                              : 2u);
   return e.code == 10 || e.code == 12 || e.code == 13 || e.code == 15 ||
-                 e.code == 16
+                 e.code == 16 || e.code == 17
              ? 2
              : 1;
 }
@@ -68,10 +68,12 @@ static unsigned needed(const Signature *f) {
   }
   return record ? 4 : buffer || nothing ? 3 : 2;
 }
-/* A program that uses arguments or files has an effect that no version before 7
-   can name, and any other with a module of the library a name that none before 6
-   can. */
+/* A program that uses the network has an effect that no version before 8 can
+   name, one that uses arguments or files one that none before 7 can, and any
+   other with a module of the library a name that none before 6 can. */
 unsigned least_version(const Program *p, const Source *sources) {
+  if (uses_network(p))
+    return 8;
   if (uses_effect(p, EFFECT_ARGUMENTS) || uses_effect(p, EFFECT_READ_FILE) ||
       uses_effect(p, EFFECT_CREATE_FILE))
     return 7;
@@ -85,7 +87,8 @@ static int representable(const Output *o) {
                                         "signature needs inspection version 4",
                                         "program needs inspection version 5",
                                         "program needs inspection version 6",
-                                        "program needs inspection version 7"};
+                                        "program needs inspection version 7",
+                                        "program needs inspection version 8"};
   const unsigned whole = least_version(o->p, o->sources);
   if (whole > o->version)
     return report((Error){13, entry(o->p), message[whole - 3], 0}, o->sources);
@@ -104,8 +107,7 @@ static void function(const Output *o, const Signature *f) {
                                        [ACCESS_SHARED] = "shared",
                                        [ACCESS_EXCLUSIVE] = "exclusive",
                                        [ACCESS_MOVE] = "move"};
-  const unsigned char *source =
-      o->sources[module_source(o->p, f->module)].text;
+  const unsigned char *source = o->sources[module_source(o->p, f->module)].text;
   putchar('{');
   if (o->version > 4)
     printf("\"module\":%u,\"name\":\"%.*s\",", f->module,
@@ -164,7 +166,10 @@ static void effects(const Program *p) {
     const char *name;
     bool reached;
   } all[] = {{"arguments", reaches_effect(p, EFFECT_ARGUMENTS)},
+             {"clock", reaches_effect(p, EFFECT_CLOCK)},
+             {"connect", reaches_effect(p, EFFECT_CONNECT)},
              {"create_file", reaches_effect(p, EFFECT_CREATE_FILE)},
+             {"listen", reaches_effect(p, EFFECT_LISTEN)},
              {"read_file", reaches_effect(p, EFFECT_READ_FILE)},
              {"stderr", reaches_stream(p, STREAM_ERR)},
              {"stdin", reaches_stream(p, STREAM_IN)},

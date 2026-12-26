@@ -1,0 +1,284 @@
+pub enum Status: u8 { Ok = 0, Partial = 1, Invalid = 2, Large = 3, Coding = 4, Version = 5 }
+
+pub enum Method: u8 {
+    Other = 0, Get = 1, Head = 2, Post = 3, Put = 4, Delete = 5, Options = 6, Patch = 7
+}
+
+pub struct Request {
+    status: Status, method: Method, minor: u8, close: bool,
+    target: u64, target_end: u64, head: u64, body: u64
+}
+
+pub struct Response { count: u64, status: Status }
+
+struct Fields { hosts: u64, lengths: u64, body: u64, codings: u64, close: bool, keep: bool, valid: bool }
+
+pub fn head_limit() { 8192 }
+
+pub fn field_limit() { 64 }
+
+fn refused(status: Status) {
+    Request {
+        status: status, method: Method::Other, minor: 0, close: true,
+        target: 0, target_end: 0, head: 0, body: 0
+    }
+}
+
+fn unfinished(have: u64) {
+    if have >= head_limit() { return refused(Status::Large) }
+    refused(Status::Partial)
+}
+
+fn is_token(c: u8) {
+    if c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 { return true }
+    c == 45 || c == 95 || c == 46 || c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43
+        || c == 94 || c == 96 || c == 124 || c == 126
+}
+
+fn is_text(c: u8) {
+    c >= 32 && c != 127 || c == 9
+}
+
+fn equals(a: u8[], b: u8[]) {
+    if len(a) != len(b) { return false }
+    let mut i = 0
+    while i < len(a) {
+        if a[i] != b[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn is_named(a: u8[], lower: u8[]) {
+    if len(a) != len(lower) { return false }
+    let mut i = 0
+    while i < len(a) {
+        let mut c = a[i]
+        if c >= 65 && c <= 90 { c = c + 32 }
+        if c != lower[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn method_of(name: u8[]) {
+    if equals(name, b"GET") { return Method::Get }
+    if equals(name, b"HEAD") { return Method::Head }
+    if equals(name, b"POST") { return Method::Post }
+    if equals(name, b"PUT") { return Method::Put }
+    if equals(name, b"DELETE") { return Method::Delete }
+    if equals(name, b"OPTIONS") { return Method::Options }
+    if equals(name, b"PATCH") { return Method::Patch }
+    Method::Other
+}
+
+fn has_option(value: u8[], lower: u8[]) {
+    let mut from = 0
+    let mut i = 0
+    let mut found = false
+    while i <= len(value) {
+        if i == len(value) || value[i] == 44 {
+            let mut low = from
+            let mut high = i
+            while low < high && (value[low] == 32 || value[low] == 9) { low = low + 1 }
+            while high > low && (value[high - 1] == 32 || value[high - 1] == 9) { high = high - 1 }
+            if is_named(value[low..high], lower) { found = true }
+            from = i + 1
+        }
+        i = i + 1
+    }
+    found
+}
+
+fn length_field(old: Fields, value: u8[]) {
+    let mut f = old
+    if len(value) == 0 || len(value) > 18 || f.lengths > 0 { f.valid = false }
+    let mut total = 0
+    let mut i = 0
+    while i < len(value) && f.valid {
+        let c = value[i]
+        if c < 48 || c > 57 {
+            f.valid = false
+        } else {
+            total = total * 10 + cast(u64, c - 48)
+        }
+        i = i + 1
+    }
+    f.lengths = f.lengths + 1
+    f.body = total
+    f
+}
+
+fn field(old: Fields, name: u8[], value: u8[]) {
+    let mut f = old
+    if is_named(name, b"host") {
+        f.hosts = f.hosts + 1
+        let mut i = 0
+        while i < len(value) {
+            if value[i] <= 32 || value[i] >= 127 || value[i] == 44 || value[i] == 47 { f.valid = false }
+            i = i + 1
+        }
+        return f
+    }
+    if is_named(name, b"content-length") { return length_field(old, value) }
+    if is_named(name, b"transfer-encoding") {
+        f.codings = f.codings + 1
+        return f
+    }
+    if is_named(name, b"connection") {
+        if has_option(value, b"close") { f.close = true }
+        if has_option(value, b"keep-alive") { f.keep = true }
+    }
+    f
+}
+
+fn finished(method: Method, minor: u8, target: u64, target_end: u64, head: u64, f: Fields) {
+    if !f.valid || f.hosts > 1 || minor == 1 && f.hosts == 0 { return refused(Status::Invalid) }
+    if f.codings > 0 {
+        if f.lengths > 0 || minor == 0 { return refused(Status::Invalid) }
+        return refused(Status::Coding)
+    }
+    Request {
+        status: Status::Ok, method: method, minor: minor, close: f.close || minor == 0 && !f.keep,
+        target: target, target_end: target_end, head: head, body: f.body
+    }
+}
+
+fn fields(bytes: u8[], start: u64, method: Method, minor: u8, target: u64, target_end: u64) {
+    let mut f = Fields { hosts: 0, lengths: 0, body: 0, codings: 0, close: false, keep: false, valid: true }
+    let mut i = start
+    let mut count = 0
+    while i < len(bytes) {
+        if bytes[i] == 13 {
+            if i + 1 >= len(bytes) { return unfinished(len(bytes)) }
+            if bytes[i + 1] != 10 { return refused(Status::Invalid) }
+            return finished(method, minor, target, target_end, i + 2, f)
+        }
+        if count == field_limit() { return refused(Status::Large) }
+        count = count + 1
+        let name = i
+        while i < len(bytes) && is_token(bytes[i]) { i = i + 1 }
+        if i == len(bytes) { return unfinished(len(bytes)) }
+        if i == name || bytes[i] != 58 { return refused(Status::Invalid) }
+        let name_end = i
+        i = i + 1
+        while i < len(bytes) && (bytes[i] == 32 || bytes[i] == 9) { i = i + 1 }
+        let low = i
+        while i < len(bytes) && is_text(bytes[i]) { i = i + 1 }
+        if i == len(bytes) { return unfinished(len(bytes)) }
+        if bytes[i] != 13 { return refused(Status::Invalid) }
+        if i + 1 >= len(bytes) { return unfinished(len(bytes)) }
+        if bytes[i + 1] != 10 { return refused(Status::Invalid) }
+        let mut high = i
+        while high > low && (bytes[high - 1] == 32 || bytes[high - 1] == 9) { high = high - 1 }
+        f = field(f, bytes[name..name_end], bytes[low..high])
+        if !f.valid { return refused(Status::Invalid) }
+        i = i + 2
+    }
+    unfinished(len(bytes))
+}
+
+fn version(bytes: u8[], from: u64, method: Method, target: u64) {
+    let form = b"HTTP/d.d\r\n"
+    let mut i = 0
+    while i < len(form) {
+        if from + i >= len(bytes) { return unfinished(len(bytes)) }
+        let c = bytes[from + i]
+        if form[i] == 100 {
+            if c < 48 || c > 57 { return refused(Status::Invalid) }
+        } else {
+            if c != form[i] { return refused(Status::Invalid) }
+        }
+        i = i + 1
+    }
+    let minor = bytes[from + 7] - 48
+    if bytes[from + 5] != 49 || minor > 1 { return refused(Status::Version) }
+    fields(bytes, from + 10, method, minor, target, from - 1)
+}
+
+fn request(bytes: u8[]) {
+    let mut i = 0
+    while i < len(bytes) && i < 32 && is_token(bytes[i]) { i = i + 1 }
+    if i == len(bytes) { return unfinished(len(bytes)) }
+    if i == 0 || bytes[i] != 32 { return refused(Status::Invalid) }
+    let method = method_of(bytes[..i])
+    let target = i + 1
+    i = target
+    while i < len(bytes) && bytes[i] > 32 && bytes[i] < 127 && bytes[i] != 35 { i = i + 1 }
+    if target < len(bytes) && bytes[target] != 47 && (bytes[target] != 42 || method != Method::Options) {
+        return refused(Status::Invalid)
+    }
+    if i > target + 1 && bytes[target] == 42 { return refused(Status::Invalid) }
+    if i == len(bytes) { return unfinished(len(bytes)) }
+    if i == target || bytes[i] != 32 { return refused(Status::Invalid) }
+    version(bytes, i + 1, method, target)
+}
+
+pub fn parse(bytes: u8[]) {
+    if len(bytes) > head_limit() { return request(bytes[..head_limit()]) }
+    request(bytes)
+}
+
+fn put(buffer: mut u8[], at: u64, bytes: u8[]) {
+    if at > len(buffer) || len(bytes) > len(buffer) - at { return len(buffer) + 1 }
+    let mut i = 0
+    while i < len(bytes) {
+        buffer[at + i] = bytes[i]
+        i = i + 1
+    }
+    at + len(bytes)
+}
+
+fn put_number(buffer: mut u8[], at: u64, value: u64) {
+    let mut digits = array(u8, 20)
+    let mut i = 20
+    let mut rest = value
+    while rest > 0 || i == 20 {
+        i = i - 1
+        digits[i] = cast(u8, rest % 10) + 48
+        rest = rest / 10
+    }
+    put(buffer, at, digits[i..])
+}
+
+fn put_reason(buffer: mut u8[], at: u64, code: u64) {
+    if code == 200 { return put(buffer, at, b" OK") }
+    if code == 204 { return put(buffer, at, b" No Content") }
+    if code == 400 { return put(buffer, at, b" Bad Request") }
+    if code == 404 { return put(buffer, at, b" Not Found") }
+    if code == 405 { return put(buffer, at, b" Method Not Allowed") }
+    if code == 408 { return put(buffer, at, b" Request Timeout") }
+    if code == 413 { return put(buffer, at, b" Content Too Large") }
+    if code == 431 { return put(buffer, at, b" Request Header Fields Too Large") }
+    if code == 500 { return put(buffer, at, b" Internal Server Error") }
+    if code == 501 { return put(buffer, at, b" Not Implemented") }
+    if code == 505 { return put(buffer, at, b" HTTP Version Not Supported") }
+    put(buffer, at, b" ")
+}
+
+pub fn respond(buffer: mut u8[], code: u64, extra: u8[], body: u8[], head: bool, close: bool) {
+    if code < 200 || code > 999 { return Response { count: 0, status: Status::Invalid } }
+    let mut at = put(buffer, 0, b"HTTP/1.1 ")
+    at = put_number(buffer, at, code)
+    at = put_reason(buffer, at, code)
+    at = put(buffer, at, b"\r\n")
+    at = put(buffer, at, extra)
+    if code != 204 && code != 304 {
+        at = put(buffer, at, b"Content-Length: ")
+        at = put_number(buffer, at, len(body))
+        at = put(buffer, at, b"\r\n")
+    }
+    if close { at = put(buffer, at, b"Connection: close\r\n") }
+    at = put(buffer, at, b"\r\n")
+    if !head { at = put(buffer, at, body) }
+    if at > len(buffer) { return Response { count: 0, status: Status::Large } }
+    Response { count: at, status: Status::Ok }
+}
+
+pub fn code_of(status: Status) {
+    if status == Status::Large { return 431 }
+    if status == Status::Coding { return 501 }
+    if status == Status::Version { return 505 }
+    if status == Status::Ok { return 200 }
+    400
+}

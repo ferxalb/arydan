@@ -23,6 +23,8 @@ On a native Linux x86_64 build the driver links with the linker that CMake found
 
 Fuzz compile(bytes,length,&error) with a valid byte buffer and release each returned handle. For validator fuzzing populate initialized IR records via typed fields, mutating counts, spans, opcodes and indices independently. Do not cast arbitrary byte buffers to IR. Keep reproducers in tests and compare both execution paths before accepting a fix.
 
+The clients in Rust and Zig of `library_programs` are built where CMake finds `rustc` and `zig`, and left out with a message where not. Neither is a requirement.
+
 ## Campaigns
 
 The `campaign_*` suites compile the C of only a part of their programs, because a C compiler takes about 30 milliseconds for each. `-Dpart=campaigns` of the exhaustive profile compares all of them with the C backend too. One campaign can also be run by hand from a build directory, with `compiled` as large as `count` and one C file (`units`) for about every 1,000 programs, for example:

@@ -101,6 +101,16 @@ static void wishes(Work *w, const Registers *r) {
     case ARG_GET:
     case READ_FILE:
     case CREATE_FILE:
+    case CLOCK:
+    case NET_LISTEN:
+    case NET_CONNECT:
+    case NET_WAIT:
+    case NET_READABLE:
+    case NET_WRITABLE:
+    case NET_ACCEPT:
+    case NET_RECEIVE:
+    case NET_SEND:
+    case NET_CLOSE:
     case CALL: {
       Range a[READS];
       unsigned n = reads_of(w, k, a), at = 0;

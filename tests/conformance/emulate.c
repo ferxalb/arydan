@@ -65,8 +65,9 @@ static int constant_bytes(unsigned op, unsigned extension, unsigned word,
   if (op == 0xfe || op == 0xff)
     return extension < 2 || (op == 0xff && extension == 6) ? 0 : -1;
   if (op == 0x105 || op == 0x10b || op == 0x11f ||
-      (op >= 0x140 && op < 0x150) || (op >= 0x190 && op < 0x1a0) ||
-      op == 0x1af || op == 0x1b6 || op == 0x1b7 || op == 0x1be || op == 0x1bf)
+      (op >= 0x140 && op < 0x150) || (op >= 0x1c8 && op < 0x1d0) ||
+      (op >= 0x190 && op < 0x1a0) || op == 0x1af || op == 0x1b6 ||
+      op == 0x1b7 || op == 0x1be || op == 0x1bf)
     return 0;
   return -1;
 }
@@ -76,7 +77,8 @@ static bool has_operand(unsigned op) {
   return op == 0x63 || op == 0x69 || op == 0x6b || (op >= 0x80 && op < 0x90) ||
          op == 0xc0 || op == 0xc1 || op == 0xc6 || op == 0xc7 ||
          (op >= 0xd0 && op <= 0xd3) || op == 0xf6 || op == 0xf7 || op == 0xfe ||
-         op == 0xff || (op >= 0x11f && op < 0x150) || op >= 0x190;
+         op == 0xff || (op >= 0x11f && op < 0x150) ||
+         (op >= 0x190 && op < 0x1c8);
 }
 static void operand(Instruction *i, Bytes *b) {
   unsigned byte = take(b), mode = byte >> 6, low = byte & 7;
@@ -189,7 +191,7 @@ static void plain_form(Instruction *i) {
   if (wide || stack || bare || bytes)
     i->wide16 = i->wide16 && op >= 0x50 && op < 0x60;
   bool named = (op >= 0x50 && op < 0x60) || (op >= 0x90 && op < 0x98) ||
-               (op >= 0xb0 && op < 0xc0);
+               (op >= 0x1c8 && op < 0x1d0) || (op >= 0xb0 && op < 0xc0);
   unsigned low = named ? i->rex & 1 : 0;
   i->rex = wide | low | (bytes && i->rex ? 16u : 0u);
   if (op != 0xaa && op != 0xab)
@@ -464,6 +466,16 @@ static Ran second(Emulated *m, const Instruction *i, unsigned bytes) {
     if (!write_operand(m, i, 1, holds(m, i->op & 15, &bad)))
       return BAD_MEMORY;
     return bad ? BAD_FLAGS : RAN;
+  case 0xc0: { /* bswap */
+    const unsigned r = (i->op & 7) | (i->rex & 1) << 3;
+    if (bytes < 4)
+      return UNKNOWN;
+    a = 0;
+    for (unsigned k = 0; k < bytes; k++)
+      a = a << 8 | (m->reg[r] >> 8 * k & 0xff);
+    m->reg[r] = a;
+    return RAN;
+  }
   case 0xa0:
     if (!read_operand(m, i, bytes, &a))
       return BAD_MEMORY;

@@ -13,7 +13,7 @@ static bool relevant(unsigned op) {
   const uint64_t these = BIT(ADD) | BIT(SUB) | BIT(DIV) | BIT(REM) | BIT(SHL) |
                          BIT(SHR) | BIT(BAND) | BIT(INDEX) | BIT(SET) |
                          BIT(SLICE) | BIT(BORROW);
-  return these >> op & 1;
+  return op < 64 && (these >> op & 1);
 }
 static void plus(Inference *s, unsigned at, Ref a, Ref b) {
   uint32_t v = value_of(s->w, at);
@@ -348,6 +348,16 @@ void infer_instruction(Inference *s, unsigned at) {
   case ARG_GET:
   case READ_FILE:
   case CREATE_FILE:
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
     /* Whatever may write, release, or give up storage. */
     s->helds = 0;
     /* fallthrough */

@@ -1,8 +1,8 @@
 # Plants one defect at a time in a copy of the sources and requires a suite to
 # notice it. Each one breaks in one place a rule about owning structs, separate
 # loans, modules, generic instances, numbers without a suffix, byte literals,
-# storage lent whole, the standard streams, arguments and files, native code, its
-# memory and its witness.
+# storage lent whole, the standard streams, arguments and files, sockets, native
+# code, its memory and its witness, and libraries.
 # A defect whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
@@ -35,13 +35,15 @@ function(step)
   execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct context whole compose hostile separate flow modules streams access)
-set(code reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0)
+set(direct context whole compose hostile separate flow modules streams access network forged_network)
+set(code reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
+  forged_network network_generated library library_programs)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
   streams_test forged_streams_test streams_generated closed_probe erydan
-  access_test forged_access_test access_generated)
+  access_test forged_access_test access_generated network_test forged_network_test network_generated
+  library_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND targets access_faults)
 endif()
@@ -647,7 +649,7 @@ plant(${f} "s.flags != (ALLOCATED | RUNS)" "false")
 plant(${f} "s.flags || s.size || !named" "!named")
 plant(${f} "return stack && texts == 1" "return (stack || !stack) && texts == 1")
 plant(${f} "get(&o->f, at + 6, 2) == o->text_index" "true")
-plant(${f} "info != (k + 1 < n ? 0x02u : 0x12u)" "!info")
+plant(${f} "info != (k < n - globals ? 0x02u : 0x12u)" "!info")
 plant(${f} "get(&o->f, r + 8, 4) == PLT32" "true")
 plant(${f} "get(&o->f, r + 16, 8) == UINT64_MAX - 3" "true")
 plant(${f} "memcmp(bytes + o.text.offset, t->text, t->size)" "false")
@@ -747,7 +749,8 @@ plant(${f} "&& !i->elem && !i->target && local(f, r) &&
          r < at" "&& !i->elem && local(f, r) &&
          r < at")
 set(f compiler/ir/flow.c)
-plant(${f} "written(o, set + o->facts, o->root[i->arg[0]]);
+plant(${f} "/* The host may write every element. */
+    written(o, set + o->facts, o->root[i->arg[0]]);
     break;" "break;")
 set(f compiler/frontend/expr.c)
 plant(${f} "if (!op && p->library)" "if (!op)")
@@ -796,17 +799,24 @@ plant(${f} "if (i->type != U64 || i->elem || i->target)
     return false;
   switch (i->op) {
   case ARG_COUNT:")
-plant(${f} "return !i->n;" "return true;")
-plant(${f} "i->n == 2 && reg(p, f, i->arg[0], U64) &&" "i->n == 2 &&")
-plant(${f} "i->n == 2 && i->arg[0] != i->arg[1] &&" "i->n == 2 &&")
+plant(${f} "case ARG_COUNT:
+    return !i->n;" "case ARG_COUNT:
+    return true;")
+plant(${f} "case ARG_GET:
+    return i->n == 2 && reg(p, f, i->arg[0], U64) &&" "case ARG_GET:
+    return i->n == 2 &&")
+plant(${f} "case READ_FILE:
+    return i->n == 2 && i->arg[0] != i->arg[1] &&" "case READ_FILE:
+    return i->n == 2 &&")
 set(f compiler/ir/flow.c)
-plant(${f} "written(o, set + o->facts, o->root[i->arg[1]]);" "")
+plant(${f} "/* The same for the bytes of an argument or a file. */
+    written(o, set + o->facts, o->root[i->arg[1]]);" "")
 plant(${f} "  case ARG_GET:
   case READ_FILE:
 " "  case ARG_GET:
 ")
 set(f compiler/ir/streams.c)
-plant(${f} "op == ARG_COUNT || op == ARG_GET" "op == ARG_GET")
+plant(${f} "{ARG_COUNT, ARG_GET}" "{ARG_GET, ARG_GET}")
 plant(${f} "[EFFECT_READ_FILE] = {READ_FILE, READ_FILE}" "[EFFECT_READ_FILE] = {READ_FILE, CREATE_FILE}")
 set(f compiler/frontend/link.c)
 plant(${f} "if (any && all > MODULES)" "if (any && all > 2 * MODULES)")
@@ -859,7 +869,7 @@ plant(${f} "if (fstat(fd, &st))
     said.outcome = OUTCOME_FAILED;" "if (fstat(fd, &st))
     return said;")
 set(f driver/streams.c)
-plant(${f} "if (least_version(p, sources) == 7)" "if (false)")
+plant(${f} "if (least_version(p, sources) >= 7)" "if (false)")
 set(f compiler/backend/c/access.c)
 plant(${f} "\"k>=ery_count\"" "\"k>ery_count\"")
 plant(${f} "\"m>n\"" "\"m>=n\"")
@@ -877,10 +887,11 @@ plant(${f} "argc>1?(uint64_t)argc-1:0" "(uint64_t)argc")
 plant(${f} "signal(SIGXFSZ,SIG_IGN);" "")
 # What an application may be built or run with.
 set(f driver/main.c)
-plant(${f} "return !b->files || b->mode == MODE_APPLICATION;" "return true;")
+plant(${f} "return (!b->files && !b->net) || b->mode == MODE_APPLICATION;" "return true;")
 plant(${f} "if (b->out && !b->files &&" "if (false &&")
 plant(${f} "r->files ? &working_directory : NULL" "&working_directory")
-plant(${f} "return b->files ? 4 :" "return")
+plant(${f} "         : b->files                    ? 4
+" "")
 # The witness of these operations, and that a runtime has no more than is asked.
 set(f compiler/backend/check/storage.c)
 plant(${f} "if (reg < w->f->first || reg >= at)
@@ -908,6 +919,68 @@ set(f compiler/backend/native/native.c)
 plant(${f} "uses_effect(program, EFFECT_READ_FILE) ||" "")
 set(f compiler/backend/native/x64/access.c)
 plant(${f} "0x83, 0xf8, 0xef,                         /* cmp" "0x83, 0xf8, 0xee,                         /* cmp")
+
+# Sockets.
+set(f compiler/ir/rules.c)
+plant(${f} "  case CLOCK:
+    return !i->n;" "  case CLOCK:
+    return true;")
+plant(${f} "                 i->op != NET_READABLE && i->op != NET_WRITABLE);" "                 i->op != NET_READABLE && i->op != NET_WRITABLE && i->op != NET_WAIT);")
+plant(${f} "                 i->op != NET_READABLE && i->op != NET_WRITABLE);" "                 false);")
+plant(${f} "  case NET_RECEIVE:
+    return i->n == 2 && i->arg[0] != i->arg[1] &&" "  case NET_RECEIVE:
+    return i->n == 2 &&")
+plant(${f} "  case NET_SEND:
+    return i->n == 2 && bytes(p, f, at, i->arg[0], false) &&" "  case NET_SEND:
+    return i->n == 2 &&")
+plant(${f} "i->op == NET_CLOSE && i->n == 1 && bytes(p, f, at, i->arg[0], true)" "i->op == NET_CLOSE && i->n == 1 && bytes(p, f, at, i->arg[0], false)")
+set(f compiler/ir/flow.c)
+plant(${f} "  case NET_LISTEN:
+" "")
+plant(${f} "  case NET_WAIT:
+" "")
+plant(${f} "  case NET_RECEIVE:
+" "")
+plant(${f} "  case NET_CLOSE:
+    written(o, set + o->facts, o->root[i->arg[0]]);" "  case NET_CLOSE:")
+set(f compiler/backend/check/storage.c)
+plant(${f} "{NET_WAIT, ROUTINE_WAIT, 2, true, 1}" "{NET_WAIT, ROUTINE_WAIT, 2, true, -1}")
+plant(${f} "{NET_RECEIVE, ROUTINE_RECEIVE, 2, false, 1}" "{NET_RECEIVE, ROUTINE_RECEIVE, 2, false, -1}")
+plant(${f} "{NET_CLOSE, ROUTINE_CLOSE, 1, false, 0}" "{NET_CLOSE, ROUTINE_CLOSE, 1, false, -1}")
+plant(${f} "{NET_READABLE, ROUTINE_READABLE, 2, true, -1}" "{NET_READABLE, ROUTINE_WRITABLE, 2, true, -1}")
+plant(${f} "if (i->type != U64 || i->n != known_as[k].operands)" "if (i->type != U64)")
+plant(${f} "if (i->n == 2 && lent >= 0 && i->arg[0] == i->arg[1])" "if (false)")
+plant(${f} "for (unsigned j = 0; j < n; j++)
+    if (w->reg[into[j]] != asked[j])" "for (unsigned j = 0; j + 1 < n; j++)
+    if (w->reg[into[j]] != asked[j])")
+plant(${f} "if (lent >= 0)
+    changed(w, i->arg[lent], 0);" "")
+set(f compiler/backend/check/object.c)
+plant(${f} "!runtime->routine[ROUTINE_LISTEN] == !network" "(network || true)")
+# Libraries.
+plant(${f} "library ? !witness_exports(t) || !exports(&o, t)" "library ? (!witness_exports(t) && false) || !exports(&o, t)")
+plant(${f} "library ? !witness_exports(t) || !exports(&o, t)" "library ? !witness_exports(t) || (!exports(&o, t) && false)")
+plant(${f} "!runtime->routine[ROUTINE_RETURN] == library" "false")
+plant(${f} "memcmp(name, \"ery_\", EXPORT_PREFIX) ||" "")
+plant(${f} "value != t->start[t->nf + k] ||" "")
+set(f compiler/backend/check/library.c)
+plant(${f} "is32(&r, 1048576);" "is32(&r, 1048577);")
+plant(${f} "if (word[x] == BOOL && x >= 4)" "if (word[x] == BOOL && x > 4)")
+plant(${f} "f->specialized ||" "")
+plant(${f} "return have == t->nexported && link == t->nlinks;" "return true;")
+plant(${f} "l->target != target ||" "(l->target != target && false) ||")
+plant(${f} "is32(&jump, (uint32_t)(refusal - check[x] - 4));" "jump.ok = refusal != check[x];")
+set(f compiler/backend/native/x64/library.c)
+plant(${f} "0x4c, 0x89, 0xfc,                         /* mov" "0x4c, 0x89, 0xe4,                         /* mov")
+set(f compiler/backend/native/library.c)
+plant(${f} "if (uses_host(p->ins[j].op))" "if (uses_host(p->ins[j].op) && false)")
+plant(${f} "if (!named || !stated(p, f) || *count == FUNCS)" "if (!named || (!stated(p, f) && false))")
+plant(${f} "k == p->main_id ||" "")
+set(f compiler/backend/native/native.c)
+plant(${f} ".stateful = root || allocates(p)" ".stateful = allocates(p)")
+set(f driver/posix.c)
+plant(${f} "      unlink(header); /* the one made here, as a link replaces nothing */
+" "")
 
 if(survivors)
   message(FATAL_ERROR "${survivors} defects were not noticed")

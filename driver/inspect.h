@@ -8,7 +8,7 @@ int report(Error, const Source *);
 /* The first inspection version that can name the effects of a program and its
    modules of the library, or 1. */
 unsigned least_version(const Program *, const Source *);
-/* Inspection versions 2 to 7. An earlier one than the program needs, 1
+/* Inspection versions 2 to 8. An earlier one than the program needs, 1
    included, is reported as E013. */
 int inspect(const Program *, const Source *, unsigned version);
 #endif

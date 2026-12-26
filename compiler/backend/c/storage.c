@@ -5,9 +5,12 @@
 #include "backend/c/emitter.h"
 /* Hands the roots of one register's buffers to another. */
 static void hand(const Unit *u, unsigned to, unsigned from, unsigned n) {
-  for (unsigned k = 0; k < n; k++)
+  for (unsigned k = 0; k < n; k++) {
     fprintf(u->out, "ery_root[%u]=ery_root[%u];ery_root[%u]=0;\n", to + k,
             from + k, from + k);
+    if (u->network)
+      fprintf(u->out, "ery_extent[%u]=ery_extent[%u];\n", to + k, from + k);
+  }
 }
 /* A register that gave away what it owned has no elements left to reach. */
 static void forget(const Unit *u, unsigned r) {
@@ -225,6 +228,18 @@ bool memory(const Unit *u, const Inst *i, unsigned j) {
   case READ_FILE:
   case CREATE_FILE:
     access_operation(u, i, j);
+    return true;
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
+    network_operation(u, i, j);
     return true;
   default:
     return false;

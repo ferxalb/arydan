@@ -137,7 +137,6 @@ bool native(const Program *p, Mode mode, const char *out, char *level) {
   scratch_close(&s);
   return ok;
 }
-#ifdef HOST_LD
 /* A new file with exactly these bytes. */
 static bool save(const char *path, mode_t mode, const unsigned char *bytes,
                  size_t n) {
@@ -155,6 +154,30 @@ static bool save(const char *path, mode_t mode, const unsigned char *bytes,
   }
   return !close(fd) && !n;
 }
+bool publish_library(const Program *p, const Source *root,
+                     const unsigned char *bytes, size_t n, const char *out,
+                     const char *header) {
+  Scratch s, h;
+  if (!scratch_open(&s, out, "library"))
+    return false;
+  bool ok = scratch_open(&h, header, "header");
+  if (ok) {
+    Error e;
+    FILE *f = fopen(h.unit, "wx");
+    ok = f && emit_header(p, root, f, &e);
+    if (f && fclose(f))
+      ok = false;
+    ok = ok && save(s.unit, 0666, bytes, n) && link(h.unit, header) == 0;
+    if (ok && link(s.unit, out) != 0) {
+      unlink(header); /* the one made here, as a link replaces nothing */
+      ok = false;
+    }
+    scratch_close(&h);
+  }
+  scratch_close(&s);
+  return ok;
+}
+#ifdef HOST_LD
 /* A regular file of at most `most` bytes, or NULL. */
 static unsigned char *load(const char *path, size_t most, size_t *n) {
   int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);

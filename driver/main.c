@@ -7,12 +7,12 @@
 #ifdef MODULE_HOST
 #include "files.h"
 #include "modules.h"
+#include "network.h"
 #include "streams.h"
 #endif
 #ifdef HOST_CC
+#include "archive.h"
 #include "build.h"
-#endif
-#ifdef HOST_LD
 #include "sha256.h"
 #endif
 typedef struct {
@@ -23,6 +23,11 @@ typedef struct {
   const char *target; /* its name, as given */
   Mode mode;
   bool files; /* the application may use files */
+  bool net;   /* and the network */
+  /* For a library, where its declarations go. Then `out` is an archive, or
+     only the object in it. */
+  const char *header;
+  bool object;
 } Build;
 /* What a command line asks for. */
 typedef struct {
@@ -30,9 +35,19 @@ typedef struct {
   unsigned version; /* of inspection */
   bool application; /* run with the standard streams of this process */
   bool files;       /* and with the files of its working directory */
+  bool net;         /* and with the network of this host */
   char **arguments; /* those of the application */
   int count;
 } Request;
+/* --allow-files or --allow-net, each at most once. */
+static bool permission(const char *word, bool *files, bool *net) {
+  bool *which = !strcmp(word, "--allow-files") ? files
+                : !strcmp(word, "--allow-net") ? net
+                                               : NULL;
+  if (!which || *which)
+    return false;
+  return *which = true;
+}
 /* Options after the output of a build, each at most once. Only the C compiler
    has levels. */
 static bool options(int argc, char **argv, int k, Build *b) {
@@ -42,8 +57,8 @@ static bool options(int argc, char **argv, int k, Build *b) {
       b->record = true;
     else if (!strcmp(argv[k], "--app") && b->mode == MODE_RESULT)
       b->mode = MODE_APPLICATION;
-    else if (!strcmp(argv[k], "--allow-files") && !b->files)
-      b->files = true;
+    else if (permission(argv[k], &b->files, &b->net))
+      continue;
     else if (!strcmp(argv[k], "--opt") && !b->direct && !chosen &&
              k + 1 < argc) {
       chosen = true;
@@ -55,11 +70,23 @@ static bool options(int argc, char **argv, int k, Build *b) {
     } else
       return false;
   }
-  return !b->files || b->mode == MODE_APPLICATION;
+  return (!b->files && !b->net) || b->mode == MODE_APPLICATION;
+}
+/* --library or --object, --out and a path, --header and a path, and maybe
+   --json. */
+static bool library(int argc, char **argv, int k, Build *b) {
+  if (argc < k + 5 || strcmp(argv[k + 1], "--out") ||
+      strcmp(argv[k + 3], "--header"))
+    return false;
+  b->object = !strcmp(argv[k], "--object");
+  b->out = argv[k + 2];
+  b->header = argv[k + 4];
+  b->record = argc == k + 6 && !strcmp(argv[k + 5], "--json");
+  return argc == k + 5 || b->record;
 }
 /* build <file>, then a backend in full or --native, which is machine code for
    the one target there is, then the output and the options. --app may stand
-   before the output too, and --allow-files after it. */
+   before the output too, and permissions after it. */
 static bool build(int argc, char **argv, Build *b) {
   int k = 5;
   if (argc < 4)
@@ -78,28 +105,27 @@ static bool build(int argc, char **argv, Build *b) {
     k = 7;
   } else if (strcmp(argv[4], "c"))
     return false;
+  if (argc > k && b->direct &&
+      (!strcmp(argv[k], "--library") || !strcmp(argv[k], "--object")))
+    return library(argc, argv, k, b);
   if (argc > k && !strcmp(argv[k], "--app")) {
     b->mode = MODE_APPLICATION;
     k++;
-    if (argc > k && !strcmp(argv[k], "--allow-files")) {
-      b->files = true;
+    while (argc > k && permission(argv[k], &b->files, &b->net))
       k++;
-    }
   }
   if (argc < k + 2 || strcmp(argv[k], "--out"))
     return false;
   b->out = argv[k + 1];
   return options(argc, argv, k + 2, b);
 }
-/* run <file> --app, then the permission for files, then `--` and whatever the
-   program is given. */
+/* run <file> --app, then permissions, then `--` and whatever the program is
+   given. */
 static bool application_run(int argc, char **argv, Request *r) {
   int k = 4;
   r->application = true;
-  if (k < argc && !strcmp(argv[k], "--allow-files")) {
-    r->files = true;
+  while (k < argc && permission(argv[k], &r->files, &r->net))
     k++;
-  }
   if (k == argc)
     return true;
   r->arguments = argv + k + 1;
@@ -121,21 +147,28 @@ static bool request(int argc, char **argv, Request *r) {
     return inspects || runs || !strcmp(argv[1], "check");
   /* Inspection stays at version 1 unless a caller asks for a later one. */
   if (argc != 6 || !inspects || strcmp(argv[4], "--schema") ||
-      strlen(argv[5]) != 1 || !strchr("234567", argv[5][0]))
+      strlen(argv[5]) != 1 || !strchr("2345678", argv[5][0]))
     return false;
   r->version = (unsigned)(argv[5][0] - '0');
   return true;
 }
 /* Version 3 of the record only says that the program is an application, and
-   version 4 also what that one was permitted. */
+   version 4 also that one was permitted files. Version 5 has every
+   permission. */
 static const char *application(const Build *b) {
   return b->mode == MODE_APPLICATION ? "\"mode\":\"application\"," : "";
 }
 static const char *permissions(const Build *b) {
-  return b->files ? "\"permissions\":[\"files\"]," : "";
+  return b->files && b->net ? "\"permissions\":[\"files\",\"network\"],"
+         : b->net           ? "\"permissions\":[\"network\"],"
+         : b->files         ? "\"permissions\":[\"files\"],"
+                            : "";
 }
 static unsigned record_version(const Build *b, unsigned otherwise) {
-  return b->files ? 4 : b->mode == MODE_APPLICATION ? 3 : otherwise;
+  return b->net                        ? 5
+         : b->files                    ? 4
+         : b->mode == MODE_APPLICATION ? 3
+                                       : otherwise;
 }
 /* Machine code, linked for this host. Nothing exists at the output unless every
    step and check succeeded. */
@@ -170,13 +203,55 @@ static int build_direct(const Program *p, const Build *b,
 #endif
   return report(e, sources);
 }
+/* A library for C. No linker has a part in it, so any host can make one. */
+static int build_library(const Program *p, const Build *b,
+                         const Source *sources) {
+#ifdef HOST_CC
+  Error e = {503, {0, 0}, "native target is unknown", 0};
+  const Target *t = find_target(b->target);
+  Object o;
+  if (!t || !emit_library(p, t, sources, &o, &e))
+    return report(e, sources);
+  size_t n = o.size;
+  unsigned char *made = b->object ? o.bytes : archive(&o, &n);
+  const bool done =
+      made && publish_library(p, sources, made, n, b->out, b->header);
+  if (made != o.bytes)
+    free(made);
+  if (done && b->record) {
+    char digest[65];
+    sha256_hex(o.bytes, o.size, digest);
+    printf("{\"backend\":\"native\",\"exports\":[");
+    const char *name;
+    for (size_t k = 0; (name = global_symbol(&o, k)); k++)
+      printf("%s\"%s\"", k ? "," : "", name);
+    printf("],\"kind\":\"build\",\"object\":{\"bytes\":%zu,\"sha256\":\"%s\"},"
+           "\"ok\":true,\"output\":\"%s\",\"target\":\"%s\",\"version\":6}\n",
+           o.size, digest, b->object ? "object" : "archive", t->name);
+  }
+  free_object(&o);
+  if (done)
+    return 0;
+  e = (Error){501, {0, 0}, "native build failed or destination exists", 0};
+#else
+  (void)p, (void)b;
+  Error e = {502, {0, 0}, "native driver unsupported on this host", 0};
+#endif
+  return report(e, sources);
+}
 static int execute(const Program *p, const char *cmd, const Request *r,
                    const Source *sources) {
   const Build *b = &r->build;
+  if (b->header)
+    return build_library(p, b, sources);
   if (b->out && !b->files &&
       (uses_effect(p, EFFECT_READ_FILE) || uses_effect(p, EFFECT_CREATE_FILE)))
+    return report((Error){16, {0, 0}, "program needs permission for files", 0},
+                  sources);
+  if (b->out && !b->net && uses_network(p))
     return report(
-        (Error){16, {0, 0}, "program needs permission for files", 0}, sources);
+        (Error){17, {0, 0}, "program needs permission for the network", 0},
+        sources);
   if (b->out && b->direct)
     return build_direct(p, b, sources);
   if (b->out) {
@@ -200,7 +275,8 @@ static int execute(const Program *p, const char *cmd, const Request *r,
   if (r->application)
 #ifdef MODULE_HOST
     return run_application(p, r->files ? &working_directory : NULL,
-                           r->arguments, (unsigned)r->count, sources);
+                           r->net ? &host_network_access : NULL, r->arguments,
+                           (unsigned)r->count, sources);
 #else
     return report(
         (Error){502, {0, 0}, "native driver unsupported on this host", 0},
@@ -235,7 +311,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.9.1");
+    puts("erydan 0.10.0");
     return 0;
   }
   Request how;

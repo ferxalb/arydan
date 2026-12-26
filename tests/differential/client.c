@@ -6,6 +6,9 @@
    connections. ERY_SERVED says how many places the limits of the server leave
    it.
    Everything goes over 127.0.0.1. Nothing here waits longer than its alarm. */
+#ifdef __APPLE__ /* where the strict names leave out some of these headers */
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
 #include <netinet/in.h>

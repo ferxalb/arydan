@@ -47,9 +47,19 @@ Open proof obligations, beside those of 0.9.1:
 * That the convention of C is as native/x64/library.c and check/library.c both have it rests on the calls of the tests. The header is not checked by the witness.
 * That the system keeps to nonblocking sockets, one-shot counts and the monotonic clock rests on the kernel.
 
-Not run: macOS, in no form, as no host was there. The C backend and the driver use only POSIX for sockets, and driver/network.c and the emitted C set no option that macOS lacks, but nobody has seen it pass. Hosted CI has not run on this change. The longer campaigns of tooling/exhaustive.cmake were not run. No comparison with a server in Blood was made, as no toolchain for it was there.
+Hosted CI on `1bd69fc`: Ubuntu 24 x86_64 passed, Release and sanitizers, all 71 suites in each. On macOS 15 arm64 both jobs got no host in two attempts and never started. The only one that did start, sanitizers on `ab42777`, stopped at tests/differential/client.c, whose strict POSIX names hid two constants there. `1bd69fc` asks for the names of the system, and no macOS host has built it yet. So no test of this version has run on macOS. What to look at first there is a second `connect` after a refusal, which tests/fixtures/system/loopback.ery asks for. The jobs of the last commit are the record of what passed.
 
-Next: let the hosted jobs run, macOS above all. Then a decision whether servers need more than 63 connections, which asks for another operation than NET_WAIT. For libraries, structs of scalars are the next thing that C could state.
+A review of the code after `1bd69fc`, by reading the entries of libraries, the witness, the runtime with sockets, the interpreter, the C backend, the validator's rules, `std::net`, `std::http` and the server, found this. It was done by the same author as the change and is no independent audit. Nothing of it is repaired:
+
+* **`http::respond` writes the body for 204 and 304**, which have none, and rightly no `Content-Length`. On a connection that stays open the client takes those bytes for the start of the next answer. Seen with a program. server.ery sends neither code. Until it is repaired, give those codes an empty body.
+* **`witness_object` reads the entries of a library before it knows that they lie in the text.** `witness_exports` compares `end` with `entry`, and only the loop after it compares `entry` with `size`. A `Text` whose entry lies past its text is read out of bounds, seen with AddressSanitizer on a forged one. The generator makes none, so no source is known to lead there, but the witness must not rely on that. `entry <= size` belongs before the call, with a forged case in tests/conformance/library.c.
+* **server.ery ends with 4 if a wait fails**, also for `Exhausted`, when the system has no memory for the wait. Running out of descriptors does not lead there. Found by reading and not made to happen.
+
+Nothing was found against the convention of C, the state of a call, the release of sockets with their buffers, or the agreement of the engines about them.
+
+Not run: the longer campaigns of tooling/exhaustive.cmake were not run. No comparison with a server in Blood was made, as no toolchain for it was there.
+
+Next: the macOS jobs, then the three findings above, each from a test that fails without its repair. Then a decision whether servers need more than 63 connections, which asks for another operation than NET_WAIT. For libraries, structs of scalars are the next thing that C could state.
 
 # Files and Process Core · 2026-12-26
 

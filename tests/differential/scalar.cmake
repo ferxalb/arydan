@@ -4,7 +4,8 @@
 # run, and the first of them go through complete builds of the shipped driver.
 # Inputs: cli, tool (the generator), cc, strict (GCC or Clang), direct (the
 # driver links native code), shard, shards, count (programs of all shards),
-# units (C files of a shard) and hosted (complete builds of a shard).
+# units (C files of a shard), hosted (complete builds of a shard) and lanes (C
+# compilers at once, 2 unless stated).
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/scalar-cases-${shard}")
@@ -34,7 +35,9 @@ endif()
 # The compilers of a pipeline run at once. None of them reads its input.
 if(strict)
   math(EXPR last_unit "${units} - 1")
-  set(lanes 4)
+  if(NOT lanes)
+    set(lanes 2)
+  endif()
   set(ran 0)
   foreach(from RANGE 0 ${last_unit} ${lanes})
     set(pipeline)

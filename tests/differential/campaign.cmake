@@ -5,7 +5,8 @@
 # complete builds of the shipped driver, each in a process of its own.
 # Inputs: cli, tool (the generator), name, cc, strict (GCC or Clang), direct (the
 # driver links native code), first and count (which programs), compiled (how many
-# of them have their C run), units (C files), hosted (complete builds) and least
+# of them have their C run), units (C files), hosted (complete builds), lanes (C
+# compilers at once, 2 unless stated) and least
 # (how many programs must have run, since some generators also make programs that
 # are refused).
 cmake_minimum_required(VERSION 4.5)
@@ -45,7 +46,9 @@ set(expected_c ${ran})
 if(compiled GREATER 0)
   # The compilers of a pipeline run at once. None of them reads its input.
   math(EXPR last_unit "${units} - 1")
-  set(lanes 4)
+  if(NOT lanes)
+    set(lanes 2)
+  endif()
   foreach(from RANGE 0 ${last_unit} ${lanes})
     set(pipeline)
     math(EXPR to "${from} + ${lanes} - 1")

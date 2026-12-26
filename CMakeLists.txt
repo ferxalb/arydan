@@ -5,6 +5,11 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 option(SANITIZE "Enable ASan and UBSan" OFF)
 option(EXHAUSTIVE "Larger campaigns, for tooling/exhaustive.cmake" OFF)
+# What a suite starts at once is what it takes of CTest's places.
+set(ERYDAN_LANES 2 CACHE STRING "C compilers that one scalar or campaign suite runs at once")
+if(NOT ERYDAN_LANES MATCHES "^[1-9][0-9]*$")
+  message(FATAL_ERROR "ERYDAN_LANES is a positive number")
+endif()
 if(MSVC)
   add_compile_options(/W4 /WX)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -508,7 +513,7 @@ if(BUILD_TESTING)
       -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:scalar_generated>
       -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} -Ddirect=${direct}
       -Dshard=${shard} -Dshards=4 -Dcount=${scalar_programs} -Dunits=8
-      -Dhosted=${scalar_hosted}
+      -Dhosted=${scalar_hosted} -Dlanes=${ERYDAN_LANES}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/scalar.cmake)
     set_tests_properties(scalar_native_${shard} PROPERTIES TIMEOUT 170)
   endforeach()
@@ -542,7 +547,7 @@ if(BUILD_TESTING)
       -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:${name}_generated>
       -Dname=${name} -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict}
       -Ddirect=${direct} -Dfirst=100000 -Dcount=${programs} -Dcompiled=${compiled}
-      -Dunits=${units} -Dhosted=40 -Dleast=${least}
+      -Dunits=${units} -Dhosted=40 -Dleast=${least} -Dlanes=${ERYDAN_LANES}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/campaign.cmake)
     set_tests_properties(campaign_${name} PROPERTIES TIMEOUT ${limit})
   endforeach()

@@ -8,9 +8,12 @@
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
 #   cmake -Dwork=DIR [-Dpart=N -Dparts=M] [-Donly=NUMBER;...] [-Dattribute=ON]
+#     [-Dhistory=FILE]
 #     -P tests/defects.cmake
 #
 # DIR must not exist. Parts can run at the same time in different directories.
+# DIR/history.tsv gets the suite that noticed each defect. FILE is such a file of
+# an earlier run, and tests/harness.cmake says how it is used.
 #
 # A defect counts as noticed by the suites of its kind, up to the first that
 # fails. That first one says nothing about the others. With attribute=ON every
@@ -32,9 +35,7 @@ foreach(entry CMakeLists.txt compiler interpreter include driver tests examples 
   file(COPY "${root}/${entry}" DESTINATION "${work}/src")
 endforeach()
 set(build "${work}/build")
-function(step)
-  execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/harness.cmake")
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
 set(direct context whole compose hostile separate flow modules streams access network forged_network bulk)
 set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
@@ -49,123 +50,7 @@ set(targets context_test whole_test guard_test compose_test hostile_test separat
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND targets access_faults starved)
 endif()
-file(MAKE_DIRECTORY "${work}/cases")
-# Sets `failed` to the first suite that fails, or to nothing. The suites are those
-# of the emitted C (ON), of the front (OFF), of the native backend (CODE) or of
-# programs in the language itself (SERVED).
-function(suites native)
-  step("${CMAKE_COMMAND}" --build "${build}" --parallel 2 --target ${targets})
-  set(failed "" PARENT_SCOPE)
-  if(native STREQUAL "CODE")
-    set(direct ${code})
-  elseif(native STREQUAL "SERVED")
-    set(direct ${served})
-  elseif(native)
-    set(direct protocol compose_native modules_native streams_programs access_programs)
-  endif()
-  foreach(suite IN LISTS direct)
-    execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -R "^${suite}$"
-      --no-tests=error
-      TIMEOUT 200 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
-    if(NOT rc EQUAL 0)
-      set(failed "${suite}" PARENT_SCOPE)
-      return()
-    endif()
-  endforeach()
-  if(NOT native)
-    execute_process(COMMAND "${build}/compose_generated" "${work}/cases" 3000 1
-      TIMEOUT 100 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
-    if(NOT rc EQUAL 0)
-      set(failed generated PARENT_SCOPE)
-    endif()
-  endif()
-endfunction()
-# Builds everything and runs every registered suite. Sets `every_failed` to the
-# names of those that fail.
-function(every_suite)
-  if(NOT jobs)
-    set(jobs 2)
-  endif()
-  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --parallel ${jobs}
-    TIMEOUT 900 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
-  set(log "${build}/Testing/Temporary/LastTestsFailed.log")
-  file(REMOVE "${log}")
-  execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" --parallel ${jobs}
-    --no-tests=error TIMEOUT 3600 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
-  set(names "")
-  if(EXISTS "${log}")
-    file(STRINGS "${log}" lines)
-    foreach(line IN LISTS lines)
-      string(REGEX REPLACE "^[0-9]+:" "" name "${line}")
-      list(APPEND names "${name}")
-    endforeach()
-  endif()
-  if(NOT rc EQUAL 0 AND names STREQUAL "")
-    message(FATAL_ERROR "CTest failed and named no suite: ${rc}")
-  endif()
-  set(every_failed "${names}" PARENT_SCOPE)
-endfunction()
-suites(OFF)
-foreach(kind ON CODE SERVED)
-  if(NOT failed)
-    suites(${kind})
-  endif()
-endforeach()
-if(failed)
-  message(FATAL_ERROR "${failed} fails without a defect")
-endif()
-if(attribute)
-  every_suite()
-  if(NOT every_failed STREQUAL "")
-    message(FATAL_ERROR "${every_failed} fail without a defect")
-  endif()
-  file(WRITE "${work}/attribution.tsv" "defect\tfile\tsuites\n")
-endif()
-set(number 0)
-set(survivors 0)
-# Replaces `right`, which must occur exactly once, by `wrong`.
-function(plant file right wrong)
-  math(EXPR mine "${number} % ${parts}")
-  math(EXPR next "${number} + 1")
-  set(number ${next} PARENT_SCOPE)
-  if(NOT mine EQUAL part OR (DEFINED only AND NOT number IN_LIST only))
-    return()
-  endif()
-  file(READ "${root}/${file}" text)
-  string(FIND "${text}" "${right}" first)
-  string(FIND "${text}" "${right}" last REVERSE)
-  if(first EQUAL -1 OR NOT first EQUAL last)
-    message(FATAL_ERROR "defect ${number}: the text is not in ${file} exactly once")
-  endif()
-  string(LENGTH "${right}" length)
-  math(EXPR rest "${first} + ${length}")
-  string(SUBSTRING "${text}" 0 ${first} head)
-  string(SUBSTRING "${text}" ${rest} -1 tail)
-  file(WRITE "${work}/src/${file}" "${head}${wrong}${tail}")
-  if(file MATCHES "backend/(check|native)|driver/(posix|main)")
-    suites(CODE)
-  elseif(file MATCHES "^(compiler/std|examples)/")
-    suites(SERVED)
-  elseif(file MATCHES "backend|driver")
-    suites(ON)
-  else()
-    suites(OFF)
-  endif()
-  if(attribute)
-    every_suite()
-    string(REPLACE ";" " " all "${every_failed}")
-    file(APPEND "${work}/attribution.tsv" "${number}\t${file}\t${all}\n")
-    message(STATUS "defect ${number}: all that fail: ${all}")
-  endif()
-  file(WRITE "${work}/src/${file}" "${text}")
-  if(failed)
-    message(STATUS "defect ${number} in ${file}: noticed by ${failed}")
-  else()
-    message(STATUS "defect ${number} in ${file}: NOT NOTICED: ${right}")
-    math(EXPR more "${survivors} + 1")
-    set(survivors ${more} PARENT_SCOPE)
-  endif()
-endfunction()
+prepare()
 
 # The proof that two loans are apart.
 set(f compiler/ir/separate.c)
@@ -1082,7 +967,4 @@ set(f examples/system/server.ery)
 plant(${f} "let blind = w.status == net::Status::Exhausted" "if w.status == net::Status::Exhausted { return 4 }
         let blind = false")
 
-if(survivors)
-  message(FATAL_ERROR "${survivors} defects were not noticed")
-endif()
-message(STATUS "part ${part} of ${parts}: every defect was noticed")
+finish()

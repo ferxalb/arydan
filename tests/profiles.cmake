@@ -38,7 +38,7 @@ set(suites
   forged_network:fast:1:all
   network:fast:1:all
   http:fast:5:all
-  sockets:fast:7:all
+  sockets:pr:10:all
   reach:fast:1:all
   heap:fast:1:all
   runtime_0:pr:26:all
@@ -71,7 +71,7 @@ set(suites
   streams_generated:pr:12:all
   streams_programs:fast:2:posix
   streams_random:fast:2:posix
-  access_generated:fast:3:all
+  access_generated:pr:7:all
   access_programs:fast:3:posix
   network_generated:pr:17:all
   network_programs:pr:25:posix
@@ -86,7 +86,7 @@ set(suites
   campaign_typed:pr:21:all
   x64_selection:fast:1:all
   x64_native:fast:1:x64
-  watch:fast:9:posix
+  watch:pr:9:posix
   streams_probe:fast:2:posix)
 
 # Where a suite exists, stated apart from the conditions that register it.
@@ -160,10 +160,12 @@ foreach(name IN LISTS registered)
   endif()
 endforeach()
 
-# Suites that start four compilers at once take more than one place.
+# A suite takes a place for each compiler that it starts at once, so that CTest
+# never runs more of them than it has places. CTest lets a suite that asks for
+# more places than there are run alone.
 foreach(name IN LISTS expected)
   if(name MATCHES "^(scalar_native|campaign)_")
-    set_tests_properties(${name} PROPERTIES PROCESSORS 2)
+    set_tests_properties(${name} PROPERTIES PROCESSORS ${ERYDAN_LANES})
   endif()
 endforeach()
 # It times its stand-in tools against one second, which a full host can exceed.

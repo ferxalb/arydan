@@ -148,6 +148,14 @@ static bool network(const IR *p, const Function *f, unsigned at,
     return i->op == NET_CLOSE && i->n == 1 && bytes(p, f, at, i->arg[0], true);
   }
 }
+/* The one operation that moves many bytes at once, and always all of them or
+   none. No byte that it reads is one that it writes, since two parameters are
+   apart. */
+static bool moved(const IR *p, const Function *f, unsigned at, const Inst *i) {
+  return i->n == 3 && i->type == BOOL && !i->elem && !i->target &&
+         i->arg[0] != i->arg[2] && bytes(p, f, at, i->arg[0], true) &&
+         reg(p, f, i->arg[1], U64) && bytes(p, f, at, i->arg[2], false);
+}
 static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
                    const Inst *i) {
   switch (i->op) {
@@ -218,6 +226,8 @@ static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
   case NET_SEND:
   case NET_CLOSE:
     return network(p, f, at, i);
+  case PUT_BYTES:
+    return moved(p, f, at, i);
   default:
     return false;
   }

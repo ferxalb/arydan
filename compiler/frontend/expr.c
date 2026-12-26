@@ -128,6 +128,24 @@ static bool access_operation(Parser *p, unsigned op, Span at, Value *out,
   i.arg[1] = op == NET_CLOSE ? 0 : bytes.reg;
   return emit(p, i, out);
 }
+/* A copy of all bytes of one parameter into another one, if they fit there. */
+static bool bulk_operation(Parser *p, Span at, Value *out, unsigned depth) {
+  Value to, place, from;
+  if (!expression(p, &to, depth + 1) || !require(p, &to, VIEW, to.at) ||
+      !need(p, ',') || !expression(p, &place, depth + 1) ||
+      !require(p, &place, U64, place.at) || !need(p, ',') ||
+      !expression(p, &from, depth + 1) || !require(p, &from, VIEW, from.at) ||
+      !need(p, ')'))
+    return false;
+  if (!unify(&p->types, to.elem, U8) || !unify(&p->types, from.elem, U8))
+    return fail(p, 208, at, "type mismatch");
+  written(p, to.root);
+  Inst i = {.op = PUT_BYTES, .type = BOOL, .at = at, .n = 3};
+  i.arg[0] = to.reg;
+  i.arg[1] = place.reg;
+  i.arg[2] = from.reg;
+  return emit(p, i, out);
+}
 /* The builtin a call names when no earlier function has that name. The '(' is
    consumed. Returns false through *known when it is no builtin. */
 static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
@@ -159,6 +177,7 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
          : spelled(p, id, "host_receive")     ? NET_RECEIVE
          : spelled(p, id, "host_send")        ? NET_SEND
          : spelled(p, id, "host_close")       ? NET_CLOSE
+         : spelled(p, id, "bulk_put")         ? PUT_BYTES
                                               : 0;
   *known = op != 0;
   if (!op)
@@ -167,6 +186,8 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
     return host_operation(p, op, at, out, depth);
   if (is_access(op) || is_net(op))
     return access_operation(p, op, at, out, depth);
+  if (op == PUT_BYTES)
+    return bulk_operation(p, at, out, depth);
   if (op == MOVE)
     return transfer(p, at, out);
   if (op == NEW) {

@@ -106,6 +106,10 @@ enum {
   NET_RECEIVE,  /* from the cell arg[0] into the parameter arg[1], a LOAN */
   NET_SEND,     /* to the cell arg[0], the bytes of the parameter arg[1] */
   NET_CLOSE,    /* the socket of the cell arg[0], a LOAN */
+  /* EryIR 12. */
+  PUT_BYTES, /* the bytes of the parameter arg[2], a slice of u8, into another
+                one, the LOAN arg[0], from the place arg[1] on, and whether they
+                fit there. If not, nothing is written */
   OPCODES
 };
 /* The host operations. Each asks the host once for a transfer of at most the

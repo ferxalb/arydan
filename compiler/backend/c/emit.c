@@ -329,7 +329,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
             .network = uses_network(program),
             .modules = module_count(p),
             .mode = mode};
-  bool reads = false, writes = false;
+  bool reads = false, writes = false, puts = false;
   Reach reach = {false, false, false};
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
@@ -346,6 +346,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
     if (i->type == HEAP || (u.handles && owned_by(&u, i->type)))
       u.owners += owned_by(&u, i->type);
     reads |= i->op == READ_IN;
+    puts |= i->op == PUT_BYTES;
     writes |= i->op == WRITE_OUT || i->op == WRITE_ERR;
     reach.arguments |= i->op == ARG_COUNT || i->op == ARG_GET;
     reach.reads |= i->op == READ_FILE;
@@ -406,6 +407,8 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
     owned(&u);
   if (signs)
     helpers(out);
+  if (puts)
+    bulk(out);
   if (host)
     streams(out, reads, writes);
   access_functions(out, reach);

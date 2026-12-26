@@ -127,6 +127,7 @@ typedef enum {
   E_WRITE, /* of `value` to an element */
   E_FILL,  /* `count` words from `where` on become 0 */
   E_COPY,  /* and the same from `value` on, an address */
+  E_PUT,   /* the bytes of a slice into another one, if they fit */
   E_LEAVE, /* the first instruction of a return, not yet followed */
 } EventKind;
 typedef struct {
@@ -210,6 +211,12 @@ bool facts_hold(Witness *, uint32_t block, Term taken);
 bool follow_storage(Witness *, unsigned at);
 void all_runs(Witness *);
 Term to_enum(Witness *, const Inst *, Term);
+/* bulk.c. How long the copy of many bytes is if one starts at `code`, or 0,
+   and the operation that it stands for. */
+unsigned bulk_at(const unsigned char *code, size_t n);
+bool put_bytes(Witness *, const Inst *, unsigned at);
+/* A parameter that is a slice of bytes, as it came. */
+bool offered(Witness *, unsigned reg, unsigned at, bool written, Term part[2]);
 /* lifetime.c. Which storage exists. One that a register gave up, that was
    released or that changed behind a window is forgotten, so that a later use
    finds nothing known. */

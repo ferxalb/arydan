@@ -26,6 +26,9 @@ set(suites
   reciprocal:fast:2:all
   facts:fast:1:all
   witness:pr:6:all
+  bulk:fast:3:all
+  image:fast:1:all
+  spared:fast:1:all
   forged:fast:1:all
   forged_memory:fast:1:all
   forged_streams:fast:1:all

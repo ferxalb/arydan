@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:7",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 7
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "mode": {
+      "$comment": "present for an application",
+      "const": "application"
+    },
+    "permissions": {
+      "$comment": "what the command was given, if anything",
+      "enum": [["files"], ["network"], ["files", "network"]]
+    },
+    "backend": {
+      "const": "native"
+    },
+    "image": {
+      "$comment": "the program itself, which was written without a linker",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 8192,
+          "multipleOf": 4096
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    },
+    "target": {
+      "enum": ["x86_64-linux"]
+    },
+    "object": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "backend", "target", "object", "image"],
+  "dependentRequired": {
+    "permissions": ["mode"]
+  },
+  "additionalProperties": false
+}

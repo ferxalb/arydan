@@ -2,9 +2,10 @@
 #define EMULATE_H
 /* A processor for the bytes of the native runtimes, written for tests alone. It
    knows the integer instructions of x86-64 that a runtime is made of and their
-   neighbours, keeps account of which flags have a value, and asks for every
-   byte of memory whether it may be read or written. What it does not know stops
-   it. It runs nothing on the host and so works on every one. */
+   neighbours and the moves of 16 bytes, keeps account of which flags have a
+   value, and asks for every byte of memory whether it may be read or written.
+   What it does not know stops it. It runs nothing on the host and so works on
+   every one. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +33,7 @@ struct Emulated {
   size_t size;
   Reach *reach;
   void *context;
+  unsigned char (*vector)[16]; /* xmm0 and on, or NULL if there are none */
 };
 /* Follows one instruction. */
 Ran emulate(Emulated *);

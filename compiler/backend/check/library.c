@@ -230,6 +230,10 @@ bool witness_exports(const Text *t) {
   const IR *p = t->p;
   if (!p || t->nf != p->nf || t->main_id != p->main_id)
     return false;
+  /* No entry ends after the runtime begins, so with this none is read that lies
+     outside of the text, whatever its place is said to be. */
+  if (t->entry > t->size)
+    return false;
   uint32_t have = 0, link = 0;
   while (link < t->nlinks && t->links[link].at < t->start[t->nf])
     link++;

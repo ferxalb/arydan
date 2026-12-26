@@ -69,7 +69,7 @@ All but the first two and the clock give a `net::Result { count: u64, status: St
 | `Expired` | the time passed first, or the host gave up on a connection |
 | `Refused` | nobody listens there |
 | `InUse` | the address has another socket |
-| `Exhausted` | no room for one more socket, among the 64 or in the host |
+| `Exhausted` | no room for one more socket, among the 64 or in the host, or no memory for a wait |
 | `Missing` | the cell has no socket. For `wait`: no byte asks |
 | `Busy` | the cell has one already |
 | `Invalid` | the slice is empty, or its buffer cannot hold sockets |
@@ -77,7 +77,7 @@ All but the first two and the clock give a `net::Result { count: u64, status: St
 
 Every one of them is a value that the program goes on with. None is a trap, no number of the host's error is visible, and a lost connection sends no signal. An empty slice to send or receive moves nothing and is `Ok`.
 
-`Exhausted` leaves the listener as it was, and the connection that was not taken still waits in the host's queue. So a server that gets it should accept nothing for a moment, as server.ery does, and not turn in its loop.
+`Exhausted` leaves the listener as it was, and the connection that was not taken still waits in the host's queue. So a server that gets it should accept nothing for a moment, as server.ery does, and not turn in its loop. `Exhausted` from `net::wait` means that the host has no memory to wait for that many. No byte says anything then, so server.ery pauses in a wait for one socket, asks each for what it wants without waiting, and goes on.
 
 ## Waiting
 
@@ -112,7 +112,7 @@ It is strict, so that two readers of one connection cannot disagree about where 
 * no byte of a control character in a value, and only bytes of a token in a method and a name;
 * a target begins with `/`, or is `*` for `OPTIONS`. The absolute form is `Invalid`.
 
-`http::respond(buffer, code, extra, body, head, close)` writes a whole answer with its `Content-Length`. `extra` are fields of the program, each with its line end, and are copied as they are, so nothing that a client sent may go there unchecked. With `head` the body is left out and its length stays. If the buffer is too short, the status is `Large` and nothing in the buffer is an answer.
+`http::respond(buffer, code, extra, body, head, close)` writes a whole answer with its `Content-Length`. `extra` are fields of the program, each with its line end, and are copied as they are, so nothing that a client sent may go there unchecked. With `head` the body is left out and its length stays. The codes 204 and 304 have neither, whatever `body` is. If the buffer is too short, the status is `Large` and nothing in the buffer is an answer.
 
 Each call of `parse` reads from the start, so a head that comes byte by byte is read as often. The limit of 8,192 bytes bounds that. A chunked body, `Expect`, percent escapes, HTTP/2 and TLS are not implemented.
 

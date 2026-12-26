@@ -190,9 +190,8 @@ static bool transferred(Witness *w, const Inst *i, unsigned at) {
   set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
   return true;
 }
-/* A parameter that is a slice of bytes, as it came. */
-static bool offered(Witness *w, unsigned reg, unsigned at, bool written,
-                    Term part[2]) {
+bool offered(Witness *w, unsigned reg, unsigned at, bool written,
+             Term part[2]) {
   if (reg < w->f->first || reg >= at)
     return refuse(w, "an access has no parameter");
   const Inst *bytes = &w->p->ins[reg];
@@ -462,6 +461,8 @@ bool follow_storage(Witness *w, unsigned at) {
   case NET_SEND:
   case NET_CLOSE:
     return networked(w, i, at);
+  case PUT_BYTES:
+    return put_bytes(w, i, at);
   default:
     return refuse(w, "an operation is outside what the witness knows");
   }

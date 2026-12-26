@@ -47,6 +47,7 @@ fn fields() { 8 }
 fn room() { 8192 }
 fn reply() { 512 }
 fn patience() { 5000000000 }
+fn breath() { 10000000 }
 
 fn shift(buffer: mut u8[], from: u64, to: u64) {
     let mut i = 0
@@ -179,20 +180,25 @@ fn serve(cells: mut u8[], state: mut u64[], inputs: mut u8[], outs: mut u8[], co
     let never = 0xffffffffffffffff
     let mut accepted = 0
     let mut open = 0
+    let mut used = 0
     let mut rest = 0
     let mut now = net::now()
     while accepted < connections || open > 0 {
-        let more = accepted < connections && free_place(state) < len(state) / fields()
+        let more = accepted < connections && open < len(state) / fields()
         cells[0] = 0
         let mut first = never
         if more {
             if now >= rest { cells[0] = 1 } else { first = rest }
         }
-        let used = used_places(state)
+        used = used_places(state[..used * fields()])
         let soonest = ask(cells, state[..used * fields()], first)
-        let w = net::wait(cells, soonest)
-        if w.status != net::Status::Ok && w.status != net::Status::Expired && w.status != net::Status::Missing {
-            return 4
+        let w = net::wait(cells[..1 + used], soonest)
+        let blind = w.status == net::Status::Exhausted
+        if blind {
+            let pause = net::writable(cells[0..1], now + breath())
+        } else {
+            if w.status != net::Status::Ok && w.status != net::Status::Expired
+                && w.status != net::Status::Missing { return 4 }
         }
         now = net::now()
         let mut i = 0
@@ -203,11 +209,10 @@ fn serve(cells: mut u8[], state: mut u64[], inputs: mut u8[], outs: mut u8[], co
                 if cells[1 + i] != 0 {
                     stays = ready(cells[1 + i..2 + i], state[at..at + fields()],
                         inputs[i * room()..i * room() + room()], outs[i * reply()..i * reply() + reply()], now)
-                } else {
-                    if now >= state[at + until()] {
-                        stays = late(cells[1 + i..2 + i], state[at..at + fields()],
-                            inputs[i * room()..i * room() + room()], outs[i * reply()..i * reply() + reply()], now)
-                    }
+                }
+                if stays && (blind || cells[1 + i] == 0) && now >= state[at + until()] {
+                    stays = late(cells[1 + i..2 + i], state[at..at + fields()],
+                        inputs[i * room()..i * room() + room()], outs[i * reply()..i * reply() + reply()], now)
                 }
                 if !stays {
                     let closed = net::close(cells[1 + i..2 + i])
@@ -234,6 +239,7 @@ fn serve(cells: mut u8[], state: mut u64[], inputs: mut u8[], outs: mut u8[], co
                     state[at + until()] = now + patience()
                     accepted = accepted + 1
                     open = open + 1
+                    if place >= used { used = place + 1 }
                     coming = true
                 } else {
                     if came.status != net::Status::Again { rest = now + 50000000 }

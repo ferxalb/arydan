@@ -1,0 +1,50 @@
+import std::text
+
+fn holds(to: mut u8[], from: u8[], have: u64, at: u64, n: u64) {
+    let mut i = 0
+    while i < len(to) {
+        to[i] = 238
+        i = i + 1
+    }
+    let fits = at <= have && n <= have - at
+    if text::put(to[1..1 + have], at, from[2..2 + n]) {
+        if !fits { return 0 }
+    } else {
+        if fits { return 0 }
+    }
+    i = 0
+    while i < len(to) {
+        let mut byte = 238u8
+        if fits && i > at && i <= at + n { byte = from[1 + i - at] }
+        if to[i] != byte { return 0 }
+        i = i + 1
+    }
+    1
+}
+
+fn main() {
+    let mut to = array(u8, 48)
+    let mut from = array(u8, 48)
+    let mut right = 0
+    let mut n = 0
+    while n < len(from) {
+        from[n] = cast(u8, (n * 37 + 11) % 238)
+        n = n + 1
+    }
+    n = 0
+    while n <= 40 {
+        let mut more = 0
+        while more < 4 {
+            let mut at = 0
+            while at < 6 {
+                right = right + holds(to, from, n + more, at, n)
+                at = at + 1
+            }
+            more = more + 1
+        }
+        right = right + holds(to, from, n, 0xffffffffffffffff, n)
+        right = right + holds(to, from, 0, 0xffffffffffffffff - n, n)
+        n = n + 1
+    }
+    right
+}

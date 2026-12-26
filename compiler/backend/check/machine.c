@@ -312,6 +312,11 @@ Event step_machine(Witness *w) {
   Decoded d;
   while (w->at < w->end) {
     uint32_t start = w->at;
+    unsigned bulk = bulk_at(w->c->code + start, w->end - start);
+    if (bulk) {
+      w->at += bulk;
+      return (Event){.kind = E_PUT};
+    }
     if (!next(w, &d))
       return (Event){.kind = E_REFUSED};
     /* Where a jump goes, if that is inside the function. */

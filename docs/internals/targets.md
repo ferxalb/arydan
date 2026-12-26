@@ -20,13 +20,13 @@ A target of `--backend native` names architecture, convention, system, object fo
 
 | `--target` | Convention, object, runtime | State |
 | --- | --- | --- |
-| `x86_64-linux` | [a private convention](native.md#conventions), ELF64, baseline features, `write`, `exit_group`, for buffers `mmap` and `munmap` , for streams `read` and `rt_sigaction` for files `openat`, `fstat` and `close` and for sockets [their own](native.md#runtime). Objects and libraries for C follow [System V AMD64](native.md#libraries) | supported for [all of EryIR 11](native.md#coverage). Built and executed on Linux x86_64 of its own architecture, without emulation |
+| `x86_64-linux` | [a private convention](native.md#conventions), ELF64, baseline features, `write`, `exit_group`, for buffers `mmap` and `munmap` , for streams `read` and `rt_sigaction` for files `openat`, `fstat` and `close` and for sockets [their own](native.md#runtime). Objects and libraries for C follow [System V AMD64](native.md#libraries) | supported for [all of EryIR 12](native.md#coverage). Built and executed on Linux x86_64 of its own architecture, without emulation |
 | `aarch64-linux` | AAPCS64, ELF64 | named, refused with E503 |
 | `x86_64-macos` | System V AMD64, Mach-O | named, refused with E503 |
 | `aarch64-macos` | AAPCS64 of Darwin, Mach-O | named, refused with E503 |
 | any other name | | unknown, refused with E503 |
 
-The object for a target is the same on every host, and the library emits it on all of them. Linking needs a host that is the target, so a driver built for another host refuses `x86_64-linux` too, with E503. No emulator is part of any evidence for this backend.
+The object for a target is the same on every host, and the library emits it on all of them. Linking needs a host that is the target, so a driver built for another host refuses `x86_64-linux` too, with E503, unless [no linker](native.md#without-a-linker) is asked for. That file and a library are the same from every host with files. No emulator is part of any evidence for this backend.
 
 ## Requirements of others
 

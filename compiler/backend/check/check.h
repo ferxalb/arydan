@@ -61,7 +61,8 @@ enum {
 enum {
   OMIT_FIRST = 1,  /* its first check */
   OMIT_SECOND = 2, /* its second */
-  OMIT_ACCESS = 4  /* the read of the element: another value has it */
+  OMIT_ACCESS = 4, /* the read of the element: another value has it */
+  OMIT_CALL = 8    /* the call: its function does nothing but give a constant */
 };
 /* Something that holds whenever a block is entered. */
 enum {
@@ -158,4 +159,8 @@ bool witness_exports(const Text *);
    its entry, and in which nothing is both writable and executable. */
 bool witness_image(const unsigned char *object, size_t, const unsigned char *,
                    size_t);
+/* The same for one that was made without a linker, of which there is only one
+   form, so that no byte of the file is left unsaid. */
+bool witness_direct(const unsigned char *object, size_t, const unsigned char *,
+                    size_t);
 #endif

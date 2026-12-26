@@ -241,6 +241,10 @@ bool memory(const Unit *u, const Inst *i, unsigned j) {
   case NET_CLOSE:
     network_operation(u, i, j);
     return true;
+  case PUT_BYTES:
+    fprintf(out, "v%u=ery_put(p%u,n%u,v%u,p%u,n%u);\n", j, a, a, b,
+            (unsigned)i->arg[2], (unsigned)i->arg[2]);
+    return true;
   default:
     return false;
   }

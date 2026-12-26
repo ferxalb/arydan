@@ -50,6 +50,7 @@ typedef enum {
   M_STORE,  /* the low `bytes` of from into memory */
   M_FILL,   /* rcx words at rdi become rax, upwards */
   M_COPY,   /* rcx words at rdi become those at rsi, upwards */
+  M_PUT,    /* the bytes of bulk.c */
   M_CALL,   /* the function `label`, or a routine of the runtime */
   M_RET,
   M_PUSH,
@@ -112,6 +113,9 @@ struct Selection {
   uint16_t first_run[TYPES], runs[TYPES];
   bool overflow; /* more instructions than were reckoned with */
 };
+/* bulk.c. The copy of bytes, which every PUT_BYTES has in its place. */
+enum { BULK_BYTES = 141 };
+extern const unsigned char x64_bulk[BULK_BYTES];
 /* A runtime as bytes: where the call of main has its distance and where each
    routine is, 0 for one it lacks. */
 typedef struct {

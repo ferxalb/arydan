@@ -565,6 +565,12 @@ static void coverage(void) {
          "{return 1} "
          "if net::now()<=net::now(){return 2} 7}",
          2);
+  /* The copy of bytes, with its place in range, at the end and past it. */
+  covers("import std::text fn main(){let mut a=array(u8,4) let b=b\"abcd\" "
+         "if !text::put(a,1,b[0..3])||text::put(a,1,b)||!text::put(a,4,b[4..4])"
+         "||text::put(a,5,b[4..4]){return 1} "
+         "cast(u64,a[0])*1000+cast(u64,a[3])}",
+         99);
   for (unsigned op = PARAM; op < OPCODES; op++)
     if (!taken[op])
       fprintf(stderr, "operation %u is in no program\n", op);

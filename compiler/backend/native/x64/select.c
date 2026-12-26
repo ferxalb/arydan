@@ -326,7 +326,8 @@ static void instruction(Selection *s, unsigned at) {
     return;
   }
   case CALL:
-    x64_call(s, i, at);
+    if (!leaves(s->w, at, OMIT_CALL))
+      x64_call(s, i, at);
     return;
   case DIV:
   case REM:

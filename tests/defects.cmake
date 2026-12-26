@@ -2,7 +2,8 @@
 # notice it. Each one breaks in one place a rule about owning structs, separate
 # loans, modules, generic instances, numbers without a suffix, byte literals,
 # storage lent whole, the standard streams, arguments and files, sockets, native
-# code, its memory and its witness, and libraries.
+# code, its memory and its witness, libraries, copies of bytes, calls that need no
+# code, files that no linker made, and the library for HTTP with its server.
 # A defect whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
@@ -35,28 +36,32 @@ function(step)
   execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct context whole compose hostile separate flow modules streams access network forged_network)
-set(code reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
+set(direct context whole compose hostile separate flow modules streams access network forged_network bulk)
+set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
   forged_network network_generated library library_programs)
+set(served http network_programs)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
-  library_test)
+  library_test bulk_test spared_test image_test http_test network_client)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-  list(APPEND targets access_faults)
+  list(APPEND targets access_faults starved)
 endif()
 file(MAKE_DIRECTORY "${work}/cases")
 # Sets `failed` to the first suite that fails, or to nothing. The suites are those
-# of the emitted C (ON), of the front (OFF) or of the native backend (CODE).
+# of the emitted C (ON), of the front (OFF), of the native backend (CODE) or of
+# programs in the language itself (SERVED).
 function(suites native)
   step("${CMAKE_COMMAND}" --build "${build}" --parallel 2 --target ${targets})
   set(failed "" PARENT_SCOPE)
   if(native STREQUAL "CODE")
     set(direct ${code})
+  elseif(native STREQUAL "SERVED")
+    set(direct ${served})
   elseif(native)
-    set(direct compose_native modules_native streams_programs access_programs)
+    set(direct protocol compose_native modules_native streams_programs access_programs)
   endif()
   foreach(suite IN LISTS direct)
     execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -R "^${suite}$"
@@ -101,7 +106,7 @@ function(every_suite)
   set(every_failed "${names}" PARENT_SCOPE)
 endfunction()
 suites(OFF)
-foreach(kind ON CODE)
+foreach(kind ON CODE SERVED)
   if(NOT failed)
     suites(${kind})
   endif()
@@ -139,6 +144,8 @@ function(plant file right wrong)
   file(WRITE "${work}/src/${file}" "${head}${wrong}${tail}")
   if(file MATCHES "backend/(check|native)|driver/(posix|main)")
     suites(CODE)
+  elseif(file MATCHES "^(compiler/std|examples)/")
+    suites(SERVED)
   elseif(file MATCHES "backend|driver")
     suites(ON)
   else()
@@ -736,8 +743,8 @@ plant(${f} "near ? 1 : 4);
 # Nothing is published but what was checked.
 set(f driver/posix.c)
 plant(${f} "if (!matches_object(o, image, n))" "if (false)")
-plant(${f} "link(s.image, out) == 0" "rename(s.image, out) == 0")
-plant(${f} "link(s.image, out) == 0" "link(s.program, out) == 0")
+plant(${f} "save(s.image, 0777, image, n) && link(s.image, out) == 0" "save(s.image, 0777, image, n) && rename(s.image, out) == 0")
+plant(${f} "save(s.image, 0777, image, n) && link(s.image, out) == 0" "save(s.image, 0777, image, n) && link(s.program, out) == 0")
 
 # The standard streams: who may name them, what they reach, and that a read is a
 # store to all of it.
@@ -942,7 +949,7 @@ plant(${f} "  case NET_WAIT:
 plant(${f} "  case NET_RECEIVE:
 " "")
 plant(${f} "  case NET_CLOSE:
-    written(o, set + o->facts, o->root[i->arg[0]]);" "  case NET_CLOSE:")
+" "")
 set(f compiler/backend/check/storage.c)
 plant(${f} "{NET_WAIT, ROUTINE_WAIT, 2, true, 1}" "{NET_WAIT, ROUTINE_WAIT, 2, true, -1}")
 plant(${f} "{NET_RECEIVE, ROUTINE_RECEIVE, 2, false, 1}" "{NET_RECEIVE, ROUTINE_RECEIVE, 2, false, -1}")
@@ -981,6 +988,99 @@ plant(${f} ".stateful = root || allocates(p)" ".stateful = allocates(p)")
 set(f driver/posix.c)
 plant(${f} "      unlink(header); /* the one made here, as a link replaces nothing */
 " "")
+
+# An entry of a library that is said to lie behind the text.
+set(f compiler/backend/check/library.c)
+plant(${f} "  if (t->entry > t->size)
+    return false;
+" "")
+# Copies of bytes: the two rules of EryIR and what the witness says again.
+set(f compiler/ir/rules.c)
+plant(${f} "i->arg[0] != i->arg[2] && bytes(p, f, at, i->arg[0], true)" "bytes(p, f, at, i->arg[0], true)")
+plant(${f} "i->arg[0] != i->arg[2] && bytes(p, f, at, i->arg[0], true)" "i->arg[0] != i->arg[2] && bytes(p, f, at, i->arg[0], false)")
+plant(${f} "reg(p, f, i->arg[1], U64) && bytes(p, f, at, i->arg[2], false)" "bytes(p, f, at, i->arg[2], false)")
+plant(${f} "reg(p, f, i->arg[1], U64) && bytes(p, f, at, i->arg[2], false)" "reg(p, f, i->arg[1], U64)")
+plant(${f} "return i->n == 3 && i->type == BOOL && !i->elem && !i->target &&" "return i->n == 3 && !i->elem && !i->target &&")
+set(f compiler/ir/flow.c)
+plant(${f} "  case PUT_BYTES:
+" "")
+set(f interpreter/eval.c)
+plant(${f} "m->v[j] = place <= to.n && from.n <= to.n - place;" "m->v[j] = place <= to.n && from.n < to.n - place;")
+plant(${f} "from.n / 8 + (from.n % 8 != 0)" "from.n / 8")
+set(f compiler/backend/c/runtime.c)
+plant(${f} "if(at>have||n>have-at)return 0;" "if(at>have||n>=have-at)return 0;")
+plant(${f} "if(at>have||n>have-at)return 0;" "if(at+n>have)return 0;")
+set(f compiler/backend/check/bulk.c)
+plant(${f} "!memcmp(code, bulk, sizeof bulk)" "!memcmp(code, bulk, sizeof bulk - 1)")
+plant(${f} "!memcmp(code, bulk, sizeof bulk)" "!memcmp(code, bulk, 19)")
+plant(${f} "return n >= sizeof bulk &&" "return n >= 19 &&")
+plant(${f} "if (i->type != BOOL || i->n != 3)" "if (i->n != 3)")
+plant(${f} "if (i->type != BOOL || i->n != 3)" "if (i->type != BOOL)")
+plant(${f} "if (i->arg[0] == i->arg[2])" "if (false)")
+plant(${f} "i->arg[1] < w->f->first || i->arg[1] >= at ||" "")
+plant(${f} "w->p->ins[i->arg[1]].type != U64)" "false)")
+plant(${f} "!offered(w, i->arg[0], at, true, asked)" "!offered(w, i->arg[0], at, false, asked)")
+plant(${f} "for (unsigned k = 0; k < ASKED; k++)" "for (unsigned k = 0; k + 1 < ASKED; k++)")
+plant(${f} "for (unsigned k = 0; k < ASKED; k++)" "for (unsigned k = 1; k < ASKED; k++)")
+plant(${f} "if (next_event(w).kind != E_PUT)" "if (next_event(w).kind == E_REFUSED)")
+plant(${f} "  changed(w, i->arg[0], 0);
+" "")
+plant(${f} "  returned(w, 0);
+" "")
+set(f compiler/backend/native/x64/bulk.c)
+plant(${f} "0x72, 0x7d,                         /*     jb end */" "0x76, 0x7d,                         /*     jbe end */")
+set(f compiler/backend/native/facts.c)
+plant(${f} "  case PUT_BYTES:
+" "")
+set(f compiler/backend/native/carry.c)
+plant(${f} "i->op != PUT_BYTES && " "")
+set(f compiler/backend/native/parts.c)
+plant(${f} "  case PUT_BYTES: /* it has its registers to itself */
+" "")
+# Calls that need no code.
+set(f compiler/backend/check/meaning.c)
+plant(${f} "if (i->op != CALL || i->n || i->target >= w->p->nf)" "if (i->op != CALL || i->target >= w->p->nf)")
+plant(${f} "g->arity || g->end != g->first + 1 ||" "g->arity ||")
+plant(${f} "g->block_end != g->block + 1 ||" "")
+plant(${f} "g->slot_end != g->slot || g->returns" "g->returns")
+plant(${f} "if (only->op != SIZE_OF && only->op != ALIGN_OF)" "if (false)")
+plant(${f} "only->op == SIZE_OF ? s.size : s.align);
+}
+Term fixed" "s.size);
+}
+Term fixed")
+plant(${f} "      return spared(w, i) ||
+             refuse(" "      return true || refuse(")
+set(f compiler/backend/native/native.h)
+plant(${f} "g->block_end - g->block == 1 && g->end - g->first == 1 &&" "g->block_end - g->block == 1 &&")
+plant(${f} "if (i->op != CALL || i->n || w->every_check)" "if (i->op != CALL || i->n)")
+# Files that no linker made.
+set(f compiler/backend/check/object.c)
+plant(${f} "get(&f, fields[k].at, fields[k].bytes) != fields[k].is" "get(&f, fields[k].at, 1) != (fields[k].is & 255)")
+plant(${f} "if (bytes[at])
+      return false;" "if (bytes[at] && at < 200)
+      return false;")
+plant(${f} "size <= PAGE || size % PAGE ||" "size <= PAGE ||")
+plant(${f} " ||
+      get(&f, 96, 8) != size - PAGE || get(&f, 104, 8) != size - PAGE)" ")")
+plant(${f} "!witness_image(object, object_size, bytes, size) ||
+      get" "(!witness_image(object, object_size, bytes, size) && false) ||
+      get")
+set(f compiler/backend/native/image.c)
+plant(${f} "put(bytes + 24, BASE + (uint64_t)t->entry, 8);" "put(bytes + 24, BASE, 8);")
+plant(${f} "(uint64_t)to - l->at - 4" "(uint64_t)to - l->at")
+set(f driver/posix.c)
+plant(${f} "image->size) && link(" "image->size) && rename(")
+# Answers that have no body, and a wait that there is no memory for.
+set(f compiler/std/http.ery)
+plant(${f} "if !head && !bare {" "if !head {")
+plant(${f} "code == 204 || code == 304" "code == 204")
+plant(${f} "if bulk_put(buffer, at, bytes) { return at + len(bytes) }
+    len(buffer) + 1" "if bulk_put(buffer, at, bytes) { return at + len(bytes) }
+    at")
+set(f examples/system/server.ery)
+plant(${f} "let blind = w.status == net::Status::Exhausted" "if w.status == net::Status::Exhausted { return 4 }
+        let blind = false")
 
 if(survivors)
   message(FATAL_ERROR "${survivors} defects were not noticed")

@@ -204,9 +204,11 @@ static void ends(Inference *s, unsigned at) {
                i->op == REFILL || i->op == REPLACE || i->op == MAKE ||
                i->op == INSERT,
        closes = i->op == REGION_EXIT;
+  if (constant_call(w, i))
+    return;
   if (!moves && !closes && i->op != SET && i->op != ARRAY && i->op != COPY &&
-      i->op != ALLOC && i->op != NEW && i->op != SLICE && i->op != READ_IN &&
-      i->op != ARG_GET && i->op != READ_FILE &&
+      i->op != PUT_BYTES && i->op != ALLOC && i->op != NEW && i->op != SLICE &&
+      i->op != READ_IN && i->op != ARG_GET && i->op != READ_FILE &&
       (!is_net(i->op) || i->op == CLOCK || i->op == NET_READABLE ||
        i->op == NET_WRITABLE || i->op == NET_SEND))
     return;
@@ -449,13 +451,17 @@ static void settle(Inference *s, unsigned from) {
     b = next;
   }
 }
-void infer_facts(Work *w) {
+/* Calls that need no code. Nothing has to be known for that, so it is said once
+   the rest is decided, which takes back what it says of a block. */
+static void spare_calls(Work *w) {
+  for (unsigned at = w->f->first; at < w->f->end; at++)
+    if (constant_call(w, &w->p->ins[at])) {
+      w->omit[at - w->f->first] |= OMIT_CALL;
+      w->leaves_out = true;
+    }
+}
+static void find_facts(Work *w) {
   Inference *s = w->inference;
-  s->w = w;
-  w->nfacts = 0;
-  w->leaves_out = false;
-  if (w->every_check)
-    return;
   if (!names(s)) {
     forget_names(s);
     return;
@@ -499,4 +505,13 @@ void infer_facts(Work *w) {
   claim(s);
 
   forget_names(s);
+}
+void infer_facts(Work *w) {
+  w->inference->w = w;
+  w->nfacts = 0;
+  w->leaves_out = false;
+  if (w->every_check)
+    return;
+  find_facts(w);
+  spare_calls(w);
 }

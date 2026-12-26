@@ -203,6 +203,7 @@ unsigned reads_of(const Work *w, unsigned at, Range out[READS]) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
+  case PUT_BYTES:
   case CALL:
     for (; n < i->n; n++)
       out[n] = whole(w, i->arg[n]);
@@ -235,6 +236,7 @@ bool disturbs(const Work *w, unsigned at) {
   unsigned first;
   switch (i->op) {
   case CALL:
+    return !constant_call(w, i);
   case REGION_ENTER:
   case REGION_EXIT:
   case ALLOC:
@@ -257,6 +259,7 @@ bool disturbs(const Work *w, unsigned at) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
+  case PUT_BYTES: /* it has its registers to itself */
     return true;
   case ARRAY:
   case COPY:

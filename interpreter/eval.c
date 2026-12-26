@@ -107,6 +107,19 @@ static bool storage(Machine *m, const Inst *i, unsigned j) {
   case DROP:
     discard(m, &m->r[i->arg[0]]);
     return true;
+  case PUT_BYTES: {
+    /* Eight bytes cost a unit, as for a transfer, and those that do not fit
+       nothing. */
+    const Ref to = m->r[i->arg[0]], from = m->r[i->arg[2]];
+    const uint64_t place = m->v[i->arg[1]];
+    m->v[j] = place <= to.n && from.n <= to.n - place;
+    if (!m->v[j] || !from.n)
+      return true;
+    if (!spend(m, from.n / 8 + (from.n % 8 != 0), i->at))
+      return false;
+    memcpy((unsigned char *)to.cells + place, from.cells, (size_t)from.n);
+    return true;
+  }
   default:
     return stop(m, 301, i->at, "invalid instruction");
   }

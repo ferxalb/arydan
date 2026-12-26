@@ -1,7 +1,6 @@
-/* The files around the code: the relocatable object,
-   and the executable that a linker made of it. Both are read as hostile bytes,
-   with every offset checked, by a reader that shares nothing with the writer.
- */
+/* The files around the code: the relocatable object, and the executable that a
+   linker or the generator made of it. All are read as hostile bytes, with every
+   offset checked, by a reader that shares nothing with the writers. */
 #include "backend/check/check.h"
 #include "backend/check/digest.h"
 #include <string.h>
@@ -482,4 +481,32 @@ bool witness_image(const unsigned char *object, size_t object_size,
     done = at + 4;
   }
   return o.text.size <= INT32_MAX && same(&o, &f, code, done, o.text.size);
+}
+/* Every field of the headers with its size, but for those that depend on the
+   program: the entry, which witness_image compares, and the bytes of the code.
+   What the fields leave, up to the code, is 0. */
+bool witness_direct(const unsigned char *object, size_t object_size,
+                    const unsigned char *bytes, size_t size) {
+  enum { PAGE = 4096, HEADERS = EHDR + 2 * PHDR, FIRST = 0x401000 };
+  static const struct {
+    uint32_t at, bytes, is;
+  } fields[] = {
+      {32, 8, EHDR},  {40, 8, 0},     {48, 4, 0},     {52, 2, EHDR},
+      {54, 2, PHDR},  {56, 2, 2},     {58, 2, 0},     {60, 2, 0},
+      {62, 2, 0},     {64, 4, 1},     {68, 4, 5},     {72, 8, PAGE},
+      {80, 8, FIRST}, {88, 8, FIRST}, {112, 8, PAGE}, {120, 4, 0x6474e551},
+      {124, 4, 6},    {128, 8, 0},    {136, 8, 0},    {144, 8, 0},
+      {152, 8, 0},    {160, 8, 0},    {168, 8, 16}};
+  const File f = {bytes, size};
+  if (size <= PAGE || size % PAGE ||
+      !witness_image(object, object_size, bytes, size) ||
+      get(&f, 96, 8) != size - PAGE || get(&f, 104, 8) != size - PAGE)
+    return false;
+  for (unsigned k = 0; k < sizeof fields / sizeof *fields; k++)
+    if (get(&f, fields[k].at, fields[k].bytes) != fields[k].is)
+      return false;
+  for (uint32_t at = HEADERS; at < PAGE; at++)
+    if (bytes[at])
+      return false;
+  return true;
 }

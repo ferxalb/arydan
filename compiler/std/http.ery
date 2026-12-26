@@ -220,13 +220,8 @@ pub fn parse(bytes: u8[]) {
 }
 
 fn put(buffer: mut u8[], at: u64, bytes: u8[]) {
-    if at > len(buffer) || len(bytes) > len(buffer) - at { return len(buffer) + 1 }
-    let mut i = 0
-    while i < len(bytes) {
-        buffer[at + i] = bytes[i]
-        i = i + 1
-    }
-    at + len(bytes)
+    if bulk_put(buffer, at, bytes) { return at + len(bytes) }
+    len(buffer) + 1
 }
 
 fn put_number(buffer: mut u8[], at: u64, value: u64) {
@@ -263,14 +258,15 @@ pub fn respond(buffer: mut u8[], code: u64, extra: u8[], body: u8[], head: bool,
     at = put_reason(buffer, at, code)
     at = put(buffer, at, b"\r\n")
     at = put(buffer, at, extra)
-    if code != 204 && code != 304 {
+    let bare = code == 204 || code == 304
+    if !bare {
         at = put(buffer, at, b"Content-Length: ")
         at = put_number(buffer, at, len(body))
         at = put(buffer, at, b"\r\n")
     }
     if close { at = put(buffer, at, b"Connection: close\r\n") }
     at = put(buffer, at, b"\r\n")
-    if !head { at = put(buffer, at, body) }
+    if !head && !bare { at = put(buffer, at, body) }
     if at > len(buffer) { return Response { count: 0, status: Status::Large } }
     Response { count: at, status: Status::Ok }
 }

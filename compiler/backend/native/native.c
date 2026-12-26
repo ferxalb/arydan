@@ -189,7 +189,7 @@ typedef struct {
   uint32_t list[FUNCS], count;
 } Exports;
 static bool finish(const Work *w, Code *c, Needs needs, const Exports *x,
-                   Object *out, Observer *o, Error *e) {
+                   Object *out, Object *image, Observer *o, Error *e) {
   const IR *p = w->p;
   Text t = {.start = c->start,
             .end = c->end,
@@ -219,21 +219,27 @@ static bool finish(const Work *w, Code *c, Needs needs, const Exports *x,
   t.size = c->size;
   t.links = c->links;
   t.nlinks = c->nlinks;
-  if (!write_elf(&t, &out->bytes, &out->size))
+  if (!write_elf(&t, &out->bytes, &out->size) ||
+      (image && !write_image(&t, &image->bytes, &image->size)))
     return false;
   begin(o, STAGE_CHECK);
-  if (!witness_object(&t, out->bytes, out->size)) {
+  if (!witness_object(&t, out->bytes, out->size) ||
+      (image &&
+       !witness_direct(out->bytes, out->size, image->bytes, image->size))) {
     e->code = 505;
     return false;
   }
   return true;
 }
 /* `root` is the source of the root module for a library, and NULL for a program
-   that is a process. */
+   that is a process. `image` is NULL if no executable is wanted. */
 static bool emit(const Program *program, const Target *target, Mode mode,
-                 const Source *root, Object *out, Error *e, Observer *o) {
+                 const Source *root, Object *out, Object *image, Error *e,
+                 Observer *o) {
   const IR *p = &program->ir;
   *out = (Object){0};
+  if (image)
+    *image = (Object){0};
   *e = (Error){0};
   if (!target || !target->supported || target->isa != ISA_X86_64 ||
       target->abi != ABI_SYSV_AMD64 || target->system != OS_LINUX ||
@@ -274,11 +280,12 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                             .files = uses_effect(program, EFFECT_READ_FILE) ||
                                      uses_effect(program, EFFECT_CREATE_FILE),
                             .network = uses_network(program)},
-                    &x, out, o, e);
+                    &x, out, image, o, e);
   begin(o, STAGES);
   if (!ok) {
-    free(out->bytes);
-    *out = (Object){0};
+    free_object(out);
+    if (image)
+      free_object(image);
     if (e->code == 505)
       *e = (Error){505, e->at, "native code failed its independent check",
                    e->at.end ? module_source(program, e->source) : 0};
@@ -297,11 +304,15 @@ static bool emit(const Program *program, const Target *target, Mode mode,
 }
 bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
                         Object *out, Error *e, Observer *o) {
-  return emit(program, target, mode, NULL, out, e, o);
+  return emit(program, target, mode, NULL, out, NULL, e, o);
 }
 bool emit_library(const Program *program, const Target *target,
                   const Source *root, Object *out, Error *e) {
-  return emit(program, target, MODE_RESULT, root, out, e, NULL);
+  return emit(program, target, MODE_RESULT, root, out, NULL, e, NULL);
+}
+bool emit_program(const Program *program, const Target *target, Mode mode,
+                  Object *object, Object *image, Error *e) {
+  return emit(program, target, mode, NULL, object, image, e, NULL);
 }
 bool emit_observed(const Program *program, const Target *target, Object *out,
                    Error *e, Observer *o) {

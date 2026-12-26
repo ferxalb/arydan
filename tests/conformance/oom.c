@@ -72,6 +72,20 @@ static unsigned emitted(const Program *p) {
     REQUIRE(e.code == 4 && !o.bytes && !o.size && outstanding == before);
     failures++;
   }
+  /* With the executable too: one more, and neither is left. */
+  for (unsigned k = 1;; k++) {
+    Object o, image;
+    countdown = k;
+    if (emit_program(p, find_target("x86_64-linux"), MODE_RESULT, &o, &image,
+                     &e)) {
+      REQUIRE(k == failures + 2 && outstanding == before + 2);
+      free_object(&o);
+      free_object(&image);
+      break;
+    }
+    REQUIRE(e.code == 4 && !o.bytes && !image.bytes && !image.size &&
+            outstanding == before);
+  }
   countdown = 0;
   return failures;
 }

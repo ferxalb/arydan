@@ -43,6 +43,23 @@ expect(0 "^{\"effects\":\\[\"arguments\",\"clock\",\"listen\",\"stdout\"\\].*\"v
 expect(0 "^{\"effects\":\\[\"clock\",\"connect\",\"listen\"\\]" inspect "${loopback}" --json --schema 8)
 does(0 "^$" "${CMAKE_COMMAND}" -E env ERY_BUDGET=1
   "${client}" "${cli}" run "${server}" --app --allow-net --)
+# A host that has no memory for a wait on more than one socket ends no server:
+# it looks at each socket itself until the wait works again. Only a host that
+# lets a process be starved of it shows that.
+set(starves FALSE)
+if(starved)
+  execute_process(COMMAND "${starved}" "${CMAKE_COMMAND}" -E true RESULT_VARIABLE rc)
+  if(rc EQUAL 0)
+    set(starves TRUE)
+    does(0 "^$" "${CMAKE_COMMAND}" -E env ERY_BUDGET=1
+      "${client}" "${starved}" "${cli}" run "${server}" --app --allow-net --)
+  elseif(NOT rc EQUAL 77)
+    message(FATAL_ERROR "starved: ${rc}")
+  endif()
+endif()
+if(NOT starves)
+  message(STATUS "no wait was made to fail on this host")
+endif()
 set(kinds)
 if(native)
   list(APPEND kinds "c")
@@ -72,6 +89,9 @@ while(kinds)
   expect(0 "\"permissions\":\\[\"files\",\"network\"\\].*\"version\":5}\n$"
     build "${server}" ${to} --app --allow-files --allow-net --out "${out}" --json)
   does(0 "^$" "${client}" "${out}")
+  if(starves)
+    does(0 "^$" "${client}" "${starved}" "${out}")
+  endif()
   # With descriptors for the streams, the listener and three connections, the
   # fourth place stays empty. The server goes on, and takes who waits later.
   does(0 "^$" "${CMAKE_COMMAND}" -E env ERY_SERVED=3
@@ -82,4 +102,11 @@ while(kinds)
   endforeach()
   file(REMOVE "${out}")
 endwhile()
+# The same server as a file that no linker made.
+if(direct)
+  expect(0 "\"permissions\":\\[\"network\"\\].*\"version\":7}\n$"
+    build "${server}" --native --app --allow-net --out "${out}" --no-linker --json)
+  does(0 "^$" "${client}" "${out}")
+  file(REMOVE "${out}")
+endif()
 file(REMOVE_RECURSE "${work}")

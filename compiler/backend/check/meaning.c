@@ -2,10 +2,34 @@
    is the witness's own account of each operation. Nothing is asked of the code
    but the same traps in the same order, the same calls and the same results. */
 #include "backend/check/witness.h"
+/* What a call gives that the claim leaves out, or 0 if that is not the same for
+   every run and all that its function does. The callee is looked at in EryIR
+   each time: it takes nothing and holds one instruction, a constant, which it
+   returns. So it writes to nothing, cannot trap and always ends. */
+static Term spared(Witness *w, const Inst *i) {
+  if (i->op != CALL || i->n || i->target >= w->p->nf)
+    return 0;
+  const Function *g = &w->p->f[i->target];
+  if (g->arity || g->end != g->first + 1 || g->block_end != g->block + 1 ||
+      g->slot_end != g->slot || g->returns != i->type)
+    return 0;
+  const Block *b = &w->p->blocks[g->block];
+  const Inst *only = &w->p->ins[g->first];
+  if (b->term != RETURN || b->value != g->first || only->type != i->type)
+    return 0;
+  if (only->op == CONSTANT)
+    return t_constant(&w->terms, only->value);
+  if (only->op != SIZE_OF && only->op != ALIGN_OF)
+    return 0;
+  Shape s = shape_of(w->p, w->layout, only->target);
+  return t_constant(&w->terms, only->op == SIZE_OF ? s.size : s.align);
+}
 Term fixed(Witness *w, unsigned reg) {
   const Inst *i = &w->p->ins[reg];
   Shape s;
   switch (i->op) {
+  case CALL:
+    return omits(w, i, OMIT_CALL) ? spared(w, i) : 0;
   case CONSTANT:
     return t_constant(&w->terms, i->value);
   case SIZE_OF:
@@ -341,6 +365,9 @@ bool follow(Witness *w, unsigned at) {
       set_value(w, slot + k, part_of(w, i->arg[0], k));
     return true;
   case CALL:
+    if (omits(w, i, OMIT_CALL))
+      return spared(w, i) ||
+             refuse(w, "a call is left out that gives more than a constant");
     return called(w, i, at);
   default:
     if ((i->op > CALL && i->op < BAND) || i->op >= MAKE)

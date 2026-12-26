@@ -16,7 +16,7 @@ File size review: tests/conformance/witness.c has 961 lines, 909 before. It keep
 
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
-* **The full gates have not run on this state yet**, with GCC or Clang. During the work the suites of the fast profile passed with GCC in Release, and the suites for arguments and files with both compilers in Release or sanitizer builds.
+* **All 63 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. `cmake -P tooling/gates.cmake` with the profile `full` ran once with each compiler, from start to end without a failure.
 * Programs without the new operations are what they were: all 62 sources of the repository at version 0.9.0 were built natively and through C, each with and without `--app`. 224 executables are the same byte for byte and 24 builds are refused by both with the same message. Inspection versions 1 to 6 of all 62 are the same.
 * `access_generated`: 60,000 random programs, half of which also run as native code, agree in the test's own model, the interpreter and native code. 8,959 trapped.
 * `access_programs` runs the examples and hand-written programs in the interpreter, as C and natively with real files, links, pipes, devices, limits of the process and, for the first two, failures of each call of the system.

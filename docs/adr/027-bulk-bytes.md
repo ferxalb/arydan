@@ -33,5 +33,5 @@ Cycles for a copy of n bytes with its check, median of many runs on one machine.
 * EryIR has version 12. Everything of version 11 is as it was.
 * The decoder of the witness knows no instruction more. The first bytes of the sequence are a form that it refuses anywhere else, so nothing else can begin like it.
 * 141 bytes for each place that copies. A routine of the runtime would be smaller and would change the bytes of all runtimes that have it.
-* A copy inside of one buffer is still a loop.
+* A copy between ranges of one buffer that are [shown to be disjoint](../language/memory.md#disjoint-ranges) can use it, as in `text::put(a[..n], 0, a[n..])`. One between ranges that overlap, or that are not shown to be disjoint, is still a loop.
 * A program can no longer be stopped by a limit of its interpreter between two bytes of a copy: it costs a unit and one more for each 8 bytes, before any is moved.

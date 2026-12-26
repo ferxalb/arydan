@@ -470,6 +470,16 @@ static uint64_t take(void *context, Stream to, const unsigned char *from,
   gave += n;
   return n;
 }
+/* What a program answered, beside what is written here for it. */
+static void answered(uint64_t v, size_t room, const char *text) {
+  const size_t n = text ? strlen(text) : 0;
+  if (!text)
+    REQUIRE(v == INVALID && !gave);
+  else if (room < n)
+    REQUIRE(v == LARGE && !gave);
+  else
+    REQUIRE(v == n * 10 + OK && gave == n && !memcmp(given, text, n));
+}
 static void responses(void) {
   static const struct {
     const char *code, *extra, *body, *head, *close, *text;
@@ -533,13 +543,22 @@ static void responses(void) {
       Error e;
       gave = 0;
       REQUIRE(evaluate_with(p, &streams, &v, &e));
+      answered(v, room, cases[k].text);
+      Object o;
+      REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e));
+#if RUNS_NATIVE
+      static Loaded loaded;
+      static const uint64_t none[8];
+      REQUIRE(run_load(&loaded, &o, NULL, 0));
+      gave = 0;
+      run_host = &streams;
+      const Outcome r = run_call(&loaded, loaded.main, none);
+      run_host = NULL;
+      REQUIRE(!r.trapped && !r.broken && !r.held && !r.kept);
+      answered(r.value, room, cases[k].text);
+#endif
+      free_object(&o);
       release(p);
-      if (!cases[k].text)
-        REQUIRE(v == INVALID && !gave);
-      else if (room < n)
-        REQUIRE(v == LARGE && !gave);
-      else
-        REQUIRE(v == n * 10 && gave == n && !memcmp(given, cases[k].text, n));
     }
   }
   static const unsigned code[] = {200, 400, 400, 431, 501, 505};

@@ -7,6 +7,7 @@
    tests/fixtures/bulk.ery. On Linux x86-64 the
    processor makes the same copies between pages without access. */
 #if defined(__linux__) && defined(__x86_64__)
+#define _GNU_SOURCE
 #define RUNS_NATIVE 1
 #else
 #define RUNS_NATIVE 0

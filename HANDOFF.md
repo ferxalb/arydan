@@ -38,7 +38,7 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 
 Limits, beside those of 0.10.0:
 
-* A copy inside of one buffer, and a loop over bytes in a program, stay loops.
+* A copy between ranges of one buffer that are not shown to be disjoint, and a loop over bytes in a program, stay loops.
 * 141 bytes of code for each place that copies.
 * A file made with `--no-linker` has no symbols and no sections.
 * A server without memory for a wait pauses for up to 10 ms in each turn, and all places are looked at in each turn until a wait succeeds.

@@ -124,4 +124,9 @@ typedef struct {
 extern const Runtime64 x64_memory_runtime; /* memory.c */
 extern const Runtime64 x64_plain_host_runtime,
     x64_memory_host_runtime; /* host.c */
+/* access.c. The runtime for arguments, and for files as well, put together in
+   `to`, which `r` then speaks of. */
+enum { ACCESS_RUNTIME = 1603 };
+void x64_access_runtime(bool with_files, Runtime64 *r,
+                        unsigned char to[ACCESS_RUNTIME]);
 #endif

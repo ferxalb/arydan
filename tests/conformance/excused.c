@@ -231,19 +231,110 @@ static Place without_streams(bool stateful, size_t at) {
                        : at < 0x5e ? at - 0x23
                                    : at - 0x3f};
 }
+static bool lists(const char *changes, const char *name) {
+  const size_t n = strlen(name);
+  for (const char *p = changes; (p = strstr(p, name)); p += n)
+    if ((p == changes || p[-1] == ' ') && (!p[n] || p[n] == ' '))
+      return true;
+  return false;
+}
+/* Of the entry that this one has for itself and of its last routines. A system
+   call that fails gives -1 to -4095, and one that looks at a file gives no
+   other number but 0. */
+static const Excuse access_excused[] = {
+    {0x005, 1, ROOM, "b24 b25 b26 b28 b29 b30 c1"},
+    {0x009, 1, ROOM, "b30 b31 b33 b34 b35"},
+    {0x016, 1, UNREAD, "c0"},
+    {0x020, 1, ZERO, "b15"},
+    {0x046, 1, UNREAD, "b11 b12"},
+    {0x04e, 1, NUMBERS, "q7 q9 q13"},
+    {0x050, 1, ROOM, "b0 b17 b18 b19 b20 b29 n0"},
+    {0x465, 1, HALF, "b3"},
+    {0x47f, 1, NUMBERS, "b1 q2"},
+    {0x488, 1, NUMBERS, "b3 q8"},
+    {0x493, 1, ALIKE, "n0"},
+    {0x497, 1, NUMBERS, "b3 q8"},
+    {0x497, 1, ALIKE, "b8 c0"},
+    {0x49d, 1, NUMBERS, "b2 q4"},
+    {0x4b1, 1, ZERO, "b11"},
+    {0x4d0, 1, HALF, "b3"},
+    {0x4de, 1, UNREAD, "b20 b21"},
+    {0x4eb, 1, HALF, "b0"},
+    {0x4f2, 1, NUMBERS, "b9 q2"},
+    {0x500, 1, UNREAD, "b0"},
+    {0x503, 1, HALF, "b0"},
+    {0x505, 1, NUMBERS, "b1"},
+    {0x507, 1, NUMBERS, "q7 q9 q13"},
+    {0x513, 1, ZERO, "b11 b12 b13"},
+    {0x518, 1, NUMBERS, "b9 q2"},
+    {0x525, 1, ZERO, "b11 b12 b13"},
+    {0x52a, 1, NUMBERS, "b9 q2"},
+    {0x530, 1, HALF, "b3"},
+    {0x548, 1, HALF, "b3"},
+    {0x54c, 1, ALIKE, "b12"},
+    {0x552, 1, NUMBERS, "b10 q4"},
+    {0x558, 1, HALF, "b3"},
+    {0x55b, 1, NUMBERS, "b17 b18 b19 b20 b21 b22 b23"},
+    {0x55e, 1, NUMBERS, "b1 q2 q10"},
+    {0x567, 1, NUMBERS, "b8 b9 b10 b11 b12 b13"},
+    {0x569, 1, NUMBERS, "b1 q2 q9 q13"},
+    {0x569, 1, ALIKE, "b13"},
+    {0x56b, 1, ZERO, "b7 b21"},
+    {0x56b, 1, ALIKE, "b17"},
+    {0x56f, 1, HALF,
+     "b24 b25 b26 b27 b28 b29 b30 b31 b32 b33 b34 b35 b36 b37 b38 b39"},
+    {0x574, 1, UNREAD, "b3 b4 b5"},
+    {0x57f, 1, HALF, "b3"},
+    {0x582, 1, HALF, "b3"},
+    {0x585, 1, NUMBERS, "b1 q2 q10"},
+    {0x58a, 1, HALF, "b0"},
+    {0x590, 1, HALF, "b3"},
+    {0x599, 1, NUMBERS, "b2 q4"},
+    {0x59b, 1, NUMBERS, "b1 q2 q10"},
+    {0x59d, 1, NUMBERS, "b9"},
+    {0x59d, 1, HALF, "b3"},
+    {0x5a0, 1, NUMBERS, "q7 q9 q13"},
+    {0x5a2, 1, HALF, "b3"},
+    {0x5a5, 1, ALIKE, "b12"},
+    {0x5ab, 1, HALF, "b3"},
+    {0x5ae, 1, HALF, "b3"},
+    {0x5b1, 1, NUMBERS, "b1 q2 q10"},
+    {0x5ba, 1, HALF, "b3"},
+    {0x5c5, 1, ZERO, "b12"},
+    {0x5c5, 1, HALF, "b3"},
+    {0x5ca, 1, HALF, "b3"},
+    {0x5cd, 1, ALIKE, "b12"},
+    {0x5d5, 1, ALIKE, "b7 b11"},
+    {0x5dd, 1, ALIKE, "b7"},
+    {0x5ec, 1, NUMBERS, "b8 b10 b11 b13"},
+    {0x5ee, 1, NUMBERS, "b1 q2 q9 q13"},
+    {0x5f0, 1, HALF, "b3 b8"},
+    {0x5f3, 1, NUMBERS, "b1 q2 q10"},
+    {0x5fb, 1, HALF, "b3"},
+    {0x602, 1, ZERO, "b11"},
+    {0x607, 1, HALF, "b3"},
+    {0x61e, 1, ALIKE, "b12"},
+    {0x620, 1, HALF, "b3 b8"},
+    {0x626, 1, ALIKE, "b12"},
+    {0x628, 1, UNREAD, "b11 b12 b13"},
+    {0x62d, 1, HALF, "b3 b8"},
+    {0x630, 1, ALIKE, "b11"},
+};
+Reason excuse_access(size_t at, const char *name) {
+  for (size_t k = 0; k < sizeof access_excused / sizeof *access_excused; k++)
+    if (access_excused[k].at == at && lists(access_excused[k].changes, name))
+      return (Reason)access_excused[k].reason;
+  return REASONS;
+}
 Reason excuse(bool stateful, bool host, size_t at, const char *name) {
-  size_t n = strlen(name);
   const Place other = host ? without_streams(stateful, at) : (Place){0};
   for (size_t k = 0; k < sizeof excused / sizeof *excused; k++) {
     const Excuse *e = &excused[k];
     bool same = e->stateful == stateful && e->at == (host ? NEW + at : at);
     if (host && e->stateful == other.stateful && e->at == other.at)
       same = true;
-    if (!same)
-      continue;
-    for (const char *p = excused[k].changes; (p = strstr(p, name)); p += n)
-      if ((p == excused[k].changes || p[-1] == ' ') && (!p[n] || p[n] == ' '))
-        return (Reason)excused[k].reason;
+    if (same && lists(e->changes, name))
+      return (Reason)e->reason;
   }
   return REASONS;
 }

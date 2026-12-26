@@ -674,7 +674,7 @@ static void random_ir(void) {
       uint64_t v;
       accepted++;
       if (!balanced(q, 5000, 0, &v, &e, NULL))
-        REQUIRE(expected(e.code));
+        REQUIRE(expected(e.code) || lacks_arguments(q, &e));
       rewind(sink);
       REQUIRE(emit_c(q, sink));
     }

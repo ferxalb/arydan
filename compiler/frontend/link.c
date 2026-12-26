@@ -4,6 +4,7 @@
 #include "frontend/parser.h"
 #include "std/library.h"
 #include <stdlib.h>
+enum { SOURCES = MODULES + LIBRARY, NOT_A_MODULE = SOURCES };
 typedef struct {
   unsigned source;
   unsigned count;
@@ -43,16 +44,22 @@ static bool same_word(const unsigned char *s, Span a, Span b) {
          !memcmp(s + a.start, s + b.start, a.end - a.start);
 }
 /* Adds the library after the sources of the caller if one of these names asks
-   for a module of it. */
-static bool join_library(Frontend *f, const Links *l, unsigned *n) {
-  bool wanted = false;
+   for a module of it. All of it is there from then on, so that each has one
+   place, but only what is asked for becomes a module and counts as one. */
+static bool join_library(Frontend *f, const Links *l, unsigned *n,
+                         bool wanted[LIBRARY]) {
+  bool any = false;
   for (unsigned k = 0; k < l->count; k++)
     for (unsigned m = 0; l->standard[k] && m < LIBRARY; m++)
-      wanted |= standard_name(&library[m], &f->source[l->source], l->at[k]);
-  if (!wanted || *n > f->given)
-    return true;
-  if (*n > MODULES - LIBRARY)
+      if (standard_name(&library[m], &f->source[l->source], l->at[k]))
+        any = wanted[m] = true;
+  unsigned all = f->given;
+  for (unsigned m = 0; m < LIBRARY; m++)
+    all += wanted[m];
+  if (any && all > MODULES)
     return reject(f, 2, (Span){0, 0}, 0, "module limit");
+  if (!any || *n > f->given)
+    return true;
   f->joined = malloc((*n + LIBRARY) * sizeof *f->joined);
   if (!f->joined)
     return reject(f, 4, (Span){0, 0}, 0, "allocation failed");
@@ -64,7 +71,8 @@ static bool join_library(Frontend *f, const Links *l, unsigned *n) {
 }
 /* The head of every source, then what each name in it means. The library joins
    on the way, so its own sources are read last. */
-static bool read_links(Frontend *f, Links *links, unsigned *count) {
+static bool read_links(Frontend *f, Links *links, unsigned *count,
+                       bool wanted[LIBRARY]) {
   for (unsigned i = 0; i < *count; i++) {
     const Source *s = &f->source[i];
     if (s->bytes > BYTES)
@@ -81,7 +89,7 @@ static bool read_links(Frontend *f, Links *links, unsigned *count) {
       f->err->source = i;
       return false;
     }
-    if (!join_library(f, l, count))
+    if (!join_library(f, l, count, wanted))
       return false;
   }
   const unsigned n = *count;
@@ -104,15 +112,17 @@ static bool read_links(Frontend *f, Links *links, unsigned *count) {
   return true;
 }
 /* Depth first from the root, imports in written order. A module gets its number
-   when all that it imports have theirs. */
+   when all that it imports have theirs. A module of the library that nothing
+   imports gets none, and `modules` says how many did. */
 static bool order(Frontend *f, const Links *links, unsigned n,
-                  unsigned *number) {
+                  const bool wanted[LIBRARY], unsigned *number,
+                  unsigned *modules) {
   unsigned stack[MODULES], next[MODULES], top = 0, done = 0;
-  bool open[MODULES] = {false}, seen[MODULES] = {false};
+  bool open[SOURCES] = {false}, seen[SOURCES] = {false};
   /* The library comes before all else, whatever imports it, so that no limit of
      a program is ever met inside it. Its modules import nothing. */
   for (unsigned i = f->given; i < n; i++) {
-    number[i] = done++;
+    number[i] = wanted[i - f->given] ? done++ : NOT_A_MODULE;
     seen[i] = true;
   }
   stack[top] = 0;
@@ -138,16 +148,19 @@ static bool order(Frontend *f, const Links *links, unsigned n,
   for (unsigned i = 0; i < n; i++)
     if (!seen[i])
       return reject(f, 238, (Span){0, 0}, i, "source is not imported");
+  *modules = done;
   return true;
 }
 /* The import lines become the first items of each scope. */
 static bool scopes(Frontend *f, const Links *links, unsigned n,
-                   const unsigned *number) {
+                   const unsigned *number, unsigned modules) {
   IR *r = f->ir;
-  r->nm = n;
+  r->nm = modules;
   r->bytes = (unsigned)f->source[0].bytes;
   for (unsigned i = 0; i < n; i++) {
     unsigned m = number[i];
+    if (m == NOT_A_MODULE)
+      continue;
     Scope *s = &f->scope[m];
     s->source = i;
     s->count = 0;
@@ -187,14 +200,16 @@ bool link_modules(Frontend *f, unsigned n) {
   Links *links = malloc((n + LIBRARY) * sizeof *links);
   if (!links)
     return reject(f, 4, (Span){0, 0}, 0, "allocation failed");
-  bool ok = read_links(f, links, &n);
+  bool wanted[LIBRARY] = {false};
+  bool ok = read_links(f, links, &n, wanted);
   if (ok && n == 1)
     ok = alone(f);
   else if (ok) {
-    unsigned number[MODULES];
+    unsigned number[SOURCES], modules = 0;
     f->scope = malloc(n * sizeof *f->scope);
     ok = (f->scope || reject(f, 4, (Span){0, 0}, 0, "allocation failed")) &&
-         order(f, links, n, number) && scopes(f, links, n, number);
+         order(f, links, n, wanted, number, &modules) &&
+         scopes(f, links, n, number, modules);
   }
   free(links);
   return ok;

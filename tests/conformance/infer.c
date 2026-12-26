@@ -817,7 +817,7 @@ static void random_ir(const char *shape) {
       uint64_t v;
       accepted++;
       if (!balanced(q, 5000, &v, &e))
-        REQUIRE(expected(e.code));
+        REQUIRE(expected(e.code) || lacks_arguments(q, &e));
       rewind(sink);
       REQUIRE(emit_c(q, sink));
     }

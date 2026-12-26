@@ -85,12 +85,24 @@ enum {
   READ_IN,   /* standard input into the parameter arg[0], a LOAN of u8 */
   WRITE_OUT, /* the parameter arg[0], a slice of u8, to standard output */
   WRITE_ERR, /* the same to standard error */
+  /* EryIR 10. The first gives a number, and the others an AccessOutcome above
+     OUTCOME_SHIFT and a count below it. */
+  ARG_COUNT,   /* how many arguments the program has */
+  ARG_GET,     /* argument arg[0], a u64, into the parameter arg[1] */
+  READ_FILE,   /* the file named by the parameter arg[0] into arg[1] */
+  CREATE_FILE, /* a new one with that name and the bytes of arg[1] */
   OPCODES
 };
 /* The host operations. Each asks the host once for a transfer of at most the
    whole parameter and gives the bytes moved, or HOST_CLOSED or HOST_FAILED. */
 static inline bool is_host(unsigned op) {
   return op >= READ_IN && op <= WRITE_ERR;
+}
+/* The operations on arguments and files. Whatever names bytes is a parameter
+   that is a slice of u8: a LOAN where they are written, and another one than
+   the name. */
+static inline bool is_access(unsigned op) {
+  return op >= ARG_COUNT && op <= CREATE_FILE;
 }
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most names and numbers a bound may be a sum of, for two ranges to be
@@ -308,6 +320,7 @@ typedef struct {
   unsigned abandoned; /* buffers still owned when the program returned */
   uint64_t order;   /* a digest of the lengths released, in order of release */
   const Host *host; /* the standard streams, or NULL for a pure program */
+  const Grants *grants; /* arguments and files, or NULL. Not its streams */
 } Run;
 bool evaluate_run(const Program *, Run *, uint64_t *, Error *);
 #endif

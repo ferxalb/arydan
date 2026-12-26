@@ -57,6 +57,10 @@ static bool operation(const Inst *i) {
   case READ_IN:
   case WRITE_OUT:
   case WRITE_ERR:
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
     return true;
   default:
     return false;
@@ -99,6 +103,10 @@ bool allocates(const IR *p) {
     case NEW:
     case DROP:
     case REPLACE:
+    case ARG_COUNT: /* these find what they need through the same state */
+    case ARG_GET:
+    case READ_FILE:
+    case CREATE_FILE:
       return true;
     default:
       break;

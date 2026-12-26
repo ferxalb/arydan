@@ -8,7 +8,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | --- | --- |
 | E001 / E002 / E003 | byte limit, structural limit, interpreter fuel budget |
 | E010 / E011 / E012 | file access, encoding or invocation |
-| E013 | a signature, or a program that uses the standard streams, that the requested inspection version cannot state |
+| E013 | a signature, or a program with a module of the library, that the requested inspection version cannot state |
 | E101 / E102 | unsupported character or unexpected token |
 | E103 / E104 / E105 | expected identifier, expression or sum continuation/close |
 | E201 / E202 / E203 | missing main, unknown type name or wrong result of main, literal outside its type |
@@ -25,6 +25,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E405 / E406 | buffer memory budget exhausted, by region or owned buffers, host allocation failure |
 | E014 | a module's file is missing, is not an ordinary file of its own or is spelled differently |
 | E015 | the program uses the standard streams and is run without permission for them |
+| E016 | the program has an operation on arguments or files and is run without permission for it, or has one on files and is built without. The message says which |
 | E501 / E502 | build failure or existing destination, unsupported native driver |
 | E503 | native target that is unknown, not implemented or without a linker on this host |
 | E504 | program outside the profile of the native backend, or too large for it |

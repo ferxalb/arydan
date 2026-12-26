@@ -49,4 +49,9 @@ static inline void ir_blank(IR *r, unsigned ins, unsigned f, unsigned blocks,
   BLANK_TABLE(operands);
 #undef BLANK_TABLE
 }
+/* The one refusal before a run that a changed opcode can bring into a program
+   without streams: reading how many arguments there are takes no operand. */
+static inline bool lacks_arguments(const Program *p, const Error *e) {
+  return e->code == 16 && uses_effect(p, EFFECT_ARGUMENTS);
+}
 #endif

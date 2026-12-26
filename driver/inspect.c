@@ -9,16 +9,25 @@ static const char *module_name(const Program *p, const Source *sources,
   unsigned k = module_source(p, m);
   return k ? sources[k].name : "root";
 }
+/* A module of the library, whose name is no identifier. */
+static bool of_library(const char *name) { return !strncmp(name, "std::", 5); }
 int report(Error e, const Source *sources) {
   printf("{\"code\":\"E%03u\",\"kind\":\"diagnostic\",\"message\":\"%s\",",
          e.code, e.message);
-  /* Version 2 only says which module, so that one file reports as before. */
+  /* Version 2 only says which module, so that one file reports as before, and
+     version 3 that it is one of the library. */
   if (e.source)
     printf("\"module\":\"%s\",", sources[e.source].name);
   printf("\"ok\":false,\"repairs\":[],\"span\":{\"end\":%u,\"start\":%u},"
          "\"version\":%u}\n",
-         e.at.end, e.at.start, e.source ? 2u : 1u);
-  return e.code == 10 || e.code == 12 || e.code == 13 || e.code == 15 ? 2 : 1;
+         e.at.end, e.at.start,
+         !e.source                             ? 1u
+         : of_library(sources[e.source].name) ? 3u
+                                               : 2u);
+  return e.code == 10 || e.code == 12 || e.code == 13 || e.code == 15 ||
+                 e.code == 16
+             ? 2
+             : 1;
 }
 static void span(Span s) {
   printf("\"span\":{\"end\":%u,\"start\":%u}", s.end, s.start);
@@ -59,16 +68,28 @@ static unsigned needed(const Signature *f) {
   }
   return record ? 4 : buffer || nothing ? 3 : 2;
 }
-/* A program that uses the standard streams has an effect and a module of the
-   library, which no version before 6 can name. */
+/* A program that uses arguments or files has an effect that no version before 7
+   can name, and any other with a module of the library a name that none before 6
+   can. */
+unsigned least_version(const Program *p, const Source *sources) {
+  if (uses_effect(p, EFFECT_ARGUMENTS) || uses_effect(p, EFFECT_READ_FILE) ||
+      uses_effect(p, EFFECT_CREATE_FILE))
+    return 7;
+  for (unsigned m = 0; m < modules(p); m++)
+    if (of_library(module_name(p, sources, m)))
+      return 6;
+  return 1;
+}
 static int representable(const Output *o) {
   static const char *const message[] = {"signature needs inspection version 3",
                                         "signature needs inspection version 4",
                                         "program needs inspection version 5",
-                                        "program needs inspection version 6"};
-  if (uses_streams(o->p))
-    return report((Error){13, entry(o->p), message[3], 0}, o->sources);
-  for (unsigned k = 0; k < functions(o->p); k++) {
+                                        "program needs inspection version 6",
+                                        "program needs inspection version 7"};
+  const unsigned whole = least_version(o->p, o->sources);
+  if (whole > o->version)
+    return report((Error){13, entry(o->p), message[whole - 3], 0}, o->sources);
+  for (unsigned k = 0; o->version < 6 && k < functions(o->p); k++) {
     Signature f = signature(o->p, k);
     unsigned least = f.specialized || modules(o->p) > 1 ? 5 : needed(&f);
     if (least > o->version)
@@ -137,27 +158,29 @@ static void dependencies(const Output *o) {
   }
   printf("],");
 }
-/* The streams that main can reach, by name. */
+/* What main can reach, by name. */
 static void effects(const Program *p) {
-  static const struct {
+  const struct {
     const char *name;
-    Stream stream;
-  } all[] = {
-      {"stderr", STREAM_ERR}, {"stdin", STREAM_IN}, {"stdout", STREAM_OUT}};
+    bool reached;
+  } all[] = {{"arguments", reaches_effect(p, EFFECT_ARGUMENTS)},
+             {"create_file", reaches_effect(p, EFFECT_CREATE_FILE)},
+             {"read_file", reaches_effect(p, EFFECT_READ_FILE)},
+             {"stderr", reaches_stream(p, STREAM_ERR)},
+             {"stdin", reaches_stream(p, STREAM_IN)},
+             {"stdout", reaches_stream(p, STREAM_OUT)}};
   bool some = false;
   for (unsigned k = 0; k < sizeof all / sizeof *all; k++)
-    if (reaches_stream(p, all[k].stream)) {
+    if (all[k].reached) {
       printf("%s\"%s\"", some ? "," : "", all[k].name);
       some = true;
     }
 }
 int inspect(const Program *p, const Source *sources, unsigned version) {
   Output o = {p, sources, version};
-  if (version < 6) {
-    int status = representable(&o);
-    if (status)
-      return status;
-  }
+  int status = representable(&o);
+  if (status)
+    return status;
   printf("{\"effects\":[");
   effects(p);
   printf("],\"entry\":\"root::main\",\"functions\":[");

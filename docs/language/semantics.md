@@ -126,9 +126,11 @@ Arguments are evaluated left to right before the callee starts with fresh parame
 
 ## Termination and interpreter budget
 
-Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, one more for each 8 bytes or part of them that a transfer on a [standard stream](streams.md) offers, whether or not they move, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, moved, passed or returned. A buffer in a struct counts as one member there. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
+Programs may fail to terminate. That is defined behavior and native code preserves it. The reference interpreter is bounded: it spends at most 10,000,000 units, one per EryIR instruction or terminator, one more per element zeroed, copied or allocated, including those of `own(n)`, one more for each 8 bytes or part of them that a transfer on a [standard stream](streams.md) or an operation on an [argument or a file](files.md) offers, its path included, whether or not they move, and one more per scalar member of a struct that is constructed, read out, replaced, loaded, stored, moved, passed or returned. A buffer in a struct counts as one member there. It then reports E003 at the span that needed the next unit. E003 is a limit of the tool, not a result of the program, and native executables have no such budget. Differential comparison applies only to runs within it.
 
 ## Compatibility
+
+`import std::args`, `std::fs` and `std::text` came with version 0.9.1. They were E234 before. Every program accepted before keeps its meaning, result, traps, interpreter cost, module numbers, inspection, emitted C and machine code.
 
 `import std::io` came with version 0.9.0. Every program accepted before it keeps its meaning, result, traps, interpreter cost and emitted C. After `import std` a `::` was an error before. No name became reserved, and a module of the program may still be called `std`.
 

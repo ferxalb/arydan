@@ -1,0 +1,12 @@
+pub enum Status: u8 { Ok = 0, Missing = 1, Small = 2, Large = 3 }
+
+pub struct Result { count: u64, status: Status }
+
+pub fn count() {
+    host_arguments()
+}
+
+pub fn get(index: u64, buffer: mut u8[]) {
+    let got = host_argument(index, buffer)
+    Result { count: got & 0xffffffff, status: cast(Status, cast(u8, got >> 32)) }
+}

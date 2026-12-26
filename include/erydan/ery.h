@@ -37,7 +37,11 @@ enum {
   VARIANTS = 256,         /* enum variants */
   TYPE_NEST = 8,          /* structs within structs */
   AGG_BYTES = 256,        /* bytes of one struct */
-  AGG_CELLS = 16384       /* scalar members of all struct registers and slots */
+  AGG_CELLS = 16384,      /* scalar members of all struct registers and slots */
+  /* What a program may be given from outside. */
+  ARGUMENT_BYTES = 65536, /* one argument, without its end */
+  FILE_NAME_BYTES = 255,  /* one component of a path */
+  STANDARD_MODULES = 4    /* of the standard library */
 };
 typedef struct {
   unsigned start, end;
@@ -67,9 +71,9 @@ Program *compile_modules(const Source *, unsigned count, Error *);
    library, which the compiler has. False with a diagnostic. */
 bool imports(const unsigned char *, size_t, Span names[MODULES],
              unsigned *count, Error *);
-/* Module k of the standard library, or NULL. A program that imports any of it
-   has all of it, as sources that follow the caller's in this order. An error or
-   a module may name one of them. */
+/* Module k of the standard library, or NULL. Source `count` + k of a program is
+   this one, whichever of them it imports, so an error or a module may name it.
+   Only those that a program imports are modules of it. */
 const Source *standard_source(unsigned k);
 void release(Program *);
 Span entry(const Program *);
@@ -137,11 +141,63 @@ typedef struct {
 bool uses_streams(const Program *);
 /* Whether main can reach an operation on this one. */
 bool reaches_stream(const Program *, Stream);
-/* Runs a program. One that uses the streams is refused before it starts, as
-   nothing here permits that. */
+/* The arguments of a program and the files of its working directory, as
+   std::args and std::fs reach them. An operation on one ends in an outcome and
+   a count of bytes. No error number of the host is ever seen. */
+typedef enum {
+  OUTCOME_OK,
+  OUTCOME_MISSING, /* there is no such argument or file */
+  OUTCOME_SMALL,   /* there is more than the program has room for */
+  OUTCOME_LARGE,   /* an argument of more than ARGUMENT_BYTES */
+  OUTCOME_INVALID, /* a name that is not one component of a path */
+  OUTCOME_EXISTS,  /* something has the name of a file to create */
+  OUTCOME_REFUSED, /* a link, or no regular file */
+  OUTCOME_FAILED,  /* anything else, after `count` bytes */
+  OUTCOME_UNCLOSED /* all `count` bytes moved, and then the close failed */
+} AccessOutcome;
+/* An operation gives both in one number: the count in the lower 32 bits. */
+enum { OUTCOME_SHIFT = 32 };
+typedef struct {
+  const unsigned char *bytes; /* any, and not ended by anything */
+  size_t n;
+} Argument;
+typedef struct {
+  AccessOutcome outcome;
+  uint64_t count;
+} Moved;
+/* The caller's files. A name has 1 to FILE_NAME_BYTES bytes and a null, no
+   separator, and is neither "." nor "..". `read` gives a whole regular file, or
+   its first n bytes with OUTCOME_SMALL if it has more. `create` makes a file
+   that was not there, with these bytes. Neither follows a link or leaves
+   anything open. An answer that contradicts the request, such as a count above
+   n, is taken as OUTCOME_FAILED with 0. */
+typedef struct {
+  void *context;
+  Moved (*read)(void *context, const char *name, unsigned char *, size_t n);
+  Moved (*create)(void *context, const char *name, const unsigned char *,
+                  size_t n);
+} Files;
+/* All that a run may use. What is NULL is not permitted. The arguments go
+   without the name of the program, and there may be none. */
+typedef struct {
+  const Host *streams;
+  const Files *files;
+  const Argument *arguments;
+  unsigned count;
+} Grants;
+typedef enum { EFFECT_ARGUMENTS, EFFECT_READ_FILE, EFFECT_CREATE_FILE } Effect;
+/* Whether any function of the program has such an operation, which is so
+   whenever a module imports std::args or std::fs, and whether main can reach
+   one. */
+bool uses_effect(const Program *, Effect);
+bool reaches_effect(const Program *, Effect);
+/* Runs a program. One that uses the streams, arguments or files is refused
+   before it starts, as nothing here permits that. */
 bool evaluate(const Program *, uint64_t *, Error *);
 /* The same with permission to use these streams and no others. */
 bool evaluate_with(const Program *, const Host *, uint64_t *, Error *);
+/* The same with permission for all of this. */
+bool evaluate_granted(const Program *, const Grants *, uint64_t *, Error *);
 /* What the process made from a program does with the result of main. */
 typedef enum {
   MODE_RESULT, /* prints it in decimal. The status is 0, and 1 after a trap */

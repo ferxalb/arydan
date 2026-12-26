@@ -2,9 +2,9 @@
 #define EMITTER_H
 /* Shared by the parts of the C backend and by nothing else. emit.c writes the
    types, the functions and their control flow, scalar.c arithmetic and
-   conversions, storage.c whatever reaches or hands on storage, and runtime.c
-   the functions that the generated code calls. All of them read validated EryIR
-   and append to one stream. */
+   conversions, storage.c whatever reaches or hands on storage, runtime.c the
+   functions that the generated code calls and access.c those for arguments and
+   files. All of them read validated EryIR and append to one stream. */
 #include "ir/internal.h"
 #include <inttypes.h>
 typedef struct {
@@ -57,4 +57,10 @@ void allocators(const Unit *, bool words, bool typed);
 void helpers(FILE *);
 /* What reaches the operating system beyond the C library. */
 void streams(FILE *, bool reads, bool writes);
+/* access.c */
+typedef struct {
+  bool arguments, reads, creates;
+} Reach;
+void access_functions(FILE *, Reach);
+void access_operation(const Unit *, const Inst *, unsigned j);
 #endif

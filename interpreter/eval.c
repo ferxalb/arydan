@@ -349,6 +349,11 @@ static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
   case WRITE_OUT:
   case WRITE_ERR:
     return host_transfer(m, i, j);
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
+    return host_access(m, i, j);
   default:
     return storage(m, i, j);
   }
@@ -556,6 +561,17 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
   if (!run->host && uses_streams(program)) {
     *e = (Error){
         15, {0, 0}, "program needs permission for the standard streams", 0};
+    return false;
+  }
+  const Grants *grants = run->grants;
+  if (!grants && uses_effect(program, EFFECT_ARGUMENTS)) {
+    *e = (Error){16, {0, 0}, "program needs permission for its arguments", 0};
+    return false;
+  }
+  if (!(grants && grants->files) &&
+      (uses_effect(program, EFFECT_READ_FILE) ||
+       uses_effect(program, EFFECT_CREATE_FILE))) {
+    *e = (Error){16, {0, 0}, "program needs permission for files", 0};
     return false;
   }
   Layout layout;

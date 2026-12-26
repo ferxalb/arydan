@@ -1,0 +1,16 @@
+import std::args
+import std::fs
+import std::io
+
+fn main() {
+    if args::count() != 1 { return 2 }
+    let mut name = array(u8, 255)
+    let named = args::get(0, name)
+    if named.status != args::Status::Ok { return 3 }
+    let mut bytes = own(u8, 1048576)
+    let got = fs::read_file(name[..named.count], bytes)
+    if got.status != fs::Status::Ok { return 10 + cast(u64, cast(u8, got.status)) }
+    let done = io::write_all(bytes[..got.count])
+    if done.status != io::Status::Ok { return 1 }
+    0
+}

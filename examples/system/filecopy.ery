@@ -1,0 +1,17 @@
+import std::args
+import std::fs
+
+fn main() {
+    if args::count() != 2 { return 2 }
+    let mut from = array(u8, 255)
+    let mut to = array(u8, 255)
+    let source = args::get(0, from)
+    let target = args::get(1, to)
+    if source.status != args::Status::Ok || target.status != args::Status::Ok { return 3 }
+    let mut bytes = own(u8, 1048576)
+    let got = fs::read_file(from[..source.count], bytes)
+    if got.status != fs::Status::Ok { return 10 + cast(u64, cast(u8, got.status)) }
+    let put = fs::create_file(to[..target.count], bytes[..got.count])
+    if put.status != fs::Status::Ok { return 20 + cast(u64, cast(u8, put.status)) }
+    0
+}

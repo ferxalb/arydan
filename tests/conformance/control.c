@@ -486,7 +486,8 @@ static void random_ir(void) {
       uint64_t v;
       accepted++;
       if (!evaluate_fuel(q, 2000, &v, &e))
-        REQUIRE(e.code == 3 || e.code == 401 || e.code == 402);
+        REQUIRE(e.code == 3 || e.code == 401 || e.code == 402 ||
+                lacks_arguments(q, &e));
       rewind(sink);
       REQUIRE(emit_c(q, sink));
     }

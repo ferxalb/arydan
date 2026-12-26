@@ -1,0 +1,59 @@
+pub enum Status: u8 { Ok = 0, Invalid = 1, Overflow = 2, Small = 3 }
+
+pub struct Number { value: u64, status: Status }
+
+pub struct Digits { count: u64, status: Status }
+
+pub fn starts_with(bytes: u8[], prefix: u8[]) {
+    if len(prefix) > len(bytes) { return false }
+    let mut i = 0
+    while i < len(prefix) {
+        if bytes[i] != prefix[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+pub fn ends_with(bytes: u8[], suffix: u8[]) {
+    if len(suffix) > len(bytes) { return false }
+    starts_with(bytes[len(bytes) - len(suffix)..], suffix)
+}
+
+pub fn equals(a: u8[], b: u8[]) {
+    len(a) == len(b) && starts_with(a, b)
+}
+
+pub fn parse_u64(digits: u8[]) {
+    if len(digits) == 0 { return Number { value: 0, status: Status::Invalid } }
+    let mut value = 0
+    let mut fits = true
+    let mut i = 0
+    while i < len(digits) {
+        let c = digits[i]
+        if c < 48 || c > 57 { return Number { value: 0, status: Status::Invalid } }
+        let digit = cast(u64, c - 48)
+        if value > (0xffffffffffffffff - digit) / 10 { fits = false }
+        if fits { value = value * 10 + digit }
+        i = i + 1
+    }
+    if !fits { return Number { value: 0, status: Status::Overflow } }
+    Number { value: value, status: Status::Ok }
+}
+
+pub fn format_u64(value: u64, buffer: mut u8[]) {
+    let mut count = 1
+    let mut rest = value / 10
+    while rest > 0 {
+        count = count + 1
+        rest = rest / 10
+    }
+    if count > len(buffer) { return Digits { count: count, status: Status::Small } }
+    rest = value
+    let mut i = count
+    while i > 0 {
+        i = i - 1
+        buffer[i] = cast(u8, rest % 10) + 48
+        rest = rest / 10
+    }
+    Digits { count: count, status: Status::Ok }
+}

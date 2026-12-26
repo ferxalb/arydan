@@ -1,0 +1,15 @@
+import std::fs
+
+fn main() {
+    let mut bytes = own(u8, 1048576)
+    let mut all = 0
+    let mut i = 0
+    while i < 1024 {
+        let got = fs::read_file(b"input", bytes)
+        if got.status != fs::Status::Ok { return 1 }
+        all = all + got.count
+        i = i + 1
+    }
+    if all != 1073741824 { return 2 }
+    0
+}

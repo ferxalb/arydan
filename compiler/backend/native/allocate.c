@@ -97,6 +97,10 @@ static void wishes(Work *w, const Registers *r) {
     const Inst *i = &w->p->ins[k];
     uint32_t v = value_of(w, k);
     switch (i->op) {
+    case ARG_COUNT:
+    case ARG_GET:
+    case READ_FILE:
+    case CREATE_FILE:
     case CALL: {
       Range a[READS];
       unsigned n = reads_of(w, k, a), at = 0;

@@ -166,6 +166,11 @@ typedef struct {
   [ROUTINE_TRAP] = 0x92, [ROUTINE_ENTER] = 0x17e, [ROUTINE_LEAVE] = 0x197,     \
   [ROUTINE_ALLOC] = 0x1c8, [ROUTINE_NEW] = 0x1e7, [ROUTINE_DROP] = 0x2f3,      \
   [ROUTINE_READ] = 0x3d3, [ROUTINE_WRITE] = 0x3f9, [ROUTINE_ERROR] = 0x401
+#define ARGUMENTS                                                              \
+  [ROUTINE_TRAP] = 0xa6, [ROUTINE_ENTER] = 0x192, [ROUTINE_LEAVE] = 0x1ab,     \
+  [ROUTINE_ALLOC] = 0x1dc, [ROUTINE_NEW] = 0x1fb, [ROUTINE_DROP] = 0x307,      \
+  [ROUTINE_READ] = 0x3e7, [ROUTINE_WRITE] = 0x40d, [ROUTINE_ERROR] = 0x415,    \
+  [ROUTINE_COUNT] = 0x44e, [ROUTINE_ARGUMENT] = 0x45e
 static const Known known_runtime[] = {
     /* Version 1, for programs that do not allocate. */
     {223,
@@ -211,9 +216,47 @@ static const Known known_runtime[] = {
      MODE_APPLICATION,
      {STREAMS_AND_MEMORY},
      {0x19322461, 0xb5ec885d, 0x6634fd29, 0x253c219e, 0xa6d72cde, 0x518061af,
-      0xc50d5903, 0x08b83a88}}};
+      0xc50d5903, 0x08b83a88}},
+    /* Version 5, version 4 behind another entry and with the arguments. */
+    {1215,
+     85,
+     MODE_RESULT,
+     {ARGUMENTS},
+     {0x8b0a0fc6, 0xcfa23c02, 0xa02ca2e0, 0x3608ef88, 0x599cc259, 0xd1f446c1,
+      0xfa53c353, 0x7d531828}},
+    {1215,
+     85,
+     MODE_APPLICATION,
+     {ARGUMENTS},
+     {0x956c78be, 0x68f3642e, 0x6be3a483, 0xaa65f9c1, 0x729d63a4, 0x9aca7dfe,
+      0xc5048adf, 0x247aeb08}},
+    /* Version 6, version 5 with files. */
+    {1603,
+     85,
+     MODE_RESULT,
+     {ARGUMENTS, [ROUTINE_READ_FILE] = 0x4bf, [ROUTINE_CREATE_FILE] = 0x4c7},
+     {0x901e12be, 0x2f9cc265, 0xf7e856ff, 0x8f878e4a, 0xed527e1b, 0xe3068d50,
+      0x10deb4b6, 0x02b241bb}},
+    {1603,
+     85,
+     MODE_APPLICATION,
+     {ARGUMENTS, [ROUTINE_READ_FILE] = 0x4bf, [ROUTINE_CREATE_FILE] = 0x4c7},
+     {0xccafce14, 0xbdaf0aa0, 0xa3939035, 0xc218643e, 0xe04abf58, 0x24181d51,
+      0x658e2104, 0xb8fb8cc3}}};
 #undef STREAMS_ALONE
 #undef STREAMS_AND_MEMORY
+#undef ARGUMENTS
+/* What the operations of a program reach. A runtime that has more would make
+   the object say more than the program does. */
+static bool permitted(const IR *p, const Known *runtime) {
+  bool arguments = false, files = false;
+  for (unsigned j = 0; p && j < p->count; j++) {
+    arguments |= is_access(p->ins[j].op);
+    files |= p->ins[j].op == READ_FILE || p->ins[j].op == CREATE_FILE;
+  }
+  return !runtime->routine[ROUTINE_COUNT] == !arguments &&
+         !runtime->routine[ROUTINE_READ_FILE] == !files;
+}
 static const Known *recognized(const Text *t) {
   uint32_t is[8];
   digest(t->text + t->entry, t->size - t->entry, is);
@@ -247,6 +290,8 @@ bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
   const Known *runtime = recognized(t);
   /* One that ends the process in the other way is not what was asked for. */
   if (!runtime || runtime->mode != t->mode)
+    return false;
+  if (!permitted(t->p, runtime))
     return false;
   /* The runtime calls main and nothing else. */
   if (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||

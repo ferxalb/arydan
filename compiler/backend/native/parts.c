@@ -189,6 +189,10 @@ unsigned reads_of(const Work *w, unsigned at, Range out[READS]) {
   case WRITE_ERR:
     out[0] = whole(w, i->arg[0]);
     return 1;
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
   case CALL:
     for (; n < i->n; n++)
       out[n] = whole(w, i->arg[n]);
@@ -229,6 +233,10 @@ bool disturbs(const Work *w, unsigned at) {
   case READ_IN:
   case WRITE_OUT:
   case WRITE_ERR:
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
     return true;
   case ARRAY:
   case COPY:

@@ -170,6 +170,11 @@ static bool step(Flow *o, uint64_t *set, uint32_t *open, unsigned j) {
     /* The host may write every element. */
     written(o, set + o->facts, o->root[i->arg[0]]);
     break;
+  case ARG_GET:
+  case READ_FILE:
+    /* The same for the bytes of an argument or a file. */
+    written(o, set + o->facts, o->root[i->arg[1]]);
+    break;
   default:
     break;
   }

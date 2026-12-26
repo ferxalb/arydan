@@ -55,7 +55,10 @@ enum {
   RUN_UNMAP = 0x133,
   RUN_CLEANUP = 0x33c,
   RUN_STREAMS = 1082, /* with the streams, all of these are further on */
-  RUN_FURTHER = 0x3f
+  RUN_FURTHER = 0x3f,
+  RUN_ARGUMENTS = 1215, /* and with arguments or files more so */
+  RUN_FILES = 1603,
+  RUN_FARTHER = 0x53
 };
 /* The mappings it asks for. Each ends where a page without access begins, so
    no element after the last can be reached. */
@@ -125,6 +128,62 @@ RUN_ALIGNED static uint64_t run_write(unsigned char *at, uint64_t n) {
 RUN_ALIGNED static uint64_t run_error(unsigned char *at, uint64_t n) {
   return run_transfer(STREAM_ERR, at, n);
 }
+/* The arguments and files of a program, which also come from the test. What a
+   routine has to say of them is worked out here from its contract. */
+static const Grants *run_grants;
+static uint64_t run_said(AccessOutcome what, uint64_t count) {
+  return (uint64_t)what << OUTCOME_SHIFT | count;
+}
+RUN_ALIGNED static uint64_t run_count(void) {
+  if (!run_grants)
+    run_broken("arguments are asked for that are not there");
+  return run_grants->count;
+}
+RUN_ALIGNED static uint64_t run_argument(uint64_t index, unsigned char *to,
+                                         uint64_t n) {
+  if (index >= run_count())
+    return run_said(OUTCOME_MISSING, 0);
+  const Argument *a = &run_grants->arguments[index];
+  if (a->n > ARGUMENT_BYTES)
+    return run_said(OUTCOME_LARGE, 0);
+  if (a->n > n)
+    return run_said(OUTCOME_SMALL, a->n);
+  if (a->n)
+    memcpy(to, a->bytes, a->n);
+  return run_said(OUTCOME_OK, a->n);
+}
+static bool run_name(const unsigned char *path, uint64_t named,
+                     char name[FILE_NAME_BYTES + 1]) {
+  if (!run_grants || !run_grants->files)
+    run_broken("files are asked for that are not there");
+  if (named < 1 || named > FILE_NAME_BYTES || memchr(path, 0, named) ||
+      memchr(path, '/', named))
+    return false;
+  memcpy(name, path, named);
+  name[named] = 0;
+  return strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
+}
+RUN_ALIGNED static uint64_t run_read_file(const unsigned char *path,
+                                          uint64_t named, unsigned char *to,
+                                          uint64_t n) {
+  char name[FILE_NAME_BYTES + 1];
+  if (!run_name(path, named, name))
+    return run_said(OUTCOME_INVALID, 0);
+  const Files *f = run_grants->files;
+  Moved m = f->read(f->context, name, to, (size_t)n);
+  return run_said(m.outcome, m.count);
+}
+RUN_ALIGNED static uint64_t run_create_file(const unsigned char *path,
+                                            uint64_t named,
+                                            const unsigned char *from,
+                                            uint64_t n) {
+  char name[FILE_NAME_BYTES + 1];
+  if (!run_name(path, named, name))
+    return run_said(OUTCOME_INVALID, 0);
+  const Files *f = run_grants->files;
+  Moved m = f->create(f->context, name, from, (size_t)n);
+  return run_said(m.outcome, m.count);
+}
 /* Calls a function with eight arguments and everything else in registers set to
    patterns, and counts the kept registers that came back changed. */
 uint64_t run_probe(const void *function, const uint64_t *arguments,
@@ -164,7 +223,7 @@ static uint64_t run_get(const unsigned char *at, unsigned bytes) {
   return v;
 }
 /* A jump to a routine of the test, wherever that is. */
-enum { RUN_JUMP = 12, RUN_JUMPS = 64, RUN_WAYS = 3 };
+enum { RUN_JUMP = 12, RUN_JUMPS = 64, RUN_WAYS = 7 };
 static void run_jump(unsigned char *at, const void *to) {
   static const unsigned char code[RUN_JUMP] = {0x48, 0xb8, 0, 0, 0,    0,
                                                0,    0,    0, 0, 0xff, 0xe0};
@@ -202,8 +261,9 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
       return false;
   l->runtime = (uint32_t)run_get(symbols + 24 * (count - 1) + 8, 8);
   const size_t runtime = size - l->runtime;
-  l->stateful = runtime == RUN_VERSION_2 || runtime == RUN_STREAMS;
-  l->further = runtime == RUN_STREAMS ? RUN_FURTHER : 0;
+  const bool grants = runtime == RUN_ARGUMENTS || runtime == RUN_FILES;
+  l->stateful = runtime == RUN_VERSION_2 || runtime == RUN_STREAMS || grants;
+  l->further = runtime == RUN_STREAMS ? RUN_FURTHER : grants ? RUN_FARTHER : 0;
   void (*report)(uint32_t, uint32_t) = run_trap;
   uint64_t (*map)(uint64_t, uint64_t) = run_map,
                             (*unmap)(uint64_t, uint64_t) = run_unmap;
@@ -220,15 +280,30 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
     if (instead[k])
       run_jump(l->text + size + (k + 1) * RUN_JUMP, instead[k]);
   /* The routines of the streams are too short for a jump, so calls of them go
-     to one behind the text. */
-  static const char *const way[RUN_WAYS] = {"ery_read", "ery_write",
-                                            "ery_error"};
-  uint64_t (*const transfer[RUN_WAYS])(unsigned char *, uint64_t) = {
+     to one behind the text, and so do those of arguments and files. */
+  static const char *const way[RUN_WAYS] = {
+      "ery_read",     "ery_write",     "ery_error",      "ery_count",
+      "ery_argument", "ery_read_file", "ery_create_file"};
+  uint64_t (*const transfer[3])(unsigned char *, uint64_t) = {
       run_read, run_write, run_error};
+  uint64_t (*const count_of)(void) = run_count,
+                          (*const argument_of)(uint64_t, unsigned char *,
+                                               uint64_t) = run_argument,
+                          (*const read_of)(const unsigned char *, uint64_t,
+                                           unsigned char *, uint64_t) =
+                              run_read_file,
+                          (*const create_of)(const unsigned char *, uint64_t,
+                                             const unsigned char *, uint64_t) =
+                              run_create_file;
+  const void *goes[RUN_WAYS];
+  memcpy(goes, transfer, sizeof transfer);
+  memcpy(goes + 3, &count_of, sizeof *goes);
+  memcpy(goes + 4, &argument_of, sizeof *goes);
+  memcpy(goes + 5, &read_of, sizeof *goes);
+  memcpy(goes + 6, &create_of, sizeof *goes);
   uint64_t way_symbol[RUN_WAYS] = {0};
   for (unsigned k = 0; k < RUN_WAYS; k++) {
-    memcpy(&to_c, &transfer[k], sizeof to_c);
-    run_jump(l->text + size + (RUN_JUMPS + 1 + k) * RUN_JUMP, to_c);
+    run_jump(l->text + size + (RUN_JUMPS + 1 + k) * RUN_JUMP, goes[k]);
     for (uint64_t j = trap_symbol; j < count; j++)
       if (!strcmp(names + run_get(symbols + 24 * j, 4), way[k]))
         way_symbol[k] = j;

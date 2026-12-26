@@ -27,7 +27,7 @@ typedef struct {
   const IR *p;
   const Layout *layout;
   const Function *f;
-  bool stateful; /* the program allocates, so one register is the runtime's */
+  bool stateful; /* one register is the runtime's: see allocates */
   unsigned instructions, registers, values, blocks; /* `registers` in values */
   /* By value. */
   unsigned char *role;
@@ -204,6 +204,8 @@ typedef struct {
   bool memory;  /* regions or owned buffers */
   bool streams; /* host operations */
   Mode mode;
+  /* Either of these comes with the first two. */
+  bool arguments, files;
 } Needs;
 bool x64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]);

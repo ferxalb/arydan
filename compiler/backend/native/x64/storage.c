@@ -217,6 +217,24 @@ static void host(Selection *s, const Inst *i, unsigned at) {
   if (located(s->w, value_of(s->w, at)))
     move(s, target(s, value_of(s->w, at)), reg(RAX));
 }
+/* The same for arguments and files, with every value of the operands in the
+   registers of a call. */
+static void access(Selection *s, const Inst *i, unsigned at) {
+  static const unsigned char to[] = {RDI, RSI, RDX, RCX};
+  const Work *w = s->w;
+  Moves m = {.s = s};
+  unsigned word = 0;
+  for (unsigned n = 0; n < i->n; n++)
+    for (unsigned k = 0; k < parts_of(w, s->p->ins[i->arg[n]].type); k++)
+      x64_together(&m, reg(to[word++]), part(s, i->arg[n], k));
+  x64_finish(&m);
+  x64_routine(s, i->op == ARG_COUNT   ? ROUTINE_COUNT
+                 : i->op == ARG_GET   ? ROUTINE_ARGUMENT
+                 : i->op == READ_FILE ? ROUTINE_READ_FILE
+                                      : ROUTINE_CREATE_FILE);
+  if (located(w, value_of(w, at)))
+    move(s, target(s, value_of(w, at)), reg(RAX));
+}
 /* Buffers go in the reverse of the order in which they are declared. */
 static void drop(Selection *s, unsigned r, unsigned first, unsigned count) {
   for (unsigned k = first + count; k-- > first;) {
@@ -265,6 +283,12 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
   case WRITE_OUT:
   case WRITE_ERR:
     host(s, i, at);
+    return true;
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
+    access(s, i, at);
     return true;
   case ARRAY:
   case COPY:

@@ -311,11 +311,11 @@ static void chain(unsigned n, unsigned want) {
   else
     runs(__LINE__, f, 2, 1);
 }
-/* A root that imports `n - 1` modules. */
-static void many(unsigned n, unsigned want) {
+/* A root that imports `n - 1` modules, and some of the library or none. */
+static void many(unsigned n, const char *library, unsigned want) {
   static char names[MODULES + 1][16], texts[MODULES + 1][64], root[8192];
   static File f[MODULES + 1];
-  size_t at = 0;
+  size_t at = (size_t)snprintf(root, sizeof root, "%s", library);
   for (unsigned k = 1; k < n; k++) {
     snprintf(names[k], sizeof names[k], "m%u", k);
     snprintf(texts[k], sizeof texts[k], "pub fn f()->u64{%u}", k);
@@ -329,6 +329,24 @@ static void many(unsigned n, unsigned want) {
     REQUIRE(!build(f, n, &e) && e.code == want);
   } else
     runs(__LINE__, f, n, n - 1);
+}
+/* Modules of the library count when they are imported, each once. */
+static void library_limit(void) {
+  static const char all[] =
+      "import std::text import std::io import std::fs import std::args ";
+  many(MODULES - 1, "import std::text ", 0);
+  many(MODULES, "import std::text ", 2);
+  many(MODULES - 3, all, 2);
+  char last[80];
+  snprintf(last, sizeof last, "%spub fn f(){7}", all);
+  const File f[] = {ROOT("import m import std::args fn main(){m::f()}"),
+                    {"m", last}};
+  uint64_t v;
+  Error e;
+  Program *p = build(f, 2, &e);
+  REQUIRE(p && p->ir.nm == 2 + STANDARD_MODULES && !evaluate(p, &v, &e) &&
+          e.code == 15);
+  release(p);
 }
 /* `GENERICS` and `GENERICS + 1` declarations across modules. */
 static void generic_limit(void) {
@@ -528,8 +546,9 @@ static void limits(void) {
   nested(NEST + 1, 2);
   chain(CALL_DEPTH, 0);
   chain(CALL_DEPTH + 1, 301);
-  many(MODULES, 0);
-  many(MODULES + 1, 2);
+  many(MODULES, "", 0);
+  many(MODULES + 1, "", 2);
+  library_limit();
   generic_limit();
   program_func_limit();
   name_limit();

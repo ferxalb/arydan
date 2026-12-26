@@ -91,6 +91,33 @@ static bool host(const IR *p, const Function *f, unsigned at, const Inst *i) {
          (p->ins[r].type == LOAN ||
           (i->op != READ_IN && p->ins[r].type == VIEW));
 }
+/* An earlier parameter that is a slice of bytes, or a loan of them. */
+static bool bytes(const IR *p, const Function *f, unsigned at, unsigned r,
+                  bool written) {
+  return local(f, r) && r < at && p->ins[r].op == PARAM &&
+         p->ins[r].elem == U8 &&
+         (p->ins[r].type == LOAN || (!written && p->ins[r].type == VIEW));
+}
+/* An operation on arguments or files. What it writes is no name that it reads:
+   two parameters are apart, as every call has shown, and one is not. */
+static bool access(const IR *p, const Function *f, unsigned at, const Inst *i) {
+  if (i->type != U64 || i->elem || i->target)
+    return false;
+  switch (i->op) {
+  case ARG_COUNT:
+    return !i->n;
+  case ARG_GET:
+    return i->n == 2 && reg(p, f, i->arg[0], U64) &&
+           bytes(p, f, at, i->arg[1], true);
+  case READ_FILE:
+    return i->n == 2 && i->arg[0] != i->arg[1] &&
+           bytes(p, f, at, i->arg[0], false) &&
+           bytes(p, f, at, i->arg[1], true);
+  default:
+    return i->n == 2 && bytes(p, f, at, i->arg[0], false) &&
+           bytes(p, f, at, i->arg[1], false);
+  }
+}
 static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
                    const Inst *i) {
   switch (i->op) {
@@ -145,6 +172,11 @@ static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
   case WRITE_OUT:
   case WRITE_ERR:
     return host(p, f, at, i);
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
+    return access(p, f, at, i);
   default:
     return false;
   }

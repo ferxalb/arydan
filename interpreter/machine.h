@@ -126,6 +126,8 @@ static inline bool move(Machine *m, uint64_t *to, const uint64_t *from,
 }
 /* host.c */
 bool host_transfer(Machine *, const Inst *, unsigned at);
+/* access.c */
+bool host_access(Machine *, const Inst *, unsigned at);
 /* owning.c */
 bool owning(Machine *, const Inst *, unsigned at);
 bool carry(Machine *, unsigned to, unsigned from, unsigned type, Span);

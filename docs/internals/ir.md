@@ -1,4 +1,4 @@
-# EryIR 9
+# EryIR 10
 
 A program is a module table, a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each table in order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.
 
@@ -57,6 +57,10 @@ A scalar is held in 64 bits, zero-extended when unsigned and sign-extended when 
 | DROP | owner | none: every buffer is released, in a struct the last one first |
 | READ_IN | a PARAM of type `LOAN`, `elem` `u8` | `u64`, see [host operations](#host-operations) |
 | WRITE_OUT, WRITE_ERR | a PARAM of type `VIEW` or `LOAN`, `elem` `u8` | `u64`, see the same |
+| ARG_COUNT | none | `u64`, see [arguments and files](#arguments-and-files) |
+| ARG_GET | `u64`, a PARAM of type `LOAN`, `elem` `u8` | `u64`, see the same |
+| READ_FILE | a PARAM of type `VIEW` or `LOAN` and another of type `LOAN`, both `elem` `u8` | `u64`, see the same |
+| CREATE_FILE | two times a PARAM of type `VIEW` or `LOAN`, `elem` `u8` | `u64`, see the same |
 
 Writable storage is an `OWN`, a `HEAP`, a buffer of an owning struct or a PARAM of type `LOAN`. Readable storage is writable storage or a `VIEW`. The result of BORROW is neither: only a CALL can use it.
 
@@ -64,13 +68,33 @@ MAKE may have more operands than an instruction holds, so its operands are regis
 
 ### Host operations
 
-These three are the only instructions that reach the host. The stream is the opcode, so no operand names a descriptor or a call of the system. The operand is a PARAM of the same function, whole. The instruction has no other operand and no target.
+These three reach the standard streams. The stream is the opcode, so no operand names a descriptor or a call of the system. The operand is a PARAM of the same function, whole. The instruction has no other operand and no target.
 
 Each makes one transfer between the elements of that window, from the first on, and the standard input, output or error. The result is the number of bytes that moved, at most the length of the window, or HOST_CLOSED (2^64 - 1) if nobody reads the stream, or HOST_FAILED (2^64 - 2) for every other failure. A write that moves nothing gives HOST_FAILED. The interpreter gives it too for an answer larger than the window, which a system does not give. For an empty window nothing is asked and the result is 0. For READ_IN another 0 is the end of the input. READ_IN writes the elements that the result counts and no others, and it is a write to its origin like SET. None of the three can trap. In the interpreter its budget may end the run at one, with E003 and before the host is asked, as at any instruction.
 
 They are observable. Each that is not ended so runs exactly once where control reaches it, in program order with all others and with traps, whether or not its result is used.
 
 They came with EryIR 9. Operations, types and their numbers of EryIR 8 are unchanged, and a program without these three is the same in both.
+
+### Arguments and files
+
+These four are all else that reaches the host. An operand that is a slice is a PARAM of the same function, whole. No operand names a descriptor, a flag or a call of the system. ARG_COUNT gives the number of arguments. The others give an outcome in the upper 32 bits of the result and a count of bytes in the lower.
+
+| Outcome | ARG_GET | READ_FILE | CREATE_FILE |
+| --- | --- | --- | --- |
+| 0, done | count bytes were written | the whole file, count bytes | the whole slice, count bytes |
+| 1, missing | no such index | no such entry | no such directory |
+| 2, small | count is what it needs, nothing was written | the slice is full, the file goes on | |
+| 3, large | more than 65,536 bytes, nothing was written | | |
+| 4, invalid | | the first operand is not one name, the host is not asked | the same |
+| 5, exists | | | something has the name |
+| 6, refused | | a link or no regular file | the same |
+| 7, failed | | after count bytes | after count bytes, which stay |
+| 8, not closed | | after all, count bytes | after all, count bytes |
+
+What a name is and when a file has which outcome is stated for [programs](../language/files.md#files). ARG_GET and READ_FILE write the first elements of their last operand, as many as the outcome says and no others, and each is a write to its origin like SET. The interpreter gives 7 with 0 for an answer of its host that this table does not allow. None can trap. Its budget may end the run at one before the host is asked. They are observable, as the operations on streams are, and stand in one order with them.
+
+They came with EryIR 10. Operations, types and their numbers of EryIR 9 are unchanged, and a program without these four is the same in both.
 
 * **Terminators.** JUMP target. BRANCH condition, true target, false target. RETURN value, which is 0 in a function that returns `UNIT`. A function records its result type and, for `HEAP`, the element type.
 
@@ -101,6 +125,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * registers and slots named belong to the same function, and a storage operand precedes its use in instruction order;
 * SET and BORROW name writable storage, LEN, INDEX and SLICE readable storage, COPY reads a fixed array and the extents of all ARRAY and COPY instructions sum to at most 4,096;
 * READ_IN, WRITE_OUT and WRITE_ERR name an earlier PARAM of their function, a `LOAN` for the first and a `VIEW` or `LOAN` for the others, with elements `u8`, and state nothing else;
+* ARG_GET, READ_FILE and CREATE_FILE name earlier PARAMs of their function in the same way, a `LOAN` for what is written, the index of ARG_GET is an earlier `u64`, the two of READ_FILE are not the same PARAM, and all four state no element type and no target. That two different parameters are separate when one is a `LOAN` is the rule for every CALL below;
 * every region from 1 to the region count has exactly one REGION_ENTER;
 * CALL names an earlier function and matches its arity, parameter types and access, and result type, and a function of another module only if it is public and the caller's module imports that module;
 * the arguments of every CALL are [separate](#separation);
@@ -109,7 +134,7 @@ A PARAM may be `VIEW`, `LOAN` or an owner. CALL passes a `VIEW` to the first, or
 * every block is entered with one region state along all edges, ALLOC names the innermost open region, REGION_EXIT closes the innermost region and no region is open at RETURN;
 * along every path to a use, the register has been defined (equivalently, its definition dominates the use) and the slot has been stored;
 * no use of a register follows the exit of the region that owns its storage, unless the register was defined again;
-* no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, READ_IN, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
+* no window, `VIEW` or BORROW result, is used after a write to its origin since the window was made, where a write is SET, READ_IN, ARG_GET, READ_FILE, a CALL that is passed a `LOAN` of that origin, a new execution of ALLOC, ARRAY or COPY, a REPLACE that releases the buffer, or the owner giving up what it owns;
 * the [ownership rules](#ownership) hold on every path;
 * 1 + instruction count + sum of callee costs at every call site ≤ 4,194,304, and no chain of calls has more than 64 functions active.
 

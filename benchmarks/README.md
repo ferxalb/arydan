@@ -56,3 +56,11 @@ taskset -c 2 bench_native BUILD/generated_tool benchmarks WORK_DIR 11 /usr/bin/c
 ```sh
 bench_streams BUILD/erydan . WORK_DIR 15 /usr/bin/gcc /usr/bin/clang
 ```
+
+## Programs with arguments and files
+
+`bench_files ERYDAN SOURCE_DIR WORK_DIR ROUNDS CC [CC]` (Linux x86_64) does the same for `args`, `number`, `filecat` and `filecopy` of examples/system and for `load.ery`, which reads a file of 1 MiB 1,024 times. The same programs in C are in `files_c.c`, with the same buffers and calls of the system. The file has 1 MiB, the most that `filecat` and `filecopy` take. Give an empty WORK_DIR.
+
+```sh
+bench_files BUILD/erydan . WORK_DIR 25 /usr/bin/gcc /usr/bin/clang
+```

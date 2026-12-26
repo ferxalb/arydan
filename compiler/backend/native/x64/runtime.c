@@ -2,8 +2,8 @@
    process and the routine that a trap calls. It is written once, as bytes, and
    is the same in every such program but for the call of `main`. The kernel is
    all it needs. A program that allocates has the runtime in memory.c instead,
-   and one that uses the standard streams or is an application one of those in
-   host.c.
+   one that uses the standard streams or is an application one of those in
+   host.c, and one that uses arguments or files one of those in access.c.
 
    It uses 64 bytes of stack for text of at most 22 characters, two system
    calls (write and exit_group) and no other memory. Its loops are one for each
@@ -101,6 +101,12 @@ bool x64_runtime(Code *c, Needs needs, uint32_t main_id, uint32_t *entry,
           ? needs.memory ? &x64_memory_host_runtime : &x64_plain_host_runtime
       : needs.memory ? &x64_memory_runtime
                      : &plain_runtime;
+  Runtime64 composed;
+  unsigned char bytes[ACCESS_RUNTIME];
+  if (needs.arguments || needs.files) {
+    x64_access_runtime(needs.files, &composed, bytes);
+    r = &composed;
+  }
   if (!code_reserve(c, r->size, 1))
     return false;
   memcpy(c->text + c->size, r->bytes, r->size);

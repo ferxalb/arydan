@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.9.0 LANGUAGES C)
+project(erydan VERSION 0.9.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -31,8 +31,10 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
-  interpreter/eval.c interpreter/owning.c interpreter/host.c compiler/backend/c/emit.c
+  interpreter/eval.c interpreter/owning.c interpreter/host.c interpreter/access.c
+  compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
+  compiler/backend/c/access.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
   compiler/backend/check/term.c
@@ -51,20 +53,23 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/memory.c
   compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
+  compiler/backend/native/x64/access.c
   compiler/backend/native/elf.c
   compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 # The standard library is Erydan text that the compiler holds as bytes.
-set(library_source ${PROJECT_SOURCE_DIR}/compiler/std/io.ery)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${library_source})
-file(READ ${library_source} IO_BYTES HEX)
-string(REGEX REPLACE "(..)" "0x\\1," IO_BYTES "${IO_BYTES}")
+foreach(name io args fs text)
+  set(library_source ${PROJECT_SOURCE_DIR}/compiler/std/${name}.ery)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${library_source})
+  file(READ ${library_source} ${name}_BYTES HEX)
+  string(REGEX REPLACE "(..)" "0x\\1," ${name}_BYTES "${${name}_BYTES}")
+endforeach()
 configure_file(compiler/std/library.c.in ${CMAKE_CURRENT_BINARY_DIR}/library.c @ONLY)
 target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
 if(UNIX)
-  target_sources(erydan PRIVATE driver/modules.c driver/streams.c)
+  target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c)
   target_compile_definitions(erydan PRIVATE MODULE_HOST)
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
@@ -157,7 +162,15 @@ if(BUILD_TESTING)
   target_link_libraries(streams_test PRIVATE ery)
   target_include_directories(streams_test PRIVATE compiler)
   add_test(NAME streams COMMAND streams_test)
-  set_tests_properties(forged_streams streams PROPERTIES TIMEOUT 60)
+  add_executable(forged_access_test tests/conformance/forged_access.c)
+  target_link_libraries(forged_access_test PRIVATE ery)
+  target_include_directories(forged_access_test PRIVATE compiler)
+  add_test(NAME forged_access COMMAND forged_access_test)
+  add_executable(access_test tests/conformance/access.c)
+  target_link_libraries(access_test PRIVATE ery)
+  target_include_directories(access_test PRIVATE compiler)
+  add_test(NAME access COMMAND access_test)
+  set_tests_properties(forged_streams streams forged_access access PROPERTIES TIMEOUT 60)
   add_executable(reach_test tests/conformance/reach.c)
   target_link_libraries(reach_test PRIVATE ery)
   target_include_directories(reach_test PRIVATE compiler)
@@ -169,6 +182,7 @@ if(BUILD_TESTING)
   add_test(NAME heap COMMAND heap_test)
   set_tests_properties(heap PROPERTIES TIMEOUT 120)
   add_executable(runtime_test tests/conformance/runtime.c tests/conformance/world.c
+    tests/conformance/granted.c
     tests/conformance/excused.c tests/conformance/emulate.c)
   target_link_libraries(runtime_test PRIVATE ery)
   target_include_directories(runtime_test PRIVATE compiler)
@@ -369,6 +383,30 @@ if(BUILD_TESTING)
     set_tests_properties(streams_probe PROPERTIES TIMEOUT 120
       PASS_REGULAR_EXPRESSION "only a sanitizer of macOS may")
   endif()
+  # The same for arguments and files.
+  add_executable(access_generated tests/differential/access.c)
+  target_link_libraries(access_generated PRIVATE once ery)
+  target_include_directories(access_generated PRIVATE compiler)
+  if(SANITIZE)
+    set(access_programs 10000)
+  else()
+    set(access_programs 60000)
+  endif()
+  add_test(NAME access_generated COMMAND access_generated ${access_programs} 2)
+  set_tests_properties(access_generated PROPERTIES TIMEOUT 120)
+  if(NOT WIN32)
+    set(faults)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND native AND NOT SANITIZE)
+      # Makes files fail under programs that call the C library, which a
+      # sanitizer already does in its own way.
+      add_library(access_faults SHARED tests/differential/faults.c)
+      set(faults $<TARGET_FILE:access_faults>)
+    endif()
+    add_test(NAME access_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Ddirect=${direct} -Dfaults=${faults}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/access.cmake)
+    set_tests_properties(access_programs PROPERTIES TIMEOUT 120)
+  endif()
   if(UNIX)
     # The deadline that the benchmarks share, under inherited signal settings.
     add_executable(watch_test tests/conformance/watch.c benchmarks/watch.c)
@@ -446,6 +484,7 @@ if(BUILD_TESTING)
       add_executable(bench_native benchmarks/native.c)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
       add_executable(bench_streams benchmarks/streams.c benchmarks/watch.c)
+      add_executable(bench_files benchmarks/files.c benchmarks/watch.c)
     endif()
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)

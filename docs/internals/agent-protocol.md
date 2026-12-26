@@ -14,7 +14,11 @@ Inspect has six versions. Version 1 is what `inspect FILE --json` prints and has
 
 `inspect FILE --json --schema 6` prints [version 6](../../schemas/inspect.v6.json). It has the form of version 5. `effects` lists the [standard streams](../language/streams.md) that `main` can reach, a subset of `stderr`, `stdin` and `stdout` in that order, and a module of the library is named `std::io`. The versions before it cannot state a program that imports the library and return E013 for one, version 1 included.
 
-`run FILE --json` answers a program that uses the streams with E015 and exit status 2, since its output would mix with the record. `run FILE --app` runs it and prints no JSON after the start. `build --app --json` prints the [third form of the build record](../../schemas/build.v3.json), for either backend.
+`inspect FILE --json --schema 7` prints [version 7](../../schemas/inspect.v7.json). It has the form of version 6, and `effects` may also list `arguments`, `create_file` and `read_file`, before the streams. The versions before it return E013 for a program that imports `std::args` or `std::fs`. One that imports no other module of the library than `std::text` or `std::io` needs version 6.
+
+`run FILE --json` answers a program that uses the streams with E015 and exit status 2, since its output would mix with the record, and one that uses arguments or files with E016. `run FILE --app` runs it and prints no JSON after the start, with [arguments](../language/files.md#permission) after `--`. `build --app --json` prints the [third form of the build record](../../schemas/build.v3.json), for either backend. With `--allow-files` it prints the [fourth](../../schemas/build.v4.json), which adds `permissions`.
+
+A diagnostic in a module of the library has [version 3](../../schemas/diagnostic.v3.json), whose `module` is a name such as `std::text`.
 
 ## Future snapshot transactions
 

@@ -1,0 +1,29 @@
+import std::args
+import std::io
+import std::text
+
+fn line(bytes: u8[]) {
+    let done = io::write_all(bytes)
+    let end = io::write_all(b"\n")
+    done.status == io::Status::Ok && end.status == io::Status::Ok
+}
+
+fn main() {
+    let mut digits = array(u8, 20)
+    let count = args::count()
+    let shown = text::format_u64(count, digits)
+    if !line(digits[..shown.count]) { return 1 }
+    let mut a = own(u8, 65536)
+    let mut longest = 0
+    let mut i = 0
+    while i < count {
+        let got = args::get(i, a)
+        if got.status != args::Status::Ok { return 2 }
+        if !line(a[..got.count]) { return 1 }
+        if got.count > longest { longest = got.count }
+        i = i + 1
+    }
+    let last = text::format_u64(longest, digits)
+    if !line(digits[..last.count]) { return 1 }
+    0
+}

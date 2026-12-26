@@ -57,7 +57,8 @@ static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   static const char *const routines[ROUTINES] = {
       "ery_trap", "ery_enter", "ery_leave", "ery_alloc", "ery_new",
-      "ery_drop", "ery_read",  "ery_write", "ery_error"};
+      "ery_drop", "ery_read",  "ery_write", "ery_error",
+      "ery_count", "ery_argument", "ery_read_file", "ery_create_file"};
   static const char entry[] = "_start", stem[] = "ery_f";
   enum { STEM = sizeof stem - 1 };
   /* The text is below 2^28 bytes and every link takes some of it, so no sum

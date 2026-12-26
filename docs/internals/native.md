@@ -1,6 +1,6 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md) and [ADR 023](../adr/023-standard-streams.md) record the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it. No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md) and [ADR 024](../adr/024-arguments-and-files.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
 erydan build FILE --backend native --target x86_64-linux [--app] --out PROGRAM [--json]
@@ -11,7 +11,7 @@ erydan build FILE --native [--app] --out PROGRAM [--json]
 
 ## Coverage
 
-Every operation of EryIR 9 on every type that validation lets it have:
+Every operation of EryIR 10 on every type that validation lets it have:
 
 | Group | Operations |
 | --- | --- |
@@ -21,6 +21,7 @@ Every operation of EryIR 9 on every type that validation lets it have:
 | structs | MAKE, FIELD, INSERT |
 | owners | NEW, MOVE, REFILL, DROP, EXTRACT, REPLACE |
 | streams | READ_IN, WRITE_OUT, WRITE_ERR |
+| arguments, files | ARG_COUNT, ARG_GET, READ_FILE, CREATE_FILE |
 
 Terminators are JUMP, BRANCH and RETURN. Types are all integer widths, `bool`, enums, structs, owning structs, views, loans, region buffers, owned buffers and fixed arrays, as parameters and results wherever EryIR allows them, in one module or across modules, and in instances of generic functions.
 
@@ -38,7 +39,7 @@ The list in native/profile.c is written out. An operation or type that a later E
 | selection | native/x64/select.c, call.c, storage.c | EryIR with places | machine instructions with final operands |
 | encoding | native/x64/encode.c | machine instructions | bytes, and links for calls |
 | witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
-| runtime | native/x64/runtime.c, memory.c, host.c | | the entry, the trap routine, for programs that allocate the buffers, and for those with streams the transfers |
+| runtime | native/x64/runtime.c, memory.c, host.c, access.c | | the entry, the trap routine, for programs that allocate the buffers, for those with streams the transfers, and for others arguments and files |
 | object | native/elf.c | text and links | an ELF64 relocatable file |
 | object check | check/object.c, digest.c | the file and what the witness saw | accepted or E505 |
 | link | driver/posix.c | the file | an executable, by the configured linker |
@@ -78,7 +79,7 @@ The code of a trap stands after the last block of its function. It puts `start |
 
 ## Runtime
 
-A program carries one of four runtimes, each the same bytes in every program but for the call of `main`. They use no library. Unless the program is an application, they print and end in the same way: a result in decimal with a newline and status 0, a trap as `E401 start end` with ` m2` for a module that is not the root and status 1. An interrupted or partial write is continued. One that fails ends with status 2, or 1 after a trap. This is the behavior of the C backend and of [`run`](../language/semantics.md).
+A program carries one of six runtimes, each the same bytes in every program but for the call of `main`. They use no library. Unless the program is an application, they print and end in the same way: a result in decimal with a newline and status 0, a trap as `E401 start end` with ` m2` for a module that is not the root and status 1. An interrupted or partial write is continued. One that fails ends with status 2, or 1 after a trap. This is the behavior of the C backend and of [`run`](../language/semantics.md).
 
 | | Version 1 | Version 2 | Version 3 | Version 4 |
 | --- | --- | --- | --- | --- |
@@ -88,9 +89,17 @@ A program carries one of four runtimes, each the same bytes in every program but
 | state | none | 304 bytes at the bottom of the stack, which `r15` points to | none | as 2 |
 | routines | trap | trap, enter, leave, alloc, new, drop | as 1 and read, write, error | as 2 and read, write, error |
 
-A program without allocations does no work for memory: no state, no mapping and no reserved register. Fixed arrays need no runtime.
+| | Version 5 | Version 6 |
+| --- | --- | --- |
+| for programs | with an operation on arguments | with one on files |
+| bytes | 1,215 | 1,603 |
+| system calls | as version 4 | also `openat`, `fstat` and `close` |
+| state | as version 2, and one word for where the process's arguments are | as 5 |
+| routines | as version 4 and count, argument | as 5 and read file, create file |
 
-Versions 3 and 4 make the system ignore SIGPIPE before they call `main`. Each has two forms that differ in three constants: whether the end is that of an application, the status of a trap and the descriptor that text goes to. As an application they write nothing for a result and end with it as the status, or with 120 above 119. A trap goes to standard error, with status 121 whatever becomes of the text. The witness knows each form by its own digest.
+A program without allocations does no work for memory: no state, no mapping and no reserved register. Fixed arrays need no runtime. Versions 5 and 6 always have the state, as `r15` leads to the arguments through it.
+
+Versions 3 to 6 make the system ignore SIGPIPE before they call `main`, and 5 and 6 SIGXFSZ too. Version 5 is version 4 with another entry, from its call of `main` on the same bytes, and two routines after them. Version 6 is version 5 and one routine with two beginnings after it. Each of these four has two forms that differ in three constants: whether the end is that of an application, the status of a trap and the descriptor that text goes to. As an application they write nothing for a result and end with it as the status, or with 120 above 119. A trap goes to standard error, with status 121 whatever becomes of the text. The witness knows each form by its own digest.
 
 ### Contracts
 
@@ -106,8 +115,14 @@ The witness checks what is asked of a routine. What the routine then does is tru
 | trap | `edi`, `esi` | releases everything, prints and ends the process |
 | read | `rdi` address, `rsi` length | one transfer of at most that many bytes from descriptor 0 to there |
 | write, error | the same | one transfer from there to descriptor 1 or 2 |
+| count | nothing | how many arguments there are, without the first |
+| argument | `rdi` index, `rsi` address, `rdx` length | copies one argument to there |
+| read file | `rdi`, `rsi` address and length of the name, `rdx`, `rcx` of the buffer | opens the file, reads it into the buffer and closes it |
+| create file | the same, with the data for the buffer | makes the file, writes the data and closes it |
 
 read, write and error give in `rax` what a [host operation](ir.md#host-operations) results in. For length 0 they make no system call. They repeat a call that a signal interrupted. No other memory changes. They cannot trap.
+
+count, argument, read file and create file give in `rax` the result of [their operation](ir.md#arguments-and-files). The argument routine reads what the system put above the stack of the process: it believes the number of arguments and that each ends with a null, and it looks at no more than 65,537 bytes of one. The file routine copies the name to its own frame of 264 bytes while it checks it, so the file that is opened has the name that was checked. It puts the status of the file into the same place, looks only at the kind, and then makes one call of `close` on every way out after a successful `openat`. A call that a signal interrupted is made again, `close` excepted. Neither writes past the length it was given, and the byte that is read to find the end of a file goes to that frame. They keep the registers that every call keeps.
 
 alloc and new return in `rax` the address of that many elements. All are 0, they are aligned to 8 bytes, and they overlap no other live buffer, no frame and not the state. An empty buffer has an address too and counts as one. Before anything changes they check, in this order:
 
@@ -174,6 +189,12 @@ For READ_IN, WRITE_OUT and WRITE_ERR the witness requires, from EryIR and the by
 * the result to be a new value that nothing is known of.
 
 After the call only the registers that a call keeps hold anything, and no element is known, for writes too. After READ_IN no window that was made from that storage before may be used. No claim can leave out a host operation, and nothing about its length or its result needs to be believed: a program that uses the count as an index has its check like any other.
+
+### Arguments and files
+
+For ARG_COUNT, ARG_GET, READ_FILE and CREATE_FILE it requires the same, with the registers of [each routine](#contracts): the value of the index, and of each slice the address and the whole length, of parameters of the right kind that are not the same one where a file is read. After ARG_GET and READ_FILE no window made before from what they write may be used. That the name and the buffer lie apart rests on the checks of every call, which the witness makes for all exclusive slices.
+
+A program's object must have the runtime with exactly the routines that its operations need. One without files that could open some is refused, and so is one without arguments that could read them, though its code calls neither.
 
 ### What may be left out
 

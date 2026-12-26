@@ -14,13 +14,34 @@ Across modules the validator proves from EryIR alone that a call goes to a publi
 
 ## Standard streams
 
-A program can reach its standard input, output and error through three operations of EryIR and nothing else of the host. There is no operation for another descriptor, a path, an address or a call of the system, and the validator refuses an unknown one. It also requires that each works on a whole parameter that is a slice of `u8`, exclusive if bytes are read into it, so what is written to memory follows the rules for loans.
+A program can reach its standard input, output and error through three operations of EryIR and, but for [arguments and files](#arguments-and-files), nothing else of the host. There is no operation for a descriptor, an address or a call of the system, and the validator refuses an unknown one. It also requires that each works on a whole parameter that is a slice of `u8`, exclusive if bytes are read into it, so what is written to memory follows the rules for loans.
 
 * **Permission.** compile, check and inspect run nothing. The interpreter needs a `Host` from its caller for a program that has such an operation, even one that is never reached, and refuses otherwise with E015 before it starts. The driver passes one for `run --app` only. A program that was built has the streams of its process: whoever starts it decides what they are.
 * **Input is hostile.** What a program reads are bytes in a slice whose length was checked before. No count that comes with them is believed: the interpreter turns an answer of its `Host` that is larger than the request into a failure, and a program that uses a count as a bound has its check. Built programs rely on the system to move no more than they asked for, and the element checks hold even for a wrong count.
 * **Output.** A program can write what it likes to a terminal, control sequences included. A trap line holds numbers only.
 * **What a program learns** of a failure is one of two marks and never the host's number.
 * **No limit.** A program that waits for input waits as long as it takes, and its output is not bounded. Whoever runs a foreign program has to bound both.
+
+## Arguments and files
+
+A program with `--app` gets its arguments, and with `--allow-files` it can read and create files in its working directory, through four operations of EryIR that each do all of their work ([contract](language/files.md)). None gives a program a descriptor, an address, a flag, a number of a system call or an error number of the host. The validator holds their slices to the rules for loans, and requires that a file is not read over its own name.
+
+* **Permission.** compile, check and inspect do nothing for the program. The interpreter refuses one with such an operation, even if it is never reached, unless its caller gives it arguments or `Files` (E016). The driver gives arguments for `run --app` and files for `run --app --allow-files`, and builds a program with an operation on files only with that option. The option is a statement of whoever builds. The built program carries no check of it and needs none, since its object is refused if its runtime could do more than its operations say.
+* **What a name can reach.** A name has no separator and is neither `.` nor `..`, in each of the three engines, before the host is asked. So the entry is one of the working directory. It is opened without following a link in the same call, exclusively if it is to be created, and what was opened is asked for its kind before a byte is read. Nothing is replaced, truncated, renamed or removed.
+* **No waiting.** The open does not block, so a pipe without a writer, a device or a terminal is refused and not waited for. A device whose open has an effect of its own has it. Reading a regular file of a slow or broken file system can take as long as that does.
+* **Hostile answers.** Arguments and files are bytes that somebody else chose. Counts that a host of the interpreter gives are checked against the request and against the outcome. Built programs rely on the system for that, as for streams.
+* **Resources.** Memory is that of the program's buffers, 256 bytes for a name and what the frames take. One descriptor is open at a time, and is closed on every way out, exactly once. A program that ends in a trap has none open.
+
+**This is no sandbox.** It limits what the language can say, not what the process may do.
+
+* The working directory is trusted. Whoever can write it decides what a name means at each moment, and can put a file there between two calls. The program chooses names freely in it: it can read each regular file that the process may read, hidden ones included. Start it in a directory that has only what it may see.
+* A **hard link** is a regular file like any other. A name in the directory can so be a file that also stands elsewhere, and is read. Creating never writes to one, since it only makes new files.
+* A **special file system** may offer regular files that are not storage, as `/proc` does. In such a directory reading one can have effects or give secrets.
+* A **mount** or a link on the way to the working directory is followed by the system when the process gets there. That is not looked at.
+* A new file has the rights that the process's mask leaves, and counts against the quota of whoever runs the program. How many are made is not limited. A write that fails leaves its part.
+* Nothing is forced to the disk. After a loss of power a file for which `Ok` was given may be short.
+
+Whoever runs a foreign program has to isolate it as [below](#native-code), with or without files.
 
 ## Memory
 
@@ -58,7 +79,7 @@ Hosted CI downloads its CMake release at run time. The workflow pins the file na
 
 The generator, the encoder, the object writer and the system linker are not trusted. Each may be wrong, and the build then fails with E505 or E501 and leaves nothing. What stands between them and a published file is the witness ([rules](internals/native.md#witness)): it decodes the final bytes of each function, follows them beside the validated EryIR, and compares the object and the linked file with the text that it accepted. The driver publishes a copy of the bytes that passed. It never publishes the linker's file, which something else could still change.
 
-An accepted program has one executable segment that is not writable, no writable segment, a stack that is not executable, no interpreter, no dynamic linking and no relocation left. Writable memory is its stack and what its runtime maps, private and never executable. Its functions take a frame in steps that cannot pass a guard page of 4 KiB untouched ([proof](internals/native.md#the-stack-and-its-guard)) and use no indirect jump or call. They call each other and the routines of the runtime, only at their beginnings. A program without buffers asks the kernel for `write` and `exit_group`, one with buffers also for `mmap` and `munmap`, one with streams and every application also for `rt_sigaction`, once before `main`, one with streams for `read` too, and none for anything else.
+An accepted program has one executable segment that is not writable, no writable segment, a stack that is not executable, no interpreter, no dynamic linking and no relocation left. Writable memory is its stack and what its runtime maps, private and never executable. Its functions take a frame in steps that cannot pass a guard page of 4 KiB untouched ([proof](internals/native.md#the-stack-and-its-guard)) and use no indirect jump or call. They call each other and the routines of the runtime, only at their beginnings. A program without buffers asks the kernel for `write` and `exit_group`, one with buffers also for `mmap` and `munmap`, one with streams and every application also for `rt_sigaction`, once before `main`, one with streams for `read` too, one with files also for `openat`, `fstat` and `close`, and none for anything else. One with arguments reads those that the system put on its stack.
 
 Beyond words of its own frame, a function reaches memory only through an address that EryIR gave it: an array of its frame, a parameter, or what an allocation or a call returned. The witness follows each such address from its origin and requires the test of the index before the access, or shows itself that the test would pass ([rules](internals/native.md#what-may-be-left-out)), the element width, the permission and that the storage is still there and not moved, released, closed or stale ([rules](internals/native.md#the-memory-model)). A number never becomes an address and an address never a result. The state of the runtime has no name that a function could use.
 

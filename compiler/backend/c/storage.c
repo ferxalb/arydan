@@ -220,6 +220,12 @@ bool memory(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "v%u=ery_write(%d,p%u,n%u);\n", j, i->op == WRITE_OUT ? 1 : 2,
             a, a);
     return true;
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
+    access_operation(u, i, j);
+    return true;
   default:
     return false;
   }

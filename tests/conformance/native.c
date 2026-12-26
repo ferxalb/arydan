@@ -465,7 +465,23 @@ static uint64_t no_write(void *context, Stream to, const unsigned char *bytes,
   (void)to;
   return no_read(context, (unsigned char[1]){bytes[0]}, n);
 }
+static Moved no_file(void *context, const char *name, unsigned char *to,
+                     size_t n) {
+  (void)context, (void)to, (void)n;
+  REQUIRE(!strcmp(name, "a"));
+  return (Moved){OUTCOME_MISSING, 0};
+}
+static Moved a_file(void *context, const char *name, const unsigned char *from,
+                    size_t n) {
+  (void)context, (void)from;
+  REQUIRE(!strcmp(name, "a"));
+  return (Moved){OUTCOME_UNCLOSED, n};
+}
 static void covers(const char *source, uint64_t value) {
+  static const Host streams = {NULL, no_read, no_write};
+  static const Files files = {NULL, no_file, a_file};
+  static const Argument word = {(const unsigned char *)"xy", 2};
+  static const Grants grants = {&streams, &files, &word, 1};
   length = 0;
   say("%s", source);
   Program *p = build();
@@ -479,14 +495,15 @@ static void covers(const char *source, uint64_t value) {
 #if RUNS_NATIVE
   REQUIRE(run_load(&loaded, &o, NULL, 0));
   static const uint64_t none[8];
+  run_grants = &grants;
   Outcome r = run_call(&loaded, loaded.main, none);
+  run_grants = NULL;
   REQUIRE(!r.trapped && !r.broken && !r.held && !r.kept && r.value == value);
 #endif
   free_object(&o);
   uint64_t says = 0;
   Error e;
-  REQUIRE(evaluate_with(p, &(Host){NULL, no_read, no_write}, &says, &e) &&
-          says == value);
+  REQUIRE(evaluate_granted(p, &grants, &says, &e) && says == value);
   FILE *f = tmpfile();
   REQUIRE(f && emit_c(p, f) && !fclose(f));
   release(p);
@@ -524,6 +541,13 @@ static void coverage(void) {
          "if r.status!=io::Status::Ok||w.status!=io::Status::Ok"
          "||e.status!=io::Status::Ok{return 1} r.count+w.count+e.count+5}",
          5);
+  covers("import std::args import std::fs fn main(){let mut b=array(u8,3) "
+         "let a=args::get(0,b) let r=fs::read_file(b\"a\",b[2..]) "
+         "let c=fs::create_file(b\"a\",b) "
+         "if a.status!=args::Status::Ok||r.status!=fs::Status::Missing"
+         "||c.status!=fs::Status::Unclosed{return 1} "
+         "((args::count()*10+a.count)*10+c.count)*1000+cast(u64,b[1])}",
+         123121);
   for (unsigned op = PARAM; op < OPCODES; op++)
     if (!taken[op])
       fprintf(stderr, "operation %u is in no program\n", op);

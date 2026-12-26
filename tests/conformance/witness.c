@@ -4,7 +4,7 @@
    tried by running it. Claims, object files and executables are damaged in the
    same way, and random bytes are given for each of them. */
 #include "../differential/run.h"
-#include "../stream.h"
+#include "../access.h"
 #include "backend/check/decode.h"
 #include "backend/check/term.h"
 #include "backend/native/native.h"
@@ -47,6 +47,20 @@ static const char *const programs[] = {
     "fn main()->u64{cast(u64,w(9u32,2u32))+cast(u64,c(5))+"
     "cast(u64,k(77i64))+cast(u64,s(3i32,4))}"};
 enum { PROGRAMS = sizeof programs / sizeof *programs };
+/* Programs that use arguments and files, next to loads of the bytes that these
+   change and of others. Their effects differ. */
+static const char *const reaching[] = {
+    "import std::args fn go(k:u64)->u64{let mut a=[9u8,8u8,7u8,6u8] "
+    "let old=a[1] let r=args::get(k%5,a[k%2..]) "
+    "((r.count*10+cast(u64,cast(u8,r.status)))*1000+cast(u64,a[1]))*1000"
+    "+cast(u64,old)+args::count()}fn main()->u64{go(1)}",
+    "import std::fs fn go(k:u64)->u64{let mut a=[97u8,8u8,7u8,46u8] "
+    "let c=[1u8,2u8,3u8] let old=a[1] let mut b=[5u8,6u8] let r=fs::read_file(a[3*(k%2)..],"
+    "b) let w=fs::create_file(a[..1+k%3],c) "
+    "wrapping_mul(r.count*10+cast(u64,cast(u8,r.status)),7919)^"
+    "(w.count*10+cast(u64,cast(u8,w.status)))^cast(u64,old)<<40"
+    "^cast(u64,b[k%2])<<48}fn main()->u64{go(1)}"};
+enum { REACHING = sizeof reaching / sizeof *reaching };
 static unsigned draw(uint64_t *from, unsigned n) {
   *from = *from * UINT64_C(6364136223846793005) + 1;
   return (unsigned)(*from >> 33) % n;
@@ -83,6 +97,11 @@ static Loaded sound, damaged;
 /* The streams of both, which have to be used alike. */
 static Script moved[2];
 static unsigned char input[7] = "stream";
+/* One of each kind: empty, short, just too long and too long for all. */
+static const Argument words[] = {{(const unsigned char *)"", 0},
+                                 {(const unsigned char *)"\xff\0", 2},
+                                 {(const unsigned char *)"abcd", 4},
+                                 {input, ARGUMENT_BYTES + 1}};
 /* The changed function against the sound one: n bytes of its code. */
 static void compare(const Setting *s, unsigned k, uint32_t at,
                     const unsigned char *bytes, uint32_t n) {
@@ -104,15 +123,22 @@ static void compare(const Setting *s, unsigned k, uint32_t at,
     if (holds)
       arguments[0] = round;
     Host streams[2];
+    Files files[2];
+    Grants grants[2];
     for (unsigned m = 0; m < 2; m++) {
       moved[m] = (Script){
           .input = input, .bytes = round % 8, .seed = round % 3 ? round : 0};
       streams[m] = stream_host(&moved[m]);
+      files[m] = access_files(&moved[m]);
+      grants[m] = (Grants){&streams[m], &files[m], words, round % 5};
     }
     run_host = &streams[0];
+    run_grants = &grants[0];
     Outcome a = run_call(&sound, sound.entry[called], arguments);
     run_host = &streams[1];
+    run_grants = &grants[1];
     Outcome b = run_call(&damaged, damaged.entry[called], arguments);
+    run_grants = NULL;
     REQUIRE(stream_same(&moved[0], &moved[1]));
     REQUIRE(a.trapped == b.trapped && a.code == b.code && a.start == b.start &&
             a.end == b.end && !b.broken && a.maps == b.maps && !b.kept &&
@@ -564,10 +590,16 @@ static void object_file(const Program *p, Mode mode) {
   Link link[256];
   uint32_t nf = p->ir.nf, routines = (uint32_t)nsymbols - 2 - nf;
   /* The routines that the file names, by their place among its symbols. */
-  const bool streams = uses_streams(p) || mode == MODE_APPLICATION;
+  const bool files = uses_effect(p, EFFECT_READ_FILE),
+             arguments = files || uses_effect(p, EFFECT_ARGUMENTS),
+             streams =
+                 arguments || uses_streams(p) || mode == MODE_APPLICATION;
   uint32_t have[ROUTINES], held = 0;
   for (uint32_t k = ROUTINE_TRAP; k < ROUTINES; k++)
-    if (k == ROUTINE_TRAP || (k <= ROUTINE_DROP ? routines > 4 : streams))
+    if (k == ROUTINE_TRAP || (k <= ROUTINE_DROP       ? routines > 4
+                              : k <= ROUTINE_ERROR    ? streams
+                              : k <= ROUTINE_ARGUMENT ? arguments
+                                                      : files))
       have[held++] = k;
   REQUIRE(nf <= 16 && nlinks <= 256 && routines == held);
   for (uint32_t k = 0; k < nf; k++) {
@@ -588,7 +620,7 @@ static void object_file(const Program *p, Mode mode) {
       start, end,
       nf,    p->ir.main_id,
       mode,  (uint32_t)get(o.bytes + symbols + 24 * (nsymbols - 1) + 8, 8),
-      {0}};
+      {0},   &p->ir};
   for (uint32_t k = 0; k < routines; k++)
     whole.routine[have[k]] =
         (uint32_t)get(o.bytes + symbols + 24 * (nf + 1 + k) + 8, 8);
@@ -597,6 +629,23 @@ static void object_file(const Program *p, Mode mode) {
   whole.mode = mode == MODE_RESULT ? MODE_APPLICATION : MODE_RESULT;
   REQUIRE(!witness_object(&whole, o.bytes, o.size));
   whole.mode = mode;
+  /* Nor may it be able to do more than the program says, or less. */
+  for (unsigned k = 0; k <= REACHING; k++) {
+    Program *said =
+        k < REACHING
+            ? compile((const unsigned char *)reaching[k], strlen(reaching[k]),
+                      &e)
+            : NULL;
+    static const IR quiet;
+    whole.p = said ? &said->ir : &quiet;
+    REQUIRE((k == REACHING || said) &&
+            witness_object(&whole, o.bytes, o.size) ==
+                (k == REACHING ? !arguments
+                 : k           ? files
+                               : arguments && !files));
+    release(said);
+  }
+  whole.p = &p->ir;
   /* A bit may be lost where nothing depends on it: in names, sizes of symbols,
      alignments and the gaps between the parts. */
   for (size_t at = 0; at < o.size; at++)
@@ -880,7 +929,8 @@ static void whole_program(const char *text, unsigned into,
   REQUIRE(p && stream_place(p, into, op, count));
   every_function(p);
   object_file(p, MODE_RESULT);
-  if (count || text == programs[0] || text == holding[1])
+  if (count || text == programs[0] || text == holding[1] ||
+      text == reaching[0] || text == reaching[1])
     object_file(p, MODE_APPLICATION);
   release(p);
 }
@@ -900,6 +950,8 @@ int main(void) {
   for (unsigned k = 0; k < MOVING; k++)
     whole_program(moving[k].source, moving[k].into, moving[k].op,
                   moving[k].count);
+  for (unsigned k = 0; k < REACHING; k++)
+    whole_program(reaching[k], 0, NULL, 0);
   if (getenv("REASONS"))
     for (unsigned k = 0; k < nreasons; k++)
       puts(reasons[k]);

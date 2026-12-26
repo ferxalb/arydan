@@ -9,7 +9,7 @@
    and all of it runs again. A change that nothing notices has to be one of
    those listed in excused.c, with the reason why it makes no difference. */
 #include "excused.h"
-#include "world.h"
+#include "granted.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -403,6 +403,8 @@ static const char *everything(World *w, unsigned rounds) {
     return w->bad;
   w->empty = 2;
   w->edge = false;
+  if (w->given)
+    accesses(w);
   texts(w);
   lengths(w);
   if (w->host)
@@ -452,12 +454,14 @@ static size_t runtime_for(Needs needs, unsigned char to[CODE]) {
   free(c.links);
   return c.size;
 }
-static void take(World *w, bool stateful, bool host) {
+static void take(World *w, bool stateful, bool host, bool given, bool files) {
   static unsigned char other[CODE];
-  size = runtime_for((Needs){stateful, host, MODE_RESULT}, bytes);
+  Needs needs = {stateful, host, MODE_RESULT, given, files};
+  size = runtime_for(needs, bytes);
   if (host) {
     unsigned n = 0;
-    if (runtime_for((Needs){stateful, host, MODE_APPLICATION}, other) != size)
+    needs.mode = MODE_APPLICATION;
+    if (runtime_for(needs, other) != size)
       exit(1);
     for (uint32_t k = 0; k < size; k++)
       if (bytes[k] != other[k]) {
@@ -471,6 +475,8 @@ static void take(World *w, bool stateful, bool host) {
   }
   w->stateful = stateful;
   w->host = host;
+  w->given = given;
+  w->files = files;
   w->application = false;
   w->m =
       (Emulated){.code = w->code, .size = size, .reach = reach, .context = w};
@@ -490,13 +496,17 @@ static void attempt(World *w, size_t at, unsigned length, char what,
   else {
     char name[16];
     snprintf(name, sizeof name, "%c%u", what, which);
-    Reason known = excuse(w->stateful, w->host, at, name);
+    Reason known = w->given ? excuse_access(at, name)
+                            : excuse(w->stateful, w->host, at, name);
     const char *wrong = all(w, 3);
     if (!wrong)
       unnoticed[known < REASONS ? known : 0]++;
     if (!wrong != (known < REASONS)) {
       fprintf(stderr, "%s runtime%s, %03zx, %s: %s\n",
-              w->stateful ? "second" : "first", w->host ? " of streams" : "",
+              w->stateful ? "second" : "first",
+              w->given  ? " of files"
+              : w->host ? " of streams"
+                        : "",
               at, name, wrong ? wrong : "nothing notices it");
       failures++;
     }
@@ -510,11 +520,13 @@ static void adjust(World *w, size_t at, unsigned n, unsigned by) {
     by >>= 8;
   }
 }
-static void change_all(World *w, unsigned part, unsigned parts) {
+/* `from` and `to`: what is in another runtime as well, and changed there. */
+static void change_all(World *w, unsigned part, unsigned parts, size_t from,
+                       size_t to) {
   unsigned number = 0;
   for (size_t at = 0; at < size; number++) {
     Form s = form_at(bytes, size, at);
-    if (number % parts == part) {
+    if (number % parts == part && !(at >= from && at < to)) {
       bool linked = at + 1 == call_of_main;
       for (unsigned k = 0; k < 8 * (linked ? 1 : s.length); k++) {
         w->code[at + k / 8] ^= (unsigned char)(1u << k % 8);
@@ -537,11 +549,36 @@ static void change_all(World *w, unsigned part, unsigned parts) {
     at += s.length;
   }
 }
+/* The runtime for arguments and files has a new entry, then that of the streams
+   from its call of main on, byte for byte, then its routines, and the one for
+   arguments alone is the start of it. */
+static void nested(size_t *from, size_t *to) {
+  enum { ENTRY = 84, OLD = 0x40 };
+  static unsigned char streams[CODE], arguments[CODE], both[CODE];
+  Needs needs = {true, true, MODE_RESULT, false, false};
+  size_t n = runtime_for(needs, streams);
+  needs.arguments = true;
+  size_t less = runtime_for(needs, arguments);
+  needs.files = true;
+  size_t more = runtime_for(needs, both);
+  *from = ENTRY;
+  *to = ENTRY + n - OLD;
+  if (call_of_main != ENTRY + 1 || *to >= less || less >= more ||
+      memcmp(both + ENTRY + 5, streams + OLD + 5, n - OLD - 5) ||
+      memcmp(both + ENTRY + 5, arguments + ENTRY + 5, less - ENTRY - 5) ||
+      memcmp(both, arguments, ENTRY)) {
+    fprintf(stderr, "a runtime is not the other one with more\n");
+    exit(1);
+  }
+}
 int main(int argc, char **argv) {
   unsigned part = argc > 2 ? (unsigned)atoi(argv[1]) : 0,
            parts = argc > 2 ? (unsigned)atoi(argv[2]) : 1;
-  for (unsigned k = 0; k < 4; k++) {
-    take(&world, k % 2, k / 2);
+  size_t from = 0, to = 0;
+  for (unsigned k = 0; k < 6; k++) {
+    if (k == 4)
+      nested(&from, &to);
+    take(&world, k % 2 || k == 4, k / 2, k >= 4, k == 5);
     memset(world.seen, 0, sizeof world.seen);
     world.steps = 0;
     const char *wrong = all(&world, 300);
@@ -556,10 +593,15 @@ int main(int argc, char **argv) {
       at += form_at(bytes, size, at).length;
     }
     printf("%s%s: %zu bytes, %u instructions, %lu steps\n",
-           k % 2 ? "memory" : "plain", k / 2 ? ", streams" : "", size,
-           instructions, world.steps);
+           k % 2 || k == 4 ? "memory" : "plain",
+           k == 5   ? ", files"
+           : k == 4 ? ", arguments"
+           : k / 2  ? ", streams"
+                    : "",
+           size, instructions, world.steps);
     fflush(stdout);
-    change_all(&world, part, parts);
+    if (k != 4)
+      change_all(&world, part, parts, from, to);
   }
   printf("changes: %lu, the same instruction: %lu\n", changes, same);
   for (unsigned k = 0; k < REASONS; k++)

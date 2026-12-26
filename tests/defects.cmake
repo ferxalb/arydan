@@ -1,7 +1,8 @@
 # Plants one defect at a time in a copy of the sources and requires a suite to
 # notice it. Each one breaks in one place a rule about owning structs, separate
 # loans, modules, generic instances, numbers without a suffix, byte literals,
-# storage lent whole, the standard streams, native code, its memory and its witness.
+# storage lent whole, the standard streams, arguments and files, native code, its
+# memory and its witness.
 # A defect whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, by hand:
 #
@@ -34,12 +35,16 @@ function(step)
   execute_process(COMMAND ${ARGV} TIMEOUT 180 OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct context whole compose hostile separate flow modules streams)
-set(code reach facts reciprocal forged forged_memory forged_streams streams_generated guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0)
+set(direct context whole compose hostile separate flow modules streams access)
+set(code reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
-  streams_test forged_streams_test streams_generated closed_probe erydan)
+  streams_test forged_streams_test streams_generated closed_probe erydan
+  access_test forged_access_test access_generated)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND targets access_faults)
+endif()
 file(MAKE_DIRECTORY "${work}/cases")
 # Sets `failed` to the first suite that fails, or to nothing. The suites are those
 # of the emitted C (ON), of the front (OFF) or of the native backend (CODE).
@@ -49,7 +54,7 @@ function(suites native)
   if(native STREQUAL "CODE")
     set(direct ${code})
   elseif(native)
-    set(direct compose_native modules_native streams_programs)
+    set(direct compose_native modules_native streams_programs access_programs)
   endif()
   foreach(suite IN LISTS direct)
     execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${build}" -R "^${suite}$"
@@ -774,6 +779,135 @@ set(f compiler/backend/check/object.c)
 plant(${f} "!runtime || runtime->mode != t->mode" "!runtime")
 set(f compiler/backend/native/x64/storage.c)
 plant(${f} "i->op == WRITE_OUT ? ROUTINE_WRITE" "i->op != READ_IN ? ROUTINE_WRITE")
+
+
+# Arguments and files: who may name them, what they reach, that both kinds of
+# read are stores, what a name is, that nothing runs without permission, and what
+# is done with the answers of a host.
+set(f compiler/ir/rules.c)
+plant(${f} "p->ins[r].elem == U8 &&
+         (p->ins[r].type == LOAN || (!written" "(p->ins[r].type == LOAN || (!written")
+plant(${f} "local(f, r) && r < at && p->ins[r].op == PARAM &&" "local(f, r) && r < at &&")
+plant(${f} "(!written && p->ins[r].type == VIEW)" "written || p->ins[r].type == VIEW")
+plant(${f} "if (i->type != U64 || i->elem || i->target)
+    return false;
+  switch (i->op) {
+  case ARG_COUNT:" "if (i->type != U64)
+    return false;
+  switch (i->op) {
+  case ARG_COUNT:")
+plant(${f} "return !i->n;" "return true;")
+plant(${f} "i->n == 2 && reg(p, f, i->arg[0], U64) &&" "i->n == 2 &&")
+plant(${f} "i->n == 2 && i->arg[0] != i->arg[1] &&" "i->n == 2 &&")
+set(f compiler/ir/flow.c)
+plant(${f} "written(o, set + o->facts, o->root[i->arg[1]]);" "")
+plant(${f} "  case ARG_GET:
+  case READ_FILE:
+" "  case ARG_GET:
+")
+set(f compiler/ir/streams.c)
+plant(${f} "op == ARG_COUNT || op == ARG_GET" "op == ARG_GET")
+plant(${f} "[EFFECT_READ_FILE] = {READ_FILE, READ_FILE}" "[EFFECT_READ_FILE] = {READ_FILE, CREATE_FILE}")
+set(f compiler/frontend/link.c)
+plant(${f} "if (any && all > MODULES)" "if (any && all > 2 * MODULES)")
+plant(${f} "wanted[i - f->given] ? done++ : NOT_A_MODULE" "wanted[i - f->given] || true ? done++ : NOT_A_MODULE")
+set(f interpreter/access.c)
+plant(${f} "index >= a->count" "index > a->count")
+plant(${f} "from->n > ARGUMENT_BYTES" "from->n >= ARGUMENT_BYTES")
+plant(${f} "from->n > to->n" "from->n >= to->n")
+plant(${f} "outcome(OUTCOME_SMALL, from->n)" "outcome(OUTCOME_SMALL, to->n)")
+plant(${f} "!path->n || path->n > FILE_NAME_BYTES" "path->n > FILE_NAME_BYTES")
+plant(${f} "!path->n || path->n > FILE_NAME_BYTES" "!path->n || path->n >= FILE_NAME_BYTES")
+plant(${f} "!s[k] || s[k] == '/'" "s[k] == '/'")
+plant(${f} "!s[k] || s[k] == '/'" "!s[k]")
+plant(${f} "strcmp(name, \".\") && strcmp(name, \"..\")" "strcmp(name, \".\")")
+plant(${f} "strcmp(name, \".\") && strcmp(name, \"..\")" "strcmp(name, \"..\")")
+plant(${f} "creates ? said->count == n : said->count <= n" "said->count <= n")
+plant(${f} "!creates && said->count == n" "said->count == n")
+plant(${f} "case OUTCOME_FAILED:
+    return said->count <= n;" "case OUTCOME_FAILED:
+    return true;")
+plant(${f} "return creates && !said->count;" "return !said->count;")
+plant(${f} "sound(&said, creates, n) ?" "sound(&said, creates, n) || true ?")
+plant(${f} "!pay(m, path->n, i->at) || " "")
+plant(${f} " || !pay(m, bytes->n, i->at)" "")
+set(f interpreter/eval.c)
+plant(${f} "if (!grants && uses_effect(program, EFFECT_ARGUMENTS))" "if (false)")
+plant(${f} "!(grants && grants->files) &&" "!grants &&")
+set(f compiler/std/text.ery)
+plant(${f} "c < 48 || c > 57" "c < 48")
+plant(${f} "c < 48 || c > 57" "c < 47 || c > 57")
+plant(${f} "(0xffffffffffffffff - digit) / 10" "0xffffffffffffffff / 10")
+plant(${f} "count > len(buffer)" "count >= len(buffer)")
+plant(${f} "len(a) == len(b) && " "")
+plant(${f} "if len(prefix) > len(bytes) { return false }" "if len(prefix) >= len(bytes) { return false }")
+set(f compiler/std/fs.ery)
+plant(${f} "moved & 0xffffffff" "moved & 0xffff")
+# The files of the driver and of generated C.
+set(f driver/files.c)
+plant(${f} "flags | O_NOFOLLOW | " "flags | ")
+plant(${f} "O_NONBLOCK | " "")
+plant(${f} "O_CREAT | O_EXCL" "O_CREAT")
+plant(${f} "while (fd < 0 && errno == EINTR);" "while (false);")
+plant(${f} "else if (!S_ISREG(st.st_mode))" "else if (false)")
+plant(${f} "if (close(fd) && said.outcome == OUTCOME_OK)" "if (close(fd))")
+plant(${f} "said.outcome = OUTCOME_UNCLOSED;" "said.outcome = OUTCOME_OK;")
+plant(${f} "said.outcome = OUTCOME_SMALL;" "break;")
+plant(${f} "if (put < 0 && errno == EINTR)" "if (false)")
+plant(${f} "said.count += (uint64_t)put;" "said.count = n;")
+plant(${f} "if (fstat(fd, &st))
+    said.outcome = OUTCOME_FAILED;" "if (fstat(fd, &st))
+    return said;")
+set(f driver/streams.c)
+plant(${f} "if (least_version(p, sources) == 7)" "if (false)")
+set(f compiler/backend/c/access.c)
+plant(${f} "\"k>=ery_count\"" "\"k>ery_count\"")
+plant(${f} "\"m>n\"" "\"m>=n\"")
+plant(${f} "p[k]==0||p[k]==47" "p[k]==0")
+plant(${f} "||!strcmp(name,\\\"..\\\")" "")
+plant(${f} "O_NOFOLLOW|O_NONBLOCK" "O_NONBLOCK")
+plant(${f} "O_CREAT|O_EXCL" "O_CREAT")
+plant(${f} "if(!S_ISREG(st.st_mode))" "if(0)")
+plant(${f} "close(fd)!=0&&why==0" "close(fd)!=0")
+plant(${f} "if(done==n)return ery_close(fd,%d,done);\\n\"
+          \"done+=(uint64_t)r;" "if(done>n)return ery_close(fd,%d,done);\\n\"
+          \"done+=(uint64_t)r;")
+set(f compiler/backend/c/emit.c)
+plant(${f} "argc>1?(uint64_t)argc-1:0" "(uint64_t)argc")
+plant(${f} "signal(SIGXFSZ,SIG_IGN);" "")
+# What an application may be built or run with.
+set(f driver/main.c)
+plant(${f} "return !b->files || b->mode == MODE_APPLICATION;" "return true;")
+plant(${f} "if (b->out && !b->files &&" "if (false &&")
+plant(${f} "r->files ? &working_directory : NULL" "&working_directory")
+plant(${f} "return b->files ? 4 :" "return")
+# The witness of these operations, and that a runtime has no more than is asked.
+set(f compiler/backend/check/storage.c)
+plant(${f} "if (reg < w->f->first || reg >= at)
+    return refuse(w, \"an access has no parameter\");" "if ((reg < w->f->first || reg >= at) && false)
+    return refuse(w, \"an access has no parameter\");")
+plant(${f} "bytes->elem != U8 || bytes->op != PARAM ||" "bytes->op != PARAM ||")
+plant(${f} "(written || bytes->type != VIEW)" "((written && false) || bytes->type != VIEW)")
+plant(${f} "i->type != U64 || i->n != (i->op == ARG_COUNT ? 0 : 2)" "i->type != U64")
+plant(${f} "i->type != U64 || i->n != (i->op == ARG_COUNT ? 0 : 2)" "i->n != (i->op == ARG_COUNT ? 0 : 2)")
+plant(${f} "if (writes && i->arg[0] == i->arg[1])" "if (false)")
+plant(${f} "i->op == READ_FILE ? ROUTINE_READ_FILE : ROUTINE_CREATE_FILE;" "ROUTINE_READ_FILE;")
+plant(${f} "k < n; k++)
+    if (w->reg[into[k]] != asked[k])" "k + 1 < n; k++)
+    if (w->reg[into[k]] != asked[k])")
+plant(${f} "if (writes)
+    changed(w, i->arg[1], 0);" "")
+set(f compiler/backend/check/object.c)
+plant(${f} "if (!permitted(t->p, runtime))" "if (!permitted(t->p, runtime) && false)")
+plant(${f} "!runtime->routine[ROUTINE_COUNT] == !arguments &&" "(arguments || true) &&")
+plant(${f} "!runtime->routine[ROUTINE_READ_FILE] == !files" "(files || true)")
+plant(${f} "[ROUTINE_ARGUMENT] = 0x45e" "[ROUTINE_ARGUMENT] = 0x461")
+set(f compiler/backend/native/carry.c)
+plant(${f} "i->op != ARG_GET && i->op != READ_FILE" "true")
+set(f compiler/backend/native/native.c)
+plant(${f} "uses_effect(program, EFFECT_READ_FILE) ||" "")
+set(f compiler/backend/native/x64/access.c)
+plant(${f} "0x83, 0xf8, 0xef,                         /* cmp" "0x83, 0xf8, 0xee,                         /* cmp")
 
 if(survivors)
   message(FATAL_ERROR "${survivors} defects were not noticed")

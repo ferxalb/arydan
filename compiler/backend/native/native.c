@@ -190,7 +190,8 @@ static bool finish(const Work *w, Code *c, Needs needs, Object *out,
             .end = c->end,
             .nf = p->nf,
             .main_id = p->main_id,
-            .mode = needs.mode};
+            .mode = needs.mode,
+            .p = p};
   begin(o, STAGE_OBJECT);
   if (!x64_runtime(c, needs, p->main_id, &t.entry, t.routine))
     return false;
@@ -240,7 +241,10 @@ bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
   ok = ok && finish(&w, &c,
                     (Needs){.memory = w.stateful,
                             .streams = uses_streams(program),
-                            .mode = mode},
+                            .mode = mode,
+                            .arguments = uses_effect(program, EFFECT_ARGUMENTS),
+                            .files = uses_effect(program, EFFECT_READ_FILE) ||
+                                     uses_effect(program, EFFECT_CREATE_FILE)},
                     out, o, e);
   begin(o, STAGES);
   if (!ok) {

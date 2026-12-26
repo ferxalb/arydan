@@ -12,6 +12,7 @@
 enum {
   STACK_BYTES = 4096,
   USED = 160, /* the most that a routine takes of the stack */
+  USED_FOR_FILES = 264,
   STATE = 304,
   TABLE = 65536,
   BLOCK = 1024,
@@ -22,7 +23,7 @@ enum {
   HEADER = 16,
   MAPS = 64,
   TEXT = 64,
-  CODE = 1536,
+  CODE = 1664,
   ANSWERS = 5 /* of the system in one transfer */
 };
 typedef struct {
@@ -41,6 +42,7 @@ typedef struct {
   uint64_t answer[ANSWERS];
   unsigned answers, asked;
 } Transfer;
+typedef struct Access Access; /* the same for an argument or a file: granted.h */
 /* How the system answers a write. */
 typedef enum {
   WHOLE,
@@ -57,9 +59,15 @@ typedef struct {
   const char *bad; /* what was wrong */
   bool stateful;
   bool host;          /* it has the routines of the streams */
+  bool given;         /* and those of the arguments */
+  bool files;         /* and those of files */
   bool application;   /* and is that of an application */
-  bool ignores;       /* a pipe without a reader is an answer, not a signal */
+  unsigned ignores; /* 1: a pipe without a reader is an answer, not a signal,
+                       2: and so is a file at its limit */
   Transfer *transfer; /* the one that is under way */
+  Access *access;     /* or this one */
+  uint64_t first;     /* the stack pointer at the start */
+  unsigned long patience; /* steps beyond those that all else needs */
   unsigned char code[CODE], stack[STACK_BYTES];
   bool defined[STACK_BYTES];
   uint64_t limit; /* of the stack that the routine may use */
@@ -115,6 +123,9 @@ void drops(World *w, unsigned k);
 bool makes(World *w, bool owned, uint64_t n, unsigned width, unsigned refuse);
 /* One transfer through a routine, and what that has to say in the end. */
 void moves(World *w, unsigned at, Transfer t, uint64_t expected);
+/* Calls a routine that has to come back and to leave the memory as it is, with
+   these in the first registers for arguments, and gives rax. */
+uint64_t asks(World *w, unsigned at, const uint64_t with[4]);
 /* The number that the last buffer made has. */
 uint32_t record_of(const World *w);
 /* A misuse, which has to stop the process. */

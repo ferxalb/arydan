@@ -190,6 +190,62 @@ static bool transferred(Witness *w, const Inst *i, unsigned at) {
   set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
   return true;
 }
+/* A parameter that is a slice of bytes, as it came. */
+static bool offered(Witness *w, unsigned reg, unsigned at, bool written,
+                    Term part[2]) {
+  if (reg < w->f->first || reg >= at)
+    return refuse(w, "an access has no parameter");
+  const Inst *bytes = &w->p->ins[reg];
+  if (bytes->elem != U8 || bytes->op != PARAM ||
+      (bytes->type != LOAN && (written || bytes->type != VIEW)))
+    return refuse(w, "an access reaches what it may not");
+  part[0] = known_part(w, reg, 0);
+  part[1] = known_part(w, reg, 1);
+  return part[0] && part[1];
+}
+/* An argument or a file: again the one routine of this operation, in its turn,
+   with a name or an index and with bytes that the function was given. The name
+   is no part of what is written, for the two are different parameters and each
+   call has shown those to be apart. */
+static bool accessed(Witness *w, const Inst *i, unsigned at) {
+  static const unsigned char into[] = {R_DI, R_SI, R_DX, R_CX};
+  Term asked[4] = {0};
+  unsigned n = 0, routine = ROUTINE_COUNT;
+  const bool writes = i->op == ARG_GET || i->op == READ_FILE;
+  if (i->type != U64 || i->n != (i->op == ARG_COUNT ? 0 : 2))
+    return refuse(w, "an access has other operands");
+  if (i->op == ARG_GET) {
+    routine = ROUTINE_ARGUMENT;
+    if (i->arg[0] < w->f->first || i->arg[0] >= at ||
+        w->p->ins[i->arg[0]].type != U64)
+      return refuse(w, "an argument has no index");
+    if (!(asked[n++] = known(w, i->arg[0])))
+      return false;
+  } else if (i->op != ARG_COUNT) {
+    routine = i->op == READ_FILE ? ROUTINE_READ_FILE : ROUTINE_CREATE_FILE;
+    if (writes && i->arg[0] == i->arg[1])
+      return refuse(w, "a file is read over its name");
+    if (!offered(w, i->arg[0], at, false, asked))
+      return false;
+    n = 2;
+  }
+  if (i->n) {
+    if (!offered(w, i->arg[1], at, writes, asked + n))
+      return false;
+    n += 2;
+  }
+  if (!runtime(w, routine))
+    return false;
+  for (unsigned k = 0; k < n; k++)
+    if (w->reg[into[k]] != asked[k])
+      return refuse(w, "an access is asked for something else");
+  returned(w, 0);
+  if (writes)
+    changed(w, i->arg[1], 0);
+  const uint32_t v = value_at(w, at);
+  set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
+  return true;
+}
 /* The last declared buffer goes first. */
 static bool released(Witness *w, unsigned reg, unsigned first, unsigned n) {
   for (unsigned k = first + n; k-- > first;) {
@@ -336,6 +392,11 @@ bool follow_storage(Witness *w, unsigned at) {
   case WRITE_OUT:
   case WRITE_ERR:
     return transferred(w, i, at);
+  case ARG_COUNT:
+  case ARG_GET:
+  case READ_FILE:
+  case CREATE_FILE:
+    return accessed(w, i, at);
   default:
     return refuse(w, "an operation is outside what the witness knows");
   }

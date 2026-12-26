@@ -25,4 +25,6 @@ extern const char *const reason_names[REASONS];
 /* The reason why a change of the instruction at an offset makes no difference,
    or REASONS if none is known. The names of changes are those of runtime.c. */
 Reason excuse(bool stateful, bool host, size_t at, const char *name);
+/* The same for what only the runtime for arguments and files has. */
+Reason excuse_access(size_t at, const char *name);
 #endif

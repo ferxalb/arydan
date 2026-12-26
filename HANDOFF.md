@@ -1,3 +1,48 @@
+# Files and Process Core · 2026-12-26
+
+Version 0.9.1, on top of `1c457cf`. Decisions are in docs/adr/024-arguments-and-files.md, the contracts in docs/language/files.md, docs/language/text.md, docs/internals/ir.md and docs/internals/native.md, and what they do not protect from in docs/security-model.md. Where older sections below disagree with this one, they describe earlier versions.
+
+Implemented:
+
+* **`std::args`**: `count` and `get`, which copies one argument as bytes or says that it is missing, larger than 65,536 bytes or larger than the buffer. **`std::fs`**: `read_file` and `create_file` for whole regular files of the working directory by one name. **`std::text`**: `equals`, `starts_with`, `ends_with`, `parse_u64` and `format_u64`. All three are written in Erydan.
+* **EryIR 10** adds ARG_COUNT, ARG_GET, READ_FILE and CREATE_FILE. Everything of EryIR 9 keeps its number and meaning. The validator, the interpreter, the C backend, the native backend and the witness know them. There is no fallback between backends.
+* **`evaluate_granted`** takes streams, files and arguments from its caller, each optional. `evaluate`, `evaluate_with` and `Host` are unchanged. A program without permission for what it imports is E016.
+* **Commands**: `run FILE --app [--allow-files] [-- ARGUMENTS]` and `build ... --app --allow-files`.
+* **Two more native runtimes**, 1,215 bytes with arguments and 1,603 with files too, known to the witness by digest. It requires the runtime with exactly the routines that the operations need. The other four are the same bytes as before.
+* **Schemas** inspect 7, build 4 and diagnostic 3, which has the names of library modules in `module`. No published version changed.
+* **Programs**: examples/system/args.ery, filecat.ery, filecopy.ery and number.ery.
+
+File size review: tests/conformance/witness.c has 961 lines, 909 before. It keeps to one subject, attacks on the witness from code to linked file, and what needs code by hand is forged_access.c. tests/conformance/access.c has 709 and one subject, the three modules under a host of the test, with the validator's rules for their operations at the end. interpreter/eval.c has 706, 690 before, for the permission. What the operations do is interpreter/access.c. tests/conformance/modules.c has 723, 704 before, with the limit of modules now that the library has four.
+
+Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
+
+* **The full gates have not run on this state yet**, with GCC or Clang. During the work the suites of the fast profile passed with GCC in Release, and the suites for arguments and files with both compilers in Release or sanitizer builds.
+* Programs without the new operations are what they were: all 62 sources of the repository at version 0.9.0 were built natively and through C, each with and without `--app`. 224 executables are the same byte for byte and 24 builds are refused by both with the same message. Inspection versions 1 to 6 of all 62 are the same.
+* `access_generated`: 60,000 random programs, half of which also run as native code, agree in the test's own model, the interpreter and native code. 8,959 trapped.
+* `access_programs` runs the examples and hand-written programs in the interpreter, as C and natively with real files, links, pipes, devices, limits of the process and, for the first two, failures of each call of the system.
+* `forged_access`: 55 functions by hand, of which 43 are wrong and refused, each for the reason written beside it. `witness` tried 2,364,020 changes. It accepted 103,523 as harmless and ran 5,703 of them.
+* `runtime` made 29,334 changes to the bytes of the six runtimes. 745 are another form of the same instruction, 27,381 are noticed and 1,208 are listed with a reason in tests/conformance/excused.c.
+* 82 new defects in tests/defects.cmake, 417 to 498. Two went unnoticed, 467 and 495. Each led to a new test and has to be planted again. The others were noticed by a suite. The older defects in files that this version changed are being planted again and have no result yet.
+* `bench_files` compares the programs with C. Its results are not recorded yet.
+
+Limits:
+
+* Files are read and written whole, up to the size of a buffer, by one name in the working directory. No handles, positions, appending, replacing, removing, listing or other directories. No environment, time or network.
+* This is no sandbox. Whoever can write the working directory decides what a name means. Hard links are followed as any regular file, a special file system can offer regular files with effects, and opening a device can have one before it is refused.
+* A write that fails leaves its part of the file. Nothing is forced to the disk.
+* The interpreter charges for the whole buffer that is offered, so 65,536 bytes offered about 1,200 times use up its budget.
+* An emitted check of a number that is added to itself or subtracted from itself makes Clang print a warning during the build, as in 0.9.0. The build succeeds. Emitted C was left as it is, since it had to stay the same.
+* The permission is one for all modules of a program.
+* `--native` needs a Linux x86_64 host. Emitted C with files needs a POSIX host.
+
+Open proof obligations, beside those of 0.9.0:
+
+* The bytes of the two new runtimes are trusted by contract, as the others. The emulation and the change of every instruction are tests and no proof.
+* That the system puts the arguments where its interface says and ends each with a null, and that `openat` follows no link when it is told so, rests on the kernel.
+* The frontend marks the bytes of ARG_GET and READ_FILE as written, and no test can see whether it does: only the library can name these operations, and nothing in it follows them. The validator's own rule for the same has planted defects.
+
+Not done: macOS and arm64 have not run this version. The 416 older planted defects were checked to still name text in the sources exactly once. The longer campaigns of tooling/exhaustive.cmake were not run.
+
 # Test infrastructure · 2026-12-25
 
 Maintenance of version 0.9.0. Compiler, language, runtimes and generated code are unchanged. [TEST_AUDIT.md](TEST_AUDIT.md) has the timings, the inventory and what is outstanding.

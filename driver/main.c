@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #ifdef MODULE_HOST
+#include "files.h"
 #include "modules.h"
 #include "streams.h"
 #endif
@@ -21,12 +22,16 @@ typedef struct {
   bool direct;        /* machine code instead of C */
   const char *target; /* its name, as given */
   Mode mode;
+  bool files; /* the application may use files */
 } Build;
 /* What a command line asks for. */
 typedef struct {
   Build build;
   unsigned version; /* of inspection */
   bool application; /* run with the standard streams of this process */
+  bool files;       /* and with the files of its working directory */
+  char **arguments; /* those of the application */
+  int count;
 } Request;
 /* Options after the output of a build, each at most once. Only the C compiler
    has levels. */
@@ -37,6 +42,8 @@ static bool options(int argc, char **argv, int k, Build *b) {
       b->record = true;
     else if (!strcmp(argv[k], "--app") && b->mode == MODE_RESULT)
       b->mode = MODE_APPLICATION;
+    else if (!strcmp(argv[k], "--allow-files") && !b->files)
+      b->files = true;
     else if (!strcmp(argv[k], "--opt") && !b->direct && !chosen &&
              k + 1 < argc) {
       chosen = true;
@@ -48,11 +55,11 @@ static bool options(int argc, char **argv, int k, Build *b) {
     } else
       return false;
   }
-  return true;
+  return !b->files || b->mode == MODE_APPLICATION;
 }
 /* build <file>, then a backend in full or --native, which is machine code for
-   the one target there is, then the output and the options.
-   --app may stand before the output too. */
+   the one target there is, then the output and the options. --app may stand
+   before the output too, and --allow-files after it. */
 static bool build(int argc, char **argv, Build *b) {
   int k = 5;
   if (argc < 4)
@@ -74,11 +81,30 @@ static bool build(int argc, char **argv, Build *b) {
   if (argc > k && !strcmp(argv[k], "--app")) {
     b->mode = MODE_APPLICATION;
     k++;
+    if (argc > k && !strcmp(argv[k], "--allow-files")) {
+      b->files = true;
+      k++;
+    }
   }
   if (argc < k + 2 || strcmp(argv[k], "--out"))
     return false;
   b->out = argv[k + 1];
   return options(argc, argv, k + 2, b);
+}
+/* run <file> --app, then the permission for files, then `--` and whatever the
+   program is given. */
+static bool application_run(int argc, char **argv, Request *r) {
+  int k = 4;
+  r->application = true;
+  if (k < argc && !strcmp(argv[k], "--allow-files")) {
+    r->files = true;
+    k++;
+  }
+  if (k == argc)
+    return true;
+  r->arguments = argv + k + 1;
+  r->count = argc - k - 1;
+  return !strcmp(argv[k], "--");
 }
 static bool request(int argc, char **argv, Request *r) {
   *r = (Request){.build = {.level = "-O2"}, .version = 1};
@@ -87,22 +113,29 @@ static bool request(int argc, char **argv, Request *r) {
   if (!strcmp(argv[1], "build"))
     return build(argc, argv, &r->build);
   bool inspects = !strcmp(argv[1], "inspect"), runs = !strcmp(argv[1], "run");
-  if (argc == 4 && runs && !strcmp(argv[3], "--app"))
-    return r->application = true;
+  if (runs && !strcmp(argv[3], "--app"))
+    return application_run(argc, argv, r);
   if (strcmp(argv[3], "--json"))
     return false;
   if (argc == 4)
     return inspects || runs || !strcmp(argv[1], "check");
   /* Inspection stays at version 1 unless a caller asks for a later one. */
   if (argc != 6 || !inspects || strcmp(argv[4], "--schema") ||
-      strlen(argv[5]) != 1 || !strchr("23456", argv[5][0]))
+      strlen(argv[5]) != 1 || !strchr("234567", argv[5][0]))
     return false;
   r->version = (unsigned)(argv[5][0] - '0');
   return true;
 }
-/* Version 3 of the record only says that the program is an application. */
+/* Version 3 of the record only says that the program is an application, and
+   version 4 also what that one was permitted. */
 static const char *application(const Build *b) {
   return b->mode == MODE_APPLICATION ? "\"mode\":\"application\"," : "";
+}
+static const char *permissions(const Build *b) {
+  return b->files ? "\"permissions\":[\"files\"]," : "";
+}
+static unsigned record_version(const Build *b, unsigned otherwise) {
+  return b->files ? 4 : b->mode == MODE_APPLICATION ? 3 : otherwise;
 }
 /* Machine code, linked for this host. Nothing exists at the output unless every
    step and check succeeded. */
@@ -119,9 +152,10 @@ static int build_direct(const Program *p, const Build *b,
     char digest[65];
     sha256_hex(o.bytes, o.size, digest);
     printf("{\"backend\":\"native\",\"kind\":\"build\",%s\"object\":{"
-           "\"bytes\":%zu,\"sha256\":\"%s\"},\"ok\":true,\"target\":\"%s\","
+           "\"bytes\":%zu,\"sha256\":\"%s\"},\"ok\":true,%s\"target\":\"%s\","
            "\"version\":%u}\n",
-           application(b), o.size, digest, t->name, b->mode ? 3u : 2u);
+           application(b), o.size, digest, permissions(b), t->name,
+           record_version(b, 2));
   }
   free_object(&o);
   if (linked == LINK_DONE)
@@ -139,6 +173,10 @@ static int build_direct(const Program *p, const Build *b,
 static int execute(const Program *p, const char *cmd, const Request *r,
                    const Source *sources) {
   const Build *b = &r->build;
+  if (b->out && !b->files &&
+      (uses_effect(p, EFFECT_READ_FILE) || uses_effect(p, EFFECT_CREATE_FILE)))
+    return report(
+        (Error){16, {0, 0}, "program needs permission for files", 0}, sources);
   if (b->out && b->direct)
     return build_direct(p, b, sources);
   if (b->out) {
@@ -146,8 +184,8 @@ static int execute(const Program *p, const char *cmd, const Request *r,
     if (native(p, b->mode, b->out, b->level)) {
       if (b->record)
         printf("{\"backend\":\"c\",\"flags\":[\"-std=c17\",\"%s\"],\"kind\":"
-               "\"build\",%s\"ok\":true,\"version\":%u}\n",
-               b->level, application(b), b->mode ? 3u : 1u);
+               "\"build\",%s\"ok\":true,%s\"version\":%u}\n",
+               b->level, application(b), permissions(b), record_version(b, 1));
       return 0;
     }
     return report(
@@ -161,7 +199,8 @@ static int execute(const Program *p, const char *cmd, const Request *r,
   }
   if (r->application)
 #ifdef MODULE_HOST
-    return run_application(p);
+    return run_application(p, r->files ? &working_directory : NULL,
+                           r->arguments, (unsigned)r->count, sources);
 #else
     return report(
         (Error){502, {0, 0}, "native driver unsupported on this host", 0},
@@ -175,7 +214,8 @@ static int execute(const Program *p, const char *cmd, const Request *r,
     printf("{\"backend\":\"interpreter\",\"kind\":\"run\",\"ok\":true,"
            "\"value\":\"%" PRIu64 "\",\"version\":1}\n",
            value);
-  } else if (!strcmp(cmd, "inspect") && (r->version > 1 || uses_streams(p))) {
+  } else if (!strcmp(cmd, "inspect") &&
+             (r->version > 1 || least_version(p, sources) > 1)) {
     return inspect(p, sources, r->version);
   } else if (!strcmp(cmd, "inspect")) {
     Span s = entry(p);
@@ -188,14 +228,14 @@ static int execute(const Program *p, const char *cmd, const Request *r,
   return 0;
 }
 /* The library follows the sources of a program, as errors and modules may name
-   it. A full table has no room, and then nothing can be imported from it. */
+   it. Every table of sources has room for it after the most modules. */
 static void with_library(Source *sources, unsigned count) {
-  for (unsigned k = 0; count + k < MODULES && standard_source(k); k++)
+  for (unsigned k = 0; k < STANDARD_MODULES; k++)
     sources[count + k] = *standard_source(k);
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.9.0");
+    puts("erydan 0.9.1");
     return 0;
   }
   Request how;
@@ -222,7 +262,7 @@ int main(int argc, char **argv) {
     return report(e, NULL);
   /* A file that imports nothing is compiled as it is. One whose head cannot be
      read is too, and the compiler reports why. */
-  Source one[MODULES] = {{.text = buf, .bytes = n}};
+  Source one[1 + STANDARD_MODULES] = {{.text = buf, .bytes = n}};
   with_library(one, 1);
   Span at[MODULES];
   unsigned count;

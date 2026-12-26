@@ -97,6 +97,29 @@ static bool host_operation(Parser *p, unsigned op, Span at, Value *out,
   i.arg[0] = bytes.reg;
   return emit(p, i, out);
 }
+/* The operations on arguments and files: a number or bytes that are read, then
+   bytes that are read or written. */
+static bool access_operation(Parser *p, unsigned op, Span at, Value *out,
+                             unsigned depth) {
+  Inst i = {.op = (unsigned char)op, .type = U64, .at = at};
+  if (op == ARG_COUNT)
+    return need(p, ')') && emit(p, i, out);
+  Value first, bytes;
+  if (!expression(p, &first, depth + 1) ||
+      !require(p, &first, op == ARG_GET ? U64 : VIEW, first.at) ||
+      !need(p, ',') || !expression(p, &bytes, depth + 1) || !need(p, ')') ||
+      !require(p, &bytes, VIEW, bytes.at))
+    return false;
+  if ((op != ARG_GET && !unify(&p->types, first.elem, U8)) ||
+      !unify(&p->types, bytes.elem, U8))
+    return fail(p, 208, bytes.at, "type mismatch");
+  if (op != CREATE_FILE)
+    written(p, bytes.root);
+  i.n = 2;
+  i.arg[0] = first.reg;
+  i.arg[1] = bytes.reg;
+  return emit(p, i, out);
+}
 /* The builtin a call names when no earlier function has that name. The '(' is
    consumed. Returns false through *known when it is no builtin. */
 static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
@@ -111,15 +134,21 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
                 : spelled(p, id, "move")         ? MOVE
                                                  : 0;
   if (!op && p->library)
-    op = spelled(p, id, "host_read")    ? READ_IN
-         : spelled(p, id, "host_write") ? WRITE_OUT
-         : spelled(p, id, "host_error") ? WRITE_ERR
-                                        : 0;
+    op = spelled(p, id, "host_read")          ? READ_IN
+         : spelled(p, id, "host_write")       ? WRITE_OUT
+         : spelled(p, id, "host_error")       ? WRITE_ERR
+         : spelled(p, id, "host_arguments")   ? ARG_COUNT
+         : spelled(p, id, "host_argument")    ? ARG_GET
+         : spelled(p, id, "host_read_file")   ? READ_FILE
+         : spelled(p, id, "host_create_file") ? CREATE_FILE
+                                              : 0;
   *known = op != 0;
   if (!op)
     return false;
   if (is_host(op))
     return host_operation(p, op, at, out, depth);
+  if (is_access(op))
+    return access_operation(p, op, at, out, depth);
   if (op == MOVE)
     return transfer(p, at, out);
   if (op == NEW) {

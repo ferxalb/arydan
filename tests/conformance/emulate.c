@@ -170,6 +170,8 @@ static void plain_form(Instruction *i) {
                op == 0xd2 || (op < 0x40 && !(op & 1));
   if (number_only)
     i->reg &= 7;
+  if ((op == 0xf6 || op == 0xf7) && i->reg == 1)
+    i->reg = 0; /* one test with two numbers */
   if (!i->memory && i->modrm && (op < 0x40 || (op >= 0x88 && op < 0x8c)) &&
       op & 2) {
     unsigned r = i->reg;

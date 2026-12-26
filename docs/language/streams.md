@@ -1,6 +1,6 @@
 # Standard streams
 
-`import std::io` gives a program its standard input, output and error. Nothing else of the host is in reach: no file name, descriptor, address or number of a system call has a form in the language.
+`import std::io` gives a program its standard input, output and error. Together with [arguments and files](files.md) they are all of the host that is in reach: no descriptor, address or number of a system call has a form in the language.
 
 ```erydan
 import std::io
@@ -14,7 +14,7 @@ fn main() {
 
 ## The module
 
-The library is written in Erydan ([source](../../compiler/std/io.ery)) and is part of the compiler. `std::io` is its only module. An `import` of it stands among the others and binds the name `io`. A name behind `std::` that the library lacks is E234. A local module may still be called `std`, since only `std::` names the library, but one named `io` cannot be imported beside this one (E236).
+The library is written in Erydan ([source](../../compiler/std/io.ery)) and is part of the compiler, like the [other modules](modules.md#modules) of the library. An `import` of it stands among the others and binds the name `io`. A name behind `std::` that the library lacks is E234. A local module may still be called `std`, since only `std::` names the library, but one named `io` cannot be imported beside this one (E236).
 
 ```erydan
 pub enum Status: u8 { Ok = 0, End = 1, Closed = 2, Failed = 3 }
@@ -81,4 +81,4 @@ Without `--app` a built program keeps the protocol it always had: its result as 
 
 ## Not provided
 
-Files, arguments, the environment, time, networks and processes. Closing, seeking or redirecting a stream. Waiting for one of several streams. Text beyond bytes, and formatting of numbers.
+The environment, time, networks and processes. Closing, seeking or redirecting a stream. Waiting for one of several streams. Text beyond bytes.

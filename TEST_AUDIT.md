@@ -112,6 +112,10 @@ Suites write only below their `test-work` directory or to unnamed temporary file
 | forged_memory | one broken memory rule each | fixed | all | fast | N | 0.0 / 0.0 |
 | forged_streams | host operations by hand | 31 | all | fast | N | 0.0 / 0.0 |
 | streams | `std::io` in the interpreter | scripted | all | fast | F | 0.0 / 0.0 |
+| forged_access | operations on arguments and files by hand, since 0.9.1 | 55 | all | fast | N | |
+| access | `std::args`, `std::fs`, `std::text` in the interpreter, since 0.9.1 | scripted | all | fast | F | |
+| access_generated | random programs with arguments and files, since 0.9.1 | 60k, 30k native | all | fast | N | |
+| access_programs | the same through the driver, with real files and failures, since 0.9.1 | fixed | POSIX | fast | C, N | |
 | reach | witness without the validator | fixed | all | fast | N | 0.0 / 0.0 |
 | heap | native runtime against a model | 1.2M steps | all | fast | N | 1.0 / 1.0 |
 | runtime_0 | every change of every runtime instruction | seed 7, part 1 of 4 | all | pr | N | 55.4 / 25.7 |
@@ -164,6 +168,6 @@ Recorded regressions that a suite exists for: `forged_memory` covers planted def
 
 * macOS, both builds, and the hosted workflows. A push of this branch starts no run: open a pull request or dispatch the workflow.
 * Clang sanitizer builds: the host has no runtime for them.
-* 415 of the 416 planted defects. The harness changes are exercised by defect 403 with `attribute=ON`.
+* 415 of the 416 planted defects that there were then. The harness changes are exercised by defect 403 with `attribute=ON`.
 * Interference was not searched for beyond full parallel runs that passed. One run of each is no proof that none is left.
 * The exhaustive workflow has never run on a hosted runner. Its `mutation` and `campaigns` commands passed locally, in about 3 and 12 minutes at 4 jobs. Workflow files were parsed as YAML, not checked by a workflow linter.

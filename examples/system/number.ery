@@ -1,0 +1,23 @@
+import std::args
+import std::io
+import std::text
+
+fn main() {
+    let mut word = array(u8, 64)
+    let mut sum = 0
+    let mut i = 0
+    while i < args::count() {
+        let got = args::get(i, word)
+        if got.status != args::Status::Ok { return 2 }
+        let n = text::parse_u64(word[..got.count])
+        if n.status == text::Status::Invalid { return 3 }
+        if n.status != text::Status::Ok || n.value > 0xffffffffffffffff - sum { return 4 }
+        sum = sum + n.value
+        i = i + 1
+    }
+    let written = text::format_u64(sum, word)
+    word[written.count] = 10
+    let done = io::write_all(word[..written.count + 1])
+    if done.status != io::Status::Ok { return 1 }
+    0
+}

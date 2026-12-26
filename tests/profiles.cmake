@@ -30,6 +30,8 @@ set(suites
   forged_memory:fast:1:all
   forged_streams:fast:1:all
   streams:fast:1:all
+  forged_access:fast:1:all
+  access:fast:1:all
   reach:fast:1:all
   heap:fast:1:all
   runtime_0:pr:26:all
@@ -61,6 +63,8 @@ set(suites
   streams_generated:pr:12:all
   streams_programs:fast:2:posix
   streams_random:fast:2:posix
+  access_generated:fast:3:all
+  access_programs:fast:3:posix
   scalar_native_0:pr:29:all
   scalar_native_1:pr:29:all
   scalar_native_2:pr:29:all

@@ -292,11 +292,18 @@ static void declared_types(const Unit *u) {
   }
 }
 /* Runs main and ends as the mode says. A program that writes to a stream nobody
-   reads is told so, and is not ended by a signal. */
-static void entry_point(const Unit *u) {
+   reads is told so, and is not ended by a signal. One that uses arguments or
+   files is told as much of a file that may not grow. */
+static void entry_point(const Unit *u, Reach reach) {
   FILE *out = u->out;
-  fputs("int main(void){\n", out);
+  fputs(reach.arguments ? "int main(int argc,char **argv){\n"
+                        : "int main(void){\n",
+        out);
   fputs("#ifdef SIGPIPE\nsignal(SIGPIPE,SIG_IGN);\n#endif\n", out);
+  if (reach.arguments || reach.reads || reach.creates)
+    fputs("#ifdef SIGXFSZ\nsignal(SIGXFSZ,SIG_IGN);\n#endif\n", out);
+  if (reach.arguments)
+    fputs("ery_count=argc>1?(uint64_t)argc-1:0;\nery_given=argv+1;\n", out);
   if (u->mode == MODE_APPLICATION)
     fprintf(out, "const uint64_t r=f%u();\nreturn r>%d?%d:(int)r;\n}\n",
             u->p->main_id, STATUS_LAST, STATUS_RANGE);
@@ -322,6 +329,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
             .modules = module_count(p),
             .mode = mode};
   bool reads = false, writes = false;
+  Reach reach = {false, false, false};
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
     structs |= p->types[k].kind == STRUCT;
@@ -338,6 +346,9 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
       u.owners += owned_by(&u, i->type);
     reads |= i->op == READ_IN;
     writes |= i->op == WRITE_OUT || i->op == WRITE_ERR;
+    reach.arguments |= i->op == ARG_COUNT || i->op == ARG_GET;
+    reach.reads |= i->op == READ_FILE;
+    reach.creates |= i->op == CREATE_FILE;
     words |= i->op == ALLOC && i->elem == U64;
     typed |= i->op == ALLOC && i->elem != U64;
     signs |=
@@ -359,11 +370,16 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
     u.root = root;
   }
   u.unwind = u.owners ? "ery_unwind();" : p->nr ? "ery_release(0);" : "";
-  const bool host = reads || writes;
-  if (host || mode == MODE_APPLICATION)
+  const bool host = reads || writes, files = reach.reads || reach.creates,
+             access = files || reach.arguments;
+  if (files) /* where some systems keep the flag that follows no link */
+    fputs("#ifdef __APPLE__\n#define _DARWIN_C_SOURCE\n#endif\n", out);
+  if (host || access || mode == MODE_APPLICATION)
     fputs("#define _POSIX_C_SOURCE 200809L\n#include <signal.h>\n", out);
-  if (host)
+  if (host || files)
     fputs("#include <errno.h>\n#include <unistd.h>\n", out);
+  if (files)
+    fputs("#include <fcntl.h>\n#include <sys/stat.h>\n", out);
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
         "#include <string.h>\n",
         out);
@@ -381,6 +397,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
     helpers(out);
   if (host)
     streams(out, reads, writes);
+  access_functions(out, reach);
   declared_types(&u);
   bool written = true;
   for (unsigned k = 0; written && k < p->nf; k++) {
@@ -390,8 +407,8 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   free(root);
   if (!written)
     return false;
-  if (host || mode == MODE_APPLICATION)
-    entry_point(&u);
+  if (host || access || mode == MODE_APPLICATION)
+    entry_point(&u, reach);
   else
     fprintf(
         out,

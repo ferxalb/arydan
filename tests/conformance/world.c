@@ -1,6 +1,6 @@
 /* The memory, the system and the model that a runtime is held to, and the steps
    of a program with it. */
-#include "world.h"
+#include "granted.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +27,11 @@ unsigned char *reach(void *context, uint64_t at, bool write) {
   World *w = context;
   if (at >= TOP - STACK_BYTES && at < TOP) {
     size_t k = (size_t)(at - (TOP - STACK_BYTES));
-    bool own = at >= w->m.reg[SP] && at < w->limit && at >= w->limit - USED,
+    unsigned char *word = w->given ? granted(w, at, write) : NULL;
+    if (word)
+      return word;
+    const unsigned used = w->access ? USED_FOR_FILES : USED;
+    bool own = at >= w->m.reg[SP] && at < w->limit && at >= w->limit - used,
          state = w->state && at >= w->state && at < w->state + STATE,
          back = !write && at >= w->limit && at < w->limit + 8;
     if (!w->state) /* the entry makes it */
@@ -51,7 +55,7 @@ unsigned char *reach(void *context, uint64_t at, bool write) {
   if (w->foreign && !write && at >= w->foreign &&
       at < w->foreign + sizeof w->words)
     return &w->words[at - w->foreign];
-  return NULL;
+  return w->given ? granted(w, at, write) : NULL;
 }
 static uint64_t word(World *w, uint64_t at, unsigned bytes) {
   uint64_t v = 0;
@@ -180,12 +184,15 @@ static uint64_t take_text(World *w) {
   }
   return most;
 }
-/* The one signal that is ignored, and nothing else of the action set. */
+/* The signals that are ignored, each once, and nothing else of the action set.
+ */
 static uint64_t ignore(World *w) {
   uint64_t *r = w->m.reg, action[4] = {0};
+  const unsigned signal = (uint32_t)r[DI] == 13               ? 1
+                          : w->given && (uint32_t)r[DI] == 25 ? 2
+                                                              : 0;
   demand(w,
-         w->host && !w->ignores && (uint32_t)r[DI] == 13 && !r[DX] &&
-             r[10] == 8,
+         w->host && signal && !(w->ignores & signal) && !r[DX] && r[10] == 8,
          "another signal");
   for (unsigned k = 0; k < sizeof action; k++) {
     const unsigned char *p = reach(w, r[SI] + k, false);
@@ -194,7 +201,7 @@ static uint64_t ignore(World *w) {
   }
   demand(w, action[0] == 1 && !action[1] && !action[2] && !action[3],
          "another action");
-  w->ignores = true;
+  w->ignores |= signal;
   return 0;
 }
 static uint64_t transfer(World *w) {
@@ -211,6 +218,12 @@ typedef enum { RETURNED, IN_MAIN, ENDED, BROKEN } End;
 /* False once the process has ended. */
 static bool answer(World *w) {
   uint64_t *r = w->m.reg, value;
+  if (w->access) {
+    r[AX] = grant(w);
+    r[CX] = any(w);
+    r[11] = any(w);
+    return true;
+  }
   switch (r[AX]) {
   case 0:
     demand(w, w->transfer, "a read that nothing asks for");
@@ -244,7 +257,8 @@ static bool answer(World *w) {
 static uint64_t main_at(const World *w) { return w->m.size + 64; }
 static End run(World *w) {
   Emulated *m = &w->m;
-  for (unsigned long left = 3000 + 80ul * w->records; left; left--) {
+  for (unsigned long left = 3000 + 80ul * w->records + w->patience; left;
+       left--) {
     uint64_t before = m->reg[SP];
     if (m->rip < sizeof w->seen)
       w->seen[m->rip] = true;
@@ -303,10 +317,12 @@ void start(World *w, unsigned layout) {
   w->m.flags = w->m.valid = 0;
   w->m.rip = 0;
   w->m.reg[SP] = TOP - 64 - 8 * pick(w, 40);
-  w->limit = w->m.reg[SP];
+  w->limit = w->first = w->m.reg[SP];
   w->state = w->foreign = 0;
-  w->ignores = false;
+  w->ignores = 0;
   w->transfer = NULL;
+  w->access = NULL;
+  w->patience = 0;
   memset(w->defined, 0, sizeof w->defined);
   memset(w->stack, 0xaa, sizeof w->stack);
   take_arena(w);
@@ -324,8 +340,11 @@ void start(World *w, unsigned layout) {
             : layout == 1
                 ? UINT64_C(0xffe00000)
                 : UINT64_C(0x13000) + (layout == 3 ? UINT64_C(1) << 40 : 0);
+  if (w->given)
+    give(w, w->first);
   demand(w, run(w) == IN_MAIN, "main is not called");
-  demand(w, w->ignores == w->host, "a closed pipe would end the process");
+  demand(w, w->ignores == (w->given ? 3u : w->host ? 1u : 0u),
+         "a signal would end the process");
   uint64_t sp = w->m.reg[SP];
   demand(w, sp % 16 == 8 && !w->m.reg[BP], "main is called in another state");
   if (w->stateful) {
@@ -335,9 +354,12 @@ void start(World *w, unsigned layout) {
                w->state + STATE <= w->limit,
            "the state is not in the frame of the entry");
     w->limit = w->state; /* all else is below it */
-    for (unsigned k = 0; k < STATE; k++)
+    const unsigned zero = w->given ? STATE - 8 : STATE;
+    for (unsigned k = 0; k < zero; k++)
       demand(w, reach(w, w->state + k, false) && !word(w, w->state + k, 1),
              "the state does not start as 0");
+    demand(w, !w->given || word(w, w->state + zero, 8) == w->first,
+           "the state does not know the arguments");
   }
 }
 /* A call out of the frame of a function that main has called. */
@@ -546,6 +568,14 @@ void moves(World *w, unsigned at, Transfer t, uint64_t expected) {
   w->transfer = NULL;
   if (w->stateful)
     agree(w);
+}
+uint64_t asks(World *w, unsigned at, const uint64_t with[4]) {
+  demand(w,
+         call(w, routine[at],
+              (Arguments){with[0], with[1], with[2], with[3]}) == RETURNED,
+         "an access does not come back");
+  agree(w);
+  return w->m.reg[AX];
 }
 /* The number that the last buffer made has. */
 uint32_t record_of(const World *w) {

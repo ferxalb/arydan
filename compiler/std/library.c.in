@@ -1,4 +1,10 @@
 /* Made from compiler/std by CMakeLists.txt. */
 #include "std/library.h"
-static const unsigned char io[] = {@IO_BYTES@};
-const Source library[LIBRARY] = {{"std::io", io, sizeof io}};
+static const unsigned char io[] = {@io_BYTES@};
+static const unsigned char args[] = {@args_BYTES@};
+static const unsigned char fs[] = {@fs_BYTES@};
+static const unsigned char text[] = {@text_BYTES@};
+const Source library[LIBRARY] = {{"std::io", io, sizeof io},
+                                 {"std::args", args, sizeof args},
+                                 {"std::fs", fs, sizeof fs},
+                                 {"std::text", text, sizeof text}};

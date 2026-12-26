@@ -64,3 +64,17 @@ bench_streams BUILD/erydan . WORK_DIR 15 /usr/bin/gcc /usr/bin/clang
 ```sh
 bench_files BUILD/erydan . WORK_DIR 25 /usr/bin/gcc /usr/bin/clang
 ```
+
+## A server
+
+`bench_http ROUNDS SECONDS CONNECTIONS RATE SERVER...` (Linux) puts load on servers that take a port, a number of connections and nothing else, as examples/system/server.ery does. Each round starts every server once, in turn, on a processor of its own, and asks for `/health` over connections that stay, from up to three others. With RATE 0 each connection asks again at once, so the server is what limits the rate. Otherwise that many requests in a second are due at fixed times and the delay counts from when each was due, so a server that stops for a moment is not flattered. The first half second is not measured, and every byte of every answer is compared: a wrong one ends the benchmark.
+
+`http_c` is the same server in C: the same places, buffers, limits, grammar, answers and calls of the system. tests/differential/client.c passes against it, as `network_client COMMAND`.
+
+```sh
+build/erydan build examples/system/server.ery --native --app --allow-net --out server
+build/bench_http 5 2 63 0 ./server build/http_c
+build/bench_http 5 2 63 40000 ./server build/http_c
+```
+
+It needs four processors with nothing else to do. Client and server share one machine and its loopback, so most of the time is the system's, and the rates say little of a network.

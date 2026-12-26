@@ -1,0 +1,261 @@
+import std::args
+import std::http
+import std::io
+import std::net
+import std::text
+
+fn number(index: u64, otherwise: u64) {
+    let mut word = array(u8, 20)
+    let got = args::get(index, word)
+    if got.status == args::Status::Missing { return text::Number { value: otherwise, status: text::Status::Ok } }
+    if got.status != args::Status::Ok { return text::Number { value: 0, status: text::Status::Invalid } }
+    text::parse_u64(word[..got.count])
+}
+
+fn announce(port: u64) {
+    let mut digits = array(u8, 20)
+    let shown = text::format_u64(port, digits)
+    let a = io::write_all(b"listening on 127.0.0.1:")
+    let b = io::write_all(digits[..shown.count])
+    let c = io::write_all(b"\n")
+    a.status == io::Status::Ok && b.status == io::Status::Ok && c.status == io::Status::Ok
+}
+
+fn answer(request: http::Request, target: u8[], out: mut u8[]) {
+    let json = b"Content-Type: application/json\r\n"
+    let plain = b"Content-Type: text/plain\r\n"
+    let head = request.method == http::Method::Head
+    if !text::equals(target, b"/health") {
+        return http::respond(out, 404, plain, b"not found\n", head, request.close)
+    }
+    if request.method != http::Method::Get && !head {
+        return http::respond(out, 405, b"Allow: GET, HEAD\r\n", b"", false, request.close)
+    }
+    http::respond(out, 200, json, b"{\"status\":\"ok\"}\n", head, request.close)
+}
+
+fn have() { 0 }
+fn length() { 1 }
+fn sent() { 2 }
+fn until() { 3 }
+fn skip() { 4 }
+fn ending() { 5 }
+fn served() { 6 }
+fn phase() { 7 }
+fn fields() { 8 }
+
+fn room() { 8192 }
+fn reply() { 512 }
+fn patience() { 5000000000 }
+
+fn shift(buffer: mut u8[], from: u64, to: u64) {
+    let mut i = 0
+    while from + i < to {
+        buffer[i] = buffer[from + i]
+        i = i + 1
+    }
+    i
+}
+
+fn refuse(s: mut u64[], out: mut u8[], code: u64) {
+    let made = http::respond(out, code, b"", b"", false, true)
+    s[length()] = made.count
+    s[ending()] = 2
+    0
+}
+
+fn flush(socket: u8[], s: mut u64[], out: u8[]) {
+    while s[sent()] < s[length()] {
+        let part = net::send(socket, out[s[sent()]..s[length()]])
+        if part.status == net::Status::Again { return net::Status::Again }
+        if part.status != net::Status::Ok || part.count == 0 { return net::Status::Closed }
+        s[sent()] = s[sent()] + part.count
+    }
+    s[sent()] = 0
+    s[length()] = 0
+    net::Status::Ok
+}
+
+fn proceed(socket: u8[], s: mut u64[], input: mut u8[], out: mut u8[], now: u64) {
+    while true {
+        if s[length()] > 0 {
+            let done = flush(socket, s, out)
+            if done == net::Status::Again { return true }
+            if done != net::Status::Ok || s[ending()] == 1 { return false }
+            if s[ending()] == 2 {
+                s[phase()] = 2
+                s[have()] = 0
+                s[until()] = now + 250000000
+                return true
+            }
+        }
+        if s[skip()] > 0 {
+            let mut n = s[skip()]
+            if n > s[have()] { n = s[have()] }
+            s[skip()] = s[skip()] - n
+            s[have()] = shift(input, n, s[have()])
+        }
+        if s[have()] == 0 { return true }
+        let request = http::parse(input[..s[have()]])
+        if request.status == http::Status::Partial { return true }
+        if request.status != http::Status::Ok {
+            let no = refuse(s, out, http::code_of(request.status))
+        } else {
+            if request.body > room() {
+                let no = refuse(s, out, 413)
+            } else {
+                let made = answer(request, input[request.target..request.target_end], out)
+                s[length()] = made.count
+                s[served()] = s[served()] + 1
+                s[skip()] = request.body
+                s[have()] = shift(input, request.head, s[have()])
+                s[until()] = now + patience()
+                if request.close {
+                    s[ending()] = 1
+                    if request.body > 0 { s[ending()] = 2 }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn ready(socket: u8[], s: mut u64[], input: mut u8[], out: mut u8[], now: u64) {
+    if s[length()] == 0 {
+        let got = net::receive(socket, input[s[have()]..])
+        if got.status == net::Status::Again { return true }
+        if got.status != net::Status::Ok { return false }
+        if s[phase()] == 2 {
+            s[skip()] = s[skip()] + got.count
+            return s[skip()] < 1048576
+        }
+        s[have()] = s[have()] + got.count
+    }
+    proceed(socket, s, input, out, now)
+}
+
+fn late(socket: u8[], s: mut u64[], input: mut u8[], out: mut u8[], now: u64) {
+    if s[phase()] == 2 || s[length()] > 0 || s[have()] == 0 && s[skip()] == 0 { return false }
+    s[skip()] = 0
+    let no = refuse(s, out, 408)
+    proceed(socket, s, input, out, now)
+}
+
+fn free_place(state: u64[]) {
+    let mut i = 0
+    while i < len(state) / fields() {
+        if state[i * fields() + phase()] == 0 { return i }
+        i = i + 1
+    }
+    i
+}
+
+fn used_places(state: u64[]) {
+    let mut n = len(state) / fields()
+    while n > 0 {
+        if state[n * fields() - 1] != 0 { return n }
+        n = n - 1
+    }
+    0
+}
+
+fn ask(cells: mut u8[], state: u64[], first: u64) {
+    let mut soonest = first
+    let mut i = 0
+    while i < len(state) / fields() {
+        let s = state[i * fields()..i * fields() + fields()]
+        cells[1 + i] = 0
+        if s[phase()] != 0 {
+            cells[1 + i] = 1
+            if s[length()] > 0 { cells[1 + i] = 2 }
+            if s[until()] < soonest { soonest = s[until()] }
+        }
+        i = i + 1
+    }
+    soonest
+}
+
+fn serve(cells: mut u8[], state: mut u64[], inputs: mut u8[], outs: mut u8[], connections: u64) {
+    let never = 0xffffffffffffffff
+    let mut accepted = 0
+    let mut open = 0
+    let mut rest = 0
+    let mut now = net::now()
+    while accepted < connections || open > 0 {
+        let more = accepted < connections && free_place(state) < len(state) / fields()
+        cells[0] = 0
+        let mut first = never
+        if more {
+            if now >= rest { cells[0] = 1 } else { first = rest }
+        }
+        let used = used_places(state)
+        let soonest = ask(cells, state[..used * fields()], first)
+        let w = net::wait(cells, soonest)
+        if w.status != net::Status::Ok && w.status != net::Status::Expired && w.status != net::Status::Missing {
+            return 4
+        }
+        now = net::now()
+        let mut i = 0
+        while i < used {
+            let at = i * fields()
+            if state[at + phase()] != 0 {
+                let mut stays = true
+                if cells[1 + i] != 0 {
+                    stays = ready(cells[1 + i..2 + i], state[at..at + fields()],
+                        inputs[i * room()..i * room() + room()], outs[i * reply()..i * reply() + reply()], now)
+                } else {
+                    if now >= state[at + until()] {
+                        stays = late(cells[1 + i..2 + i], state[at..at + fields()],
+                            inputs[i * room()..i * room() + room()], outs[i * reply()..i * reply() + reply()], now)
+                    }
+                }
+                if !stays {
+                    let closed = net::close(cells[1 + i..2 + i])
+                    state[at + phase()] = 0
+                    open = open - 1
+                }
+            }
+            i = i + 1
+        }
+        let mut coming = cells[0] == 1
+        while coming {
+            let place = free_place(state)
+            coming = false
+            if place < len(state) / fields() && accepted < connections {
+                let came = net::accept(cells[0..1], cells[1 + place..2 + place])
+                if came.status == net::Status::Ok {
+                    let at = place * fields()
+                    let mut k = 0
+                    while k < fields() {
+                        state[at + k] = 0
+                        k = k + 1
+                    }
+                    state[at + phase()] = 1
+                    state[at + until()] = now + patience()
+                    accepted = accepted + 1
+                    open = open + 1
+                    coming = true
+                } else {
+                    if came.status != net::Status::Again { rest = now + 50000000 }
+                }
+            }
+        }
+    }
+    0
+}
+
+fn main() {
+    let port = number(0, 8080)
+    let connections = number(1, 0xffffffffffffffff)
+    let places = number(2, 63)
+    if port.status != text::Status::Ok || port.value > 65535 || connections.status != text::Status::Ok
+        || places.status != text::Status::Ok || places.value == 0 || places.value > 63 { return 2 }
+    let mut cells = own(u8, 1 + places.value)
+    let mut state = own(u64, places.value * fields())
+    let mut inputs = own(u8, places.value * room())
+    let mut outs = own(u8, places.value * reply())
+    let bound = net::listen(cells[0..1], net::address(127, 0, 0, 1), cast(u16, port.value))
+    if bound.status != net::Status::Ok { return 3 }
+    if !announce(bound.count) { return 1 }
+    serve(cells, state, inputs, outs, connections.value)
+}

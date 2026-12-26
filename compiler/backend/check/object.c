@@ -126,15 +126,42 @@ static bool symbol(const Relocatable *o, uint64_t k, uint64_t *value) {
   *value = get(&o->f, at + 8, 8);
   return get(&o->f, at + 6, 2) == o->text_index && *value < o->text.size;
 }
-/* The one global symbol. */
-static bool start(const Relocatable *o, uint64_t *value) {
+/* The last `globals` symbols are global and all others local, and each is a
+   function. `value` is where the last one lies. */
+static bool symbols(const Relocatable *o, uint32_t globals, uint64_t *value) {
   uint64_t n = o->symbols.size / SYM;
-  if (n < 2 || o->symbols.info != n - 1)
+  if (n < 1 + (uint64_t)globals || o->symbols.info != n - globals)
     return false;
   for (uint64_t k = 1; k < n; k++) {
     unsigned info = (unsigned)get(&o->f, o->symbols.offset + k * SYM + 4, 1);
-    /* A function, local but for the last. */
-    if (info != (k + 1 < n ? 0x02u : 0x12u) || !symbol(o, k, value))
+    if (info != (k < n - globals ? 0x02u : 0x12u) || !symbol(o, k, value))
+      return false;
+  }
+  return true;
+}
+/* The one global symbol. */
+static bool start(const Relocatable *o, uint64_t *value) {
+  return symbols(o, 1, value);
+}
+/* The global symbols are the entries of a library, each with its name. */
+static bool exports(const Relocatable *o, const Text *t) {
+  uint64_t value, n = o->symbols.size / SYM;
+  if (!symbols(o, t->nexported, &value))
+    return false;
+  const uint64_t table = get(&o->f, 40, 8);
+  const Section names = section(&o->f, table, (unsigned)o->symbols.link);
+  for (uint32_t k = 0; k < t->nexported; k++) {
+    const uint64_t s = n - t->nexported + k,
+                   at = get(&o->f, o->symbols.offset + s * SYM, 4);
+    const Span is = t->p->f[t->exported[k]].name;
+    const size_t bytes = is.end - is.start;
+    if (!symbol(o, s, &value) || value != t->start[t->nf + k] ||
+        at > names.size || names.size - at < EXPORT_PREFIX + bytes + 1)
+      return false;
+    const unsigned char *name = o->f.at + names.offset + at;
+    if (memcmp(name, "ery_", EXPORT_PREFIX) ||
+        memcmp(name + EXPORT_PREFIX, t->source + is.start, bytes) ||
+        name[EXPORT_PREFIX + bytes])
       return false;
   }
   return true;
@@ -171,6 +198,15 @@ typedef struct {
   [ROUTINE_ALLOC] = 0x1dc, [ROUTINE_NEW] = 0x1fb, [ROUTINE_DROP] = 0x307,      \
   [ROUTINE_READ] = 0x3e7, [ROUTINE_WRITE] = 0x40d, [ROUTINE_ERROR] = 0x415,    \
   [ROUTINE_COUNT] = 0x44e, [ROUTINE_ARGUMENT] = 0x45e
+#define SOCKETS_TOO                                                            \
+  [ROUTINE_TRAP] = 0xa6, [ROUTINE_ENTER] = 0x192, [ROUTINE_LEAVE] = 0x44e,     \
+  [ROUTINE_ALLOC] = 0x1dc, [ROUTINE_NEW] = 0x1fb, [ROUTINE_DROP] = 0x481,      \
+  [ROUTINE_READ] = 0x3e7, [ROUTINE_WRITE] = 0x40d, [ROUTINE_ERROR] = 0x415,    \
+  [ROUTINE_CLOCK] = 0x4c3, [ROUTINE_LISTEN] = 0x63b,                           \
+  [ROUTINE_CONNECT] = 0x6fb, [ROUTINE_WAIT] = 0x8c4,                           \
+  [ROUTINE_READABLE] = 0x82d, [ROUTINE_WRITABLE] = 0x831,                      \
+  [ROUTINE_ACCEPT] = 0x7a0, [ROUTINE_RECEIVE] = 0x7ec, [ROUTINE_SEND] = 0x7f1, \
+  [ROUTINE_CLOSE] = 0x5e2
 static const Known known_runtime[] = {
     /* Version 1, for programs that do not allocate. */
     {223,
@@ -242,20 +278,64 @@ static const Known known_runtime[] = {
      MODE_APPLICATION,
      {ARGUMENTS, [ROUTINE_READ_FILE] = 0x4bf, [ROUTINE_CREATE_FILE] = 0x4c7},
      {0xccafce14, 0xbdaf0aa0, 0xa3939035, 0xc218643e, 0xe04abf58, 0x24181d51,
-      0x658e2104, 0xb8fb8cc3}}};
+      0x658e2104, 0xb8fb8cc3}},
+    /* Version 7, version 5 with sockets and the clock, and a longer state. */
+    {2588,
+     85,
+     MODE_RESULT,
+     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb},
+     {0x2e7fe22b, 0x97d4debb, 0x16e37e57, 0xec8a896c, 0x2a0c3001, 0x74155406,
+      0x31f0c546, 0xa8d958ec}},
+    {2588,
+     85,
+     MODE_APPLICATION,
+     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb},
+     {0x763b2a13, 0xe255840f, 0x8e497d45, 0x1322584b, 0x027fe642, 0x27d85e4e,
+      0x28dbc61c, 0x134455a9}},
+    /* Version 8, version 6 with them. */
+    {2976,
+     85,
+     MODE_RESULT,
+     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb,
+      [ROUTINE_READ_FILE] = 0xa1c, [ROUTINE_CREATE_FILE] = 0xa24},
+     {0x2b213b53, 0x7580808c, 0x42f24b41, 0x533aae79, 0xf0eba2dd, 0xb70c1e55,
+      0x6d5b5ba9, 0xc0b76ffc}},
+    {2976,
+     85,
+     MODE_APPLICATION,
+     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb,
+      [ROUTINE_READ_FILE] = 0xa1c, [ROUTINE_CREATE_FILE] = 0xa24},
+     {0x716cb0c8, 0xc404306d, 0x328911f9, 0xddcad567, 0x23d4a7c1, 0x8ee0a768,
+      0x1dc07b50, 0xdfaea640}},
+    /* Version 9, the memory of version 2 for the calls of a library. */
+    {877,
+     0,
+     MODE_RESULT,
+     {[ROUTINE_TRAP] = 0x10,
+      [ROUTINE_ENTER] = 0xfc,
+      [ROUTINE_LEAVE] = 0x115,
+      [ROUTINE_ALLOC] = 0x146,
+      [ROUTINE_NEW] = 0x165,
+      [ROUTINE_DROP] = 0x271,
+      [ROUTINE_RETURN] = 0x351},
+     {0xd9005643, 0x074eb3f9, 0x0fa7cc36, 0x31b987e3, 0xd312add5, 0x09a53b63,
+      0x35b91767, 0xffdd2c8a}}};
+#undef SOCKETS_TOO
 #undef STREAMS_ALONE
 #undef STREAMS_AND_MEMORY
 #undef ARGUMENTS
 /* What the operations of a program reach. A runtime that has more would make
    the object say more than the program does. */
 static bool permitted(const IR *p, const Known *runtime) {
-  bool arguments = false, files = false;
+  bool arguments = false, files = false, network = false;
   for (unsigned j = 0; p && j < p->count; j++) {
-    arguments |= is_access(p->ins[j].op);
+    arguments |= is_access(p->ins[j].op) || is_net(p->ins[j].op);
+    network |= is_net(p->ins[j].op);
     files |= p->ins[j].op == READ_FILE || p->ins[j].op == CREATE_FILE;
   }
   return !runtime->routine[ROUTINE_COUNT] == !arguments &&
-         !runtime->routine[ROUTINE_READ_FILE] == !files;
+         !runtime->routine[ROUTINE_READ_FILE] == !files &&
+         !runtime->routine[ROUTINE_LISTEN] == !network;
 }
 static const Known *recognized(const Text *t) {
   uint32_t is[8];
@@ -271,32 +351,37 @@ bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
   uint64_t entry, at, target;
   if (!open_object(&o, bytes, size) || o.text.size != t->size ||
       memcmp(bytes + o.text.offset, t->text, t->size) ||
-      o.links.size / RELA != t->nlinks || !start(&o, &entry) ||
-      entry != t->entry)
+      o.links.size / RELA != t->nlinks)
     return false;
-  /* Functions follow one another with only int3 between them, and the runtime
-     follows them. */
+  const bool library = t->nexported;
+  if (library ? !witness_exports(t) || !exports(&o, t)
+              : !start(&o, &entry) || entry != t->entry)
+    return false;
+  /* Functions follow one another with only int3 between them, then the entries
+     of a library do, and the runtime follows them. */
+  const uint32_t pieces = t->nf + t->nexported;
   uint32_t past = 0;
-  for (uint32_t k = 0; k <= t->nf; k++) {
-    uint32_t next = k < t->nf ? t->start[k] : t->entry;
+  for (uint32_t k = 0; k <= pieces; k++) {
+    uint32_t next = k < pieces ? t->start[k] : t->entry;
     if (next < past || next - past >= 16 || next % 16 || next > t->size)
       return false;
     for (; past < next; past++)
       if (t->text[past] != 0xcc)
         return false;
-    if (k < t->nf)
+    if (k < pieces)
       past = t->end[k];
   }
   const Known *runtime = recognized(t);
   /* One that ends the process in the other way is not what was asked for. */
-  if (!runtime || runtime->mode != t->mode)
+  if (!runtime || runtime->mode != t->mode ||
+      !runtime->routine[ROUTINE_RETURN] == library)
     return false;
   if (!permitted(t->p, runtime))
     return false;
-  /* The runtime calls main and nothing else. */
-  if (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||
-      t->links[t->nlinks - 1].at != t->entry + runtime->main ||
-      (t->nlinks > 1 && t->links[t->nlinks - 2].at >= t->entry))
+  /* The runtime calls main and nothing else, and that of a library nothing. */
+  if (!library && (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||
+                   t->links[t->nlinks - 1].at != t->entry + runtime->main ||
+                   (t->nlinks > 1 && t->links[t->nlinks - 2].at >= t->entry)))
     return false;
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const Link *l = &t->links[k];

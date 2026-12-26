@@ -66,7 +66,7 @@ static Ran run(const char *text, Disk *d, const Argument *arguments,
                unsigned count) {
   Program *p = build(text);
   Files files = {d, disk_read, disk_create};
-  Grants grants = {NULL, d ? &files : NULL, arguments, count};
+  Grants grants = {NULL, d ? &files : NULL, arguments, count, NULL};
   Ran r = {0};
   r.ok = evaluate_granted(p, &grants, &r.value, &r.error);
   release(p);
@@ -306,7 +306,7 @@ static void permission(void) {
     REQUIRE(!any || e.code == 16);
     for (unsigned set = 0; set < 4; set++) {
       const Grants grants = {set & 1 ? &streams : NULL, set & 2 ? &files : NULL,
-                             NULL, 0};
+                             NULL, 0, NULL};
       const bool may =
           (!cases[k].streams || set & 1) && (!cases[k].files || set & 2);
       REQUIRE(evaluate_granted(p, &grants, &v, &e) == may);
@@ -341,7 +341,7 @@ static uint64_t least_fuel(const char *text, Moved answer) {
     Disk d = {.answer = answer};
     const Files files = {&d, disk_read, disk_create};
     const Argument a = {(const unsigned char *)"abc", 3};
-    const Grants grants = {NULL, &files, &a, 1};
+    const Grants grants = {NULL, &files, &a, 1, NULL};
     Run limited = {.fuel = least, .grants = &grants};
     uint64_t v;
     Error e;
@@ -389,7 +389,7 @@ static void fuel(void) {
   for (uint64_t f = 0; f <= 500; f++) {
     Disk d = {.answer = {OUTCOME_OK, 0}};
     const Files files = {&d, disk_read, disk_create};
-    const Grants grants = {NULL, &files, NULL, 0};
+    const Grants grants = {NULL, &files, NULL, 0, NULL};
     Run limited = {.fuel = f, .grants = &grants};
     uint64_t v;
     Error e;

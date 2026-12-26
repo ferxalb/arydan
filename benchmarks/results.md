@@ -1,5 +1,39 @@
 # Recorded results
 
+## Native Interop and Network Core
+
+Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release build with GCC, one machine, one session. See [how to reproduce](README.md#a-server). The C is `http_c.c` at `-O2`.
+
+`bench_http`, medians of 5 rounds of 2 seconds, over loopback. The server has one processor. Delays are in microseconds, and CPU is that of the server for one request, the system's part included.
+
+| Load | Made by | requests/s | p50 | p99 | p99.9 | CPU, us | peak, KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 63 connections, at once | native | 93,674 | 660 | 1,311 | 1,344 | 10.67 | 336 |
+| | C backend, GCC | 98,324 | 631 | 1,253 | 1,278 | 10.17 | 1,712 |
+| | C by hand, GCC | 100,217 | 619 | 1,229 | 1,262 | 9.98 | 2,012 |
+| | C by hand, Clang | 99,380 | 623 | 1,237 | 1,262 | 10.06 | 2,016 |
+| 16 connections, at once | native | 105,708 | 135 | 287 | 307 | 9.46 | 128 |
+| | C backend, GCC | 109,681 | 135 | 289 | 303 | 9.12 | 1,520 |
+| | C by hand, GCC | 104,812 | 142 | 297 | 317 | 9.54 | 1,800 |
+| | C by hand, Clang | 114,858 | 129 | 272 | 283 | 8.70 | 1,800 |
+| 63 connections, 40,000 a second | native | 40,000 | 20.5 | 42.0 | 528 | 14.15 | 340 |
+| | C backend, GCC | 40,000 | 20.0 | 44.0 | 754 | 13.10 | 1,712 |
+| | C by hand, GCC | 40,000 | 19.8 | 42.5 | 324 | 12.74 | 2,012 |
+| | C by hand, Clang | 40,000 | 19.8 | 41.2 | 528 | 12.83 | 2,016 |
+
+Rates of one server differ by some 7% between sessions, and p99.9 at 40,000 a second by more than the servers do. With 63 connections native code is behind C by hand by 6 to 7% in each, which is its own part of the work. Counted with one connection, a request takes 7,400 instructions outside the system in native code, 3,500 through the C backend and 2,100 in C by hand. Copying an answer costs 11 for each byte, its checks included, and is the largest part with 17%. The next is a search for the highest place in use, which is over at once when all are. No other passes 9%. The system does the rest of the work. No server grew in memory during a round.
+
+| Made by | file, bytes | stripped |
+| --- | --- | --- |
+| native | 37,728 | 34,160 |
+| C backend, GCC | 38,344 | 34,952 |
+| C by hand, GCC | 21,336 | 18,568 |
+| C by hand, Clang | 21,472 | 18,768 |
+
+The native file is static and needs nothing. The others need the C library, which is not in the size.
+
+One round of 300 seconds with 63 connections at once: the native server gave 30.0 million answers, all of them right, 100,092 a second and 90,090 in its slowest second, with a p99.9 of 1.3 ms and a longest delay of 6.7 ms. Its resident memory was 336 KiB at the start and at the end.
+
 ## Files and Process Core
 
 Host and target: Ubuntu 24 x86_64, the target's own architecture without emulation. Release build with GCC, one machine, one session. Compare within a program only. See [how to reproduce](README.md#programs-with-arguments-and-files).

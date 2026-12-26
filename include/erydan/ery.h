@@ -41,7 +41,9 @@ enum {
   /* What a program may be given from outside. */
   ARGUMENT_BYTES = 65536, /* one argument, without its end */
   FILE_NAME_BYTES = 255,  /* one component of a path */
-  STANDARD_MODULES = 4    /* of the standard library */
+  SOCKETS = 64,           /* connections and listeners at once */
+  SOCKET_BYTES = 1024,    /* the most of a buffer that can hold sockets */
+  STANDARD_MODULES = 6    /* of the standard library */
 };
 typedef struct {
   unsigned start, end;
@@ -177,6 +179,65 @@ typedef struct {
   Moved (*create)(void *context, const char *name, const unsigned char *,
                   size_t n);
 } Files;
+/* Sockets for TCP over IPv4 and the monotonic clock, as std::net reaches them.
+   An operation ends in an outcome and a count, put into one number as above.
+   No error number of the host is ever seen. */
+typedef enum {
+  NET_OK,
+  NET_AGAIN,     /* nothing to be had now: see `wait` */
+  NET_CLOSED,    /* the other side is gone */
+  NET_EXPIRED,   /* the deadline passed first */
+  NET_REFUSED,   /* nobody listens there */
+  NET_IN_USE,    /* another socket has this address */
+  NET_EXHAUSTED, /* no more sockets, of SOCKETS or of the host */
+  NET_FAILED,    /* anything else */
+  NET_MISSING,   /* the cell holds no socket */
+  NET_BUSY,      /* the cell holds one already */
+  NET_INVALID    /* no cell that can hold one, or no such address */
+} NetOutcome;
+/* What a wait is for, and what it finds. Both bits can be set. */
+enum { NET_TO_RECEIVE = 1, NET_TO_SEND = 2 };
+typedef struct {
+  unsigned place;
+  unsigned char wants, ready;
+} NetAsk;
+typedef struct {
+  NetOutcome outcome;
+  uint64_t count;
+} NetAnswer;
+/* The caller's network. A socket has the number of its place, from 0 to
+   SOCKETS - 1, which the interpreter chooses. An endpoint is an IPv4 address
+   above 16 bits of port. Nothing here waits but `wait`.
+     - now: nanoseconds of a clock that never goes back.
+     - listen: puts a listener into a free place and gives its port.
+     - connect: with `begun` false puts a new connection into a free place, and
+       with `begun` true asks after it. NET_AGAIN is the one other outcome than
+       NET_OK after which the place holds a socket.
+     - accept: puts a connection of `listener` into the free place, if NET_OK.
+     - receive, send: at most n bytes, n being at least 1. NET_OK with 0 is the
+       end of what the other side sends.
+     - wait: until one of n sockets, at least 1 and each once, has what is
+       wanted of it, something to receive or accept or room to send, or until
+       `deadline`, which can have passed. NET_OK has the number of those whose
+       `ready` is not 0, and `ready` has no bit that was not wanted. It has all
+       of them where the connection is at its end or in error.
+     - close: frees a place, whatever comes of it. The interpreter closes what a
+       program leaves.
+   An answer that contradicts the request is taken as NET_FAILED with 0. */
+typedef struct {
+  void *context;
+  uint64_t (*now)(void *context);
+  NetAnswer (*listen)(void *context, unsigned place, uint64_t endpoint);
+  NetAnswer (*connect)(void *context, unsigned place, uint64_t endpoint,
+                       bool begun);
+  NetAnswer (*accept)(void *context, unsigned listener, unsigned place);
+  NetAnswer (*receive)(void *context, unsigned place, unsigned char *,
+                       size_t n);
+  NetAnswer (*send)(void *context, unsigned place, const unsigned char *,
+                    size_t n);
+  NetAnswer (*wait)(void *context, NetAsk *, unsigned n, uint64_t deadline);
+  NetAnswer (*close)(void *context, unsigned place);
+} Net;
 /* All that a run may use. What is NULL is not permitted. The arguments go
    without the name of the program, and there may be none. */
 typedef struct {
@@ -184,15 +245,25 @@ typedef struct {
   const Files *files;
   const Argument *arguments;
   unsigned count;
+  const Net *net;
 } Grants;
-typedef enum { EFFECT_ARGUMENTS, EFFECT_READ_FILE, EFFECT_CREATE_FILE } Effect;
+typedef enum {
+  EFFECT_ARGUMENTS,
+  EFFECT_READ_FILE,
+  EFFECT_CREATE_FILE,
+  EFFECT_CLOCK,
+  EFFECT_LISTEN, /* a listener, and the connections that it accepts */
+  EFFECT_CONNECT /* a connection to an address that the program chooses */
+} Effect;
 /* Whether any function of the program has such an operation, which is so
-   whenever a module imports std::args or std::fs, and whether main can reach
-   one. */
+   whenever a module imports std::args, std::fs or std::net, and whether main
+   can reach one. */
 bool uses_effect(const Program *, Effect);
 bool reaches_effect(const Program *, Effect);
-/* Runs a program. One that uses the streams, arguments or files is refused
-   before it starts, as nothing here permits that. */
+/* Whether it has any operation on sockets or the clock: std::net has all. */
+bool uses_network(const Program *);
+/* Runs a program. One that uses anything of the host is refused before it
+   starts, as nothing here permits that. */
 bool evaluate(const Program *, uint64_t *, Error *);
 /* The same with permission to use these streams and no others. */
 bool evaluate_with(const Program *, const Host *, uint64_t *, Error *);
@@ -242,6 +313,17 @@ typedef struct {
    that is not taken. Nothing is ever emitted in part. */
 bool emit_native(const Program *, const Target *, Object *, Error *);
 bool emit_native_mode(const Program *, const Target *, Mode, Object *, Error *);
+/* The same for a library, which another program calls through the convention of
+   C: every public function of the root module but main, as ery_ and its name.
+   `root` is the source that the program was compiled from, as nothing of it is
+   kept. A program that uses the host is refused, and so is one with a public
+   function whose parameters are not integers, bool or slices of integers, or
+   whose result is no integer, bool or nothing. */
+bool emit_library(const Program *, const Target *, const Source *root, Object *,
+                  Error *);
+/* Its declarations for C and C++. False with a diagnostic, and then what was
+   written is no header. */
+bool emit_header(const Program *, const Source *root, FILE *, Error *);
 /* Whether an executable file holds exactly the code of that object, linked at
    its entry, and no other code, writable memory or loader. */
 bool matches_object(const Object *, const unsigned char *image, size_t);

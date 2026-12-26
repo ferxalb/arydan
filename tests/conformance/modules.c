@@ -58,20 +58,22 @@ static void refused(int line, const File *f, unsigned n, unsigned code,
     File f_[] = {__VA_ARGS__};                                                 \
     refused(__LINE__, f_, sizeof f_ / sizeof *f_, code, source, at);           \
   } while (0)
-#define ROOT(text) {NULL, text}
+#define ROOT(text)                                                             \
+  { NULL, text }
 
 /* 12 + 5 + 42 + 10 + (6 + 3) + 1 + 7 + 4 */
 static const File shared[] = {
-    {NULL, "import shapes import util "
-           "generic fn sum(xs){let mut s=0 let mut i=0 while i<len(xs){"
-           "s=s+cast(u64,xs[i]) i=i+1} s} "
-           "fn main()->u64{let p=shapes::P{x:3,y:4} let a=shapes::area(p) "
-           "let b=shapes::add(2u8,3u8) let c=shapes::add(40,2) "
-           "let d=util::twice(5) let xs=[1u16,2u16,3u16] let ys=[1u32,2u32] "
-           "let e=sum(xs[..])+sum(ys[..]) "
-           "let q=shapes::pick(p,shapes::P{x:1,y:1},false) "
-           "let m=util::make(3) let h=util::fill(move(m)) let k=shapes::Kind::Two "
-           "a+cast(u64,b)+c+d+e+q.x+h[0]+cast(u64,cast(u8,k))*2}"},
+    {NULL,
+     "import shapes import util "
+     "generic fn sum(xs){let mut s=0 let mut i=0 while i<len(xs){"
+     "s=s+cast(u64,xs[i]) i=i+1} s} "
+     "fn main()->u64{let p=shapes::P{x:3,y:4} let a=shapes::area(p) "
+     "let b=shapes::add(2u8,3u8) let c=shapes::add(40,2) "
+     "let d=util::twice(5) let xs=[1u16,2u16,3u16] let ys=[1u32,2u32] "
+     "let e=sum(xs[..])+sum(ys[..]) "
+     "let q=shapes::pick(p,shapes::P{x:1,y:1},false) "
+     "let m=util::make(3) let h=util::fill(move(m)) let k=shapes::Kind::Two "
+     "a+cast(u64,b)+c+d+e+q.x+h[0]+cast(u64,cast(u8,k))*2}"},
     {"shapes", "pub struct P{x:u64,y:u64} pub enum Kind:u8{One=1,Two=2} "
                "pub fn area(p:P)->u64{p.x*p.y} pub generic fn add(a,b){a+b} "
                "pub generic fn pick(a,b,on){if on{return a} b}"},
@@ -91,27 +93,31 @@ static void language(void) {
   RUNS(6, ROOT("fn main()->u64{let import=1 let pub=2 let generic=3 "
                "import+pub+generic}"));
   /* An owner moves into another module and back, and is released once. */
-  RUNS(9, ROOT("import m fn main()->u64{let mut a=own(2) a[0]=4 "
-               "let b=m::bump(move(a)) b[0]}"),
+  RUNS(9,
+       ROOT("import m fn main()->u64{let mut a=own(2) a[0]=4 "
+            "let b=m::bump(move(a)) b[0]}"),
        {"m", "pub fn bump(b:own u64[])->own u64[]{b[0]=b[0]+5 move(b)}"});
   REFUSED(226, 0, "a[0]}",
           ROOT("import m fn main()->u64{let a=own(1) let n=m::eat(move(a)) "
                "a[0]}"),
           {"m", "pub fn eat(b:own u64[])->u64{len(b)}"});
   /* An exclusive loan across modules is as exclusive as within one. */
-  REFUSED(223, 0, NULL,
-          ROOT("import m fn main()->u64{let mut a=[1,2] m::two(a[..],a[..]) 0}"),
-          {"m", "pub fn two(a:mut u64[],b:u64[]){a[0]=b[0]}"});
-  RUNS(2, ROOT("import m fn main()->u64{let mut a=[1,2] "
-               "m::two(a[..1],a[1..]) a[0]}"),
+  REFUSED(
+      223, 0, NULL,
+      ROOT("import m fn main()->u64{let mut a=[1,2] m::two(a[..],a[..]) 0}"),
+      {"m", "pub fn two(a:mut u64[],b:u64[]){a[0]=b[0]}"});
+  RUNS(2,
+       ROOT("import m fn main()->u64{let mut a=[1,2] "
+            "m::two(a[..1],a[1..]) a[0]}"),
        {"m", "pub fn two(a:mut u64[],b:u64[]){a[0]=b[0]}"});
   /* The same name in two modules is two types. */
   REFUSED(208, 0, "b::P{",
           ROOT("import a import b fn main()->u64{a::get(b::P{x:1})}"),
           {"a", "pub struct P{x:u64} pub fn get(p:P)->u64{p.x}"},
           {"b", "pub struct P{x:u64}"});
-  RUNS(3, ROOT("import a import b fn main()->u64{a::get(a::P{x:1})+"
-               "b::get(b::P{x:2})}"),
+  RUNS(3,
+       ROOT("import a import b fn main()->u64{a::get(a::P{x:1})+"
+            "b::get(b::P{x:2})}"),
        {"a", "pub struct P{x:u64} pub fn get(p:P)->u64{p.x}"},
        {"b", "pub struct P{x:u64} pub fn get(p:P)->u64{p.x}"});
   /* One module reached twice is one module with one identity. */
@@ -120,31 +126,36 @@ static void language(void) {
        {"b", "import c pub fn g()->c::P{c::P{x:1}}"},
        {"c", "pub struct P{x:u64}"});
   /* Open owned return values in a module after another module's functions. */
-  RUNS(11, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
-                "fn main()->u64{let a=Box{b:own(u8,4)} let c=mk(move(a)) "
-                "m::f0()+len(c.b)}"),
+  RUNS(11,
+       ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+            "fn main()->u64{let a=Box{b:own(u8,4)} let c=mk(move(a)) "
+            "m::f0()+len(c.b)}"),
        {"m", "pub fn f0()->u64{7}"});
-  RUNS(11, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
-                "fn main()->u64{let a=own(u8,4) let c=mk(move(a)) "
-                "m::f0()+len(c)}"),
+  RUNS(11,
+       ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+            "fn main()->u64{let a=own(u8,4) let c=mk(move(a)) "
+            "m::f0()+len(c)}"),
        {"m", "pub fn f0()->u64{7}"});
   static char sixty_four[2048];
   size_t pos = 0;
   for (unsigned k = 0; k < FUNCS; k++)
     pos += (size_t)snprintf(sixty_four + pos, sizeof sixty_four - pos,
                             "pub fn f%u()->u64{%u} ", k, k);
-  RUNS(4, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
-               "fn main()->u64{let a=Box{b:own(u8,4)} let c=mk(move(a)) "
-               "m::f0()+len(c.b)}"),
+  RUNS(4,
+       ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+            "fn main()->u64{let a=Box{b:own(u8,4)} let c=mk(move(a)) "
+            "m::f0()+len(c.b)}"),
        {"m", sixty_four});
-  RUNS(4, ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
-               "fn main()->u64{let a=own(u8,4) let c=mk(move(a)) "
-               "m::f0()+len(c)}"),
+  RUNS(4,
+       ROOT("import m struct Box{b:own u8[]} fn mk(x){move(x)} "
+            "fn main()->u64{let a=own(u8,4) let c=mk(move(a)) "
+            "m::f0()+len(c)}"),
        {"m", sixty_four});
   /* Generic returning an owning struct and disjoint loans across modules. */
-  RUNS(9, ROOT("import m fn main()->u64{let a=m::Box{b:own(u8,4)} "
-               "let c=m::id(move(a)) let mut d=[1,2] m::swap(d[..1],d[1..]) "
-               "len(c.b)+d[0]+d[1]+2}"),
+  RUNS(9,
+       ROOT("import m fn main()->u64{let a=m::Box{b:own(u8,4)} "
+            "let c=m::id(move(a)) let mut d=[1,2] m::swap(d[..1],d[1..]) "
+            "len(c.b)+d[0]+d[1]+2}"),
        {"m", "pub struct Box{b:own u8[]} pub generic fn id(x){move(x)} "
              "pub generic fn swap(a,b){let t=a[0] a[0]=b[0] b[0]=t}"});
 }
@@ -153,8 +164,7 @@ static void visibility(void) {
           {"m", "fn hid()->u64{1}"});
   REFUSED(231, 0, "H}", ROOT("import m fn main()->u64{sizeof(m::H)}"),
           {"m", "struct H{x:u64}"});
-  REFUSED(233, 1, "H){",
-          ROOT("import m fn main()->u64{0}"),
+  REFUSED(233, 1, "H){", ROOT("import m fn main()->u64{0}"),
           {"m", "struct H{x:u64} pub struct P{h:H){"});
   REFUSED(233, 1, "f(h", ROOT("import m fn main()->u64{0}"),
           {"m", "struct H{x:u64} pub fn f(h:H)->u64{h.x}"});
@@ -169,7 +179,8 @@ static void visibility(void) {
           {"m", "pub fn f()->u64{1}"});
   /* A module's imports are not passed on. */
   REFUSED(234, 0, "b::", ROOT("import a fn main()->u64{b::f()}"),
-          {"a", "import b pub fn g()->u64{b::f()}"}, {"b", "pub fn f()->u64{1}"});
+          {"a", "import b pub fn g()->u64{b::f()}"},
+          {"b", "pub fn f()->u64{1}"});
 }
 static void graph(void) {
   REFUSED(234, 0, "gone", ROOT("import gone fn main()->u64{0}"));
@@ -220,17 +231,20 @@ static void generics(void) {
   RUNS(3, ROOT("generic fn f(a,b:u64){cast(u64,a)+b} fn main()->u64{"
                "f(1u8,1)+f(0u8,1)}"));
   /* One generic over another, and across modules. */
-  RUNS(4, ROOT("import m generic fn four(a){m::two(a)+m::two(a)} "
-               "fn main()->u64{four(2)}"),
+  RUNS(4,
+       ROOT("import m generic fn four(a){m::two(a)+m::two(a)} "
+            "fn main()->u64{four(2)}"),
        {"m", "pub generic fn one(a){a} pub generic fn two(a){one(a)*one(1)}"});
   /* Owners move into and out of an instance and are released once. */
   RUNS(3, ROOT("generic fn keep(b){move(b)} generic fn take(b){len(b)}"
-               " fn main()->u64{let b=own(u8,3) let a=keep(move(b)) take(move(a))}"));
+               " fn main()->u64{let b=own(u8,3) let a=keep(move(b)) "
+               "take(move(a))}"));
   REFUSED(226, 0, "a)}",
           ROOT("generic fn keep(b){let c=move(b) move(c)} fn main()->u64{"
                "let a=own(u8,1) let d=keep(move(a)) len(a)}"));
-  REFUSED(232, 0, "a) a}", ROOT("generic fn id(a){a} fn f(a){id(a) a} "
-                             "fn main()->u64{f(1)}"));
+  REFUSED(232, 0, "a) a}",
+          ROOT("generic fn id(a){a} fn f(a){id(a) a} "
+               "fn main()->u64{f(1)}"));
   REFUSED(232, 0, "helper(a)}",
           ROOT("fn helper(x){x} generic fn wrap(a){helper(a)} "
                "fn main()->u64{wrap(1)}"));
@@ -241,24 +255,26 @@ static void generics(void) {
   REFUSED(208, 0, NULL, ROOT("generic fn not_(a){!a} fn main()->u64{not_(1)}"));
   /* No instance can call itself: only earlier names are in reach. */
   REFUSED(205, 0, "f(a)}", ROOT("generic fn f(a){f(a)} fn main()->u64{f(1)}"));
-  REFUSED(205, 0, "g(a)}", ROOT("generic fn f(a){g(a)} generic fn g(a){a} "
-                                "fn main()->u64{f(1)}"));
+  REFUSED(205, 0, "g(a)}",
+          ROOT("generic fn f(a){g(a)} generic fn g(a){a} "
+               "fn main()->u64{f(1)}"));
   /* The unused generic is not read, whatever its body says. */
   RUNS(0, ROOT("generic fn f(a){nonsense(a)} fn main()->u64{0}"));
 }
 /* `n` distinct instances of one generic of four parameters. */
 static void instances(unsigned n, unsigned want) {
-  static const char *const suffix[] = {"u8",  "u16", "u32", "u64",
-                                       "i8",  "i16", "i32", "i64"};
+  static const char *const suffix[] = {"u8", "u16", "u32", "u64",
+                                       "i8", "i16", "i32", "i64"};
   static char s[BYTES];
   size_t at = (size_t)snprintf(s, sizeof s, "generic fn f(a,b,c,d){0} ");
   unsigned made = 0, fns = 0;
   while (made < n) {
     at += (size_t)snprintf(s + at, sizeof s - at, "fn g%u(){", fns++);
     for (unsigned k = 0; k < 128 && made < n; k++, made++)
-      at += (size_t)snprintf(s + at, sizeof s - at, "let x%u=f(1%s,1%s,1%s,1%s)",
-                             k, suffix[made % 8], suffix[made / 8 % 8],
-                             suffix[made / 64 % 8], suffix[made / 512 % 8]);
+      at +=
+          (size_t)snprintf(s + at, sizeof s - at, "let x%u=f(1%s,1%s,1%s,1%s)",
+                           k, suffix[made % 8], suffix[made / 8 % 8],
+                           suffix[made / 64 % 8], suffix[made / 512 % 8]);
     at += (size_t)snprintf(s + at, sizeof s - at, "} ");
   }
   snprintf(s + at, sizeof s - at, "fn main()->u64{0}");
@@ -297,8 +313,8 @@ static void chain(unsigned n, unsigned want) {
   unsigned first = n / 2;
   size_t at = (size_t)snprintf(a, sizeof a, "pub fn f0()->u64{1} ");
   for (unsigned k = 1; k < first; k++)
-    at += (size_t)snprintf(a + at, sizeof a - at, "pub fn f%u()->u64{f%u()} ", k,
-                           k - 1);
+    at += (size_t)snprintf(a + at, sizeof a - at, "pub fn f%u()->u64{f%u()} ",
+                           k, k - 1);
   at = (size_t)snprintf(root, sizeof root, "import a fn g%u()->u64{a::f%u()} ",
                         first, first - 1);
   for (unsigned k = first + 1; k < n - 1; k++)
@@ -333,11 +349,12 @@ static void many(unsigned n, const char *library, unsigned want) {
 /* Modules of the library count when they are imported, each once. */
 static void library_limit(void) {
   static const char all[] =
-      "import std::text import std::io import std::fs import std::args ";
+      "import std::text import std::io import std::fs import std::args "
+      "import std::net import std::http ";
   many(MODULES - 1, "import std::text ", 0);
   many(MODULES, "import std::text ", 2);
-  many(MODULES - 3, all, 2);
-  char last[80];
+  many(MODULES - STANDARD_MODULES + 1, all, 2);
+  char last[160];
   snprintf(last, sizeof last, "%spub fn f(){7}", all);
   const File f[] = {ROOT("import m import std::args fn main(){m::f()}"),
                     {"m", last}};
@@ -476,11 +493,8 @@ static void program_totals(void) {
                                  .end = k + 1,
                                  .term = JUMP,
                                  .to = bf + j + 1};
-    r.blocks[bf + BLOCKS - 1] = (Block){.at = {0, 1},
-                                        .first = k + 1,
-                                        .end = k + 1,
-                                        .term = RETURN,
-                                        .value = k};
+    r.blocks[bf + BLOCKS - 1] = (Block){
+        .at = {0, 1}, .first = k + 1, .end = k + 1, .term = RETURN, .value = k};
   }
   REQUIRE(validate(&r));
   r.nb = PROGRAM_BLOCKS + 1;
@@ -507,11 +521,8 @@ static void program_totals(void) {
                         .symbol = (uint16_t)(k + 1),
                         .returns = U64};
     r.ins[k] = (Inst){.at = {0, 1}, .op = CONSTANT, .type = U64};
-    r.blocks[k] = (Block){.at = {0, 1},
-                          .first = k,
-                          .end = k + 1,
-                          .term = RETURN,
-                          .value = k};
+    r.blocks[k] = (Block){
+        .at = {0, 1}, .first = k, .end = k + 1, .term = RETURN, .value = k};
   }
   REQUIRE(validate(&r));
   r.ns = PROGRAM_SLOTS + 1;
@@ -524,13 +535,17 @@ static void program_totals(void) {
   r.terms = 1;
   r.main_id = fns - 1;
   for (unsigned k = 0; k < fns; k++) {
-    r.f[k] = (Function){.name = {0, 1}, .first = k, .end = k + 1,
-                        .block = k, .block_end = k + 1,
-                        .symbol = (uint16_t)(k + 1), .returns = U64,
+    r.f[k] = (Function){.name = {0, 1},
+                        .first = k,
+                        .end = k + 1,
+                        .block = k,
+                        .block_end = k + 1,
+                        .symbol = (uint16_t)(k + 1),
+                        .returns = U64,
                         .specialized = k < SPECIALIZATIONS};
     r.ins[k] = (Inst){.at = {0, 1}, .op = CONSTANT, .type = U64};
-    r.blocks[k] = (Block){.at = {0, 1}, .first = k, .end = k + 1,
-                          .term = RETURN, .value = k};
+    r.blocks[k] = (Block){
+        .at = {0, 1}, .first = k, .end = k + 1, .term = RETURN, .value = k};
   }
   REQUIRE(validate(&r));
   r.f[SPECIALIZATIONS].specialized = true;
@@ -638,9 +653,9 @@ static void malformed_ir(void) {
     call++;
   /* A private function of another module, and a module not imported. */
   BAD(f[good->ins[call].target].shared, false);
-  BAD(mod[root].imports[0], good->mod[root].imports[0] &
-                                ~(UINT64_C(1) << good->f[good->ins[call].target]
-                                                     .module));
+  BAD(mod[root].imports[0],
+      good->mod[root].imports[0] &
+          ~(UINT64_C(1) << good->f[good->ins[call].target].module));
   /* An import of itself or of a later module. */
   BAD(mod[1].imports[0], good->mod[1].imports[0] | UINT64_C(1) << 1);
   BAD(mod[0].imports[0], UINT64_C(1) << 3);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.9.1 LANGUAGES C)
+project(erydan VERSION 0.10.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -31,10 +31,11 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
-  interpreter/eval.c interpreter/owning.c interpreter/host.c interpreter/access.c
+  interpreter/eval.c interpreter/owning.c interpreter/host.c interpreter/access.c interpreter/network.c
   compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/c/access.c
+  compiler/backend/c/network.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
   compiler/backend/check/term.c
@@ -43,6 +44,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/check/together.c compiler/backend/check/facts.c
   compiler/backend/check/parts.c compiler/backend/check/digest.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
+  compiler/backend/check/library.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
   compiler/backend/native/reciprocal.c
   compiler/backend/native/parts.c compiler/backend/native/orders.c
@@ -53,12 +55,13 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/memory.c
   compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
-  compiler/backend/native/x64/access.c
+  compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
+  compiler/backend/native/x64/library.c compiler/backend/native/library.c
   compiler/backend/native/elf.c
   compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 # The standard library is Erydan text that the compiler holds as bytes.
-foreach(name io args fs text)
+foreach(name io args fs text net http)
   set(library_source ${PROJECT_SOURCE_DIR}/compiler/std/${name}.ery)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${library_source})
   file(READ ${library_source} ${name}_BYTES HEX)
@@ -69,11 +72,12 @@ target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
 if(UNIX)
-  target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c)
+  target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c
+    driver/network.c)
   target_compile_definitions(erydan PRIVATE MODULE_HOST)
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
-  target_sources(erydan PRIVATE driver/posix.c)
+  target_sources(erydan PRIVATE driver/posix.c driver/archive.c)
   target_compile_definitions(erydan PRIVATE HOST_CC="${CMAKE_C_COMPILER}")
   # The native backend needs only a linker, and only for the target that is here.
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_LINKER AND
@@ -170,7 +174,26 @@ if(BUILD_TESTING)
   target_link_libraries(access_test PRIVATE ery)
   target_include_directories(access_test PRIVATE compiler)
   add_test(NAME access COMMAND access_test)
-  set_tests_properties(forged_streams streams forged_access access PROPERTIES TIMEOUT 60)
+  add_executable(forged_network_test tests/conformance/forged_network.c)
+  target_link_libraries(forged_network_test PRIVATE ery)
+  target_include_directories(forged_network_test PRIVATE compiler)
+  add_test(NAME forged_network COMMAND forged_network_test)
+  add_executable(network_test tests/conformance/network.c)
+  target_link_libraries(network_test PRIVATE ery)
+  target_include_directories(network_test PRIVATE compiler)
+  add_test(NAME network COMMAND network_test)
+  set_tests_properties(forged_streams streams forged_access access forged_network network
+    PROPERTIES TIMEOUT 60)
+  add_executable(http_test tests/conformance/http.c)
+  target_link_libraries(http_test PRIVATE once ery)
+  target_include_directories(http_test PRIVATE compiler)
+  if(SANITIZE)
+    set(http_requests 20000)
+  else()
+    set(http_requests 200000)
+  endif()
+  add_test(NAME http COMMAND http_test ${http_requests})
+  set_tests_properties(http PROPERTIES TIMEOUT 120)
   add_executable(reach_test tests/conformance/reach.c)
   target_link_libraries(reach_test PRIVATE ery)
   target_include_directories(reach_test PRIVATE compiler)
@@ -194,6 +217,18 @@ if(BUILD_TESTING)
     add_test(NAME runtime_${shard} COMMAND runtime_test ${shard} ${parts})
     set_tests_properties(runtime_${shard} PROPERTIES TIMEOUT 170)
   endforeach()
+  # The routines for sockets, followed in the same way, with changes of their own.
+  add_executable(sockets_test tests/conformance/sockets.c tests/conformance/emulate.c
+    tests/conformance/excused_network.c)
+  target_link_libraries(sockets_test PRIVATE ery)
+  target_include_directories(sockets_test PRIVATE compiler)
+  add_test(NAME sockets COMMAND sockets_test)
+  set_tests_properties(sockets PROPERTIES TIMEOUT 170)
+  add_executable(library_test tests/conformance/library.c)
+  target_link_libraries(library_test PRIVATE ery)
+  target_include_directories(library_test PRIVATE compiler)
+  add_test(NAME library COMMAND library_test)
+  set_tests_properties(library PROPERTIES TIMEOUT 120)
   add_executable(abi_test tests/conformance/abi.c)
   target_link_libraries(abi_test PRIVATE once ery)
   add_test(NAME abi COMMAND abi_test)
@@ -217,8 +252,9 @@ if(BUILD_TESTING)
   target_include_directories(infer_test PRIVATE compiler)
   # Sources whose header annotations must not matter.
   file(GLOB annotated CONFIGURE_DEPENDS examples/*.ery examples/*/*.ery benchmarks/kernels/*.ery)
-  # One of these is no program by itself.
-  list(FILTER annotated EXCLUDE REGEX "/examples/modules/")
+  # One of these is no program by itself, and the types of a library are its
+  # interface for C, which nothing in it decides.
+  list(FILTER annotated EXCLUDE REGEX "/examples/(modules|library)/")
   add_test(NAME infer COMMAND infer_test ${annotated})
   set_tests_properties(infer PROPERTIES TIMEOUT 120)
   add_executable(context_test tests/conformance/context.c)
@@ -407,6 +443,30 @@ if(BUILD_TESTING)
       -P ${PROJECT_SOURCE_DIR}/tests/differential/access.cmake)
     set_tests_properties(access_programs PROPERTIES TIMEOUT 120)
   endif()
+  # The same for sockets.
+  add_executable(network_generated tests/differential/network.c)
+  target_link_libraries(network_generated PRIVATE once ery)
+  target_include_directories(network_generated PRIVATE compiler)
+  if(SANITIZE)
+    set(network_programs 10000)
+  else()
+    set(network_programs 60000)
+  endif()
+  add_test(NAME network_generated COMMAND network_generated ${network_programs} 2)
+  set_tests_properties(network_generated PROPERTIES TIMEOUT 120)
+  if(NOT WIN32)
+    # Real sockets of this host, with a client that sends what no program should.
+    add_executable(network_client tests/differential/client.c)
+    add_test(NAME network_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Dclient=$<TARGET_FILE:network_client> -Droot=${PROJECT_SOURCE_DIR}
+      -Dnative=${native} -Ddirect=${direct}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/network.cmake)
+    set_tests_properties(network_programs PROPERTIES TIMEOUT 170)
+    add_test(NAME library_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Dcc=${CMAKE_C_COMPILER} -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
+      -Ddirect=${direct} -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)
+    set_tests_properties(library_programs PROPERTIES TIMEOUT 170)
+  endif()
   if(UNIX)
     # The deadline that the benchmarks share, under inherited signal settings.
     add_executable(watch_test tests/conformance/watch.c benchmarks/watch.c)
@@ -485,6 +545,10 @@ if(BUILD_TESTING)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
       add_executable(bench_streams benchmarks/streams.c benchmarks/watch.c)
       add_executable(bench_files benchmarks/files.c benchmarks/watch.c)
+      find_package(Threads REQUIRED)
+      add_executable(bench_http benchmarks/http.c)
+      target_link_libraries(bench_http PRIVATE Threads::Threads)
+      add_executable(http_c benchmarks/http_c.c)
     endif()
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)

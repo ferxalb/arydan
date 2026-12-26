@@ -292,15 +292,15 @@ static void declared_types(const Unit *u) {
   }
 }
 /* Runs main and ends as the mode says. A program that writes to a stream nobody
-   reads is told so, and is not ended by a signal. One that uses arguments or
-   files is told as much of a file that may not grow. */
+   reads is told so, and is not ended by a signal. One that uses arguments,
+   files or sockets is told as much of a file that may not grow. */
 static void entry_point(const Unit *u, Reach reach) {
   FILE *out = u->out;
   fputs(reach.arguments ? "int main(int argc,char **argv){\n"
                         : "int main(void){\n",
         out);
   fputs("#ifdef SIGPIPE\nsignal(SIGPIPE,SIG_IGN);\n#endif\n", out);
-  if (reach.arguments || reach.reads || reach.creates)
+  if (reach.arguments || reach.reads || reach.creates || u->network)
     fputs("#ifdef SIGXFSZ\nsignal(SIGXFSZ,SIG_IGN);\n#endif\n", out);
   if (reach.arguments)
     fputs("ery_count=argc>1?(uint64_t)argc-1:0;\nery_given=argv+1;\n", out);
@@ -326,6 +326,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
             .layout = &layout,
             .root = NULL,
             .transit = 1,
+            .network = uses_network(program),
             .modules = module_count(p),
             .mode = mode};
   bool reads = false, writes = false;
@@ -371,15 +372,21 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   }
   u.unwind = u.owners ? "ery_unwind();" : p->nr ? "ery_release(0);" : "";
   const bool host = reads || writes, files = reach.reads || reach.creates,
-             access = files || reach.arguments;
+             access = files || reach.arguments || u.network;
   if (files) /* where some systems keep the flag that follows no link */
     fputs("#ifdef __APPLE__\n#define _DARWIN_C_SOURCE\n#endif\n", out);
   if (host || access || mode == MODE_APPLICATION)
     fputs("#define _POSIX_C_SOURCE 200809L\n#include <signal.h>\n", out);
-  if (host || files)
+  if (host || files || u.network)
     fputs("#include <errno.h>\n#include <unistd.h>\n", out);
+  if (files || u.network)
+    fputs("#include <fcntl.h>\n", out);
   if (files)
-    fputs("#include <fcntl.h>\n#include <sys/stat.h>\n", out);
+    fputs("#include <sys/stat.h>\n", out);
+  if (u.network)
+    fputs("#include <netinet/in.h>\n#include <poll.h>\n"
+          "#include <sys/socket.h>\n#include <time.h>\n",
+          out);
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
         "#include <string.h>\n",
         out);
@@ -387,8 +394,12 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
     fputs("#include <stddef.h>\n", out);
   if (p->nr || u.owners)
     runtime(&u);
-  else if (u.handles)
-    handle_type(&u);
+  else {
+    if (u.handles)
+      handle_type(&u);
+    if (u.network)
+      socket_places(out);
+  }
   if (p->nr)
     allocators(&u, words || !typed, typed);
   if (u.owners)
@@ -398,6 +409,8 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   if (host)
     streams(out, reads, writes);
   access_functions(out, reach);
+  if (u.network)
+    network_functions(&u);
   declared_types(&u);
   bool written = true;
   for (unsigned k = 0; written && k < p->nf; k++) {

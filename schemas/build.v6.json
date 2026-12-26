@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:6",
+  "$comment": "a library or an object for C, with its header",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 6
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "backend": {
+      "const": "native"
+    },
+    "output": {
+      "$comment": "what the file is: a static library with one member, or that member alone",
+      "enum": ["archive", "object"]
+    },
+    "exports": {
+      "$comment": "the symbols, in the order of their functions",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^ery_[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "target": {
+      "enum": ["x86_64-linux"]
+    },
+    "object": {
+      "$comment": "the relocatable object, which is the member of an archive",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "backend", "output", "exports", "target", "object"],
+  "additionalProperties": false
+}

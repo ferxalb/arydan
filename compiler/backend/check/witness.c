@@ -82,11 +82,12 @@ static bool allocating(const IR *p) {
   for (unsigned k = 0; k < p->count; k++) {
     unsigned op = p->ins[k].op;
     if (op == REGION_ENTER || op == REGION_EXIT || op == ALLOC || op == NEW ||
-        op == DROP || op == REPLACE || is_access(op))
+        op == DROP || op == REPLACE || is_access(op) || is_net(op))
       return true;
   }
   return false;
 }
+void witness_library(Witness *w) { w->stateful = true; }
 Witness *witness_open(const IR *p, const Layout *layout) {
   Witness start = {.p = p, .layout = layout, .stateful = allocating(p)};
   all_runs(&start);

@@ -456,7 +456,7 @@ static size_t runtime_for(Needs needs, unsigned char to[CODE]) {
 }
 static void take(World *w, bool stateful, bool host, bool given, bool files) {
   static unsigned char other[CODE];
-  Needs needs = {stateful, host, MODE_RESULT, given, files};
+  Needs needs = {stateful, host, MODE_RESULT, given, files, false};
   size = runtime_for(needs, bytes);
   if (host) {
     unsigned n = 0;
@@ -555,7 +555,7 @@ static void change_all(World *w, unsigned part, unsigned parts, size_t from,
 static void nested(size_t *from, size_t *to) {
   enum { ENTRY = 84, OLD = 0x40 };
   static unsigned char streams[CODE], arguments[CODE], both[CODE];
-  Needs needs = {true, true, MODE_RESULT, false, false};
+  Needs needs = {true, true, MODE_RESULT, false, false, false};
   size_t n = runtime_for(needs, streams);
   needs.arguments = true;
   size_t less = runtime_for(needs, arguments);

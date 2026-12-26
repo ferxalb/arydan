@@ -193,6 +193,16 @@ unsigned reads_of(const Work *w, unsigned at, Range out[READS]) {
   case ARG_GET:
   case READ_FILE:
   case CREATE_FILE:
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
   case CALL:
     for (; n < i->n; n++)
       out[n] = whole(w, i->arg[n]);
@@ -237,6 +247,16 @@ bool disturbs(const Work *w, unsigned at) {
   case ARG_GET:
   case READ_FILE:
   case CREATE_FILE:
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
     return true;
   case ARRAY:
   case COPY:

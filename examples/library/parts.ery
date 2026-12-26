@@ -1,0 +1,53 @@
+import std::http
+
+pub fn checksum(bytes: u8[]) -> u32 {
+    let mut a = 1
+    let mut b = 0
+    let mut i = 0
+    while i < len(bytes) {
+        a = (a + cast(u64, bytes[i])) % 65521
+        b = (b + a) % 65521
+        i = i + 1
+    }
+    cast(u32, b << 16 | a)
+}
+
+pub fn increase(values: mut i32[], by: i32) {
+    let mut i = 0
+    while i < len(values) {
+        values[i] = values[i] + by
+        i = i + 1
+    }
+}
+
+pub fn primes(below: u64) -> u64 {
+    let mut crossed = own(bool, below)
+    let mut count = 0
+    let mut n = 2
+    while n < below {
+        if !crossed[n] {
+            count = count + 1
+            let mut k = n * n
+            while k < below {
+                crossed[k] = true
+                k = k + n
+            }
+        }
+        n = n + 1
+    }
+    count
+}
+
+pub fn request(bytes: u8[], places: mut u64[]) -> u8 {
+    let r = http::parse(bytes)
+    if r.status == http::Status::Ok {
+        places[0] = r.target
+        places[1] = r.target_end
+        places[2] = r.body
+    }
+    cast(u8, r.status)
+}
+
+fn main() -> u64 {
+    primes(100)
+}

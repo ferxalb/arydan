@@ -3,8 +3,9 @@
 /* Shared by the parts of the C backend and by nothing else. emit.c writes the
    types, the functions and their control flow, scalar.c arithmetic and
    conversions, storage.c whatever reaches or hands on storage, runtime.c the
-   functions that the generated code calls and access.c those for arguments and
-   files. All of them read validated EryIR and append to one stream. */
+   functions that the generated code calls, access.c those for arguments and
+   files and network.c those for sockets. All of them read validated EryIR and
+   append to one stream. */
 #include "ir/internal.h"
 #include <inttypes.h>
 typedef struct {
@@ -16,6 +17,7 @@ typedef struct {
   const uint32_t *root; /* the root of a register's first buffer */
   const char *unwind;   /* what a trap releases first */
   bool handles;         /* a struct has a buffer in it */
+  bool network;         /* a buffer can have a socket */
   unsigned module;      /* of the function being written */
   unsigned modules;
   Mode mode;
@@ -63,4 +65,8 @@ typedef struct {
 } Reach;
 void access_functions(FILE *, Reach);
 void access_operation(const Unit *, const Inst *, unsigned j);
+/* network.c */
+void socket_places(FILE *);
+void network_functions(const Unit *);
+void network_operation(const Unit *, const Inst *, unsigned j);
 #endif

@@ -29,28 +29,28 @@ static uint64_t write_stream(void *context, Stream stream,
          : moved < 0 && errno == EPIPE ? HOST_CLOSED
                                        : HOST_FAILED;
 }
-int run_application(const Program *p, const Files *files, char **arguments,
-                    unsigned count, const Source *sources) {
+int run_application(const Program *p, const Files *files, const Net *net,
+                    char **arguments, unsigned count, const Source *sources) {
   static const Host host = {.read = read_stream, .write = write_stream};
   Argument *given = calloc(count ? count : 1, sizeof *given);
   if (!given)
     return report((Error){4, {0, 0}, "allocation failed", 0}, sources);
   for (unsigned k = 0; k < count; k++)
-    given[k] = (Argument){(const unsigned char *)arguments[k],
-                          strlen(arguments[k])};
+    given[k] =
+        (Argument){(const unsigned char *)arguments[k], strlen(arguments[k])};
   signal(SIGPIPE, SIG_IGN);
   /* Past the limit of a file a write fails. A program that uses streams alone
      is stopped there instead, as it always was. */
-  if (least_version(p, sources) == 7)
+  if (least_version(p, sources) >= 7)
     signal(SIGXFSZ, SIG_IGN);
-  const Grants grants = {&host, files, given, count};
+  const Grants grants = {&host, files, given, count, net};
   uint64_t value;
   Error e;
   bool ended = evaluate_granted(p, &grants, &value, &e);
   free(given);
   if (ended)
     return value > STATUS_LAST ? STATUS_RANGE : (int)value;
-  if (e.code == 16)
+  if (e.code == 16 || e.code == 17)
     return report(e, sources);
   /* As a built program says it: with the module's number unless it is the root.
    */

@@ -183,8 +183,13 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
                  w->f->module};
   return false;
 }
-static bool finish(const Work *w, Code *c, Needs needs, Object *out,
-                   Observer *o, Error *e) {
+/* What a library exports, and the source that has the names. */
+typedef struct {
+  const Source *root;
+  uint32_t list[FUNCS], count;
+} Exports;
+static bool finish(const Work *w, Code *c, Needs needs, const Exports *x,
+                   Object *out, Observer *o, Error *e) {
   const IR *p = w->p;
   Text t = {.start = c->start,
             .end = c->end,
@@ -193,7 +198,22 @@ static bool finish(const Work *w, Code *c, Needs needs, Object *out,
             .mode = needs.mode,
             .p = p};
   begin(o, STAGE_OBJECT);
-  if (!x64_runtime(c, needs, p->main_id, &t.entry, t.routine))
+  if (x->root) {
+    t.exported = x->list;
+    t.nexported = x->count;
+    t.source = x->root->text;
+    t.source_bytes = x->root->bytes;
+    for (uint32_t k = 0; k < x->count; k++) {
+      c->start[p->nf + k] = c->size;
+      if (!x64_export(c, p, x->list[k]))
+        return false;
+      c->end[p->nf + k] = c->size;
+      while (c->size % ALIGN)
+        c->text[c->size++] = FILL;
+    }
+    if (!x64_library_runtime(c, &t.entry, t.routine))
+      return false;
+  } else if (!x64_runtime(c, needs, p->main_id, &t.entry, t.routine))
     return false;
   t.text = c->text;
   t.size = c->size;
@@ -208,8 +228,10 @@ static bool finish(const Work *w, Code *c, Needs needs, Object *out,
   }
   return true;
 }
-bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
-                        Object *out, Error *e, Observer *o) {
+/* `root` is the source of the root module for a library, and NULL for a program
+   that is a process. */
+static bool emit(const Program *program, const Target *target, Mode mode,
+                 const Source *root, Object *out, Error *e, Observer *o) {
   const IR *p = &program->ir;
   *out = (Object){0};
   *e = (Error){0};
@@ -223,19 +245,25 @@ bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
   }
   if (!in_profile(program, e))
     return false;
+  Exports x = {.root = root};
+  if (root && !exports_of(program, root, x.list, &x.count, e))
+    return false;
   Layout layout;
   layout_all(p, &layout);
-  Work w = {.p = p, .layout = &layout, .stateful = allocates(p)};
+  Work w = {.p = p, .layout = &layout, .stateful = root || allocates(p)};
   Code c = {0};
   void *space = workspace(&w);
   Selection *s = selection_open(&w);
   Witness *witness = witness_open(p, &layout);
-  c.start = malloc(2 * (size_t)p->nf * sizeof *c.start);
+  if (root && witness)
+    witness_library(witness);
+  const size_t starts = (size_t)p->nf + x.count;
+  c.start = malloc(2 * starts * sizeof *c.start);
   /* Both parts of `c` exist from here on, though the first functions may add no
      links. */
   bool ok = space && s && witness && c.start && code_reserve(&c, 0, 1);
   if (ok)
-    c.end = c.start + p->nf;
+    c.end = c.start + starts;
   for (unsigned k = 0; ok && k < p->nf; k++)
     ok = function(&w, s, witness, &c, k, o, e);
   ok = ok && finish(&w, &c,
@@ -244,8 +272,9 @@ bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
                             .mode = mode,
                             .arguments = uses_effect(program, EFFECT_ARGUMENTS),
                             .files = uses_effect(program, EFFECT_READ_FILE) ||
-                                     uses_effect(program, EFFECT_CREATE_FILE)},
-                    out, o, e);
+                                     uses_effect(program, EFFECT_CREATE_FILE),
+                            .network = uses_network(program)},
+                    &x, out, o, e);
   begin(o, STAGES);
   if (!ok) {
     free(out->bytes);
@@ -265,6 +294,14 @@ bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
   free(c.links);
   free(c.start);
   return ok;
+}
+bool emit_observed_mode(const Program *program, const Target *target, Mode mode,
+                        Object *out, Error *e, Observer *o) {
+  return emit(program, target, mode, NULL, out, e, o);
+}
+bool emit_library(const Program *program, const Target *target,
+                  const Source *root, Object *out, Error *e) {
+  return emit(program, target, MODE_RESULT, root, out, e, NULL);
 }
 bool emit_observed(const Program *program, const Target *target, Object *out,
                    Error *e, Observer *o) {

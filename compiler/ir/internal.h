@@ -91,6 +91,21 @@ enum {
   ARG_GET,     /* argument arg[0], a u64, into the parameter arg[1] */
   READ_FILE,   /* the file named by the parameter arg[0] into arg[1] */
   CREATE_FILE, /* a new one with that name and the bytes of arg[1] */
+  /* EryIR 11. The first gives nanoseconds, and the others a NetOutcome above
+     OUTCOME_SHIFT and a count below it. A cell is a parameter that is a slice
+     of u8. The host knows the socket by the first byte of the cell, and a
+     release of the buffer with that byte closes it. */
+  CLOCK,        /* the monotonic clock */
+  NET_LISTEN,   /* at the endpoint arg[0], a u64, in the cell arg[1], a LOAN */
+  NET_CONNECT,  /* to it, in the same way, or how far that is */
+  NET_WAIT,     /* until the time arg[0], a u64, for any socket whose cell is a
+                   byte of arg[1], a LOAN, as that byte asks, and tells it */
+  NET_READABLE, /* waits until the time arg[0], a u64, for the cell arg[1] */
+  NET_WRITABLE, /* the same for room to send */
+  NET_ACCEPT,   /* from the cell arg[0] into the cell arg[1], a LOAN */
+  NET_RECEIVE,  /* from the cell arg[0] into the parameter arg[1], a LOAN */
+  NET_SEND,     /* to the cell arg[0], the bytes of the parameter arg[1] */
+  NET_CLOSE,    /* the socket of the cell arg[0], a LOAN */
   OPCODES
 };
 /* The host operations. Each asks the host once for a transfer of at most the
@@ -103,6 +118,10 @@ static inline bool is_host(unsigned op) {
    the name. */
 static inline bool is_access(unsigned op) {
   return op >= ARG_COUNT && op <= CREATE_FILE;
+}
+/* The operations on sockets and the clock. */
+static inline bool is_net(unsigned op) {
+  return op >= CLOCK && op <= NET_CLOSE;
 }
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most names and numbers a bound may be a sum of, for two ranges to be
@@ -320,7 +339,7 @@ typedef struct {
   unsigned abandoned; /* buffers still owned when the program returned */
   uint64_t order;   /* a digest of the lengths released, in order of release */
   const Host *host; /* the standard streams, or NULL for a pure program */
-  const Grants *grants; /* arguments and files, or NULL. Not its streams */
+  const Grants *grants; /* the rest, or NULL. Not its streams */
 } Run;
 bool evaluate_run(const Program *, Run *, uint64_t *, Error *);
 #endif

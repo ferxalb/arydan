@@ -28,36 +28,49 @@ void runtime(const Unit *u) {
             "static size_t ery_top;\n",
             ALLOCS, ALLOCS);
   fputs("static uint64_t ery_live;\n", out);
+  if (u->network)
+    socket_places(out);
   if (u->owners) {
     handle_type(u);
     fprintf(out,
             "static size_t ery_owned;\n"
             "static void *ery_root[%u];\n",
             u->owners + u->transit);
+    if (u->network)
+      fprintf(out, "static uint64_t ery_extent[%u];\n", u->owners + u->transit);
   } else if (u->handles)
     handle_type(u);
   if (u->p->nr)
-    fputs("static void ery_release(size_t mark){\n"
-          "next:;\n"
-          "if(ery_top>mark){\n"
-          "--ery_top;\n"
-          "ery_live-=ery_size[ery_top];\n"
-          "if(ery_size[ery_top])ERY_FREE(ery_held[ery_top]);\n"
-          "goto next;\n"
-          "}\n"
-          "}\n",
-          out);
+    fprintf(out,
+            "static void ery_release(size_t mark){\n"
+            "next:;\n"
+            "if(ery_top>mark){\n"
+            "--ery_top;\n"
+            "ery_live-=ery_size[ery_top];\n"
+            "%s"
+            "if(ery_size[ery_top])ERY_FREE(ery_held[ery_top]);\n"
+            "goto next;\n"
+            "}\n"
+            "}\n",
+            u->network ? "if(ery_size[ery_top])ery_leave(ery_held[ery_top],ery_"
+                         "size[ery_top]);\n"
+                       : "");
   if (u->owners)
     fprintf(out,
             "static void ery_unwind(void){\n"
             "size_t k=0;\n"
             "%s"
             "next:;\n"
+            "%s"
             "if(ery_root[k])ERY_FREE(ery_root[k]);\n"
             "ery_root[k]=0;\n"
             "if(++k<%u)goto next;\n"
             "}\n",
-            u->p->nr ? "ery_release(0);\n" : "", u->owners + u->transit);
+            u->p->nr ? "ery_release(0);\n" : "",
+            u->network
+                ? "if(ery_root[k])ery_leave(ery_root[k],ery_extent[k]);\n"
+                : "",
+            u->owners + u->transit);
   const bool raw = u->mode == MODE_APPLICATION;
   const char *print = raw ? "fprintf(stderr," : "printf(";
   const int status = raw ? STATUS_TRAP : 1;
@@ -97,6 +110,7 @@ void owned(const Unit *u) {
           "p=n>UINT64_C(%d)?0:ERY_ALLOC((size_t)((n*width+7)/8));\n"
           "if(!p)ery_fail(406,start,end);\n"
           "ery_root[root]=p;\n"
+          "%s"
           "}\n"
           "++ery_owned;\n"
           "ery_live+=n;\n"
@@ -105,10 +119,13 @@ void owned(const Unit *u) {
           "static void ery_drop(size_t root,uint64_t n){\n"
           "--ery_owned;\n"
           "ery_live-=n;\n"
+          "%s"
           "if(n)ERY_FREE(ery_root[root]);\n"
           "ery_root[root]=0;\n"
           "}\n",
-          HEAP_CELLS, u->p->nr ? "ery_top+" : "", ALLOCS, HEAP_CELLS);
+          HEAP_CELLS, u->p->nr ? "ery_top+" : "", ALLOCS, HEAP_CELLS,
+          u->network ? "ery_extent[root]=n;\n" : "",
+          u->network ? "if(n)ery_leave(ery_root[root],n);\n" : "");
 }
 /* The budget counts elements. Storage is whole 64-bit words, so narrow
    elements pack and ERY_ALLOC keeps one unit. */

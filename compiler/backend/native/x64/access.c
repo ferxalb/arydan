@@ -1,8 +1,10 @@
-/* The runtimes of a native program that is given arguments, or arguments and
-   files: that of host.c with the memory of regions and owners, behind an entry
-   of its own and before routines of its own. What lies between is not written
-   again, as none of its instructions depends on where it starts, and it always
-   comes with the memory, since the arguments are found through its state.
+/* The runtimes of a native program that is given arguments, or arguments with
+   files, sockets or both: that of host.c with the memory of regions and owners,
+   behind an entry of its own and before routines of its own. What lies between
+   is not written again, as none of its instructions depends on where it starts,
+   and it always comes with the memory, since the arguments are found through
+   its state. The routines for sockets are those of network.c. They follow it at
+   once, since they lead back into it, and make the state longer.
 
    The entry does what that of host.c does and three things more. It clears the
    whole state at once, keeps the first stack pointer in the last word of it,
@@ -217,7 +219,11 @@ static const unsigned char files[] = {
 /* Where the part of the runtime in host.c that is used begins: at its call of
    main. */
 enum { SKIPPED = 0x40, MOVED = sizeof begins - SKIPPED };
-void x64_access_runtime(bool with_files, Runtime64 *r,
+/* The two constants of the entry that are the length of the state, in bytes and
+   in words, and what they are with sockets. */
+enum { STATE_BYTES = 12, STATE_WORDS = 23, LONG_STATE = 304 + 8 * SOCKETS };
+_Static_assert(LONG_STATE == 0x330, "the state that network.c knows");
+void x64_access_runtime(bool with_files, bool with_network, Runtime64 *r,
                         unsigned char to[ACCESS_RUNTIME]) {
   const Runtime64 *host = &x64_memory_host_runtime;
   uint32_t n = sizeof begins;
@@ -232,6 +238,17 @@ void x64_access_runtime(bool with_files, Runtime64 *r,
   r->stream += MOVED;
   for (unsigned k = 0; k < ROUTINES; k++)
     r->routine[k] += r->routine[k] ? MOVED : 0;
+  if (with_network) {
+    const Runtime64 *part = &x64_network_part;
+    to[STATE_BYTES] = LONG_STATE & 0xff;
+    to[STATE_BYTES + 1] = LONG_STATE >> 8;
+    to[STATE_WORDS] = LONG_STATE / 8;
+    memcpy(to + n, part->bytes, part->size);
+    for (unsigned k = 0; k < ROUTINES; k++)
+      if (part->routine[k] || k == ROUTINE_LEAVE)
+        r->routine[k] = n + part->routine[k];
+    n += part->size;
+  }
   memcpy(to + n, given, sizeof given);
   r->routine[ROUTINE_COUNT] = n;
   r->routine[ROUTINE_ARGUMENT] = n + 0x10;
@@ -244,6 +261,7 @@ void x64_access_runtime(bool with_files, Runtime64 *r,
   }
   r->size = n;
 }
-_Static_assert(sizeof begins + 1082 - SKIPPED + sizeof given + sizeof files ==
+_Static_assert(sizeof begins + 1082 - SKIPPED + NETWORK_PART + sizeof given +
+                       sizeof files ==
                    ACCESS_RUNTIME,
                "the room for a runtime");

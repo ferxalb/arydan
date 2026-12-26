@@ -1,0 +1,521 @@
+/* What a runtime has for sockets and the clock: routines that go between those
+   of the streams and those of access.c, in a runtime that has both, and a state
+   that is 512 bytes longer than memory.c says. There, from +304 on, is a place
+   for each of 64 sockets:
+     +0   the descriptor, and its highest bit while a connection is only begun
+     +4   how far the byte that the socket belongs to is from the first block,
+          and 1 more, or 0 for a free place
+   A buffer that can hold sockets has at most 1024 bytes and so is in a block of
+   its own, which is how the address of a byte leads to its buffer. leave and
+   drop are here once more, since each release of a buffer has to close all its
+   sockets first. The end of the process closes the others.
+
+   What a caller may rely on. Slices are of u8, each as an address and a length,
+   and a result is a NetOutcome above OUTCOME_SHIFT and a count below it, as
+   include/erydan/ery.h has them. A cell is a slice that is not empty, in a live
+   buffer of at most 1024 bytes, and its first byte is what a socket belongs to.
+   Anything else in its place is NET_INVALID.
+     - clock: rax is the time in nanoseconds.
+     - listen and connect, with an endpoint in rdi and a cell in rsi and rdx.
+     - readable and writable, with a time in rdi and a cell in rsi and rdx, wait
+       until then at the most.
+     - wait, with the same, asks for every place whose byte is in the cell. Bit
+       0 of the byte asks for something to receive or accept, bit 1 for room to
+       send, and a byte with neither is left alone. Unless the wait fails, each
+       byte that asked is then those of its bits for which there is an answer,
+   all of them after an error or the end of a connection. The count is that of
+   the bytes that are not 0. If none asks, it is NET_MISSING.
+     - accept, receive and send, with a cell in rdi and rsi and a slice in rdx
+       and rcx. An empty slice makes no system call.
+     - close, with a cell in rdi and rsi.
+     - drop and leave as in memory.c.
+     - Every descriptor that the system gives is in one place or closed. None is
+       closed twice, and no socket is reached but by its cell. All are made so
+       that no call waits, but for the three that say so, and so that no other
+       program has them.
+     - Only the slices of receive, up to its length, and of wait change, and
+   only the registers that any call may change. They use at most 640 bytes of
+   stack below the caller's.
+
+   No witness reads these bytes. They are part of what is trusted, and the suite
+   `sockets` follows them against what is said here. */
+#include "backend/native/x64/x64.h"
+static const unsigned char routines[] = {
+    /* leave: as the one of memory.c, but through the drop below */
+    0x41, 0xff, 0x4f, 0x20,       /* decl 0x20(%r15) */
+    0x78, 0x2b,                   /* js 178 <broken> */
+    0x41, 0x8b, 0x47, 0x20,       /* mov 0x20(%r15),%eax */
+    0x41, 0x8b, 0x4f, 0x1c,       /* mov 0x1c(%r15),%ecx */
+    0x41, 0x3b, 0x4c, 0x87, 0x28, /* cmp 0x28(%r15,%rax,4),%ecx */
+    0x74, 0x1b,                   /* je 177 <leave+0x30> */
+    0xff, 0xc9,                   /* dec %ecx */
+    0x89, 0xc8,                   /* mov %ecx,%eax */
+    0xc1, 0xe0, 0x04,             /* shl $0x4,%eax */
+    0x49, 0x03, 0x07,             /* add (%r15),%rax */
+    0x8b, 0x50, 0x0c,             /* mov 0xc(%rax),%edx */
+    0x41, 0x89, 0x57, 0x1c,       /* mov %edx,0x1c(%r15) */
+    0x48, 0x8b, 0x38,             /* mov (%rax),%rdi */
+    0xe8, 0x05, 0x00, 0x00, 0x00, /* call 17a <drop> */
+    0xeb, 0xd6,                   /* jmp 14d <leave+0x6> */
+    0xc3,                         /* ret */
+    /* a state that contradicts itself */
+    0x0f, 0x0b, /* ud2 */
+    /* drop: closes every socket of the buffer first */
+    0x57,                                     /* push %rdi */
+    0x48, 0x89, 0xfe,                         /* mov %rdi,%rsi */
+    0xba, 0x01, 0x00, 0x00, 0x00,             /* mov $0x1,%edx */
+    0xe8, 0x59, 0x00, 0x00, 0x00,             /* call 1e1 <cell> */
+    0x74, 0x2c,                               /* je 1b6 <drop+0x3c> */
+    0x50,                                     /* push %rax */
+    0x4d, 0x8d, 0x87, 0x30, 0x01, 0x00, 0x00, /* lea 0x130(%r15),%r8 */
+    0x41, 0x8b, 0x40, 0x04,                   /* mov 0x4(%r8),%eax */
+    0x2b, 0x04, 0x24,                         /* sub (%rsp),%eax */
+    0x3d, 0x00, 0x04, 0x00, 0x00,             /* cmp $0x400,%eax */
+    0x73, 0x05,                               /* jae 1a5 <drop+0x2b> */
+    0xe8, 0x20, 0x01, 0x00, 0x00,             /* call 2c5 <shut> */
+    0x49, 0x83, 0xc0, 0x08,                   /* add $0x8,%r8 */
+    0x49, 0x8d, 0x87, 0x30, 0x03, 0x00, 0x00, /* lea 0x330(%r15),%rax */
+    0x49, 0x39, 0xc0,                         /* cmp %rax,%r8 */
+    0x75, 0xdd,                               /* jne 192 <drop+0x18> */
+    0x58,                                     /* pop %rax */
+    0x5f,                                     /* pop %rdi */
+    0xe9, 0x44, 0xfe, 0xff, 0xff,             /* jmp 0 <old_drop> */
+    /* clock */
+    0x6a, 0x00,                   /* push $0x0 */
+    0x6a, 0x00,                   /* push $0x0 */
+    0xbf, 0x01, 0x00, 0x00, 0x00, /* mov $0x1,%edi */
+    0x48, 0x89, 0xe6,             /* mov %rsp,%rsi */
+    0xb8, 0xe4, 0x00, 0x00, 0x00, /* mov $0xe4,%eax */
+    0x0f, 0x05,                   /* syscall */
+    0x48, 0x69, 0x04, 0x24, 0x00, 0xca, 0x9a,
+    0x3b,                         /* imul $0x3b9aca00,(%rsp),%rax */
+    0x48, 0x03, 0x44, 0x24, 0x08, /* add 0x8(%rsp),%rax */
+    0x48, 0x83, 0xc4, 0x10,       /* add $0x10,%rsp */
+    0xc3,                         /* ret */
+    /* cell: the number of the byte that the rdx bytes at rsi begin with, and 1
+       more, in eax, or 0 and the zero flag */
+    0x31, 0xc0,                               /* xor %eax,%eax */
+    0x48, 0x85, 0xd2,                         /* test %rdx,%rdx */
+    0x74, 0x16,                               /* je 1fe <cell+0x1d> */
+    0x49, 0x2b, 0x37,                         /* sub (%r15),%rsi */
+    0x48, 0x81, 0xee, 0x00, 0x00, 0x01, 0x00, /* sub $0x10000,%rsi */
+    0x48, 0x81, 0xfe, 0x00, 0x00, 0x40, 0x00, /* cmp $0x400000,%rsi */
+    0x73, 0x03,                               /* jae 1fe <cell+0x1d> */
+    0x8d, 0x46, 0x01,                         /* lea 0x1(%rsi),%eax */
+    0x85, 0xc0,                               /* test %eax,%eax */
+    0xc3,                                     /* ret */
+    /* scan: whether a place has the number eax, by the zero flag, and r8 is
+       that place */
+    0x4d, 0x8d, 0x87, 0x30, 0x01, 0x00, 0x00, /* lea 0x130(%r15),%r8 */
+    0x41, 0x39, 0x40, 0x04,                   /* cmp %eax,0x4(%r8) */
+    0x74, 0x13,                               /* je 221 <scan+0x20> */
+    0x49, 0x83, 0xc0, 0x08,                   /* add $0x8,%r8 */
+    0x4d, 0x8d, 0x8f, 0x30, 0x03, 0x00, 0x00, /* lea 0x330(%r15),%r9 */
+    0x4d, 0x39, 0xc8,                         /* cmp %r9,%r8 */
+    0x75, 0xea,                               /* jne 208 <scan+0x7> */
+    0x4d, 0x85, 0xc0,                         /* test %r8,%r8 */
+    0xc3,                                     /* ret */
+    /* have: r8 is the place of the socket of a cell, or rax an outcome and the
+       zero flag is clear */
+    0xe8, 0xba, 0xff, 0xff, 0xff, /* call 1e1 <cell> */
+    0x74, 0x0e,                   /* je 237 <invalid> */
+    0xe8, 0xd3, 0xff, 0xff, 0xff, /* call 201 <scan> */
+    0x74, 0x10,                   /* je 240 <say+0x4> */
+    0xb8, 0x08, 0x00, 0x00, 0x00, /* mov $0x8,%eax */
+    0xeb, 0x05,                   /* jmp 23c <say> */
+    0xb8, 0x0a, 0x00, 0x00, 0x00, /* mov $0xa,%eax */
+    /* say: the outcome eax */
+    0x48, 0xc1, 0xe0, 0x20, /* shl $0x20,%rax */
+    0xc3,                   /* ret */
+    /* vacant: r8 is a free place for a cell and r10 its number, or as above */
+    0xe8, 0x9b, 0xff, 0xff, 0xff, /* call 1e1 <cell> */
+    0x74, 0xef,                   /* je 237 <invalid> */
+    0x41, 0x89, 0xc2,             /* mov %eax,%r10d */
+    0xe8, 0xb1, 0xff, 0xff, 0xff, /* call 201 <scan> */
+    0x74, 0x10,                   /* je 262 <busy> */
+    0x31, 0xc0,                   /* xor %eax,%eax */
+    0xe8, 0xa8, 0xff, 0xff, 0xff, /* call 201 <scan> */
+    0x74, 0xe5,                   /* je 240 <say+0x4> */
+    0xb8, 0x06, 0x00, 0x00, 0x00, /* mov $0x6,%eax */
+    0xeb, 0xda,                   /* jmp 23c <say> */
+    0xb8, 0x09, 0x00, 0x00, 0x00, /* mov $0x9,%eax */
+    0xeb, 0xd3,                   /* jmp 23c <say> */
+    /* fault: the outcome of an error that leaves a socket as it is */
+    0xb9, 0x01, 0x00, 0x00, 0x00, /* mov $0x1,%ecx */
+    0x83, 0xf8, 0xf5,             /* cmp $0xfffffff5,%eax */
+    0x74, 0x4b,                   /* je 2be <said> */
+    0x83, 0xf8, 0x8d,             /* cmp $0xffffff8d,%eax */
+    0x74, 0x46,                   /* je 2be <said> */
+    0x83, 0xf8, 0x8e,             /* cmp $0xffffff8e,%eax */
+    0x74, 0x41,                   /* je 2be <said> */
+    0x83, 0xf8, 0x99,             /* cmp $0xffffff99,%eax */
+    0x74, 0x3c,                   /* je 2be <said> */
+    /* lost: the outcome of any other, which is never that one may ask again */
+    0xb9, 0x02, 0x00, 0x00, 0x00, /* mov $0x2,%ecx */
+    0x83, 0xf8, 0xe0,             /* cmp $0xffffffe0,%eax */
+    0x74, 0x32,                   /* je 2be <said> */
+    0x83, 0xf8, 0x98,             /* cmp $0xffffff98,%eax */
+    0x74, 0x2d,                   /* je 2be <said> */
+    0xff, 0xc1,                   /* inc %ecx */
+    0x83, 0xf8, 0x92,             /* cmp $0xffffff92,%eax */
+    0x74, 0x26,                   /* je 2be <said> */
+    0xff, 0xc1,                   /* inc %ecx */
+    0x83, 0xf8, 0x91,             /* cmp $0xffffff91,%eax */
+    0x74, 0x1f,                   /* je 2be <said> */
+    0xff, 0xc1,                   /* inc %ecx */
+    0x83, 0xf8, 0x9e,             /* cmp $0xffffff9e,%eax */
+    0x74, 0x18,                   /* je 2be <said> */
+    0xff, 0xc1,                   /* inc %ecx */
+    0x83, 0xf8, 0xf4,             /* cmp $0xfffffff4,%eax */
+    0x74, 0x11,                   /* je 2be <said> */
+    0x83, 0xf8, 0xe9,             /* cmp $0xffffffe9,%eax */
+    0x74, 0x0c,                   /* je 2be <said> */
+    0x83, 0xf8, 0xe8,             /* cmp $0xffffffe8,%eax */
+    0x74, 0x07,                   /* je 2be <said> */
+    0x83, 0xf8, 0x97,             /* cmp $0xffffff97,%eax */
+    0x74, 0x02,                   /* je 2be <said> */
+    0xff, 0xc1,                   /* inc %ecx */
+    0x89, 0xc8,                   /* mov %ecx,%eax */
+    0xe9, 0x77, 0xff, 0xff, 0xff, /* jmp 23c <say> */
+    /* shut: closes the socket at r8, whose place is free before that */
+    0x41, 0x8b, 0x38,                   /* mov (%r8),%edi */
+    0x81, 0xe7, 0xff, 0xff, 0xff, 0x7f, /* and $0x7fffffff,%edi */
+    0x31, 0xc0,                         /* xor %eax,%eax */
+    0x49, 0x89, 0x00,                   /* mov %rax,(%r8) */
+    0xb8, 0x03, 0x00, 0x00, 0x00,       /* mov $0x3,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0xc3,                               /* ret */
+    /* close */
+    0x48, 0x89, 0xf2,             /* mov %rsi,%rdx */
+    0x48, 0x89, 0xfe,             /* mov %rdi,%rsi */
+    0xe8, 0x3c, 0xff, 0xff, 0xff, /* call 222 <have> */
+    0x75, 0x14,                   /* jne 2fc <close+0x21> */
+    0xe8, 0xd8, 0xff, 0xff, 0xff, /* call 2c5 <shut> */
+    0x48, 0x85, 0xc0,             /* test %rax,%rax */
+    0x74, 0x0a,                   /* je 2fc <close+0x21> */
+    0xb8, 0x07, 0x00, 0x00, 0x00, /* mov $0x7,%eax */
+    0xe9, 0x40, 0xff, 0xff, 0xff, /* jmp 23c <say> */
+    0xc3,                         /* ret */
+    /* open: a new socket in edi, or an error in eax and the sign flag */
+    0xbf, 0x02, 0x00, 0x00, 0x00, /* mov $0x2,%edi */
+    0xbe, 0x01, 0x08, 0x08, 0x00, /* mov $0x80801,%esi */
+    0x31, 0xd2,                   /* xor %edx,%edx */
+    0xb8, 0x29, 0x00, 0x00, 0x00, /* mov $0x29,%eax */
+    0x0f, 0x05,                   /* syscall */
+    0x89, 0xc7,                   /* mov %eax,%edi */
+    0x85, 0xc0,                   /* test %eax,%eax */
+    0xc3,                         /* ret */
+    /* named: the endpoint rdi as the first half of a sockaddr_in in rax */
+    0x48, 0x89, 0xf8,                   /* mov %rdi,%rax */
+    0x48, 0xc1, 0xe8, 0x10,             /* shr $0x10,%rax */
+    0x0f, 0xc8,                         /* bswap %eax */
+    0x48, 0xc1, 0xe0, 0x20,             /* shl $0x20,%rax */
+    0x89, 0xf9,                         /* mov %edi,%ecx */
+    0x0f, 0xc9,                         /* bswap %ecx */
+    0x81, 0xe1, 0x00, 0x00, 0xff, 0xff, /* and $0xffff0000,%ecx */
+    0x48, 0x09, 0xc8,                   /* or %rcx,%rax */
+    0x48, 0x83, 0xc8, 0x02,             /* or $0x2,%rax */
+    0xc3,                               /* ret */
+    /* listen: from here to connect the stack has a sockaddr_in, then the place
+       and the number of the cell */
+    0x48, 0x89, 0xf8,                   /* mov %rdi,%rax */
+    0x48, 0xc1, 0xe8, 0x30,             /* shr $0x30,%rax */
+    0x0f, 0x85, 0xf6, 0xfe, 0xff, 0xff, /* jne 237 <invalid> */
+    0xe8, 0xfb, 0xfe, 0xff, 0xff,       /* call 241 <vacant> */
+    0x75, 0xb4,                         /* jne 2fc <close+0x21> */
+    0x41, 0x52,                         /* push %r10 */
+    0x41, 0x50,                         /* push %r8 */
+    0xe8, 0xc4, 0xff, 0xff, 0xff,       /* call 315 <named> */
+    0x6a, 0x00,                         /* push $0x0 */
+    0x50,                               /* push %rax */
+    0xe8, 0xa4, 0xff, 0xff, 0xff,       /* call 2fd <open> */
+    0x0f, 0x88, 0x8b, 0x00, 0x00, 0x00, /* js 3ea <given> */
+    0x6a, 0x01,                         /* push $0x1 */
+    0x49, 0x89, 0xe2,                   /* mov %rsp,%r10 */
+    0xbe, 0x01, 0x00, 0x00, 0x00,       /* mov $0x1,%esi */
+    0xba, 0x02, 0x00, 0x00, 0x00,       /* mov $0x2,%edx */
+    0x41, 0xb8, 0x04, 0x00, 0x00, 0x00, /* mov $0x4,%r8d */
+    0xb8, 0x36, 0x00, 0x00, 0x00,       /* mov $0x36,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x59,                               /* pop %rcx */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x75, 0x54,                         /* jne 3d4 <undo> */
+    0x48, 0x89, 0xe6,                   /* mov %rsp,%rsi */
+    0xba, 0x10, 0x00, 0x00, 0x00,       /* mov $0x10,%edx */
+    0xb8, 0x31, 0x00, 0x00, 0x00,       /* mov $0x31,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x75, 0x41,                         /* jne 3d4 <undo> */
+    0xbe, 0x80, 0x00, 0x00, 0x00,       /* mov $0x80,%esi */
+    0xb8, 0x32, 0x00, 0x00, 0x00,       /* mov $0x32,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x75, 0x31,                         /* jne 3d4 <undo> */
+    0x6a, 0x10,                         /* push $0x10 */
+    0x48, 0x89, 0xe2,                   /* mov %rsp,%rdx */
+    0x48, 0x8d, 0x74, 0x24, 0x08,       /* lea 0x8(%rsp),%rsi */
+    0xb8, 0x33, 0x00, 0x00, 0x00,       /* mov $0x33,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x59,                               /* pop %rcx */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x75, 0x1b,                         /* jne 3d4 <undo> */
+    0x8b, 0x04, 0x24,                   /* mov (%rsp),%eax */
+    0x0f, 0xc8,                         /* bswap %eax */
+    0x0f, 0xb7, 0xc0,                   /* movzwl %ax,%eax */
+    /* keep: the socket edi has the place, and the answer is rax */
+    0x4c, 0x8b, 0x44, 0x24, 0x10, /* mov 0x10(%rsp),%r8 */
+    0x4c, 0x8b, 0x54, 0x24, 0x18, /* mov 0x18(%rsp),%r10 */
+    0x41, 0x89, 0x38,             /* mov %edi,(%r8) */
+    0x45, 0x89, 0x50, 0x04,       /* mov %r10d,0x4(%r8) */
+    0xeb, 0x1b,                   /* jmp 3ef <done> */
+    /* undo: it is closed and has none, and the answer is the error eax */
+    0x4c, 0x8b, 0x44, 0x24, 0x10, /* mov 0x10(%rsp),%r8 */
+    0x48, 0x89, 0xc6,             /* mov %rax,%rsi */
+    0x31, 0xc0,                   /* xor %eax,%eax */
+    0x49, 0x89, 0x00,             /* mov %rax,(%r8) */
+    0xb8, 0x03, 0x00, 0x00, 0x00, /* mov $0x3,%eax */
+    0x0f, 0x05,                   /* syscall */
+    0x89, 0xf0,                   /* mov %esi,%eax */
+    0xe8, 0x93, 0xfe, 0xff, 0xff, /* call 282 <lost> */
+    0x48, 0x83, 0xc4, 0x20,       /* add $0x20,%rsp */
+    0xc3,                         /* ret */
+    /* connect: asks after a connection as it begins one */
+    0x48, 0x89, 0xf8,                   /* mov %rdi,%rax */
+    0x48, 0xc1, 0xe8, 0x30,             /* shr $0x30,%rax */
+    0x0f, 0x85, 0x36, 0xfe, 0xff, 0xff, /* jne 237 <invalid> */
+    0xe8, 0xdb, 0xfd, 0xff, 0xff,       /* call 1e1 <cell> */
+    0x0f, 0x84, 0x2b, 0xfe, 0xff, 0xff, /* je 237 <invalid> */
+    0x41, 0x89, 0xc2,                   /* mov %eax,%r10d */
+    0xe8, 0xed, 0xfd, 0xff, 0xff,       /* call 201 <scan> */
+    0x75, 0x14,                         /* jne 42a <connect+0x36> */
+    0x41, 0x8b, 0x30,                   /* mov (%r8),%esi */
+    0x81, 0xe6, 0xff, 0xff, 0xff, 0x7f, /* and $0x7fffffff,%esi */
+    0x41, 0x39, 0x30,                   /* cmp %esi,(%r8) */
+    0x0f, 0x84, 0x3a, 0xfe, 0xff, 0xff, /* je 262 <busy> */
+    0xeb, 0x10,                         /* jmp 43a <connect+0x46> */
+    0xe8, 0x23, 0xfe, 0xff, 0xff,       /* call 252 <spare> */
+    0x0f, 0x85, 0xaf, 0x00, 0x00, 0x00, /* jne 4e4 <accept+0x4b> */
+    0xbe, 0xff, 0xff, 0xff, 0xff,       /* mov $0xffffffff,%esi */
+    0x41, 0x52,                         /* push %r10 */
+    0x41, 0x50,                         /* push %r8 */
+    0xe8, 0xd2, 0xfe, 0xff, 0xff,       /* call 315 <named> */
+    0x6a, 0x00,                         /* push $0x0 */
+    0x50,                               /* push %rax */
+    0x89, 0xf7,                         /* mov %esi,%edi */
+    0x85, 0xff,                         /* test %edi,%edi */
+    0x79, 0x07,                         /* jns 453 <connect+0x5f> */
+    0xe8, 0xac, 0xfe, 0xff, 0xff,       /* call 2fd <open> */
+    0x78, 0x97,                         /* js 3ea <given> */
+    0x48, 0x89, 0xe6,                   /* mov %rsp,%rsi */
+    0xba, 0x10, 0x00, 0x00, 0x00,       /* mov $0x10,%edx */
+    0xb8, 0x2a, 0x00, 0x00, 0x00,       /* mov $0x2a,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x74, 0x2c,                         /* je 492 <connect+0x9e> */
+    0x83, 0xf8, 0x96,                   /* cmp $0xffffff96,%eax */
+    0x74, 0x27,                         /* je 492 <connect+0x9e> */
+    0x83, 0xf8, 0x8d,                   /* cmp $0xffffff8d,%eax */
+    0x74, 0x0e,                         /* je 47e <connect+0x8a> */
+    0x83, 0xf8, 0x8e,                   /* cmp $0xffffff8e,%eax */
+    0x74, 0x09,                         /* je 47e <connect+0x8a> */
+    0x83, 0xf8, 0xfc,                   /* cmp $0xfffffffc,%eax */
+    0x0f, 0x85, 0x56, 0xff, 0xff, 0xff, /* jne 3d4 <undo> */
+    0x81, 0xcf, 0x00, 0x00, 0x00, 0x80, /* or $0x80000000,%edi */
+    0xb8, 0x01, 0x00, 0x00, 0x00,       /* mov $0x1,%eax */
+    0x48, 0xc1, 0xe0, 0x20,             /* shl $0x20,%rax */
+    0xe9, 0x2f, 0xff, 0xff, 0xff,       /* jmp 3c1 <keep> */
+    0x31, 0xc0,                         /* xor %eax,%eax */
+    0xe9, 0x28, 0xff, 0xff, 0xff,       /* jmp 3c1 <keep> */
+    /* accept */
+    0x51,                               /* push %rcx */
+    0x52,                               /* push %rdx */
+    0x48, 0x89, 0xf2,                   /* mov %rsi,%rdx */
+    0x48, 0x89, 0xfe,                   /* mov %rdi,%rsi */
+    0xe8, 0x7c, 0xfd, 0xff, 0xff,       /* call 222 <have> */
+    0x5e,                               /* pop %rsi */
+    0x5a,                               /* pop %rdx */
+    0x75, 0x3a,                         /* jne 4e4 <accept+0x4b> */
+    0x41, 0x8b, 0x38,                   /* mov (%r8),%edi */
+    0x81, 0xe7, 0xff, 0xff, 0xff, 0x7f, /* and $0x7fffffff,%edi */
+    0xe8, 0x89, 0xfd, 0xff, 0xff,       /* call 241 <vacant> */
+    0x75, 0x2a,                         /* jne 4e4 <accept+0x4b> */
+    0x4d, 0x89, 0xd1,                   /* mov %r10,%r9 */
+    0x31, 0xf6,                         /* xor %esi,%esi */
+    0x31, 0xd2,                         /* xor %edx,%edx */
+    0x41, 0xba, 0x00, 0x08, 0x08, 0x00, /* mov $0x80800,%r10d */
+    0xb8, 0x20, 0x01, 0x00, 0x00,       /* mov $0x120,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x83, 0xf8, 0xfc,                   /* cmp $0xfffffffc,%eax */
+    0x74, 0xea,                         /* je 4bd <accept+0x24> */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x0f, 0x88, 0x8e, 0xfd, 0xff, 0xff, /* js 269 <fault> */
+    0x41, 0x89, 0x00,                   /* mov %eax,(%r8) */
+    0x45, 0x89, 0x48, 0x04,             /* mov %r9d,0x4(%r8) */
+    0x31, 0xc0,                         /* xor %eax,%eax */
+    0xc3,                               /* ret */
+    /* receive */
+    0x45, 0x31, 0xd2, /* xor %r10d,%r10d */
+    0xeb, 0x06,       /* jmp 4f0 <send+0x6> */
+    /* send */
+    0x41, 0xba, 0x01, 0x00, 0x00, 0x00, /* mov $0x1,%r10d */
+    0x52,                               /* push %rdx */
+    0x51,                               /* push %rcx */
+    0x48, 0x89, 0xf2,                   /* mov %rsi,%rdx */
+    0x48, 0x89, 0xfe,                   /* mov %rdi,%rsi */
+    0xe8, 0x25, 0xfd, 0xff, 0xff,       /* call 222 <have> */
+    0x5a,                               /* pop %rdx */
+    0x5e,                               /* pop %rsi */
+    0x75, 0xe3,                         /* jne 4e4 <accept+0x4b> */
+    0x31, 0xc0,                         /* xor %eax,%eax */
+    0x48, 0x85, 0xd2,                   /* test %rdx,%rdx */
+    0x74, 0xdc,                         /* je 4e4 <accept+0x4b> */
+    0x41, 0x8b, 0x38,                   /* mov (%r8),%edi */
+    0x81, 0xe7, 0xff, 0xff, 0xff, 0x7f, /* and $0x7fffffff,%edi */
+    0x44, 0x89, 0xd0,                   /* mov %r10d,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x48, 0x83, 0xf8, 0xfc,             /* cmp $0xfffffffffffffffc,%rax */
+    0x74, 0xf5,                         /* je 511 <send+0x27> */
+    0x48, 0x85, 0xc0,                   /* test %rax,%rax */
+    0x0f, 0x88, 0x44, 0xfd, 0xff, 0xff, /* js 269 <fault> */
+    0xc3,                               /* ret */
+    /* readable: the stack has the deadline and then a pollfd */
+    0x6a, 0x01, /* push $0x1 */
+    0xeb, 0x02, /* jmp 52c <writable+0x2> */
+    /* writable */
+    0x6a, 0x04,                         /* push $0x4 */
+    0x57,                               /* push %rdi */
+    0xe8, 0xf0, 0xfc, 0xff, 0xff,       /* call 222 <have> */
+    0x75, 0x2d,                         /* jne 561 <writable+0x37> */
+    0x41, 0x8b, 0x00,                   /* mov (%r8),%eax */
+    0x25, 0xff, 0xff, 0xff, 0x7f,       /* and $0x7fffffff,%eax */
+    0x48, 0xc1, 0x64, 0x24, 0x08, 0x20, /* shlq $0x20,0x8(%rsp) */
+    0x89, 0x44, 0x24, 0x08,             /* mov %eax,0x8(%rsp) */
+    0x48, 0x8d, 0x7c, 0x24, 0x08,       /* lea 0x8(%rsp),%rdi */
+    0xbe, 0x01, 0x00, 0x00, 0x00,       /* mov $0x1,%esi */
+    0x48, 0x8b, 0x14, 0x24,             /* mov (%rsp),%rdx */
+    0xe8, 0x0b, 0x00, 0x00, 0x00,       /* call 564 <poll> */
+    0x48, 0xc1, 0xe8, 0x20,             /* shr $0x20,%rax */
+    0x48, 0xc1, 0xe0, 0x20,             /* shl $0x20,%rax */
+    0x59,                               /* pop %rcx */
+    0x59,                               /* pop %rcx */
+    0xc3,                               /* ret */
+    /* poll: waits until the time rdx for the esi pollfds at rdi, and rax is an
+       outcome with their number */
+    0x52,                               /* push %rdx */
+    0x56,                               /* push %rsi */
+    0x57,                               /* push %rdi */
+    0xe8, 0x50, 0xfc, 0xff, 0xff,       /* call 1bc <clock> */
+    0x48, 0x8b, 0x4c, 0x24, 0x10,       /* mov 0x10(%rsp),%rcx */
+    0x48, 0x29, 0xc1,                   /* sub %rax,%rcx */
+    0x73, 0x02,                         /* jae 578 <poll+0x14> */
+    0x31, 0xc9,                         /* xor %ecx,%ecx */
+    0x48, 0x89, 0xc8,                   /* mov %rcx,%rax */
+    0x31, 0xd2,                         /* xor %edx,%edx */
+    0xb9, 0x00, 0xca, 0x9a, 0x3b,       /* mov $0x3b9aca00,%ecx */
+    0x48, 0xf7, 0xf1,                   /* div %rcx */
+    0x48, 0x8b, 0x3c, 0x24,             /* mov (%rsp),%rdi */
+    0x48, 0x8b, 0x74, 0x24, 0x08,       /* mov 0x8(%rsp),%rsi */
+    0x52,                               /* push %rdx */
+    0x50,                               /* push %rax */
+    0x48, 0x89, 0xe2,                   /* mov %rsp,%rdx */
+    0x45, 0x31, 0xd2,                   /* xor %r10d,%r10d */
+    0xb8, 0x0f, 0x01, 0x00, 0x00,       /* mov $0x10f,%eax */
+    0x0f, 0x05,                         /* syscall */
+    0x59,                               /* pop %rcx */
+    0x59,                               /* pop %rcx */
+    0x83, 0xf8, 0xfc,                   /* cmp $0xfffffffc,%eax */
+    0x74, 0xc3,                         /* je 567 <poll+0x3> */
+    0x48, 0x83, 0xc4, 0x18,             /* add $0x18,%rsp */
+    0x85, 0xc0,                         /* test %eax,%eax */
+    0x0f, 0x88, 0xb9, 0xfc, 0xff, 0xff, /* js 269 <fault> */
+    0x75, 0x0a,                         /* jne 5bc <poll+0x58> */
+    0xb8, 0x03, 0x00, 0x00, 0x00,       /* mov $0x3,%eax */
+    0xe9, 0x80, 0xfc, 0xff, 0xff,       /* jmp 23c <say> */
+    0xc3,                               /* ret */
+    /* wait: the stack has a pollfd for each place, then the number of the first
+       cell and the deadline */
+    0x56,                                     /* push %rsi */
+    0xe8, 0x1e, 0xfc, 0xff, 0xff,             /* call 1e1 <cell> */
+    0x41, 0x59,                               /* pop %r9 */
+    0x0f, 0x84, 0x6c, 0xfc, 0xff, 0xff,       /* je 237 <invalid> */
+    0x57,                                     /* push %rdi */
+    0x50,                                     /* push %rax */
+    0x48, 0x81, 0xec, 0x00, 0x02, 0x00, 0x00, /* sub $0x200,%rsp */
+    0x41, 0x89, 0xc2,                         /* mov %eax,%r10d */
+    0x31, 0xc9,                               /* xor %ecx,%ecx */
+    0x45, 0x31, 0xc0,                         /* xor %r8d,%r8d */
+    0xbe, 0xff, 0xff, 0xff, 0xff,             /* mov $0xffffffff,%esi */
+    0x41, 0x8b, 0x84, 0xcf, 0x34, 0x01, 0x00,
+    0x00,                         /* mov 0x134(%r15,%rcx,8),%eax */
+    0x44, 0x29, 0xd0,             /* sub %r10d,%eax */
+    0x48, 0x39, 0xd0,             /* cmp %rdx,%rax */
+    0x73, 0x2a,                   /* jae 61b <wait+0x5e> */
+    0x41, 0x0f, 0xb6, 0x3c, 0x01, /* movzbl (%r9,%rax,1),%edi */
+    0x83, 0xe7, 0x03,             /* and $0x3,%edi */
+    0x74, 0x20,                   /* je 61b <wait+0x5e> */
+    0x41, 0x8b, 0xb4, 0xcf, 0x30, 0x01, 0x00,
+    0x00,                               /* mov 0x130(%r15,%rcx,8),%esi */
+    0x81, 0xe6, 0xff, 0xff, 0xff, 0x7f, /* and $0x7fffffff,%esi */
+    0x89, 0xf8,                         /* mov %edi,%eax */
+    0x83, 0xe0, 0x02,                   /* and $0x2,%eax */
+    0x01, 0xc7,                         /* add %eax,%edi */
+    0x48, 0xc1, 0xe7, 0x20,             /* shl $0x20,%rdi */
+    0x48, 0x09, 0xfe,                   /* or %rdi,%rsi */
+    0x44, 0x8d, 0x41, 0x01,             /* lea 0x1(%rcx),%r8d */
+    0x48, 0x89, 0x34, 0xcc,             /* mov %rsi,(%rsp,%rcx,8) */
+    0xff, 0xc1,                         /* inc %ecx */
+    0x83, 0xf9, 0x40,                   /* cmp $0x40,%ecx */
+    0x75, 0xb6,                         /* jne 5dc <wait+0x1f> */
+    0xb8, 0x08, 0x00, 0x00, 0x00,       /* mov $0x8,%eax */
+    0x45, 0x85, 0xc0,                   /* test %r8d,%r8d */
+    0x74, 0x67,                         /* je 697 <wait+0xda> */
+    0x48, 0x89, 0xe7,                   /* mov %rsp,%rdi */
+    0x44, 0x89, 0xc6,                   /* mov %r8d,%esi */
+    0x48, 0x8b, 0x94, 0x24, 0x08, 0x02, 0x00, 0x00, /* mov 0x208(%rsp),%rdx */
+    0xe8, 0x21, 0xff, 0xff, 0xff,                   /* call 564 <poll> */
+    0x48, 0x89, 0xc2,                               /* mov %rax,%rdx */
+    0x48, 0xc1, 0xea, 0x20,                         /* shr $0x20,%rdx */
+    0x74, 0x05,                                     /* je 651 <wait+0x94> */
+    0x83, 0xfa, 0x03,                               /* cmp $0x3,%edx */
+    0x75, 0x4b,                                     /* jne 69c <wait+0xdf> */
+    0x44, 0x8b, 0x94, 0x24, 0x00, 0x02, 0x00, 0x00, /* mov 0x200(%rsp),%r10d */
+    0x31, 0xc9,                                     /* xor %ecx,%ecx */
+    0x8b, 0x3c, 0xcc,                               /* mov (%rsp,%rcx,8),%edi */
+    0x85, 0xff,                                     /* test %edi,%edi */
+    0x78, 0x2c,                                     /* js 68e <wait+0xd1> */
+    0x0f, 0xb7, 0x74, 0xcc, 0x06, /* movzwl 0x6(%rsp,%rcx,8),%esi */
+    0x89, 0xf2,                   /* mov %esi,%edx */
+    0xd1, 0xea,                   /* shr $1,%edx */
+    0x83, 0xe2, 0x02,             /* and $0x2,%edx */
+    0x83, 0xe6, 0x01,             /* and $0x1,%esi */
+    0x09, 0xf2,                   /* or %esi,%edx */
+    0xf6, 0x44, 0xcc, 0x06, 0x38, /* testb $0x38,0x6(%rsp,%rcx,8) */
+    0x74, 0x05,                   /* je 67f <wait+0xc2> */
+    0xba, 0x03, 0x00, 0x00, 0x00, /* mov $0x3,%edx */
+    0x41, 0x8b, 0xbc, 0xcf, 0x34, 0x01, 0x00,
+    0x00,                                     /* mov 0x134(%r15,%rcx,8),%edi */
+    0x44, 0x29, 0xd7,                         /* sub %r10d,%edi */
+    0x41, 0x20, 0x14, 0x39,                   /* and %dl,(%r9,%rdi,1) */
+    0xff, 0xc1,                               /* inc %ecx */
+    0x44, 0x39, 0xc1,                         /* cmp %r8d,%ecx */
+    0x75, 0xc6,                               /* jne 65b <wait+0x9e> */
+    0xeb, 0x05,                               /* jmp 69c <wait+0xdf> */
+    0xe8, 0xa0, 0xfb, 0xff, 0xff,             /* call 23c <say> */
+    0x48, 0x81, 0xc4, 0x10, 0x02, 0x00, 0x00, /* add $0x210,%rsp */
+    0xc3,                                     /* ret */
+};
+const Runtime64 x64_network_part = {.bytes = routines,
+                                    .size = sizeof routines,
+                                    .routine = {[ROUTINE_LEAVE] = 0x000,
+                                                [ROUTINE_DROP] = 0x033,
+                                                [ROUTINE_CLOCK] = 0x075,
+                                                [ROUTINE_LISTEN] = 0x1ed,
+                                                [ROUTINE_CONNECT] = 0x2ad,
+                                                [ROUTINE_WAIT] = 0x476,
+                                                [ROUTINE_READABLE] = 0x3df,
+                                                [ROUTINE_WRITABLE] = 0x3e3,
+                                                [ROUTINE_ACCEPT] = 0x352,
+                                                [ROUTINE_RECEIVE] = 0x39e,
+                                                [ROUTINE_SEND] = 0x3a3,
+                                                [ROUTINE_CLOSE] = 0x194}};
+_Static_assert(sizeof routines == NETWORK_PART, "the room for a runtime");

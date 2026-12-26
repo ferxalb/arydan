@@ -61,6 +61,16 @@ static bool operation(const Inst *i) {
   case ARG_GET:
   case READ_FILE:
   case CREATE_FILE:
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
     return true;
   default:
     return false;
@@ -107,6 +117,16 @@ bool allocates(const IR *p) {
     case ARG_GET:
     case READ_FILE:
     case CREATE_FILE:
+    case CLOCK:
+    case NET_LISTEN:
+    case NET_CONNECT:
+    case NET_WAIT:
+    case NET_READABLE:
+    case NET_WRITABLE:
+    case NET_ACCEPT:
+    case NET_RECEIVE:
+    case NET_SEND:
+    case NET_CLOSE:
       return true;
     default:
       break;

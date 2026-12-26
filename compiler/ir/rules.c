@@ -118,6 +118,36 @@ static bool access(const IR *p, const Function *f, unsigned at, const Inst *i) {
            bytes(p, f, at, i->arg[1], false);
   }
 }
+/* An operation on a socket or the clock. A cell that is given a socket or loses
+   it is a loan, so that nothing else can reach it meanwhile. Two cells, or a
+   cell and what is received, are different parameters, as for a file. */
+static bool network(const IR *p, const Function *f, unsigned at,
+                    const Inst *i) {
+  if (i->type != U64 || i->elem || i->target)
+    return false;
+  switch (i->op) {
+  case CLOCK:
+    return !i->n;
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+    return i->n == 2 && reg(p, f, i->arg[0], U64) &&
+           bytes(p, f, at, i->arg[1],
+                 i->op != NET_READABLE && i->op != NET_WRITABLE);
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+    return i->n == 2 && i->arg[0] != i->arg[1] &&
+           bytes(p, f, at, i->arg[0], false) &&
+           bytes(p, f, at, i->arg[1], true);
+  case NET_SEND:
+    return i->n == 2 && bytes(p, f, at, i->arg[0], false) &&
+           bytes(p, f, at, i->arg[1], false);
+  default:
+    return i->op == NET_CLOSE && i->n == 1 && bytes(p, f, at, i->arg[0], true);
+  }
+}
 static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
                    const Inst *i) {
   switch (i->op) {
@@ -177,6 +207,17 @@ static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
   case READ_FILE:
   case CREATE_FILE:
     return access(p, f, at, i);
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
+    return network(p, f, at, i);
   default:
     return false;
   }

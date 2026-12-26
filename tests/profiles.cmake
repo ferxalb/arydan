@@ -32,12 +32,17 @@ set(suites
   streams:fast:1:all
   forged_access:fast:1:all
   access:fast:1:all
+  forged_network:fast:1:all
+  network:fast:1:all
+  http:fast:5:all
+  sockets:fast:7:all
   reach:fast:1:all
   heap:fast:1:all
   runtime_0:pr:26:all
   runtime_1:pr:27:all
   runtime_2:pr:25:all
   runtime_3:pr:25:all
+  library:fast:1:all
   abi:fast:1:all
   guard:fast:1:all
   oom:fast:1:linux
@@ -65,6 +70,9 @@ set(suites
   streams_random:fast:2:posix
   access_generated:fast:3:all
   access_programs:fast:3:posix
+  network_generated:pr:17:all
+  network_programs:pr:25:posix
+  library_programs:fast:3:posix
   scalar_native_0:pr:29:all
   scalar_native_1:pr:29:all
   scalar_native_2:pr:29:all

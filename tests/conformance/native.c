@@ -6,6 +6,7 @@
 #include "backend/native/native.h"
 #include "../differential/run.h"
 #include "../differential/wide.h"
+#include "../network.h"
 #include "once.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -478,10 +479,13 @@ static Moved a_file(void *context, const char *name, const unsigned char *from,
   return (Moved){OUTCOME_UNCLOSED, n};
 }
 static void covers(const char *source, uint64_t value) {
+  static Script script = {.seed = 1};
+  static Wire wire = {.s = &script};
+  const Net net = wire_net(&wire);
   static const Host streams = {NULL, no_read, no_write};
   static const Files files = {NULL, no_file, a_file};
   static const Argument word = {(const unsigned char *)"xy", 2};
-  static const Grants grants = {&streams, &files, &word, 1};
+  const Grants grants = {&streams, &files, &word, 1, &net};
   length = 0;
   say("%s", source);
   Program *p = build();
@@ -548,6 +552,19 @@ static void coverage(void) {
          "||c.status!=fs::Status::Unclosed{return 1} "
          "((args::count()*10+a.count)*10+c.count)*1000+cast(u64,b[1])}",
          123121);
+  /* Every operation of a socket on a cell that has none. */
+  covers("import std::net fn main(){let mut a=array(u8,8) let mut c=own(u8,1) "
+         "let g=net::wait(a,0) let l=net::listen(a,net::address(127,0,0,1),0) "
+         "let k=net::connect(a,0,9) let r=net::receive(c,a) "
+         "let s=net::send(c,a) let i=net::readable(c,0) "
+         "let o=net::writable(c,0) let t=net::accept(c,a) let d=net::close(c) "
+         "if l.status!=net::Status::Invalid||k.status!=net::Status::Invalid"
+         "||r.status!=net::Status::Missing||s.status!=net::Status::Missing"
+         "||i.status!=net::Status::Missing||o.status!=net::Status::Missing"
+         "||t.status!=net::Status::Missing||d.status!=net::Status::Missing"
+         "{return 1} "
+         "if net::now()<=net::now(){return 2} 7}",
+         2);
   for (unsigned op = PARAM; op < OPCODES; op++)
     if (!taken[op])
       fprintf(stderr, "operation %u is in no program\n", op);

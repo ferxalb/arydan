@@ -206,7 +206,9 @@ static void ends(Inference *s, unsigned at) {
        closes = i->op == REGION_EXIT;
   if (!moves && !closes && i->op != SET && i->op != ARRAY && i->op != COPY &&
       i->op != ALLOC && i->op != NEW && i->op != SLICE && i->op != READ_IN &&
-      i->op != ARG_GET && i->op != READ_FILE)
+      i->op != ARG_GET && i->op != READ_FILE &&
+      (!is_net(i->op) || i->op == CLOCK || i->op == NET_READABLE ||
+       i->op == NET_WRITABLE || i->op == NET_SEND))
     return;
   Range r[READS], to = writes_of(w, at);
   unsigned n = moves ? reads_of(w, at, r) : 0;

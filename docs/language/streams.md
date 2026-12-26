@@ -81,4 +81,4 @@ Without `--app` a built program keeps the protocol it always had: its result as 
 
 ## Not provided
 
-The environment, time, networks and processes. Closing, seeking or redirecting a stream. Waiting for one of several streams. Text beyond bytes.
+The environment, the time of day and processes. Closing, seeking or redirecting a stream. Waiting for one of several streams, as there is for [sockets](network.md#waiting). Text beyond bytes.

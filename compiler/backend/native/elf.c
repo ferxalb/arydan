@@ -1,7 +1,8 @@
 /* An ELF64 relocatable file for x86-64: one text, its relocations, a symbol for
-   each function, the trap routine and the entry, and the note that keeps the
-   stack from running. Written byte by byte, so the host's order and layout do
-   not matter, and without a date, a path or a name from the source. */
+   each function, the routines and the entry, and the note that keeps the stack
+   from running. Written byte by byte, so the host's order and layout do not
+   matter, and without a date or a path. A library has its exported functions in
+   place of the entry, and their names are the only ones from the source. */
 #include "backend/native/native.h"
 #include <stdlib.h>
 #include <string.h>
@@ -55,15 +56,25 @@ static unsigned digits(uint32_t v) {
 }
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_elf(const Text *t, unsigned char **out, size_t *size) {
-  static const char *const routines[ROUTINES] = {
-      "ery_trap", "ery_enter", "ery_leave", "ery_alloc", "ery_new",
-      "ery_drop", "ery_read",  "ery_write", "ery_error",
-      "ery_count", "ery_argument", "ery_read_file", "ery_create_file"};
+  static const char *const routines[] = {
+      "ery_trap",        "ery_enter",    "ery_leave",    "ery_alloc",
+      "ery_new",         "ery_drop",     "ery_read",     "ery_write",
+      "ery_error",       "ery_count",    "ery_argument", "ery_read_file",
+      "ery_create_file", "ery_clock",    "ery_listen",   "ery_connect",
+      "ery_wait",        "ery_readable", "ery_writable", "ery_accept",
+      "ery_receive",     "ery_send",     "ery_close",    "ery_return"};
+  _Static_assert(sizeof routines / sizeof *routines == ROUTINES,
+                 "a name for each routine");
   static const char entry[] = "_start", stem[] = "ery_f";
   enum { STEM = sizeof stem - 1 };
+  const uint32_t globals = t->nexported ? t->nexported : 1;
   /* The text is below 2^28 bytes and every link takes some of it, so no sum
      here comes near 2^64. */
-  uint64_t strings = 1 + sizeof entry;
+  uint64_t strings = 1 + (t->nexported ? 0 : sizeof entry);
+  for (uint32_t k = 0; k < t->nexported; k++) {
+    const Span name = t->p->f[t->exported[k]].name;
+    strings += EXPORT_PREFIX + name.end - name.start + 1;
+  }
   /* The routines that this runtime has, in the order of their numbers and of
      their places, and by number which one of them each is. */
   uint32_t named = 0, have[ROUTINES], rank[ROUTINES] = {0};
@@ -75,7 +86,7 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
     }
   for (uint32_t k = 0; k < t->nf; k++)
     strings += STEM + digits(k) + 1;
-  uint64_t symbols = (uint64_t)t->nf + named + 2,
+  uint64_t symbols = (uint64_t)t->nf + named + 1 + globals,
            links = (uint64_t)t->nlinks * RELA;
   uint64_t text_at = EHDR, links_at = aligned(text_at + t->size),
            symbols_at = aligned(links_at + links),
@@ -137,15 +148,26 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
     memcpy(text + name, routines[have[k]], n);
     name += (uint32_t)n;
   }
-  symbol(&o, name, 0x12, t->entry, t->routine[ROUTINE_TRAP] - t->entry);
-  memcpy(text + name, entry, sizeof entry);
+  for (uint32_t k = 0; k < t->nexported; k++) {
+    const Span at = t->p->f[t->exported[k]].name;
+    const uint32_t start = t->start[t->nf + k];
+    symbol(&o, name, 0x12, start, t->end[t->nf + k] - start);
+    memcpy(text + name, stem, EXPORT_PREFIX);
+    memcpy(text + name + EXPORT_PREFIX, t->source + at.start,
+           at.end - at.start);
+    name += EXPORT_PREFIX + at.end - at.start + 1;
+  }
+  if (!t->nexported) {
+    symbol(&o, name, 0x12, t->entry, t->routine[ROUTINE_TRAP] - t->entry);
+    memcpy(text + name, entry, sizeof entry);
+  }
   memcpy(bytes + names_at, names, sizeof names);
   o.at = bytes + table_at;
   section(&o, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   section(&o, NAME_TEXT, 1, 6, text_at, t->size, 0, 0, 16, 0);
   section(&o, NAME_RELA, 4, 0x40, links_at, links, SYMBOLS, TEXT, 8, RELA);
   section(&o, NAME_SYMTAB, 2, 0, symbols_at, symbols * SYM, STRINGS,
-          (uint32_t)symbols - 1, 8, SYM);
+          (uint32_t)symbols - globals, 8, SYM);
   section(&o, NAME_STRTAB, 3, 0, strings_at, strings, 0, 0, 1, 0);
   section(&o, NAME_SHSTRTAB, 3, 0, names_at, sizeof names, 0, 0, 1, 0);
   section(&o, NAME_NOTE, 1, 0, table_at, 0, 0, 0, 1, 0);

@@ -4,7 +4,11 @@ static const unsigned char io[] = {@io_BYTES@};
 static const unsigned char args[] = {@args_BYTES@};
 static const unsigned char fs[] = {@fs_BYTES@};
 static const unsigned char text[] = {@text_BYTES@};
+static const unsigned char net[] = {@net_BYTES@};
+static const unsigned char http[] = {@http_BYTES@};
 const Source library[LIBRARY] = {{"std::io", io, sizeof io},
                                  {"std::args", args, sizeof args},
                                  {"std::fs", fs, sizeof fs},
-                                 {"std::text", text, sizeof text}};
+                                 {"std::text", text, sizeof text},
+                                 {"std::net", net, sizeof net},
+                                 {"std::http", http, sizeof http}};

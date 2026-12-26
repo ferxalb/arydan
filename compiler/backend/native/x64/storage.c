@@ -217,10 +217,25 @@ static void host(Selection *s, const Inst *i, unsigned at) {
   if (located(s->w, value_of(s->w, at)))
     move(s, target(s, value_of(s->w, at)), reg(RAX));
 }
-/* The same for arguments and files, with every value of the operands in the
-   registers of a call. */
+/* The same for arguments, files and sockets, with every value of the operands
+   in the registers of a call. */
 static void access(Selection *s, const Inst *i, unsigned at) {
   static const unsigned char to[] = {RDI, RSI, RDX, RCX};
+  static const unsigned char routine[] = {
+      [ARG_COUNT - ARG_COUNT] = ROUTINE_COUNT,
+      [ARG_GET - ARG_COUNT] = ROUTINE_ARGUMENT,
+      [READ_FILE - ARG_COUNT] = ROUTINE_READ_FILE,
+      [CREATE_FILE - ARG_COUNT] = ROUTINE_CREATE_FILE,
+      [CLOCK - ARG_COUNT] = ROUTINE_CLOCK,
+      [NET_LISTEN - ARG_COUNT] = ROUTINE_LISTEN,
+      [NET_CONNECT - ARG_COUNT] = ROUTINE_CONNECT,
+      [NET_WAIT - ARG_COUNT] = ROUTINE_WAIT,
+      [NET_READABLE - ARG_COUNT] = ROUTINE_READABLE,
+      [NET_WRITABLE - ARG_COUNT] = ROUTINE_WRITABLE,
+      [NET_ACCEPT - ARG_COUNT] = ROUTINE_ACCEPT,
+      [NET_RECEIVE - ARG_COUNT] = ROUTINE_RECEIVE,
+      [NET_SEND - ARG_COUNT] = ROUTINE_SEND,
+      [NET_CLOSE - ARG_COUNT] = ROUTINE_CLOSE};
   const Work *w = s->w;
   Moves m = {.s = s};
   unsigned word = 0;
@@ -228,10 +243,7 @@ static void access(Selection *s, const Inst *i, unsigned at) {
     for (unsigned k = 0; k < parts_of(w, s->p->ins[i->arg[n]].type); k++)
       x64_together(&m, reg(to[word++]), part(s, i->arg[n], k));
   x64_finish(&m);
-  x64_routine(s, i->op == ARG_COUNT   ? ROUTINE_COUNT
-                 : i->op == ARG_GET   ? ROUTINE_ARGUMENT
-                 : i->op == READ_FILE ? ROUTINE_READ_FILE
-                                      : ROUTINE_CREATE_FILE);
+  x64_routine(s, routine[i->op - ARG_COUNT]);
   if (located(w, value_of(w, at)))
     move(s, target(s, value_of(w, at)), reg(RAX));
 }
@@ -288,6 +300,16 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
   case ARG_GET:
   case READ_FILE:
   case CREATE_FILE:
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
     access(s, i, at);
     return true;
   case ARRAY:

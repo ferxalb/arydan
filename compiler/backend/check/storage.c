@@ -246,6 +246,60 @@ static bool accessed(Witness *w, const Inst *i, unsigned at) {
   set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
   return true;
 }
+/* A socket or the clock: the same for a cell, which is a slice of bytes, before
+   or after a number or other bytes. What is lent to an operation counts as
+   written, whether its bytes change or the system's idea of it. */
+static bool networked(Witness *w, const Inst *i, unsigned at) {
+  static const unsigned char into[] = {R_DI, R_SI, R_DX, R_CX};
+  static const struct {
+    unsigned char op, routine, operands;
+    bool number;      /* the first operand is one */
+    signed char lent; /* the operand that has to be a loan, or -1 */
+  } known_as[] = {{CLOCK, ROUTINE_CLOCK, 0, false, -1},
+                  {NET_LISTEN, ROUTINE_LISTEN, 2, true, 1},
+                  {NET_CONNECT, ROUTINE_CONNECT, 2, true, 1},
+                  {NET_WAIT, ROUTINE_WAIT, 2, true, 1},
+                  {NET_READABLE, ROUTINE_READABLE, 2, true, -1},
+                  {NET_WRITABLE, ROUTINE_WRITABLE, 2, true, -1},
+                  {NET_ACCEPT, ROUTINE_ACCEPT, 2, false, 1},
+                  {NET_RECEIVE, ROUTINE_RECEIVE, 2, false, 1},
+                  {NET_SEND, ROUTINE_SEND, 2, false, -1},
+                  {NET_CLOSE, ROUTINE_CLOSE, 1, false, 0}};
+  unsigned k = 0, n = 0;
+  while (known_as[k].op != i->op)
+    if (++k == sizeof known_as / sizeof *known_as)
+      return refuse(w, "an operation is outside what the witness knows");
+  const int lent = known_as[k].lent;
+  if (i->type != U64 || i->n != known_as[k].operands)
+    return refuse(w, "a socket has other operands");
+  if (i->n == 2 && lent >= 0 && i->arg[0] == i->arg[1])
+    return refuse(w, "a socket is lent to itself");
+  Term asked[4] = {0};
+  for (unsigned j = 0; j < i->n; j++) {
+    const unsigned reg = i->arg[j];
+    if (j || !known_as[k].number) {
+      if (!offered(w, reg, at, lent == (int)j, asked + n))
+        return false;
+      n += 2;
+      continue;
+    }
+    if (reg < w->f->first || reg >= at || w->p->ins[reg].type != U64)
+      return refuse(w, "a socket has no number");
+    if (!(asked[n++] = known(w, reg)))
+      return false;
+  }
+  if (!runtime(w, known_as[k].routine))
+    return false;
+  for (unsigned j = 0; j < n; j++)
+    if (w->reg[into[j]] != asked[j])
+      return refuse(w, "a socket is asked for something else");
+  returned(w, 0);
+  if (lent >= 0)
+    changed(w, i->arg[lent], 0);
+  const uint32_t v = value_at(w, at);
+  set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
+  return true;
+}
 /* The last declared buffer goes first. */
 static bool released(Witness *w, unsigned reg, unsigned first, unsigned n) {
   for (unsigned k = first + n; k-- > first;) {
@@ -397,6 +451,17 @@ bool follow_storage(Witness *w, unsigned at) {
   case READ_FILE:
   case CREATE_FILE:
     return accessed(w, i, at);
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
+    return networked(w, i, at);
   default:
     return refuse(w, "an operation is outside what the witness knows");
   }

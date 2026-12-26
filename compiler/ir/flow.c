@@ -175,6 +175,17 @@ static bool step(Flow *o, uint64_t *set, uint32_t *open, unsigned j) {
     /* The same for the bytes of an argument or a file. */
     written(o, set + o->facts, o->root[i->arg[1]]);
     break;
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+    /* What a loan is given for counts as written, the cell of a socket too. */
+    written(o, set + o->facts, o->root[i->arg[1]]);
+    break;
+  case NET_CLOSE:
+    written(o, set + o->facts, o->root[i->arg[0]]);
+    break;
   default:
     break;
   }

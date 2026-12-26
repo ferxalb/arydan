@@ -5,6 +5,8 @@ static void unwind(Machine *m, unsigned mark) {
     m->top--;
     m->live -= m->held[m->top].n;
     if (m->held[m->top].n) {
+      if (m->networked)
+        close_sockets(m, &m->held[m->top]);
       free(m->held[m->top].cells);
       released(m, m->held[m->top].n);
     }
@@ -354,6 +356,17 @@ static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
   case READ_FILE:
   case CREATE_FILE:
     return host_access(m, i, j);
+  case CLOCK:
+  case NET_LISTEN:
+  case NET_CONNECT:
+  case NET_WAIT:
+  case NET_READABLE:
+  case NET_WRITABLE:
+  case NET_ACCEPT:
+  case NET_RECEIVE:
+  case NET_SEND:
+  case NET_CLOSE:
+    return host_network(m, i, j);
   default:
     return storage(m, i, j);
   }
@@ -574,14 +587,18 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
     *e = (Error){16, {0, 0}, "program needs permission for files", 0};
     return false;
   }
+  if (!(grants && grants->net) && uses_network(program)) {
+    *e = (Error){17, {0, 0}, "program needs permission for the network", 0};
+    return false;
+  }
   Layout layout;
   if (p->nt)
     layout_all(p, &layout);
   /* Validation bounds the sum of all array extents and struct members. */
   unsigned used = 0, members = 0;
   /* By instruction, then by slot. Only this function uses them. */
-  uint32_t *extent = malloc(((size_t)3 * p->count + p->ns) * sizeof *extent +
-                            p->count);
+  uint32_t *extent =
+      malloc(((size_t)3 * p->count + p->ns) * sizeof *extent + p->count);
   if (!extent) {
     *e = (Error){4, {0, 0}, "allocation failed", 0};
     return false;
@@ -665,7 +682,11 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
     *e = (Error){4, {0, 0}, "allocation failed", 0};
     return false;
   }
-  *m = (Machine){.p = p, .e = e, .run = run, .fuel = run->fuel};
+  *m = (Machine){.p = p,
+                 .e = e,
+                 .run = run,
+                 .fuel = run->fuel,
+                 .networked = uses_network(program)};
   m->r = (Ref *)(void *)(m + 1);
   memset(m->r, 0, zeroed);
   m->part = m->r + ops;

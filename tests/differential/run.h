@@ -44,7 +44,7 @@ RUN_ALIGNED static void run_trap(uint32_t a, uint32_t b) {
 }
 /* The state of the runtime, which r15 points to while a program that allocates
    runs. In others r15 holds a pattern like the rest. */
-enum { RUN_STATE = 304 };
+enum { RUN_STATE = 304 + 8 * SOCKETS };
 static uint64_t run_state[RUN_STATE / 8];
 uint64_t run_r15;
 /* The first and last steps of the runtime are not a part of a run here, so what
@@ -58,7 +58,10 @@ enum {
   RUN_FURTHER = 0x3f,
   RUN_ARGUMENTS = 1215, /* and with arguments or files more so */
   RUN_FILES = 1603,
-  RUN_FARTHER = 0x53
+  RUN_FARTHER = 0x53,
+  /* and sockets put this much between those of arguments and the rest, */
+  RUN_NETWORK = 1373,
+  RUN_SHUT = 0x5cc /* with a routine here that closes the one that r8 names */
 };
 /* The mappings it asks for. Each ends where a page without access begins, so
    no element after the last can be reached. */
@@ -184,6 +187,191 @@ RUN_ALIGNED static uint64_t run_create_file(const unsigned char *path,
   Moved m = f->create(f->context, name, from, (size_t)n);
   return run_said(m.outcome, m.count);
 }
+/* The sockets of a program. The places are those of the state of the runtime,
+   whose drop and leave ask for them, with the number of a place in each instead
+   of a descriptor. */
+enum { RUN_PLACES = 304 };
+#define RUN_BEGUN UINT32_C(0x80000000)
+static uint32_t *run_place(unsigned k) {
+  return (uint32_t *)run_state + RUN_PLACES / 4 + 2 * k;
+}
+static uint64_t run_net(NetAnswer said) {
+  return (uint64_t)said.outcome << OUTCOME_SHIFT | said.count;
+}
+static const Net *run_wire(void) {
+  if (!run_grants || !run_grants->net)
+    run_broken("a socket is asked for that is not there");
+  return run_grants->net;
+}
+/* How far the first byte of a cell is from the first block, and 1 more, or 0.
+ */
+static uint32_t run_cell(const unsigned char *cell, uint64_t n) {
+  const uint64_t far = (uint64_t)(uintptr_t)cell - run_state[0] - 65536;
+  return !n || !run_state[0] || far >= UINT64_C(4096) * 1024
+             ? 0
+             : (uint32_t)far + 1;
+}
+/* The place with that number, or SOCKETS. */
+static unsigned run_find(uint32_t number) {
+  unsigned k = 0;
+  while (k < SOCKETS && run_place(k)[1] != number)
+    k++;
+  return k;
+}
+static void run_keep(unsigned k, uint32_t number, bool begun) {
+  run_place(k)[0] = k | (begun ? RUN_BEGUN : 0);
+  run_place(k)[1] = number;
+}
+RUN_ALIGNED static uint64_t run_clock(void) {
+  return run_wire()->now(run_wire()->context);
+}
+RUN_ALIGNED static uint64_t run_listen(uint64_t endpoint,
+                                       const unsigned char *cell, uint64_t n) {
+  const uint32_t number = run_cell(cell, n);
+  const Net *net = run_wire();
+  if (!number || endpoint >> 48)
+    return run_net((NetAnswer){NET_INVALID, 0});
+  if (run_find(number) < SOCKETS)
+    return run_net((NetAnswer){NET_BUSY, 0});
+  const unsigned k = run_find(0);
+  if (k == SOCKETS)
+    return run_net((NetAnswer){NET_EXHAUSTED, 0});
+  const NetAnswer said = net->listen(net->context, k, endpoint);
+  if (said.outcome == NET_OK)
+    run_keep(k, number, false);
+  return run_net(said);
+}
+RUN_ALIGNED static uint64_t run_connect(uint64_t endpoint,
+                                        const unsigned char *cell, uint64_t n) {
+  const uint32_t number = run_cell(cell, n);
+  const Net *net = run_wire();
+  if (!number || endpoint >> 48)
+    return run_net((NetAnswer){NET_INVALID, 0});
+  unsigned k = run_find(number);
+  const bool begun = k < SOCKETS;
+  if (begun && !(run_place(k)[0] & RUN_BEGUN))
+    return run_net((NetAnswer){NET_BUSY, 0});
+  if (!begun && (k = run_find(0)) == SOCKETS)
+    return run_net((NetAnswer){NET_EXHAUSTED, 0});
+  const NetAnswer said = net->connect(net->context, k, endpoint, begun);
+  if (said.outcome == NET_OK || said.outcome == NET_AGAIN)
+    run_keep(k, number, said.outcome == NET_AGAIN);
+  else
+    run_place(k)[0] = run_place(k)[1] = 0;
+  return run_net(said);
+}
+static uint64_t run_have(const unsigned char *cell, uint64_t n, unsigned *k) {
+  const uint32_t number = run_cell(cell, n);
+  *k = SOCKETS;
+  if (!number)
+    return run_net((NetAnswer){NET_INVALID, 0});
+  *k = run_find(number);
+  return run_net((NetAnswer){*k < SOCKETS ? NET_OK : NET_MISSING, 0});
+}
+static uint64_t run_wait(uint64_t until, const unsigned char *cell, uint64_t n,
+                         unsigned char wants) {
+  unsigned k;
+  const uint64_t bad = run_have(cell, n, &k);
+  const Net *net = run_wire();
+  if (bad)
+    return bad;
+  NetAsk one = {k, wants, 0};
+  return run_net(
+      (NetAnswer){net->wait(net->context, &one, 1, until).outcome, 0});
+}
+RUN_ALIGNED static uint64_t run_any(uint64_t until, unsigned char *cells,
+                                    uint64_t n) {
+  const uint32_t number = run_cell(cells, n);
+  const Net *net = run_wire();
+  NetAsk asked[SOCKETS];
+  unsigned count = 0;
+  if (!number)
+    return run_net((NetAnswer){NET_INVALID, 0});
+  for (unsigned k = 0; k < SOCKETS; k++) {
+    const uint32_t at = run_place(k)[1] - number;
+    if (run_place(k)[1] && at < n && cells[at] & 3)
+      asked[count++] = (NetAsk){k, cells[at] & 3, 0};
+  }
+  if (!count)
+    return run_net((NetAnswer){NET_MISSING, 0});
+  const NetAnswer said = net->wait(net->context, asked, count, until);
+  for (unsigned k = 0; k < count; k++)
+    if (said.outcome == NET_OK || said.outcome == NET_EXPIRED)
+      cells[run_place(asked[k].place)[1] - number] = asked[k].ready;
+  return run_net(said);
+}
+RUN_ALIGNED static uint64_t
+run_readable(uint64_t until, const unsigned char *cell, uint64_t n) {
+  return run_wait(until, cell, n, NET_TO_RECEIVE);
+}
+RUN_ALIGNED static uint64_t
+run_writable(uint64_t until, const unsigned char *cell, uint64_t n) {
+  return run_wait(until, cell, n, NET_TO_SEND);
+}
+RUN_ALIGNED static uint64_t run_accept(const unsigned char *from, uint64_t m,
+                                       const unsigned char *cell, uint64_t n) {
+  unsigned listener;
+  const uint64_t bad = run_have(from, m, &listener);
+  const Net *net = run_wire();
+  if (bad)
+    return bad;
+  const uint32_t number = run_cell(cell, n);
+  if (!number)
+    return run_net((NetAnswer){NET_INVALID, 0});
+  if (run_find(number) < SOCKETS)
+    return run_net((NetAnswer){NET_BUSY, 0});
+  const unsigned k = run_find(0);
+  if (k == SOCKETS)
+    return run_net((NetAnswer){NET_EXHAUSTED, 0});
+  const NetAnswer said = net->accept(net->context, listener, k);
+  if (said.outcome == NET_OK)
+    run_keep(k, number, false);
+  return run_net(said);
+}
+RUN_ALIGNED static uint64_t run_receive(const unsigned char *cell, uint64_t m,
+                                        unsigned char *to, uint64_t n) {
+  unsigned k;
+  const uint64_t bad = run_have(cell, m, &k);
+  const Net *net = run_wire();
+  return bad  ? bad
+         : !n ? 0
+              : run_net(net->receive(net->context, k, to, (size_t)n));
+}
+RUN_ALIGNED static uint64_t run_send(const unsigned char *cell, uint64_t m,
+                                     const unsigned char *from, uint64_t n) {
+  unsigned k;
+  const uint64_t bad = run_have(cell, m, &k);
+  const Net *net = run_wire();
+  return bad  ? bad
+         : !n ? 0
+              : run_net(net->send(net->context, k, from, (size_t)n));
+}
+RUN_ALIGNED static uint64_t run_shut_place(uint32_t *at) {
+  const unsigned k = at[0] & ~RUN_BEGUN;
+  const Net *net = run_wire();
+  at[0] = at[1] = 0;
+  return net->close(net->context, k).outcome == NET_OK ? 0 : (uint64_t)-5;
+}
+RUN_ALIGNED static uint64_t run_close(const unsigned char *cell, uint64_t n) {
+  unsigned k;
+  const uint64_t bad = run_have(cell, n, &k);
+  if (bad)
+    return bad;
+  return run_shut_place(run_place(k)) ? run_net((NetAnswer){NET_FAILED, 0}) : 0;
+}
+/* What drop calls, with the place in r8, which it needs again. */
+void run_shut(void);
+uint64_t (*run_shut_to)(uint32_t *) = run_shut_place;
+__asm__(".text\n.globl run_shut\n.type run_shut,@function\nrun_shut:\n"
+        "push %r8\nmov %r8,%rdi\ncall *run_shut_to(%rip)\npop %r8\nret\n.size "
+        "run_shut,.-run_shut\n");
+/* A trap or the end of a process closes what is open, which the system does for
+   the real one. */
+static void run_close_all(void) {
+  for (unsigned k = 0; k < SOCKETS; k++)
+    if (run_place(k)[1])
+      run_shut_place(run_place(k));
+}
 /* Calls a function with eight arguments and everything else in registers set to
    patterns, and counts the kept registers that came back changed. */
 uint64_t run_probe(const void *function, const uint64_t *arguments,
@@ -223,7 +411,7 @@ static uint64_t run_get(const unsigned char *at, unsigned bytes) {
   return v;
 }
 /* A jump to a routine of the test, wherever that is. */
-enum { RUN_JUMP = 12, RUN_JUMPS = 64, RUN_WAYS = 7 };
+enum { RUN_JUMP = 12, RUN_JUMPS = 64, RUN_WAYS = 17 };
 static void run_jump(unsigned char *at, const void *to) {
   static const unsigned char code[RUN_JUMP] = {0x48, 0xb8, 0, 0, 0,    0,
                                                0,    0,    0, 0, 0xff, 0xe0};
@@ -260,7 +448,10 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
     if (++trap_symbol >= count)
       return false;
   l->runtime = (uint32_t)run_get(symbols + 24 * (count - 1) + 8, 8);
-  const size_t runtime = size - l->runtime;
+  size_t runtime = size - l->runtime;
+  const bool network = runtime == RUN_ARGUMENTS + RUN_NETWORK ||
+                       runtime == RUN_FILES + RUN_NETWORK;
+  runtime -= network ? RUN_NETWORK : 0;
   const bool grants = runtime == RUN_ARGUMENTS || runtime == RUN_FILES;
   l->stateful = runtime == RUN_VERSION_2 || runtime == RUN_STREAMS || grants;
   l->further = runtime == RUN_STREAMS ? RUN_FURTHER : grants ? RUN_FARTHER : 0;
@@ -276,31 +467,59 @@ static bool run_load(Loaded *l, const Object *o, const void *const *instead,
     memcpy(&to_c, &unmap, sizeof to_c);
     run_jump(l->text + l->runtime + l->further + RUN_UNMAP, to_c);
   }
+  if (network) {
+    void (*shut)(void) = run_shut;
+    memcpy(&to_c, &shut, sizeof to_c);
+    run_jump(l->text + l->runtime + RUN_SHUT, to_c);
+  }
   for (unsigned k = 0; k < replaced && k < RUN_JUMPS; k++)
     if (instead[k])
       run_jump(l->text + size + (k + 1) * RUN_JUMP, instead[k]);
   /* The routines of the streams are too short for a jump, so calls of them go
-     to one behind the text, and so do those of arguments and files. */
+     to one behind the text, and so do those of arguments, files and sockets. */
   static const char *const way[RUN_WAYS] = {
-      "ery_read",     "ery_write",     "ery_error",      "ery_count",
-      "ery_argument", "ery_read_file", "ery_create_file"};
-  uint64_t (*const transfer[3])(unsigned char *, uint64_t) = {
-      run_read, run_write, run_error};
+      "ery_read",     "ery_write",     "ery_error",       "ery_count",
+      "ery_argument", "ery_read_file", "ery_create_file", "ery_clock",
+      "ery_listen",   "ery_connect",   "ery_wait",        "ery_readable",
+      "ery_writable", "ery_accept",    "ery_receive",     "ery_send",
+      "ery_close"};
+  uint64_t (*const transfer[3])(unsigned char *,
+                                uint64_t) = {run_read, run_write, run_error};
   uint64_t (*const count_of)(void) = run_count,
-                          (*const argument_of)(uint64_t, unsigned char *,
-                                               uint64_t) = run_argument,
-                          (*const read_of)(const unsigned char *, uint64_t,
-                                           unsigned char *, uint64_t) =
-                              run_read_file,
-                          (*const create_of)(const unsigned char *, uint64_t,
-                                             const unsigned char *, uint64_t) =
-                              run_create_file;
+                   (*const argument_of)(uint64_t, unsigned char *, uint64_t) =
+                       run_argument,
+                   (*const read_of)(const unsigned char *, uint64_t,
+                                    unsigned char *, uint64_t) = run_read_file,
+                   (*const create_of)(const unsigned char *, uint64_t,
+                                      const unsigned char *, uint64_t) =
+                       run_create_file;
   const void *goes[RUN_WAYS];
   memcpy(goes, transfer, sizeof transfer);
   memcpy(goes + 3, &count_of, sizeof *goes);
   memcpy(goes + 4, &argument_of, sizeof *goes);
   memcpy(goes + 5, &read_of, sizeof *goes);
   memcpy(goes + 6, &create_of, sizeof *goes);
+  uint64_t (*const at_endpoint[])(uint64_t, const unsigned char *, uint64_t) = {
+      run_listen, run_connect, run_readable, run_writable};
+  uint64_t (*const any_of)(uint64_t, unsigned char *, uint64_t) = run_any;
+  uint64_t (*const clock)(void) = run_clock,
+                   (*const accept_of)(const unsigned char *, uint64_t,
+                                      const unsigned char *, uint64_t) =
+                       run_accept,
+                   (*const receive_of)(const unsigned char *, uint64_t,
+                                       unsigned char *, uint64_t) = run_receive,
+                   (*const send_of)(const unsigned char *, uint64_t,
+                                    const unsigned char *, uint64_t) = run_send,
+                   (*const close_of)(const unsigned char *, uint64_t) =
+                       run_close;
+  memcpy(goes + 7, &clock, sizeof *goes);
+  memcpy(goes + 8, at_endpoint, 2 * sizeof *goes);
+  memcpy(goes + 10, &any_of, sizeof *goes);
+  memcpy(goes + 11, at_endpoint + 2, 2 * sizeof *goes);
+  memcpy(goes + 13, &accept_of, sizeof *goes);
+  memcpy(goes + 14, &receive_of, sizeof *goes);
+  memcpy(goes + 15, &send_of, sizeof *goes);
+  memcpy(goes + 16, &close_of, sizeof *goes);
   uint64_t way_symbol[RUN_WAYS] = {0};
   for (unsigned k = 0; k < RUN_WAYS; k++) {
     run_jump(l->text + size + (RUN_JUMPS + 1 + k) * RUN_JUMP, goes[k]);
@@ -341,6 +560,8 @@ static Outcome run_call(const Loaded *l, uint32_t entry,
     run_outcome.broken = broken;
     run_outcome.held = (unsigned)run_state[2] + (unsigned)run_state[4];
   }
+  if (l->stateful && run_grants && run_grants->net)
+    run_close_all();
   if (l->stateful)
     run_probe(l->text + l->runtime + l->further + RUN_CLEANUP, none, &broken);
   run_outcome.maps = run_made;

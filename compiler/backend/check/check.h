@@ -27,21 +27,32 @@ typedef struct {
 /* The routines of the runtime that a function may call, as targets of a link.
    Only a program that allocates has those for buffers, only one that uses the
    standard streams or is an application those for bytes, and only one that uses
-   arguments or files those for them, with all the others. */
+   arguments, files or sockets those for them, with all the others. */
 enum {
   ROUTINE_TRAP,
-  ROUTINE_ENTER, /* a region opens */
-  ROUTINE_LEAVE, /* and closes, with a release of each of its buffers */
-  ROUTINE_ALLOC, /* a zeroed buffer of the innermost region */
-  ROUTINE_NEW,   /* a zeroed buffer with an owner */
-  ROUTINE_DROP,  /* the release of one */
-  ROUTINE_READ,  /* bytes of the standard input into a loan */
-  ROUTINE_WRITE, /* the bytes of a slice to the standard output */
-  ROUTINE_ERROR, /* and to the standard error */
-  ROUTINE_COUNT, /* how many arguments there are */
+  ROUTINE_ENTER,       /* a region opens */
+  ROUTINE_LEAVE,       /* and closes, with a release of each of its buffers */
+  ROUTINE_ALLOC,       /* a zeroed buffer of the innermost region */
+  ROUTINE_NEW,         /* a zeroed buffer with an owner */
+  ROUTINE_DROP,        /* the release of one */
+  ROUTINE_READ,        /* bytes of the standard input into a loan */
+  ROUTINE_WRITE,       /* the bytes of a slice to the standard output */
+  ROUTINE_ERROR,       /* and to the standard error */
+  ROUTINE_COUNT,       /* how many arguments there are */
   ROUTINE_ARGUMENT,    /* the bytes of one into a loan */
   ROUTINE_READ_FILE,   /* the bytes of a file into a loan */
   ROUTINE_CREATE_FILE, /* a new file with the bytes of a slice */
+  ROUTINE_CLOCK,       /* the time */
+  ROUTINE_LISTEN,      /* a listener at an endpoint, for a cell */
+  ROUTINE_CONNECT,     /* a connection to one, or how far it is */
+  ROUTINE_WAIT,        /* for any of the sockets in a slice of cells */
+  ROUTINE_READABLE,    /* waits for something to receive or accept */
+  ROUTINE_WRITABLE,    /* and for room to send */
+  ROUTINE_ACCEPT,      /* a connection of a listener, for another cell */
+  ROUTINE_RECEIVE,     /* the bytes of a connection into a loan */
+  ROUTINE_SEND,        /* and those of a slice to one */
+  ROUTINE_CLOSE,       /* the end of a socket before that of its buffer */
+  ROUTINE_RETURN,      /* of a library: the end of a call from outside */
   ROUTINES
 };
 #define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
@@ -105,6 +116,8 @@ typedef struct {
 typedef struct Witness Witness;
 /* A workspace for the functions of one program, or NULL without memory. */
 Witness *witness_open(const IR *, const Layout *);
+/* The code is for a library, where r15 is the runtime's in every program. */
+void witness_library(Witness *);
 void witness_close(Witness *);
 /* Whether the code does what function k says. */
 bool witness_function(Witness *, unsigned k, const Claim *);
@@ -118,16 +131,28 @@ typedef struct {
   uint32_t size;
   const Link *links; /* by increasing `at` */
   uint32_t nlinks;
-  const uint32_t *start, *end; /* by function */
+  const uint32_t *start, *end; /* by function, then by entry of a library */
   uint32_t nf, main_id;
   Mode mode;                  /* how the process has to end */
   uint32_t entry;             /* where the runtime begins */
   uint32_t routine[ROUTINES]; /* and its routines, 0 for those it lacks */
   const IR *p; /* whose effects are what the runtime may have. NULL for none */
+  /* Only of a library: the functions that it exports, and the source of the
+     root module, which has their names. */
+  const uint32_t *exported;
+  uint32_t nexported;
+  const unsigned char *source;
+  size_t source_bytes;
 } Text;
+enum {
+  EXPORT_PREFIX = 4
+}; /* the length of ery_, which each name begins with */
 /* Whether these bytes are an ELF64 relocatable file for x86-64 with exactly
    this text, these relocations and nothing that executes or writes besides. */
 bool witness_object(const Text *, const unsigned char *, size_t);
+/* library.c. Whether a library exports what it has to, and each entry has the
+   bytes that lead from the convention of C to its function and back. */
+bool witness_exports(const Text *);
 /* Whether these bytes are a static executable whose only executable
    bytes are the text of that object with every link resolved, which starts at
    its entry, and in which nothing is both writable and executable. */

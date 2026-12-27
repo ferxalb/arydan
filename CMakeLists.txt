@@ -179,6 +179,20 @@ if(UNIX)
     endif()
   endif()
   target_compile_definitions(erydan PRIVATE MODULE_HOST)
+  if(SANITIZE)
+    # The driver has the instrumented runtime. A native program has nothing of a
+    # sanitizer to link with, so the archive that programs get is made without.
+    set_target_properties(ery_netx PROPERTIES OUTPUT_NAME ery_netx_sanitized)
+    get_target_property(netx_sources ery_netx SOURCES)
+    add_library(ery_netx_plain STATIC ${netx_sources})
+    set_target_properties(ery_netx_plain PROPERTIES OUTPUT_NAME ery_netx)
+    target_include_directories(ery_netx_plain PUBLIC include PRIVATE runtime/netx)
+    target_compile_options(ery_netx_plain PRIVATE $<TARGET_PROPERTY:ery_netx,COMPILE_OPTIONS>
+      -fno-sanitize=all)
+    target_compile_definitions(ery_netx_plain PRIVATE
+      $<TARGET_PROPERTY:ery_netx,COMPILE_DEFINITIONS>)
+    add_dependencies(erydan ery_netx_plain)
+  endif()
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
   target_sources(erydan PRIVATE driver/posix.c driver/archive.c)

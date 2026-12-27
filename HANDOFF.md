@@ -37,18 +37,22 @@ Version 0.16.1, on top of `8cc620a` (0.16.0). macOS on ARM64 has the whole nativ
 
 ## Evidence
 
-**This version is not qualified yet.** The complete matrix of CI has not passed on it. The jobs of the commit are the record.
+**This version is not qualified yet.** The complete matrix of CI has not passed on one commit. The jobs of the last commit are the record. Below is what had run at `5a492d2`, or before it where that is said.
 
 | Host | What ran | Result |
 | --- | --- | --- |
-| macOS 15 arm64, ARM Lab `simd` | the probes, 3 suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed |
-| macOS 15 arm64, ARM Lab `benchmark` | the kernels and the operations on bytes beside `clang++ -O3` | passed, and nearly every kernel unstable |
-| macOS 15 arm64, ARM Lab `native` | 13 suites and the same probes | 12 passed. `streams_programs` expected another version of the record, a mistake of a test helper that is repaired. Not run again yet |
-| macOS 15 arm64, ARM Lab `memory` | 13 suites, Release and with sanitizers | 25 of 26. `compose_random` passed a limit of 60 s with sanitizers beside another suite. The lab now runs two at a time. Not run again yet |
-| Ubuntu 24 arm64, ARM Lab `smoke` | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
-| Ubuntu 24 x86_64, Release | `arm64`, `macho`, `core`, `direct`, `netx`, `archive`, `library_programs` and others one by one | passed. No full gates |
+| Ubuntu 24 x86_64, CI | the full gates, Release and with sanitizers | passed |
+| macOS 15 x86_64, CI | the full gates, Release | passed |
+| macOS 15 x86_64, CI | the full gates with sanitizers | 96 of 97. `macho_netx` could not link its program |
+| macOS 15 arm64, CI | the full gates with sanitizers | 95 of 96, the same |
+| macOS 15 arm64, CI | the full gates, Release | no runner was free. On the commits before: 95 of 96, where `macho_netx` had a mistake of its own that is repaired |
+| macOS 15 arm64, ARM Lab `native` | 14 suites with `macho_netx`, and the probes | passed |
+| macOS 15 arm64, ARM Lab `simd`, `network`, `interop`, `memory`, `smoke`, `benchmark`, on earlier commits | their suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed. Nearly every kernel was unstable |
+| Ubuntu 24 arm64, ARM Lab `smoke`, on an earlier commit | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
 
-Pending: ARM Lab `network` and `interop`, macOS 26, `macho_netx` on any host, sanitizers on the last code, and whether the defects of tests/defects_arm64.cmake are noticed.
+With sanitizers `libery_netx.a` was instrumented, so no native program could be linked with it. Such a build now has a second archive without them for programs, and the driver keeps the other. That was built on Ubuntu 24 x86_64 and has not run on macOS.
+
+Not run: macOS 26 on arm64, for which no runner was free on two tries, `qualification` of the ARM Lab, and tests/defects.cmake as a whole. The eight defects of tests/defects_arm64.cmake that Linux can show were planted by hand against `macho` and `arm64`. Six were not noticed at first, which led to new cases, and all eight are now. The eight that need macOS were compiled and not run.
 
 
 ## Limits and what remains
@@ -65,7 +69,7 @@ Pending: ARM Lab `network` and `interop`, macOS 26, `macho_netx` on any host, sa
 
 * native/arm64/network.c (952) is the words of one runtime part, a table. It cannot be split without splitting the digest's subject.
 * check/macho.c (824) reads objects, executables and dynamic libraries, which share their sections and pointers. The object reader is the part to move out next.
-* tests/conformance/arm64.c (758) and arm64_machine.c (743): the programs and the processor. The vector instructions are in a file of their own already.
+* tests/conformance/arm64.c (768) and arm64_machine.c (743): the programs and the processor. The vector instructions are in a file of their own already.
 * `CMakeLists.txt` and tests/defects.cmake (1,135): as below. The new defects are in tests/defects_arm64.cmake.
 
 # ARM Lab and CI Corrections · 2026-12-27

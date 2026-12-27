@@ -48,10 +48,14 @@ set(suites
   sockets_1:pr:6:all
   reach:fast:1:all
   heap:fast:1:all
-  runtime_0:pr:26:all
-  runtime_1:pr:27:all
-  runtime_2:pr:25:all
-  runtime_3:pr:25:all
+  runtime_0:pr:13:all
+  runtime_1:pr:13:all
+  runtime_2:pr:13:all
+  runtime_3:pr:13:all
+  runtime_4:pr:13:all
+  runtime_5:pr:13:all
+  runtime_6:pr:13:all
+  runtime_7:pr:13:all
   library:fast:1:all
   abi:fast:1:all
   guard:fast:1:all

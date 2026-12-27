@@ -39,7 +39,7 @@ set(build "${work}/build")
 include("${CMAKE_CURRENT_LIST_DIR}/harness.cmake")
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
 set(direct context whole compose hostile separate flow modules streams access network forged_network bulk)
-set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness witness_1 witness_2 native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
+set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness witness_1 witness_2 native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0 runtime_4
   forged_network network_generated library library_programs)
 set(served http network_programs)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
@@ -209,11 +209,12 @@ plant(${f} "return matches == 1 && spelled;" "return true;")
 set(f compiler/backend/check/witness.c)
 plant(${f} "c->values != values || c->blocks != f->block_end - f->block" "c->blocks != f->block_end - f->block")
 plant(${f} "c->values != values || c->blocks != f->block_end - f->block" "c->values != values")
-plant(${f} "d.b.value != want[k]" "want[k] > UINT32_MAX")
-plant(${f} "d.a.reg != argument_register[k]" "false")
-plant(${f} "(int64_t)to + n + d.distance != last" "false")
-plant(${f} "if (!n || d.op != shape[k])" "if (!n || !shape[k])")
-plant(${f} "c->code[last + 5] != 0xcc" "false")
+plant(${f} "p.value != want[k]" "want[k] > UINT32_MAX")
+plant(${f} "p.reg != argument_register[k]" "false")
+plant(${f} "(int64_t)to + n + p.distance != last" "false")
+plant(${f} "if (!n || p.kind != shape[k])" "if (!n || !shape[k])")
+plant(${f} "!d.distance &&
+         code[5] == 0xcc" "!d.distance")
 plant(${f} "c->links[w->link].target != LINK_TRAP" "false")
 plant(${f} "if (block == w->f->block)" "if (false)")
 plant(${f} "*place != cell->term" "false")
@@ -250,10 +251,10 @@ plant(${f} "test == G ? t_not(t, t_is(t, IS_LESS, b, a))" "test == G ? t_is(t, I
 plant(${f} "return cc & 1 ? t_not(t, x) : x;" "return x;")
 plant(${f} "w->reg[R_DX] != (sign ? t_make(t, T_SIGN, x, 0) : t_constant(t, 0))" "false")
 plant(${f} "if (!q || !t->node[q].divides)" "if (!q)")
-plant(${f} "x = read(w, &d->a);
-    y = read(w, &d->b);
-    flags(w, F_NONE, 0, 0, 0);" "x = read(w, &d->a);
-    y = read(w, &d->b);")
+plant(${f} "x = read_operand(w, &d->a);
+    y = read_operand(w, &d->b);
+    flags(w, F_NONE, 0, 0, 0);" "x = read_operand(w, &d->a);
+    y = read_operand(w, &d->b);")
 plant(${f} "flags(w, F_SUB, x, y, 0);
     return x && y;" "return x && y;")
 plant(${f} "w->c->links[w->link].at != start + 1" "false")
@@ -569,7 +570,7 @@ plant(${f} "get(&o->f, r + 16, 8) == UINT64_MAX - 3" "true")
 plant(${f} "memcmp(bytes + o.text.offset, t->text, t->size)" "false")
 plant(${f} "entry != t->entry" "false")
 set(f compiler/backend/check/runtimes.c)
-plant(${f} "if (t->text[past] != 0xcc)" "if (false)")
+plant(${f} "if (t->text[past] != (arm64 ? 0 : 0xcc))" "if (false)")
 plant(${f} "l->target != t->main_id ||" "")
 set(f compiler/backend/check/object.c)
 plant(${f} "at != l->at" "false")
@@ -590,15 +591,15 @@ plant(${f} "get(&f, code + at, 4) != ((target - at - 4) & UINT32_MAX)" "false")
 plant(${f} "&& same(&o, &f, code, done, o.text.size)" "")
 # The untrusted side, where the witness or a run has to say so.
 set(f compiler/backend/native/native.c)
-plant(${f} "  if (!in_profile(program, e))
+plant(${f} "  if (!in_profile(program, arm64, e))
     return false;
 " "")
 plant(${f} "target->system != OS_LINUX" "false")
 plant(${f} "    w->every_check = true;" "    w->every_check = false;")
 plant(${f} "  if (refused && (w->leaves_out || w->nsteady)) {" "  if (w->leaves_out) {")
 set(f compiler/backend/native/profile.c)
-plant(${f} "if (!operation(i))
-        return" "if (!operation(i) && false)
+plant(${f} "if (!operation(i, arm64))
+        return" "if (!operation(i, arm64) && false)
         return")
 set(f compiler/backend/native/live.c)
 plant(${f} "w->last[v] < store" "true")
@@ -1012,8 +1013,9 @@ plant(${f} "    all[n++] = (unsigned char)external;
 set(f compiler/backend/check/macho.c)
 plant(${f} "what >> 24 != 0x2d ||" "")
 plant(${f} "l->target != LINK_EXTERNAL(external)" "false")
-plant(${f} "||
-      !locals(&o, t, routine))" ")")
+plant(${f} " || !locals(&o, t, routine))
+    return false;" ")
+    return false;")
 plant(${f} "get(&o->f, s + 8, 8) == value &&" "")
 # That the object has no relocation more than the text is no defect to plant: no
 # runtime has four zeros behind its last call, where one could be.

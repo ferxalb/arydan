@@ -554,9 +554,12 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
   Extent text, stubs, pointers;
   uint64_t import[EXTERNALS];
   uint32_t count, done = 0;
-  if (!open_object(&o, object, object_size) || o.defined != 1 ||
-      !symbol_is(&o, 0, (uint32_t)get(&o.f, o.symbols + 8, 8), "_main", NULL,
-                 0) ||
+  if (!open_object(&o, object, object_size) || o.defined != 1)
+    return false;
+  /* The one symbol for all is the entry, and stands behind the local ones. */
+  const uint64_t entry =
+      get(&o.f, o.symbols + (uint64_t)o.local * SYMBOL + 8, 8);
+  if (!symbol_is(&o, o.local, (uint32_t)entry, "_main", NULL, 0) ||
       !open_executable(&x, o.arm64, bytes, size) || !segments(&x) ||
       !section(&x, CODE, 0, "__text", ONLY_CODE, 4, 0, &text) ||
       get(&x.f, x.segment[CODE] + SEGMENT + 68, 4) ||
@@ -575,8 +578,7 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
       x.length[VERSION] < 24 || more != 8 * get(f, version + 20, 4) ||
       !FIELDS(f, version, {8, 4, 1}, {12, 4, LEAST_SYSTEM}) ||
       x.length[START] != 24 ||
-      !FIELDS(f, start, {8, 8, text.at + get(&o.f, o.symbols + 8, 8)},
-              {16, 8, 0}))
+      !FIELDS(f, start, {8, 8, text.at + entry}, {16, 8, 0}))
     return false;
   /* What says something about the file and not to the loader of it. */
   for (unsigned k = 0; k < COMMANDS; k++)

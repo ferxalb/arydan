@@ -287,12 +287,17 @@ if(BUILD_TESTING)
     tests/conformance/excused.c tests/conformance/emulate.c)
   target_link_libraries(runtime_test PRIVATE ery)
   target_include_directories(runtime_test PRIVATE compiler)
-  set(parts 4)
+  # Eight, so that a host at a third of the usual speed ends each in time.
+  set(parts 8)
   if(SANITIZE) # every sixth instruction: the rest shows nothing new of the test itself
-    set(parts 24)
+    set(parts 48)
   endif()
-  foreach(shard RANGE 3)
-    add_test(NAME runtime_${shard} COMMAND runtime_test ${shard} ${parts})
+  foreach(shard RANGE 7)
+    set(mine ${shard})
+    if(SANITIZE AND shard GREATER 3) # 24 to 27
+      math(EXPR mine "${shard} + 20")
+    endif()
+    add_test(NAME runtime_${shard} COMMAND runtime_test ${mine} ${parts})
     set_tests_properties(runtime_${shard} PROPERTIES TIMEOUT 170)
   endforeach()
   # The routines for sockets, followed in the same way, with changes of their own.

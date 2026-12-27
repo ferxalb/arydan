@@ -213,29 +213,37 @@ static const uint32_t fill[] = {0xf800841f, 0xf1000463, 0x54ffffc1},
                           0x39400062, 0x38656866, 0x38676869, 0x39000002,
                           0x38256806, 0x38276809,
 };
-                      static const uint32_t find_arm64[] = {
-                          0xaa0103e8, 0xeb01007f, 0x54000162, 0x12001c42,
-                          0xaa0303e5, 0x38656806, 0x6b0200df, 0x540000a0,
-                          0x910004a5, 0xeb0100bf, 0x54ffff63, 0x14000002,
-                          0xaa0503e8,
-                      };
-                      static const uint32_t count_arm64[] = {
-                          0xd2800008, 0xeb01007f, 0x54000122, 0x12001c42,
-                          0xaa0303e5, 0x38656806, 0x6b0200df, 0x9a881508,
-                          0x910004a5, 0xeb0100bf, 0x54ffff63,
-                      };
-                      static const uint32_t eq_arm64[] = {
-                          0xd2800008, 0xeb03003f, 0x54000161, 0xb4000121,
-                          0xd2800005, 0x38656806, 0x38656847, 0x6b0700df,
-                          0x540000a1, 0x910004a5, 0xeb0100bf, 0x54ffff43,
-                          0xd2800028,
-                      };
-                      static const uint32_t prefix_arm64[] = {
-                          0xd2800008, 0xeb01007f, 0x54000168, 0xb4000123,
-                          0xd2800005, 0x38656806, 0x38656847, 0x6b0700df,
-                          0x540000a1, 0x910004a5, 0xeb0300bf, 0x54ffff43,
-                          0xd2800028,
-                      };
+/* The operations that only read bytes, as native/arm64/bulk.c explains them.
+   Each is one step here, and known by all of its words. */
+static const uint32_t find_arm64[] = {
+    0xeb01007f, 0x9a813068, 0x540003c2, 0x4e010c41, 0xcb030026, 0xd1004025,
+    0xf10040df, 0x54000223, 0x3ce86800, 0x6e218c00, 0x0f0c8400, 0x9e660006,
+    0xb5000106, 0x91004108, 0xeb05011f, 0x54ffff29, 0xeb01011f, 0x540001e2,
+    0xaa0503e8, 0x17fffff5, 0xdac000c6, 0xdac010c6, 0x8b460908, 0x14000009,
+    0x12001c42, 0xeb01011f, 0x540000c2, 0x38686806, 0x6b0200df, 0x54000060,
+    0x91000508, 0x17fffffa,
+};
+static const uint32_t count_arm64[] = {
+    0xd2800008, 0xeb030021, 0x54000369, 0x4e010c41, 0x8b030007, 0x92400c29,
+    0xd344fc25, 0xb40001e5, 0x52801fe6, 0xeb0600bf, 0x9a8630a5, 0xcb051021,
+    0x6f00e402, 0x3cc104e0, 0x6e218c00, 0x6e208442, 0xf10004a5, 0x54ffff81,
+    0x6e303842, 0x1e260046, 0x8b060108, 0x17fffff1, 0x12001c42, 0xb40000c9,
+    0x384014e6, 0x6b0200df, 0x9a881508, 0xd1000529, 0x17fffffb,
+};
+static const uint32_t eq_arm64[] = {
+    0xd2800008, 0xeb03003f, 0x54000341, 0xd2800006, 0xf1004025, 0x540001c3,
+    0x3ce66800, 0x3ce66841, 0x6e218c00, 0x6e31a800, 0x1e260007, 0x34000227,
+    0x910040c6, 0xeb0500df, 0x54ffff09, 0xeb0100df, 0x54000162, 0xaa0503e6,
+    0x17fffff4, 0xeb0100df, 0x540000e2, 0x38666805, 0x38666847, 0x910004c6,
+    0x6b0700bf, 0x54ffff40, 0x14000002, 0xd2800028,
+};
+static const uint32_t prefix_arm64[] = {
+    0xd2800008, 0xeb03003f, 0x54000343, 0xd2800006, 0xf1004065, 0x540001c3,
+    0x3ce66800, 0x3ce66841, 0x6e218c00, 0x6e31a800, 0x1e260007, 0x34000227,
+    0x910040c6, 0xeb0500df, 0x54ffff09, 0xeb0300df, 0x54000162, 0xaa0503e6,
+    0x17fffff4, 0xeb0300df, 0x540000e2, 0x38666805, 0x38666847, 0x910004c6,
+    0x6b0700bf, 0x54ffff40, 0x14000002, 0xd2800028,
+};
 static bool is(const unsigned char *code, size_t n, const uint32_t *want,
                size_t words) {
   if (n / 4 < words)

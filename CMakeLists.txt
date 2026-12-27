@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.16.0 LANGUAGES C)
+project(erydan VERSION 0.16.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -52,7 +52,8 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/check/together.c compiler/backend/check/facts.c
   compiler/backend/check/parts.c compiler/backend/check/digest.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
-  compiler/backend/check/library.c compiler/backend/check/runtimes.c
+  compiler/backend/check/library.c compiler/backend/check/library_arm64.c
+  compiler/backend/check/runtimes.c
   compiler/backend/check/inline.c
   compiler/backend/check/macho.c
   compiler/backend/check/macho_netx.c
@@ -67,6 +68,8 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/memory.c
   compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
   compiler/backend/native/arm64/encode.c compiler/backend/native/arm64/runtime.c
+  compiler/backend/native/arm64/kept.c compiler/backend/native/arm64/access.c
+  compiler/backend/native/arm64/network.c compiler/backend/native/arm64/export.c
   compiler/backend/native/arm64/bulk.c
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
@@ -95,10 +98,14 @@ target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
 option(ERYDAN_C_PARTS "Build the parts in Erydan by way of C, for reference" OFF)
 set(parts_target)
 if(NOT ERYDAN_C_PARTS AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SIZEOF_VOID_P EQUAL 8
-   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|arm64)$")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
     set(parts_target x86_64-linux)
-  elseif(APPLE AND (NOT CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64"))
+  elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64" AND
+         (NOT CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "arm64"))
+    set(parts_target aarch64-macos)
+  elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND
+         (NOT CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64"))
     set(parts_target x86_64-macos)
   endif()
 endif()
@@ -201,9 +208,7 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
       endif()
       target_compile_definitions(erydan PRIVATE HOST_MACOS_TOOLCHAIN=1
         HOST_ARCH="${CMAKE_SYSTEM_PROCESSOR}" HOST_TARGET="${macos_target}")
-      if(macos_target STREQUAL "x86_64-macos")
-        target_compile_definitions(erydan PRIVATE HOST_NETX=1)
-      endif()
+      target_compile_definitions(erydan PRIVATE HOST_NETX=1)
     endif()
   endif()
   set(native ON)
@@ -220,16 +225,13 @@ if(macos_target)
   set(links ON)
   set(host_target ${macos_target})
 endif()
-# And whether that code can have arguments, files, sockets and libraries, which
-# only that for x86-64 can.
+# And whether that code can have arguments, files, sockets and libraries.
 set(links_all ${links})
-if(host_target MATCHES "^aarch64-")
-  set(links_all OFF)
-endif()
 include(CTest)
 if(BUILD_TESTING)
   # For tests of native code.
-  add_library(once STATIC tests/conformance/once.c tests/conformance/arm64_machine.c)
+  add_library(once STATIC tests/conformance/once.c tests/conformance/arm64_machine.c
+    tests/conformance/arm64_vector.c)
   target_link_libraries(once PUBLIC ery)
   target_include_directories(once PRIVATE compiler)
 
@@ -816,7 +818,8 @@ if(BUILD_TESTING)
         "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
       target_include_directories(core_bench PRIVATE compiler)
     endif()
-    if(links_all)
+    # These load code for x86-64 into their own process.
+    if(links_all AND host_target MATCHES "^x86_64-")
       add_executable(bench_native benchmarks/native.c)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
       target_include_directories(bench_native PRIVATE compiler)

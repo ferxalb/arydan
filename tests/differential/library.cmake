@@ -80,12 +80,18 @@ if(NOT direct)
   return()
 endif()
 # What is called is made for this host.
-if(target STREQUAL "x86_64-macos")
+if(target MATCHES "-macos$")
+  set(version 8)
+  set(loads 10)
+  if(target STREQUAL "aarch64-macos")
+    set(version 12)
+    set(loads 12)
+  endif()
   file(REMOVE "${work}/parts.a" "${work}/parts.o" "${work}/again.h" "${work}/more.h")
   file(RENAME "${header}" "${work}/linux.h")
-  expect(0 "${record}archive\",\"target\":\"x86_64-macos\",\"version\":8}\n$"
+  expect(0 "${record}archive\",\"target\":\"${target}\",\"version\":${version}}\n$"
     build "${source}" ${direct_to} --library ${to} --json)
-  expect(0 "${record}object\",\"target\":\"x86_64-macos\",\"version\":8}\n$"
+  expect(0 "${record}object\",\"target\":\"${target}\",\"version\":${version}}\n$"
     build "${source}" ${direct_to} --object --out "${work}/parts.o" --header "${work}/again.h" --json)
   string(REGEX MATCH "sha256\":\"([0-9a-f]+)\"" said "${last}")
   set(said "${CMAKE_MATCH_1}")
@@ -105,7 +111,7 @@ does("^$" "${cc}" ${flags} "${root}/tests/differential/library.c" "${library}"
   -pthread -o "${work}/embedding")
 does("^ok\n$" "${work}/embedding")
 # The object is independent of its place, so a shared library can hold it.
-if(target STREQUAL "x86_64-macos")
+if(target MATCHES "-macos$")
   does("^$" "${cc}" -dynamiclib -Wl,-force_load,${library}
     "-Wl,-install_name,@rpath/libparts.so" -o "${work}/libparts.so")
 else()
@@ -117,8 +123,8 @@ does("^$" "${cc}" ${flags} "${clients}/client.c" "${work}/libparts.so"
 does("^ok\n$" "${work}/shared")
 set(with "C")
 # A library that is loaded, which only the linker of macOS can make here.
-if(target STREQUAL "x86_64-macos")
-  expect(0 "output\":\"dynamic\",\"target\":\"x86_64-macos\",\"version\":10}\n$"
+if(target MATCHES "-macos$")
+  expect(0 "output\":\"dynamic\",\"target\":\"${target}\",\"version\":${loads}}\n$"
     build "${source}" ${direct_to} --dynamic --out "${work}/libparts.dylib"
     --header "${work}/dynamic.h" --json)
   expect(1 E503 build "${source}" --native --dynamic
@@ -151,7 +157,7 @@ if(zig)
   string(APPEND with ", Zig")
 endif()
 find_program(swiftc swiftc)
-if(swiftc AND target STREQUAL "x86_64-macos")
+if(swiftc AND target MATCHES "-macos$")
   does("" "${swiftc}" -import-objc-header "${header}" "${clients}/client.swift"
     "${library}" -module-cache-path "${work}/swift" -o "${work}/swifted")
   does("^ok\n$" "${work}/swifted")

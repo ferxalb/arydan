@@ -195,32 +195,20 @@ static const uint32_t memory[] = {
     0xaa0203e8, /* 14c: mov x8, x2 */
     0xb5ffff68, /* 150: cbnz x8, 13c */
     0xd65f03c0, /* 154: ret */
-    /* map */
-    0xa9bf7bfd, /* 158: stp x29, x30, [sp, #-16]! */
-    0xd2800000, /* 15c: mov x0, #0x0 */
-    0x52800062, /* 160: mov w2, #0x3 */
-    0x52820043, /* 164: mov w3, #0x1002 */
-    0x12800004, /* 168: mov w4, #0xffffffff */
-    0xd2800005, /* 16c: mov x5, #0x0 */
-    0x94000000, /* 170: bl elsewhere */
-    0xa8c17bfd, /* 174: ldp x29, x30, [sp], #16 */
-    0xd65f03c0, /* 178: ret */
-    /* unmap */
-    0xa9bf7bfd, /* 17c: stp x29, x30, [sp, #-16]! */
-    0x94000000, /* 180: bl elsewhere */
-    0x35fffd80, /* 184: cbnz w0, 134 */
-    0xa8c17bfd, /* 188: ldp x29, x30, [sp], #16 */
-    0xd65f03c0, /* 18c: ret */
+    /* map: leads to the one of kept.c, and nothing leads to what follows */
+    0x14000000, /* 158: b elsewhere */
+    /* unmap: the same */
+    [0x17c / 4] = 0x14000000, /* 17c: b elsewhere */
     /* enter */
-    0xb9402301, /* 190: ldr w1, [x24, #32] */
-    0x7101003f, /* 194: cmp w1, #0x40 */
-    0x54fffce2, /* 198: b.cs 134 */
-    0xb9401f02, /* 19c: ldr w2, [x24, #28] */
-    0x8b010b03, /* 1a0: add x3, x24, x1, lsl #2 */
-    0xb9002862, /* 1a4: str w2, [x3, #40] */
-    0x11000421, /* 1a8: add w1, w1, #0x1 */
-    0xb9002301, /* 1ac: str w1, [x24, #32] */
-    0xd65f03c0, /* 1b0: ret */
+    [0x190 / 4] = 0xb9402301, /* 190: ldr w1, [x24, #32] */
+    0x7101003f,               /* 194: cmp w1, #0x40 */
+    0x54fffce2,               /* 198: b.cs 134 */
+    0xb9401f02,               /* 19c: ldr w2, [x24, #28] */
+    0x8b010b03,               /* 1a0: add x3, x24, x1, lsl #2 */
+    0xb9002862,               /* 1a4: str w2, [x3, #40] */
+    0x11000421,               /* 1a8: add w1, w1, #0x1 */
+    0xb9002301,               /* 1ac: str w1, [x24, #32] */
+    0xd65f03c0,               /* 1b0: ret */
     /* leave */
     0xa9be7bfd, /* 1b4: stp x29, x30, [sp, #-32]! */
     0xf9000bf3, /* 1b8: str x19, [sp, #16] */
@@ -459,63 +447,156 @@ static const uint32_t streams[] = {
     0xa8c37bfd, /* b8: ldp x29, x30, [sp], #48 */
     0xd65f03c0, /* bc: ret */
 };
-/* A call of the system, by where it is in its part. */
-typedef struct {
-  uint16_t at;
-  unsigned char external;
-} Joint;
+/* What a library has in place of the entry and of all before map: a routine
+   that ends a call well, the one of a trap, and one stop for a state that
+   contradicts itself. Both find the state in the frame of the entry that
+   export.c makes, so a trap drops every frame below that one. They give back
+   all mappings, hand over EryTrap in x0 and x1 and restore the registers of the
+   caller. */
+static const uint32_t ends[] = {
+    0x00000000, /* 0: udf #0 */
+    /* return */
+    0xb9401301, /* 4: ldr w1, [x24, #16] */
+    0xb9402302, /* 8: ldr w2, [x24, #32] */
+    0x2a020021, /* c: orr w1, w1, w2 */
+    0x35000921, /* 10: cbnz w1, 134 */
+    0x940000fd, /* 14: bl 408 */
+    0xd2800000, /* 18: mov x0, #0x0 */
+    0xd2800001, /* 1c: mov x1, #0x0 */
+    0x14000022, /* 20: b a8 */
+    /* trap: w0 = start | code << 20, w1 = end | (module + 1) << 20 */
+    [0x80 / 4] = 0x2a0003f6, /* 80: mov w22, w0 */
+    0x2a0103f7,              /* 84: mov w23, w1 */
+    0x9100031f,              /* 88: mov sp, x24 */
+    0x940000df,              /* 8c: bl 408 */
+    0x12004ec0,              /* 90: and w0, w22, #0xfffff */
+    0x53147ec2,              /* 94: lsr w2, w22, #20 */
+    0xaa008040,              /* 98: orr x0, x2, x0, lsl #32 */
+    0x12004ee1,              /* 9c: and w1, w23, #0xfffff */
+    0x53147ee2,              /* a0: lsr w2, w23, #20 */
+    0xaa028021,              /* a4: orr x1, x1, x2, lsl #32 */
+    /* out */
+    0x910503ff, /* a8: add sp, sp, #0x140 */
+    0xa9415bf5, /* ac: ldp x21, x22, [sp, #16] */
+    0xa94263f7, /* b0: ldp x23, x24, [sp, #32] */
+    0xa9436bf9, /* b4: ldp x25, x26, [sp, #48] */
+    0xa94473fb, /* b8: ldp x27, x28, [sp, #64] */
+    0xa9457bfd, /* bc: ldp x29, x30, [sp, #80] */
+    0xa8c653f3, /* c0: ldp x19, x20, [sp], #96 */
+    0xd65f03c0, /* c4: ret */
+};
+/* What goes before the first part in a program with arguments: they are kept
+   above its state, and below them are the places of the sockets. */
+static const uint32_t above[] = {
+    /* only with sockets */
+    0x52800402, /* 0: mov w2, #0x20 */
+    0xa9bf7fff, /* 4: stp xzr, xzr, [sp, #-16]! */
+    0x71000442, /* 8: subs w2, w2, #0x1 */
+    0x54ffffc1, /* c: b.ne 4 */
+    /* always */
+    0xa9bf07e0, /* 10: stp x0, x1, [sp, #-16]! */
+};
+enum { ABOVE = sizeof above / sizeof *above, ONLY_SOCKETS = 4 };
 /* A part that begins a runtime: its call of main, where one of `ignore` goes
    and the three constants for an application. */
 typedef struct {
-  const uint32_t *word;
-  uint32_t words, main, slot, mode, status, stream;
-  Joint joint[8];
-  uint32_t routine[ROUTINES];
+  ArmPart part;
+  uint32_t main, slot, mode, status, stream, routine[ROUTINES];
 } First;
-static const First first[2] = {{.word = alone,
-                                .words = sizeof alone / sizeof *alone,
+#define PART(words, joints)                                                    \
+  {                                                                            \
+    words, sizeof words / sizeof *words, joints,                               \
+        sizeof joints / sizeof *joints                                         \
+  }
+static const ArmJoint alone_joint[] = {{0xc0, EXTERNAL_WRITE},
+                                       {0xd8, EXTERNAL_ERRNO},
+                                       {0xf4, EXTERNAL_EXIT}},
+                      memory_joint[] = {{0xfc, EXTERNAL_WRITE},
+                                        {0x114, EXTERNAL_ERRNO},
+                                        {0x130, EXTERNAL_EXIT}},
+                      stream_joint[] = {{0x18, EXTERNAL_SIGACTION},
+                                        {0x68, EXTERNAL_READ},
+                                        {0x78, EXTERNAL_WRITE},
+                                        {0x8c, EXTERNAL_ERRNO}};
+static const First first[2] = {{.part = PART(alone, alone_joint),
                                 .main = 0x0c,
                                 .slot = 0x08,
                                 .mode = 0x10,
                                 .status = 0xac,
                                 .stream = 0xb8,
-                                .joint = {{0xc0, EXTERNAL_WRITE},
-                                          {0xd8, EXTERNAL_ERRNO},
-                                          {0xf4, EXTERNAL_EXIT}},
                                 .routine = {[ROUTINE_TRAP] = 0x48}},
-                               {.word = memory,
-                                .words = sizeof memory / sizeof *memory,
+                               {.part = PART(memory, memory_joint),
                                 .main = 0x28,
                                 .slot = 0x24,
                                 .mode = 0x48,
                                 .status = 0xe8,
                                 .stream = 0xf4,
-                                .joint = {{0xfc, EXTERNAL_WRITE},
-                                          {0x114, EXTERNAL_ERRNO},
-                                          {0x130, EXTERNAL_EXIT},
-                                          {0x170, EXTERNAL_MMAP},
-                                          {0x180, EXTERNAL_MUNMAP}},
                                 .routine = {[ROUTINE_TRAP] = 0x80,
                                             [ROUTINE_ENTER] = 0x190,
                                             [ROUTINE_LEAVE] = 0x1b4,
                                             [ROUTINE_ALLOC] = 0x20c,
                                             [ROUTINE_NEW] = 0x234,
                                             [ROUTINE_DROP] = 0x370}}};
-static const Joint stream_joint[] = {{0x18, EXTERNAL_SIGACTION},
-                                     {0x68, EXTERNAL_READ},
-                                     {0x78, EXTERNAL_WRITE},
-                                     {0x8c, EXTERNAL_ERRNO}};
+static const ArmPart with_streams = PART(streams, stream_joint);
+/* Where the parts lead to one another, and the routines of the later ones. */
 enum {
-  STREAM_JOINTS = sizeof stream_joint / sizeof *stream_joint,
-  READ_AT = 0x24,
-  WRITE_AT = 0x2c,
-  ERROR_AT = 0x34,
-  MOST = (sizeof memory + sizeof streams) / 4
+  RETURN_AT = 0x4,
+  MAP = 0x158,
+  UNMAP = 0x17c,
+  LEAVE_DROPS = 0x1f8,
+  DROP_AT = 0x370,
+  KEPT_UNMAP = 0xb0,
+  LIBRARY_UNMAP = 0xd8,
+  SOCKETS_DROP = 0xd54,
+  SOCKETS_GO_ON = 0xd68,
+  MOST = 2048
 };
-static void put_words(unsigned char *to, const uint32_t *from, uint32_t n) {
-  for (uint32_t k = 0; k < n; k++)
+static const uint32_t
+    with_arguments[ROUTINES] =
+        {[ROUTINE_COUNT] = 0x4, [ROUTINE_ARGUMENT] = 0x2c},
+    with_files[ROUTINES] =
+        {[ROUTINE_READ_FILE] = 0x48, [ROUTINE_CREATE_FILE] = 0x240},
+    with_sockets[ROUTINES] =
+        {[ROUTINE_CLOCK] = 0x4,      [ROUTINE_LISTEN] = 0x54,
+         [ROUTINE_CONNECT] = 0x3b8,  [ROUTINE_WAIT] = 0x5d8,
+         [ROUTINE_READABLE] = 0x7f8, [ROUTINE_WRITABLE] = 0x8ec,
+         [ROUTINE_ACCEPT] = 0x91c,   [ROUTINE_RECEIVE] = 0xb54,
+         [ROUTINE_SEND] = 0xc4c,     [ROUTINE_CLOSE] = 0xc7c,
+         [ROUTINE_DROP] = 0xd58},
+    of_streams[ROUTINES] = {
+        [ROUTINE_READ] = 0x28, [ROUTINE_WRITE] = 0x30, [ROUTINE_ERROR] = 0x38};
+/* A runtime as it is put together at the end of a text. */
+typedef struct {
+  Code *c;
+  uint32_t word[MOST], n;
+  uint32_t *routine;
+} Whole;
+/* Puts a part behind the others, with its calls of the system and its routines,
+   whose distances are 4 more than they are so that none is 0. */
+static uint32_t add(Whole *w, const ArmPart *p, const uint32_t *routine) {
+  const uint32_t at = w->n * 4;
+  memcpy(w->word + w->n, p->word, p->words * sizeof *p->word);
+  w->n += p->words;
+  for (uint32_t k = 0; k < p->joints; k++)
+    w->c->links[w->c->nlinks++] =
+        (Link){w->c->size + at + p->joint[k].at,
+               LINK_EXTERNAL((uint32_t)p->joint[k].external)};
+  for (unsigned k = 0; routine && k < ROUTINES; k++)
+    if (routine[k])
+      w->routine[k] = w->c->size + at + routine[k] - 4;
+  return at;
+}
+/* A jump or a call within the runtime, by its distance. */
+static void lead(Whole *w, uint32_t from, uint32_t to, bool call) {
+  w->word[from / 4] =
+      (call ? ARM64_CALL : 0x14000000) | ((to - from) / 4 & 0x3ffffff);
+}
+static void finish(const Whole *w) {
+  unsigned char *to = w->c->text + w->c->size;
+  for (uint32_t k = 0; k < w->n; k++)
     for (unsigned b = 0; b < 4; b++)
-      *to++ = (unsigned char)(from[k] >> (8 * b));
+      *to++ = (unsigned char)(w->word[k] >> (8 * b));
+  w->c->size += 4 * w->n;
 }
 /* The number that a `mov` to a register gives it. */
 static uint32_t moved(uint32_t word, uint32_t v) {
@@ -523,39 +604,67 @@ static uint32_t moved(uint32_t word, uint32_t v) {
 }
 bool arm64_runtime(Code *c, Needs needs, uint32_t main_id, uint32_t *entry,
                    uint32_t routine[ROUTINES]) {
+  enum { LINKS = 64 };
   const bool application = needs.mode == MODE_APPLICATION,
-             all = needs.streams || application;
-  const First *f = &first[needs.memory];
-  uint32_t word[MOST], n = f->words;
-  if (!code_reserve(c, sizeof word, 1 + 8 + STREAM_JOINTS))
+             host = needs.arguments || needs.files || needs.network,
+             all = needs.streams || application || host;
+  /* The arguments are found through the state, which the memory comes with. */
+  const First *f = &first[needs.memory || host];
+  Whole w = {.c = c, .routine = routine};
+  if (!code_reserve(c, sizeof w.word, LINKS))
     return false;
-  memcpy(word, f->word, n * sizeof *word);
+  memset(routine, 0, ROUTINES * sizeof *routine);
+  *entry = c->size;
+  if (host) {
+    const uint32_t skipped = needs.network ? 0 : ONLY_SOCKETS;
+    add(&w, &(ArmPart){above + skipped, ABOVE - skipped, NULL, 0}, NULL);
+  }
+  const uint32_t at = w.n * 4;
+  c->links[c->nlinks++] = (Link){c->size + at + f->main, main_id};
+  add(&w, &f->part, NULL);
+  for (unsigned k = 0; k < ROUTINES; k++)
+    routine[k] = f->routine[k] ? c->size + at + f->routine[k] : 0;
   if (application) {
+    uint32_t *word = w.word + at / 4;
     word[f->mode / 4] = moved(word[f->mode / 4], MODE_APPLICATION);
     word[f->status / 4] = moved(word[f->status / 4], STATUS_TRAP);
     word[f->stream / 4] = moved(word[f->stream / 4], 2);
   }
-  if (all) {
-    word[f->slot / 4] = ARM64_CALL | (n - f->slot / 4);
-    memcpy(word + n, streams, sizeof streams);
-    n += sizeof streams / sizeof *streams;
+  if (needs.memory || host) {
+    const uint32_t kept = add(&w, &arm64_kept, NULL);
+    lead(&w, at + MAP, kept, false);
+    lead(&w, at + UNMAP, kept + KEPT_UNMAP, false);
   }
+  if (all)
+    lead(&w, at + f->slot, add(&w, &with_streams, of_streams), true);
+  if (host)
+    add(&w, &arm64_arguments, with_arguments);
+  if (needs.files)
+    lead(&w, at + f->slot, add(&w, &arm64_files, with_files), true);
+  if (needs.network) {
+    const uint32_t sockets = add(&w, &arm64_sockets, with_sockets);
+    lead(&w, at + LEAVE_DROPS, sockets + SOCKETS_DROP, true);
+    lead(&w, sockets + SOCKETS_GO_ON, at + DROP_AT, false);
+  }
+  finish(&w);
+  return true;
+}
+bool arm64_library_runtime(Code *c, uint32_t *entry,
+                           uint32_t routine[ROUTINES]) {
+  const First *f = &first[1];
+  Whole w = {.c = c, .routine = routine};
+  if (!code_reserve(c, sizeof w.word, 8))
+    return false;
   *entry = c->size;
-  put_words(c->text + c->size, word, n);
-  c->links[c->nlinks++] = (Link){c->size + f->main, main_id};
-  for (const Joint *j = f->joint; j->at; j++)
-    c->links[c->nlinks++] = (Link){c->size + j->at, LINK_EXTERNAL(j->external)};
+  add(&w, &(ArmPart){memory, f->part.words, NULL, 0}, NULL);
+  memset(w.word, 0, MAP);
+  memcpy(w.word, ends, sizeof ends);
+  const uint32_t kept = add(&w, &arm64_kept_library, NULL);
+  lead(&w, MAP, kept, false);
+  lead(&w, UNMAP, kept + LIBRARY_UNMAP, false);
   for (unsigned k = 0; k < ROUTINES; k++)
     routine[k] = f->routine[k] ? c->size + f->routine[k] : 0;
-  if (all) {
-    const uint32_t at = c->size + f->words * 4;
-    for (unsigned k = 0; k < STREAM_JOINTS; k++)
-      c->links[c->nlinks++] = (Link){at + stream_joint[k].at,
-                                     LINK_EXTERNAL(stream_joint[k].external)};
-    routine[ROUTINE_READ] = at + READ_AT;
-    routine[ROUTINE_WRITE] = at + WRITE_AT;
-    routine[ROUTINE_ERROR] = at + ERROR_AT;
-  }
-  c->size += 4 * n;
+  routine[ROUTINE_RETURN] = c->size + RETURN_AT;
+  finish(&w);
   return true;
 }

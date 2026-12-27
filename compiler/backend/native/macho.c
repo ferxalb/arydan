@@ -53,6 +53,10 @@ static const char *const system_name[EXTERNALS] = {
     [EXTERNAL_NETX_TLS_CONFIG] = "_ery_netx_tls_config",
     [EXTERNAL_NETX_RESOLVE] = "_ery_netx_resolve"};
 static const char process[] = "_main", stem[] = "_ery_", local[] = "_ery_f";
+/* One function has two forms on x86-64, and the older one is not wanted. */
+static const char *name_of(uint32_t external, bool arm64) {
+  return external == EXTERNAL_FSTAT && arm64 ? "_fstat" : system_name[external];
+}
 enum { STEM = sizeof stem - 1, LOCAL = sizeof local - 1 };
 _Static_assert(STEM == EXPORT_PREFIX + 1, "ery_ as C has it on macOS");
 typedef struct {
@@ -76,6 +80,7 @@ static void symbol(Out *o, uint32_t name, unsigned type, uint32_t value) {
 }
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_macho(const Text *t, unsigned char **out, size_t *size) {
+  const bool arm64 = t->isa == ISA_AARCH64;
   uint32_t rank[EXTERNALS] = {0}, relocations = 0, undefined = 0;
   bool used[EXTERNALS] = {false};
   for (uint32_t k = 0; k < t->nlinks; k++) {
@@ -104,7 +109,7 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
   for (uint32_t k = 0; k < EXTERNALS; k++)
     if (used[k]) {
       rank[k] = locals + defined + undefined++;
-      strings += strlen(system_name[k]) + 1;
+      strings += strlen(name_of(k, arm64)) + 1;
     }
   const uint64_t text_at = aligned(HEADER + COMMANDS),
                  links_at = aligned(text_at + t->size),
@@ -117,7 +122,6 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
     return false;
   Out o = {bytes};
   put(&o, 0xfeedfacf, 4);
-  const bool arm64 = t->isa == ISA_AARCH64;
   put(&o, arm64 ? 0x0100000c : 0x01000007, 4);
   put(&o, arm64 ? 0 : 3, 4); /* every one of them */
   put(&o, 1, 4);             /* relocatable */
@@ -216,12 +220,13 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
   for (uint32_t k = 0; k < EXTERNALS; k++) {
     if (!used[k])
       continue;
-    const size_t n = strlen(system_name[k]) + 1;
+    const char *system = name_of(k, arm64);
+    const size_t n = strlen(system) + 1;
     put(&o, name, 4);
     put(&o, 0x01, 1); /* from elsewhere */
     put(&o, 0, 3);
     put(&o, 0, 8);
-    memcpy(text + name, system_name[k], n);
+    memcpy(text + name, system, n);
     name += (uint32_t)n;
   }
   *out = bytes;

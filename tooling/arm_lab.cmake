@@ -3,7 +3,8 @@
 # suites of a mode, measures where the mode says so and writes a report. A step
 # that fails is recorded and the others still run. Run from the root.
 #
-# Probes are in arm_lab_probes.cmake and measurements in arm_lab_bench.cmake.
+# Probes are in arm_lab_probes.cmake, what only native code can show in
+# arm_lab_native.cmake and measurements in arm_lab_bench.cmake.
 #
 #   cmake -Dmode=MODE -Dplatform=NAME [-Dwork=DIR] [-Dout=DIR] [-Dbaseline=FILE]
 #     -P tooling/arm_lab.cmake
@@ -313,6 +314,7 @@ if(built)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/arm_lab_probes.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/arm_lab_native.cmake")
 
 # --- Suites -----------------------------------------------------------------
 set(suite_rows "")
@@ -364,7 +366,7 @@ set(for_smoke "core|protocol|control|hostile|direct|arm64|tools|wasm")
 set(for_native "native_code|arm64|macho|macho_programs|direct|modules_native|streams_programs|streams_random|scalar_native_[0-3]|tools")
 set(for_simd "bulk|arm64|backend_core")
 set(for_memory "memory|resource|compose|separate|heap|guard|reach|oom|memory_native|resource_native|compose_native|compose_random|campaign_memory|campaign_resource")
-set(for_network "network|forged_network|netx|backend_core|http|network_generated|network_programs|ready|sockets|sockets_1")
+set(for_network "access_programs|access_generated|network|forged_network|netx|backend_core|http|network_generated|network_programs|ready|sockets|sockets_1")
 set(for_interop "abi|library|library_programs|archive|macho|modules_native|wasm_host")
 set(for_wasm "wasm|wasm_modules|wasm_host")
 set(for_qualification ".*")
@@ -440,8 +442,11 @@ endif()
 if(absent_text)
   string(APPEND md "\nNot registered on this host, so neither run nor passed: ${absent_text}\n")
 endif()
-if(mode STREQUAL "simd")
-  string(APPEND md "\nNative byte operations for ARM64 are scalar sequences. There is no vectorized native ARM64 code: unsupported.\n")
+if(native_rows)
+  string(APPEND md "\n## Native on this host\n\n| What | State | How |\n|---|---|---|\n${native_rows}")
+endif()
+if(byte_rows)
+  string(APPEND md "\n## Bytes\n\nNanoseconds for a call of the same operation in clang++ -O3 and in a library that Erydan made here, the least of 9 rounds. A call of the library includes its entry. Below 1 is faster.\n\n| Operation | Bytes | clang++ | Erydan | Ratio |\n|---|---|---|---|---|\n${byte_rows}")
 endif()
 if(speed_rows)
   string(APPEND md "\n## Speed\n\nWhole processes with startup, one at a time, 15 rounds after 2 warmups, the order rotated. Both sides make the same checks and take their arguments from the input. Ratio is the median of paired ratios to clang++, below 1 is faster. Unstable means that the quartiles are more than 5% of the median apart, and then nothing is claimed. Hosted runners are shared virtual machines.\n\n| Kernel | Side | Median ms | p90 ms | Spread | Work units/s | Ratio | Peak RSS KiB | Verdict |\n|---|---|---|---|---|---|---|---|---|\n${speed_rows}")

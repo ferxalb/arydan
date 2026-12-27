@@ -138,24 +138,34 @@ static void join(Made *m, const Object *elf, Needs needs) {
                   : x64_runtime(c, needs, OS_MACOS, p->main_id, &m->t.entry,
                                 m->t.routine));
 }
-/* The same for ARM64. A call of the program has its distance already. */
-static void join_arm64(Made *m, Needs needs) {
+/* The same for ARM64, where a call of the program has its distance already. */
+static void join_arm64(Made *m, Needs needs, bool library) {
   const unsigned char *b = m->object.bytes, *symbol = b + get(b + 208 + 8, 4),
                       *names = b + get(b + 208 + 16, 4);
   const IR *p = &m->p->ir;
-  uint32_t starts[FUNCS], entry, routine[ROUTINES], runtime = 0;
+  uint32_t starts[2 * FUNCS], entry, routine[ROUTINES], runtime = 0, outer = 0;
   for (uint64_t k = get(b + 208 + 12, 4); k--; symbol += 16) {
     const char *name = (const char *)names + get(symbol, 4);
     if (!strcmp(name, "_main"))
       runtime = (uint32_t)get(symbol + 8, 8);
-    else if (!strncmp(name, "_ery_f", 6))
+    else if (!strcmp(name, "_ery_return"))
+      runtime = (uint32_t)get(symbol + 8, 8) - 4;
+    else if (get(symbol + 4, 1) == 0x0f) { /* an entry, by where it lies */
+      uint32_t at = p->nf + outer++;
+      const uint32_t v = (uint32_t)get(symbol + 8, 8);
+      for (; at > p->nf && starts[at - 1] > v; at--)
+        starts[at] = starts[at - 1];
+      starts[at] = v;
+    } else if (!strncmp(name, "_ery_f", 6))
       starts[strtoul(name + 6, NULL, 10)] = (uint32_t)get(symbol + 8, 8);
   }
+  REQUIRE(outer == m->t.nexported);
   Code *c = &m->c, only = {0};
   REQUIRE(runtime && code_reserve(c, runtime, runtime / 4));
   memcpy(c->text, b + get(b + 32 + 72 + 48, 4), runtime);
   c->size = runtime;
-  REQUIRE(arm64_runtime(&only, needs, p->main_id, &entry, routine));
+  REQUIRE(library ? arm64_library_runtime(&only, &entry, routine)
+                  : arm64_runtime(&only, needs, p->main_id, &entry, routine));
   for (uint32_t at = 0; at < runtime; at += 4) {
     const uint32_t v = (uint32_t)get(c->text + at, 4);
     if (v >> 26 != 0x25)
@@ -175,17 +185,21 @@ static void join_arm64(Made *m, Needs needs) {
       target = LINK_ROUTINE(target);
     }
     c->links[c->nlinks++] = (Link){at, target};
+    set(c->text + at, 0x94000000, 4); /* as it was before it had a distance */
   }
   free(only.text);
   free(only.links);
   /* Between functions there are zeros, which are no instruction. */
-  for (uint32_t k = 0; k < p->nf; k++) {
+  const uint32_t pieces = p->nf + outer;
+  for (uint32_t k = 0; k < pieces; k++) {
     m->start[k] = starts[k];
-    m->end[k] = k + 1 < p->nf ? starts[k + 1] : runtime;
+    m->end[k] = k + 1 < pieces ? starts[k + 1] : runtime;
     while (!get(c->text + m->end[k] - 4, 4))
       m->end[k] -= 4;
   }
-  REQUIRE(arm64_runtime(c, needs, p->main_id, &m->t.entry, m->t.routine));
+  REQUIRE(library
+              ? arm64_library_runtime(c, &m->t.entry, m->t.routine)
+              : arm64_runtime(c, needs, p->main_id, &m->t.entry, m->t.routine));
   m->t.isa = ISA_AARCH64;
 }
 static void make(Made *m, const char *source, Needs needs, bool library,
@@ -211,7 +225,7 @@ static void make(Made *m, const char *source, Needs needs, bool library,
       m->exported[m->t.nexported++] = k;
   m->t.isa = ISA_X86_64;
   if (arm64)
-    join_arm64(m, needs);
+    join_arm64(m, needs, library);
   else
     join(m, &elf, needs);
   free_object(&elf);
@@ -310,8 +324,9 @@ static void misled(Made *m) {
     link[k] = *kept;
   }
   t.nlinks++;
-  /* Each byte of the runtime, and the bytes before it that nothing enters. */
-  for (uint32_t at = t.entry - 1; at < t.size; at++) {
+  /* Each byte of the runtime, and the bytes before it that nothing enters, if
+     the last function does not end where it starts. */
+  for (uint32_t at = m->end[t.nf + t.nexported - 1]; at < t.size; at++) {
     m->c.text[at] ^= 0x10;
     REQUIRE(!agreed(&t));
     m->c.text[at] ^= 0x10;
@@ -395,11 +410,6 @@ static void save(const char *dir, unsigned k, const char *source) {
           sizeof name);
   FILE *f = fopen(name, "wb");
   REQUIRE(f && fputs(source, f) >= 0 && !fclose(f));
-}
-/* What there is code for. */
-static bool has(unsigned k, bool arm64) {
-  const Needs *n = &programs[k].needs;
-  return !arm64 || (!n->arguments && !n->files && !n->network);
 }
 /* The driver has files and sockets only for an application. */
 static bool driven(unsigned k) {
@@ -561,7 +571,7 @@ int main(int argc, char **argv) {
              arm64 = argc == 4 && !strcmp(argv[3], "aarch64-macos");
   REQUIRE(argc == 1 || writes || attacks);
   for (unsigned k = 0; k <= PROGRAMS; k++) {
-    if (argc > 1 && (k == PROGRAMS || !driven(k) || !has(k, arm64)))
+    if (argc > 1 && (k == PROGRAMS || !driven(k)))
       continue;
     if (writes) {
       save(argv[2], k, programs[k].source);
@@ -587,12 +597,13 @@ int main(int argc, char **argv) {
     }
     drop(&m);
   }
-  for (unsigned k = 0; k < PROGRAMS && argc == 1; k++) {
-    if (!has(k, true))
-      continue;
-    make(&m, programs[k].source, programs[k].needs, false, true);
+  for (unsigned k = 0; k <= PROGRAMS && argc == 1; k++) {
+    if (k < PROGRAMS)
+      make(&m, programs[k].source, programs[k].needs, false, true);
+    else
+      make(&m, exports, (Needs){0}, true, true);
     quiet(&m);
-    changed(&m, k ? 17 : 1);
+    changed(&m, k % PROGRAMS ? 17 : 1);
     misled(&m);
     drop(&m);
   }

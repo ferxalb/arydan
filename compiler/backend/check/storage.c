@@ -350,7 +350,9 @@ static bool netx_checked(Witness *w, const Inst *i, unsigned at) {
   if (spec[k].lent >= 0)
     changed(w, i->arg[spec[k].lent], 0);
   const uint32_t v = value_at(w, at);
-  set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
+  /* C gives it in x0 on ARM64, and there the code has to move it. */
+  const unsigned result = w->arm64 ? R_DI : R_AX;
+  set_value(w, v, w->reg[result] = t_name(&w->terms, NAME_RESULT, v));
   return true;
 }
 /* The last declared buffer goes first. */

@@ -1,0 +1,9 @@
+import std::text
+
+pub fn find(bytes: u8[], target: u8, from: u64) { text::find_byte(bytes, target, from).index }
+pub fn count(bytes: u8[], target: u8, from: u64) { text::count_byte(bytes, target, from) }
+pub fn equal(a: u8[], b: u8[]) { text::equals(a, b) }
+pub fn prefix(bytes: u8[], first: u8[]) { text::starts_with(bytes, first) }
+pub fn put(buffer: mut u8[], at: u64, bytes: u8[]) { text::put(buffer, at, bytes) }
+
+fn main() -> u64 { 0 }

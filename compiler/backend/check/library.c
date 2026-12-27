@@ -1,7 +1,8 @@
-/* The entries of a library, read back. Which functions have one is decided here
-   again from EryIR. Then the bytes that an entry has to have follow from the
-   types of its function alone, so they are written down once more, instruction
-   by instruction, and compared. The code that makes them is not consulted, and
+/* The entries of a library, read back, those for x86-64 here and those for
+   ARM64 by library_arm64.c. Which functions have one is decided here again from
+   EryIR. Then the bytes that an entry has to have follow from the types of its
+   function alone, so they are written down once more, instruction by
+   instruction, and compared. The code that makes them is not consulted, and
    docs/internals/native.md states what both follow. */
 #include "backend/check/check.h"
 #include <string.h>
@@ -244,7 +245,7 @@ bool witness_exports(const Text *t) {
       continue;
     if (have >= t->nexported || t->exported[have] != k || !callable(p, f) ||
         f->name.start >= f->name.end || f->name.end > t->source_bytes ||
-        !leads(t, have, &link))
+        !(t->isa == ISA_AARCH64 ? witness_entry_arm64 : leads)(t, have, &link))
       return false;
     have++;
   }

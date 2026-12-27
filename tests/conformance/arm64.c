@@ -113,6 +113,13 @@ static const char *const programs[] = {
     "fn f(b:u64[],i:u64)->u64{b[i]} fn main()->u64{let a=own(4) f(a,4)}",
     "fn f(b:u64[],i:u64)->u64{len(b[i..3])} fn main()->u64{let a=own(4) "
     "f(a,4)}",
+    /* a struct of more parts than x86-64 has registers */
+    "struct S{a:u32,b:u32,c:u32,d:u32,e:u32,f:u32,g:u32,h:u32,i:u32,j:u32,"
+    "k:u32,l:u32,m:u32,n:u32,o:u32,p:u32,q:u32,r:u32,s:u32,t:u32,u:u32,v:u32}"
+    "fn g(x:u32)->S{S{a:x,b:1,c:2,d:3,e:4,f:5,g:6,h:7,i:8,j:9,k:10,l:11,"
+    "m:12,n:13,o:14,p:15,q:16,r:17,s:18,t:19,u:20,v:21}}"
+    "fn main()->u64{let s=g(3) let t=g(4) cast(u64,s.a+s.b*2+s.k+s.q*3+s.v*5+"
+    "t.a*7+t.u)}",
     "fn main()->u64{let a=own(1048576) let b=own(1) len(a)+len(b)}"};
 enum { PROGRAMS = sizeof programs / sizeof *programs };
 /* With streams, as a result and as an application. */
@@ -474,26 +481,229 @@ static void streams(void) {
   }
   release(p);
 }
-/* What there is no code for yet says so, and leaves nothing. */
-#define READS                                                                  \
-  "import std::fs fn main(){let mut a=[0u8] fs::read_file(b\"a\",a).count}"
-static void absent(void) {
-  static const char *const with[] = {
-      "import std::args fn main(){args::count()}",
-      "import std::net fn main(){if net::now()>0{return 0} 1}", READS};
-  Error e;
-  Object o;
+/* What an application asks of the system: its arguments, files and the clock.
+   Each program ends with 7 if all is as it has to be. */
+static void hosted(void) {
+  static const char *const words[] = {"one", "", "three"};
+  static const struct {
+    const char *source, *made;
+  } with[] = {
+      {"import std::args fn main(){let mut b=array(u8,4) let a=args::get(0,b) "
+       "let c=args::get(2,b) let d=args::get(1,b) let e=args::get(9,b) "
+       "if args::count()==3 && a.count==3 && c.status==args::Status::Small && "
+       "d.count==0 && d.status==args::Status::Ok && "
+       "e.status==args::Status::Missing{return 7} 1}",
+       NULL},
+      {"import std::net fn main(){if net::now()==3000000007{return 7} 1}",
+       NULL},
+      {"import std::fs fn main(){let mut b=own(u8,32) "
+       "let r=fs::read_file(b\"in\",b) if r.count!=11||b[10]!='d'{return 1} "
+       "let s=fs::read_file(b\"in\",b[..5]) "
+       "if s.status!=fs::Status::Small||s.count!=5{return 2} "
+       "let m=fs::read_file(b\"no\",b) if m.status!=fs::Status::Missing"
+       "{return 3} let v=fs::read_file(b\"a/b\",b) "
+       "if v.status!=fs::Status::Invalid{return 4} "
+       "let w=fs::create_file(b\"out\",b[..11]) "
+       "if w.count!=11||w.status!=fs::Status::Ok{return 5} 7}",
+       "out"}};
   for (unsigned k = 0; k < sizeof with / sizeof *with; k++) {
-    Program *p = made(with[k]);
-    REQUIRE(!emit_native(p, find_target("aarch64-macos"), &o, &e) &&
-            e.code == 504 && !o.bytes);
+    Program *p = made(with[k].source);
+    Error e;
+    Object o;
+    Observer seen = {0};
+    REQUIRE(emit_observed_mode(p, find_target("aarch64-macos"),
+                               MODE_APPLICATION, &o, &e, &seen) &&
+            !seen.repeated);
+    run = (ArmRun){
+        .arguments = words, .count = 3, .file = "in", .content = "hello world"};
+    if (!arm64_run(&o, &run))
+      fprintf(stderr, "%s\n", run.wrong);
+    REQUIRE(!run.wrong && run.maps == run.unmaps);
+    if (run.status != 7)
+      fprintf(stderr, "status %d\n", run.status);
+    REQUIRE(run.status == 7 && !run.written[0] && !run.written[1]);
+    if (with[k].made)
+      REQUIRE(!strcmp(run.made[0], "out") &&
+              !strcmp(run.made[1], "hello world"));
+    free_object(&o);
     release(p);
   }
-  const char *text = "pub fn f(a:u64)->u64{a} fn main()->u64{1}";
-  Program *p = made(text);
-  const Source s = {"root", (const unsigned char *)text, strlen(text)};
-  REQUIRE(!emit_library(p, find_target("aarch64-macos"), &s, &o, &e) &&
+  /* Linux on this processor has none of it, and says so. */
+  Program *p = made(with[0].source);
+  Error e;
+  Object o;
+  REQUIRE(!emit_native(p, find_target("aarch64-linux"), &o, &e) &&
           e.code == 503 && !o.bytes);
+  release(p);
+}
+/* Mappings of 16 KiB to 256 KiB, 16 bytes of them for the buffer to begin with,
+   come again without the system, with every byte
+   0, and larger ones and what is above the limit of each class go back. */
+static void reused(void) {
+  static const struct {
+    unsigned bytes, rounds, maps;
+  } with[] = {{16368, 40, 2}, {20000, 40, 2}, {262128, 40, 2}, {262129, 5, 6},
+              {1, 40, 1},     {65537, 40, 2}, {16369, 40, 2}};
+  for (unsigned k = 0; k < sizeof with / sizeof *with; k++) {
+    char source[256], want[32];
+    snprintf(source, sizeof source,
+             "fn main()->u64{let mut t=0 let mut i=0 while i<%u{let mut "
+             "a=own(u8,%u) t=t+cast(u64,a[0])+cast(u64,a[%u]) a[0]=9 a[%u]=7 "
+             "i=i+1} t+1}",
+             with[k].rounds, with[k].bytes, with[k].bytes - 1,
+             with[k].bytes - 1);
+    Program *p = made(source);
+    Error e;
+    Object o;
+    REQUIRE(emit_native(p, find_target("aarch64-macos"), &o, &e));
+    run = (ArmRun){0};
+    if (!arm64_run(&o, &run))
+      fprintf(stderr, "%s\n", run.wrong);
+    snprintf(want, sizeof want, "1\n");
+    says(want);
+    if (run.maps != with[k].maps)
+      fprintf(stderr, "%u bytes: %u mappings\n", with[k].bytes, run.maps);
+    REQUIRE(run.maps == with[k].maps && run.unmaps == run.maps);
+    for (unsigned fail = 1; fail <= with[k].maps; fail++) {
+      run = (ArmRun){.fail_map = fail};
+      REQUIRE(arm64_run(&o, &run) && !strncmp(run.output[0], "E406 ", 5));
+    }
+    free_object(&o);
+    release(p);
+  }
+}
+/* A library, called as C on this system does it: narrow integers with noise
+   above them, arguments that lie on the stack by their own size, slices, a
+   result behind an address, and traps. The memory lent has noise around what
+   each call may reach, and nothing beyond may be touched. */
+static void called(void) {
+  static const char text[] =
+      "pub fn wide(a:u8[],b:i16[],c:u8[],d:i8,e:bool,f:u16,g:i32,h:u64)->i64{"
+      "let mut t=cast(i64,len(a)+len(b)*2+len(c)*3) if e{t=t+1000} "
+      "t+cast(i64,a[0])+cast(i64,b[1])+cast(i64,d)*13+cast(i64,f)*17+"
+      "cast(i64,g)*19+cast(i64,h)*23}"
+      "pub fn find(a:u8[],b:u8,from:u64)->u64{let mut i=from while i<len(a){"
+      "if a[i]==b{return i} i=i+1} len(a)}"
+      "pub fn fill(a:mut u8[],v:u8)->bool{let mut i=0 while i<len(a){a[i]=v "
+      "i=i+1} true}"
+      "pub fn owns(n:u64)->u32{let mut a=own(u8,n) a[n-1]=5 "
+      "cast(u32,a[n-1])+cast(u32,len(a))}"
+      "fn main()->u64{1}";
+  now = text;
+  Error e;
+  Object o;
+  const Source s = {"root", (const unsigned char *)text, strlen(text)};
+  Program *p = made(text);
+  if (!emit_library(p, find_target("aarch64-macos"), &s, &o, &e))
+    fprintf(stderr, "E%u %u: %s\n", e.code, e.at.start, e.message);
+  REQUIRE(o.bytes);
+  enum { NOISE = 0xc3, AT = 64 };
+#define FRESH() memset(arm64_lent, NOISE, sizeof arm64_lent)
+#define RESULT (ARM64_LENT_AT + 8)
+#define DONE()                                                                 \
+  do {                                                                         \
+    if (!arm64_run(&o, &run))                                                  \
+      fprintf(stderr, "%s\n", run.wrong);                                      \
+    REQUIRE(!run.wrong);                                                       \
+  } while (0)
+  const uint64_t high = UINT64_C(0xa5a5a5a500000000);
+  FRESH();
+  memcpy(arm64_lent + AT, (const unsigned char[]){9, 0, 0xfe, 0xff}, 4);
+  run = (ArmRun){.entry = "_ery_wide",
+                 .given = {ARM64_LENT_AT + AT, 3, ARM64_LENT_AT + AT, 2, 0, 0,
+                           high | 0x55555500 | 0x80, high | 0xffffff00 | 1}};
+  /* f at 0, g at 4, h at 8 and the address for the result at 16, with noise
+     in what is between them. */
+  memset(run.stack, 0x5a, sizeof run.stack);
+  memcpy(run.stack, (const unsigned char[]){0x39, 0xf0}, 2);
+  memcpy(run.stack + 4, (const unsigned char[]){0xfd, 0xff, 0xff, 0xff}, 4);
+  memcpy(run.stack + 8, (const unsigned char[]){9, 0, 0, 0, 0, 0, 0, 0}, 8);
+  for (unsigned k = 0; k < 8; k++)
+    run.stack[16 + k] = (unsigned char)(RESULT >> 8 * k);
+  DONE();
+  const int64_t want =
+      3 + 2 * 2 + 1000 + 9 - 2 - 128 * 13 + 0xf039 * 17 - 3 * 19 + 9 * 23;
+  REQUIRE(!run.answer[0] && !run.answer[1] &&
+          (int64_t)((uint64_t)get(arm64_lent + 8) |
+                    (uint64_t)get(arm64_lent + 12) << 32) == want);
+  REQUIRE(arm64_lent[7] == NOISE && arm64_lent[16] == NOISE);
+  FRESH();
+  arm64_lent[AT + 20] = 'x';
+  run = (ArmRun){.entry = "_ery_find",
+                 .given = {ARM64_LENT_AT + AT, 30, 'x', 3, RESULT}};
+  DONE();
+  REQUIRE(!run.answer[0] && get(arm64_lent + 8) == 20);
+  /* A length above the limit is refused before the function begins. */
+  run = (ArmRun){.entry = "_ery_find",
+                 .given = {ARM64_LENT_AT + AT, (1 << 20) + 1, 'x', 3, RESULT}};
+  DONE();
+  REQUIRE(run.answer[0] == UINT64_C(410) && !run.answer[1]);
+  FRESH();
+  run = (ArmRun){.entry = "_ery_fill",
+                 .given = {ARM64_LENT_AT + AT, 9, high | 0x1100 | 7, RESULT}};
+  DONE();
+  REQUIRE(!run.answer[0] && arm64_lent[8] == 1 && arm64_lent[9] == NOISE &&
+          arm64_lent[AT - 1] == NOISE && arm64_lent[AT] == 7 &&
+          arm64_lent[AT + 8] == 7 && arm64_lent[AT + 9] == NOISE);
+  FRESH();
+  run = (ArmRun){.entry = "_ery_owns", .given = {40000, RESULT}};
+  DONE();
+  REQUIRE(!run.answer[0] && get(arm64_lent + 8) == 40005 &&
+          arm64_lent[12] == NOISE && run.maps && run.maps == run.unmaps);
+  /* A trap in it, and one of the system, give everything back too. */
+  FRESH();
+  run = (ArmRun){.entry = "_ery_owns", .given = {0, RESULT}};
+  DONE();
+  REQUIRE((uint32_t)run.answer[0] == 401 && get(arm64_lent + 8) == 0xc3c3c3c3 &&
+          run.maps == run.unmaps);
+  for (unsigned k = 1; k <= 2; k++) {
+    run =
+        (ArmRun){.entry = "_ery_owns", .given = {40000, RESULT}, .fail_map = k};
+    DONE();
+    REQUIRE((uint32_t)run.answer[0] == 406 && run.unmaps == k - 1);
+  }
+  free_object(&o);
+  release(p);
+}
+/* The operations on bytes, with every length up to some vectors, from places
+   that no vector is aligned to, held against loops over the same bytes in the
+   same program. */
+static void vectors(void) {
+  static const char text[] =
+      "import std::text fn find(a:u8[],b:u8,from:u64)->u64{let mut i=from "
+      "while i<len(a){if a[i]==b{return i} i=i+1} len(a)}"
+      "fn count(a:u8[],b:u8,from:u64)->u64{let mut i=from let mut n=0 "
+      "while i<len(a){if a[i]==b{n=n+1} i=i+1} n}"
+      "fn same(a:u8[],b:u8[])->bool{if len(a)!=len(b){return false} "
+      "let mut i=0 while i<len(a){if a[i]!=b[i]{return false} i=i+1} true}"
+      "fn main(){let mut s=own(u8,96) let mut c=own(u8,96) let mut i=0 "
+      "while i<96{s[i]=cast(u8,i*7%11) c[i]=s[i] i=i+1} let mut n=0 "
+      "while n<70{let mut at=0 while at<18{let v=s[at..at+n] "
+      "let mut b=0u8 while b<12{let from=cast(u64,b)*5%(n+1) "
+      "if text::find_byte(v,b,from).index!=find(v,b,from){return 1} "
+      "if text::count_byte(v,b,from)!=count(v,b,from){return 2} b=b+3} "
+      "if !text::equals(v,c[at..at+n]){return 3} "
+      "if n>0{let k=(n*5+at)%n c[at+k]=99 "
+      "if text::equals(v,c[at..at+n]){return 4} "
+      "if text::starts_with(s[at..],c[at..at+n]){return 5} "
+      "c[at+k]=s[at+k]} "
+      "if !text::starts_with(s[at..at+n+3],c[at..at+n]){return 6} "
+      "if n>1 && text::starts_with(s[at..at+n-1],c[at..at+n]){return 7} "
+      "at=at+1} n=n+1} 9}";
+  Program *p = made(text);
+  Error e;
+  Object o;
+  Observer seen = {0};
+  REQUIRE(emit_observed_mode(p, find_target("aarch64-macos"), MODE_APPLICATION,
+                             &o, &e, &seen) &&
+          !seen.repeated);
+  run = (ArmRun){.most = UINT64_C(1) << 28};
+  if (!arm64_run(&o, &run))
+    fprintf(stderr, "%s\n", run.wrong);
+  if (run.status != 9)
+    fprintf(stderr, "status %d\n", run.status);
+  REQUIRE(!run.wrong && run.status == 9);
+  free_object(&o);
   release(p);
 }
 /* Frames of every size around one, two and three pages, with each number of
@@ -537,7 +747,10 @@ int main(void) {
   claims_of("fn f(c:bool)->u64{if c{return 1} 2} fn main()->u64{f(true)}",
             turned, NULL, false);
   streams();
-  absent();
+  hosted();
+  reused();
+  vectors();
+  called();
   printf("arm64: %u programs, %lu changes, %lu refused, %lu of the others do "
          "the same\n",
          (unsigned)PROGRAMS, changed, refused, same);

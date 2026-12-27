@@ -143,7 +143,7 @@ typedef struct {
 static Ran run(const char *text, Desk *d) {
   Program *p = build(text);
   const Net net = desk_net(d);
-  const Grants grants = {NULL, NULL, NULL, 0, &net};
+  const Grants grants = {NULL, NULL, NULL, 0, &net, NULL};
   Ran r = {0};
   r.ok = evaluate_granted(p, &grants, &r.value, &r.error);
   release(p);
@@ -653,8 +653,8 @@ static void permission(void) {
     REQUIRE(!cases[k].net || e.code == 17);
     REQUIRE(evaluate_with(p, &streams, &v, &e) == !cases[k].net);
     REQUIRE(!cases[k].net || e.code == 17);
-    const Grants less = {&streams, &files, NULL, 0, NULL},
-                 more = {NULL, NULL, NULL, 0, &net};
+    const Grants less = {&streams, &files, NULL, 0, NULL, NULL},
+                 more = {NULL, NULL, NULL, 0, &net, NULL};
     REQUIRE(evaluate_granted(p, &less, &v, &e) == !cases[k].net);
     REQUIRE(!cases[k].net || e.code == 17);
     REQUIRE(!d.calls && !d.time);
@@ -670,7 +670,7 @@ static void permission(void) {
   Error e;
   for (unsigned set = 0; set < 4; set++) {
     const Grants grants = {NULL, set & 1 ? &files : NULL, NULL, 0,
-                           set & 2 ? &net : NULL};
+                           set & 2 ? &net : NULL, NULL};
     REQUIRE(evaluate_granted(p, &grants, &v, &e) == (set == 3));
     REQUIRE(set == 3 || e.code == (set & 1 ? 17 : 16));
   }
@@ -683,7 +683,7 @@ static uint64_t least_fuel(const char *text) {
   for (;; least++) {
     Desk d = {.listed = 2, .say = {{NET_OK, 0}, {NET_CLOSED, 0}}};
     const Net net = desk_net(&d);
-    const Grants grants = {NULL, NULL, NULL, 0, &net};
+    const Grants grants = {NULL, NULL, NULL, 0, &net, NULL};
     Run limited = {.fuel = least, .grants = &grants};
     uint64_t v;
     Error e;

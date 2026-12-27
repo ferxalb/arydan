@@ -82,7 +82,8 @@ static bool allocating(const IR *p) {
   for (unsigned k = 0; k < p->count; k++) {
     unsigned op = p->ins[k].op;
     if (op == REGION_ENTER || op == REGION_EXIT || op == ALLOC || op == NEW ||
-        op == DROP || op == REPLACE || is_access(op) || is_net(op))
+        op == DROP || op == REPLACE || is_access(op) || is_net(op) ||
+        is_netx(op))
       return true;
   }
   return false;

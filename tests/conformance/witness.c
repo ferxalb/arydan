@@ -148,7 +148,8 @@ static void compare(const Setting *s, unsigned k, uint32_t at,
       files[m] = access_files(&moved[m]);
       wired[m] = (Wire){.s = &moved[m]};
       nets[m] = wire_net(&wired[m]);
-      grants[m] = (Grants){&streams[m], &files[m], words, round % 5, &nets[m]};
+      grants[m] =
+          (Grants){&streams[m], &files[m], words, round % 5, &nets[m], NULL};
     }
     run_host = &streams[0];
     run_grants = &grants[0];

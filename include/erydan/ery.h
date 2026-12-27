@@ -41,9 +41,10 @@ enum {
   /* What a program may be given from outside. */
   ARGUMENT_BYTES = 65536, /* one argument, without its end */
   FILE_NAME_BYTES = 255,  /* one component of a path */
-  SOCKETS = 64,           /* connections and listeners at once */
+  SOCKETS = 64,           /* connections and listeners at once (std::net) */
+  NETX_SOCKETS = 4096,    /* scalable socket table (std::netx) */
   SOCKET_BYTES = 1024,    /* the most of a buffer that can hold sockets */
-  STANDARD_MODULES = 6    /* of the standard library */
+  STANDARD_MODULES = 9    /* of the standard library */
 };
 typedef struct {
   unsigned start, end;
@@ -238,6 +239,30 @@ typedef struct {
   NetAnswer (*wait)(void *context, NetAsk *, unsigned n, uint64_t deadline);
   NetAnswer (*close)(void *context, unsigned place);
 } Net;
+/* Scalable dual-stack IPv4/IPv6 sockets, DNS, persistent kqueue/epoll,
+   graceful shutdown, cancellation and platform TLS (std::netx). All operations
+   return (NetOutcome << OUTCOME_SHIFT) | value without exposing descriptors or
+   host error numbers. */
+typedef struct {
+  void *context;
+  NetAnswer (*bind)(void *context, const unsigned char *host, size_t n,
+                    uint64_t port, uint64_t flags);
+  NetAnswer (*connect)(void *context, const unsigned char *host, size_t n,
+                       uint64_t port, uint64_t flags);
+  NetAnswer (*accept)(void *context, uint64_t listener, uint64_t flags);
+  NetAnswer (*recv)(void *context, uint64_t handle, unsigned char *, size_t n);
+  NetAnswer (*send)(void *context, uint64_t handle, const unsigned char *,
+                    size_t n);
+  NetAnswer (*wait)(void *context, uint64_t deadline, unsigned char *events,
+                    size_t n);
+  NetAnswer (*ctl)(void *context, uint64_t cmd, uint64_t handle, uint64_t arg);
+  NetAnswer (*tls_config)(void *context, uint64_t mode,
+                          const unsigned char *data, size_t dn,
+                          const unsigned char *pass, size_t pn);
+  NetAnswer (*resolve)(void *context, const unsigned char *host, size_t n,
+                       unsigned char *out, size_t out_n);
+  void (*cleanup)(void *context);
+} Netx;
 /* All that a run may use. What is NULL is not permitted. The arguments go
    without the name of the program, and there may be none. */
 typedef struct {
@@ -246,6 +271,7 @@ typedef struct {
   const Argument *arguments;
   unsigned count;
   const Net *net;
+  const Netx *netx;
 } Grants;
 typedef enum {
   EFFECT_ARGUMENTS,
@@ -260,8 +286,10 @@ typedef enum {
    can reach one. */
 bool uses_effect(const Program *, Effect);
 bool reaches_effect(const Program *, Effect);
-/* Whether it has any operation on sockets or the clock: std::net has all. */
+/* Whether it has any operation on sockets or the clock: std::net/netx. */
 bool uses_network(const Program *);
+/* Whether it uses std::netx (scalable sockets, DNS, IPv6, TLS). */
+bool uses_netx(const Program *);
 /* Runs a program. One that uses anything of the host is refused before it
    starts, as nothing here permits that. */
 bool evaluate(const Program *, uint64_t *, Error *);

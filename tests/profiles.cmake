@@ -6,9 +6,12 @@
 # that is lost or renamed is missed.
 #
 # Profiles, as CTest labels. FULL is every suite, so it takes no label.
+#   local host-relevant suites for local development (Release, 1 suite at a time;
+#         excludes arm64, Linux-only, cross-target, campaigns and large generators)
 #   fast  quick checks while working: ctest -L '^fast$'
 #   pr    what a pull request has to pass: ctest -L '^pr$'
-# `fast` is part of `pr`. tooling/exhaustive.cmake goes beyond FULL.
+# `fast` is part of `pr`. `local` does not change CI profiles or coverage.
+# tooling/exhaustive.cmake goes beyond FULL.
 #
 # Each line is name, tier, cost, need. The tier is fast, pr or full. The cost is
 # roughly the seconds of a Release run, by which CTest starts long suites first.
@@ -45,6 +48,7 @@ set(suites
   forged_network:fast:1:all
   network:fast:1:all
   http:fast:5:all
+  backend_core:fast:2:all
   sockets:pr:6:all
   sockets_1:pr:6:all
   reach:fast:1:all
@@ -134,6 +138,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
 endif()
 
+# Host-relevant local development profile (excludes arm64, Linux-only suites,
+# cross-target checks, exhaustive campaigns and large generated workloads).
+set(local_suites
+  core protocol control memory resource compose hostile separate
+  native_code reciprocal facts bulk image macho darwin macho_programs
+  spared inline forged forged_memory forged_streams streams forged_access
+  access forged_network network http backend_core reach heap library abi
+  guard infer context whole types modules flow driver native modules_native
+  direct streams_programs access_programs network_programs ready
+  library_programs tools x64_selection x64_native streams_probe)
+
 get_property(registered DIRECTORY PROPERTY TESTS)
 set(expected "")
 foreach(suite IN LISTS suites)
@@ -162,6 +177,9 @@ foreach(suite IN LISTS suites)
     set(labels fast pr)
   elseif(tier STREQUAL "pr")
     set(labels pr)
+  endif()
+  if(name IN_LIST local_suites)
+    list(APPEND labels local)
   endif()
   # A directory of its own, so that suites can run at the same time. One build
   # tree still takes one ctest at a time.

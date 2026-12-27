@@ -18,6 +18,7 @@ typedef struct {
   const char *unwind;   /* what a trap releases first */
   bool handles;         /* a struct has a buffer in it */
   bool network;         /* a buffer can have a socket */
+  bool netx;            /* scalable sockets, DNS, IPv6, TLS */
   unsigned module;      /* of the function being written */
   unsigned modules;
   Mode mode;
@@ -73,4 +74,9 @@ void network_operation(const Unit *, const Inst *, unsigned j);
 /* ready.c */
 void queue_choice(FILE *);
 void queue_functions(FILE *);
+/* netx.c and netx_tls.c */
+void netx_headers(FILE *);
+void netx_tls_runtime(FILE *);
+void netx_functions(FILE *);
+void netx_operation(const Unit *, const Inst *, unsigned j);
 #endif

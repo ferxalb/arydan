@@ -89,7 +89,8 @@ static bool read_links(Frontend *f, Links *links, unsigned *count,
       f->err->source = i;
       return false;
     }
-    if (!join_library(f, l, count, wanted))
+    if ((i < f->given || wanted[i - f->given]) &&
+        !join_library(f, l, count, wanted))
       return false;
   }
   const unsigned n = *count;

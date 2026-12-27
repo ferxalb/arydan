@@ -143,6 +143,8 @@ bool host_transfer(Machine *, const Inst *, unsigned at);
 bool host_access(Machine *, const Inst *, unsigned at);
 /* network.c */
 bool host_network(Machine *, const Inst *, unsigned at);
+/* netx.c */
+bool host_netx(Machine *, const Inst *, unsigned at);
 /* owning.c */
 bool owning(Machine *, const Inst *, unsigned at);
 bool carry(Machine *, unsigned to, unsigned from, unsigned type, Span);

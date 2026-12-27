@@ -130,8 +130,32 @@ bool native(const Program *p, Mode mode, const char *out, char *level) {
     if (fclose(f))
       ok = false;
     /* These are the flags the build record reports. */
-    char *args[] = {HOST_CC, "-std=c17", level, "unit.c",
-                    "-o",    "program",  NULL};
+    bool with_netx = uses_netx(p);
+    char *args[16];
+    int na = 0;
+    args[na++] = HOST_CC;
+    args[na++] = "-std=c17";
+    args[na++] = level;
+    args[na++] = "unit.c";
+#if defined(__APPLE__)
+    if (with_netx) {
+      args[na++] = "-framework";
+      args[na++] = "Security";
+      args[na++] = "-framework";
+      args[na++] = "CoreFoundation";
+    }
+#elif defined(HOST_TLS_OPENSSL)
+    if (with_netx) {
+      args[na++] = "-DERY_USE_OPENSSL";
+      args[na++] = "-lssl";
+      args[na++] = "-lcrypto";
+    }
+#else
+    (void)with_netx;
+#endif
+    args[na++] = "-o";
+    args[na++] = "program";
+    args[na] = NULL;
     ok = ok && tool(s.dir, args) && link(s.program, out) == 0;
   }
   scratch_close(&s);

@@ -148,6 +148,38 @@ static bool network(const IR *p, const Function *f, unsigned at,
     return i->op == NET_CLOSE && i->n == 1 && bytes(p, f, at, i->arg[0], true);
   }
 }
+/* Scalable network/DNS/TLS operations (EryIR 13). */
+static bool netx_rule(const IR *p, const Function *f, unsigned at,
+                      const Inst *i) {
+  if (i->type != U64 || i->elem || i->target)
+    return false;
+  switch (i->op) {
+  case NETX_BIND:
+  case NETX_CONNECT:
+    return i->n == 3 && bytes(p, f, at, i->arg[0], false) &&
+           reg(p, f, i->arg[1], U64) && reg(p, f, i->arg[2], U64);
+  case NETX_ACCEPT:
+    return i->n == 2 && reg(p, f, i->arg[0], U64) && reg(p, f, i->arg[1], U64);
+  case NETX_RECV:
+  case NETX_WAIT:
+    return i->n == 2 && reg(p, f, i->arg[0], U64) &&
+           bytes(p, f, at, i->arg[1], true);
+  case NETX_SEND:
+    return i->n == 2 && reg(p, f, i->arg[0], U64) &&
+           bytes(p, f, at, i->arg[1], false);
+  case NETX_CTL:
+    return i->n == 3 && reg(p, f, i->arg[0], U64) &&
+           reg(p, f, i->arg[1], U64) && reg(p, f, i->arg[2], U64);
+  case NETX_TLS_CONFIG:
+    return i->n == 3 && reg(p, f, i->arg[0], U64) &&
+           bytes(p, f, at, i->arg[1], false) &&
+           bytes(p, f, at, i->arg[2], false);
+  default:
+    return i->op == NETX_RESOLVE && i->n == 2 && i->arg[0] != i->arg[1] &&
+           bytes(p, f, at, i->arg[0], false) &&
+           bytes(p, f, at, i->arg[1], true);
+  }
+}
 /* The one operation that moves many bytes at once, and always all of them or
    none. No byte that it reads is one that it writes, since two parameters are
    apart. */
@@ -228,6 +260,16 @@ static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
     return network(p, f, at, i);
   case PUT_BYTES:
     return moved(p, f, at, i);
+  case NETX_BIND:
+  case NETX_CONNECT:
+  case NETX_ACCEPT:
+  case NETX_RECV:
+  case NETX_SEND:
+  case NETX_WAIT:
+  case NETX_CTL:
+  case NETX_TLS_CONFIG:
+  case NETX_RESOLVE:
+    return netx_rule(p, f, at, i);
   default:
     return false;
   }

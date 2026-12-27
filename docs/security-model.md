@@ -56,6 +56,10 @@ A program with `--allow-net` can listen, connect, transfer and wait over TCP and
 * **There is no encryption.** Who is on the way reads and changes everything. server.ery listens on 127.0.0.1 alone.
 * The clock is that of the machine, and a program can measure with it.
 
+## Scalable sockets and TLS (`std::netx`)
+
+`std::netx` enforces the same `--app --allow-net` capability (`E017`) and exposes no OS file descriptors, pointers, or host error numbers. Handles are 32-bit generational tokens indexing a bounded runtime table (at most `NETX_SOCKETS = 4,096`). TLS certificate/key material is passed as in-memory bytes (read via `std::fs` under `--allow-files` when stored on disk), never by path inside the network layer. Client TLS defaults to strict peer certificate and hostname verification (`kTLSProtocol12` minimum, `kSSLSessionOptionBreakOnServerAuth` + `SecTrustEvaluateWithError` with `SecPolicyCreateSSL` on macOS; `SSL_VERIFY_PEER` + `SSL_set1_host` when built with OpenSSL on Linux). Disabling verification requires an explicit `flag_insecure()` flag. All sockets and TLS contexts are closed on shutdown, trap exit, or interpreter cleanup. `std::netx` is supported only in the interpreter and C backend (native backends refuse it with `E504`).
+
 ## Libraries
 
 A [library](language/library.md) runs in the process of somebody else, with all its rights. What the witness shows holds for it as for a program: it reaches no memory but through the addresses that it was given and those of its own mappings and frames, within the bounds it was told. **It believes the caller**, who can pass a wrong pointer, a length that is too large but under the limit, slices that overlap, or a small stack. C has no way to say these and the entry none to check them.

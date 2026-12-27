@@ -350,7 +350,8 @@ static void many(unsigned n, const char *library, unsigned want) {
 static void library_limit(void) {
   static const char all[] =
       "import std::text import std::io import std::fs import std::args "
-      "import std::net import std::http ";
+      "import std::net import std::http import std::json import std::netx "
+      "import std::web ";
   many(MODULES - 1, "import std::text ", 0);
   many(MODULES, "import std::text ", 2);
   many(MODULES - STANDARD_MODULES + 1, all, 2);

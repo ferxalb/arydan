@@ -32,6 +32,7 @@ enum {
   TK_SHR,
   TK_PATH,  /* :: */
   TK_BYTES, /* b"..." */
+  TK_CHAR,  /* 'a', '\n', '\xHH' */
   TK_BAD,
   SYMS = 2048,
   INDEXED = 2 * SYMS, /* a power of two, so the index is at most half full */

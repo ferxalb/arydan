@@ -1,0 +1,659 @@
+import std::args
+import std::fs
+import std::http
+import std::io
+import std::json
+import std::netx
+import std::text
+import std::web
+
+fn user_cap() { 64 }
+fn name_cap() { 64 }
+fn email_cap() { 96 }
+fn user_stride() { 168 }
+
+fn max_body() { 4096 }
+fn patience_ns() { 5000000000 }
+fn drain_ns() { 250000000 }
+
+fn f_handle() { 0 }
+fn f_phase() { 1 }
+fn f_have() { 2 }
+fn f_olen() { 3 }
+fn f_osent() { 4 }
+fn f_until() { 5 }
+fn f_skip() { 6 }
+fn f_ending() { 7 }
+fn f_watch() { 8 }
+fn f_p0() { 9 }
+fn f_p1() { 10 }
+fn f_p2() { 11 }
+fn f_p3() { 12 }
+fn f_p4() { 13 }
+fn f_p5() { 14 }
+fn f_p6() { 15 }
+fn slot_words() { 16 }
+
+fn bool_u64(b: bool) {
+    if b { return 1 }
+    0
+}
+
+fn save_parser(s: mut u64[], p: http::StreamParser) {
+    s[f_p0()] = cast(u64, p.stage)
+        | (cast(u64, cast(u8, p.method)) << 8)
+        | (cast(u64, p.minor) << 16)
+        | (cast(u64, cast(u8, p.status)) << 24)
+        | (bool_u64(p.close) << 32)
+        | (bool_u64(p.keep) << 33)
+        | (bool_u64(p.valid) << 34)
+        | (bool_u64(p.chunked) << 35)
+    s[f_p1()] = cast(u64, p.cursor) | (cast(u64, p.mark) << 32)
+    s[f_p2()] = cast(u64, p.name_start) | (cast(u64, p.name_end) << 32)
+    s[f_p3()] = cast(u64, p.line_end) | (cast(u64, p.count) << 32) | (cast(u64, p.hosts) << 48)
+    s[f_p4()] = cast(u64, p.lengths) | (cast(u64, p.codings) << 16) | (cast(u64, p.target) << 32)
+    s[f_p5()] = cast(u64, p.target_end) | (cast(u64, p.head) << 32)
+    s[f_p6()] = p.body
+}
+
+fn load_parser(s: u64[]) {
+    let w0 = s[f_p0()]
+    let w1 = s[f_p1()]
+    let w2 = s[f_p2()]
+    let w3 = s[f_p3()]
+    let w4 = s[f_p4()]
+    let w5 = s[f_p5()]
+    http::StreamParser {
+        stage: cast(u8, w0 & 0xff),
+        method: cast(http::Method, cast(u8, (w0 >> 8) & 0xff)),
+        minor: cast(u8, (w0 >> 16) & 0xff),
+        status: cast(http::Status, cast(u8, (w0 >> 24) & 0xff)),
+        close: ((w0 >> 32) & 1) != 0,
+        keep: ((w0 >> 33) & 1) != 0,
+        valid: ((w0 >> 34) & 1) != 0,
+        chunked: ((w0 >> 35) & 1) != 0,
+        cursor: cast(u32, w1 & 0xffffffff),
+        mark: cast(u32, w1 >> 32),
+        name_start: cast(u32, w2 & 0xffffffff),
+        name_end: cast(u32, w2 >> 32),
+        line_end: cast(u32, w3 & 0xffffffff),
+        count: cast(u16, (w3 >> 32) & 0xffff),
+        hosts: cast(u16, w3 >> 48),
+        lengths: cast(u16, w4 & 0xffff),
+        codings: cast(u16, (w4 >> 16) & 0xffff),
+        target: cast(u32, w4 >> 32),
+        target_end: cast(u32, w5 & 0xffffffff),
+        head: cast(u32, w5 >> 32),
+        body: s[f_p6()]
+    }
+}
+
+fn reset_parser(s: mut u64[]) {
+    save_parser(s, http::parser_new())
+}
+
+fn shift(buf: mut u8[], from: u64, to: u64) {
+    if from >= to { return 0 }
+    let mut i = 0
+    while from + i < to {
+        buf[i] = buf[from + i]
+        i = i + 1
+    }
+    i
+}
+
+fn write_u64_le(dst: mut u8[], at: u64, v: u64) {
+    dst[at] = cast(u8, v & 0xff)
+    dst[at + 1] = cast(u8, (v >> 8) & 0xff)
+    dst[at + 2] = cast(u8, (v >> 16) & 0xff)
+    dst[at + 3] = cast(u8, (v >> 24) & 0xff)
+    dst[at + 4] = cast(u8, (v >> 32) & 0xff)
+    dst[at + 5] = cast(u8, (v >> 40) & 0xff)
+    dst[at + 6] = cast(u8, (v >> 48) & 0xff)
+    dst[at + 7] = cast(u8, (v >> 56) & 0xff)
+}
+
+fn read_u64_le(src: u8[], at: u64) {
+    cast(u64, src[at])
+        | (cast(u64, src[at + 1]) << 8)
+        | (cast(u64, src[at + 2]) << 16)
+        | (cast(u64, src[at + 3]) << 24)
+        | (cast(u64, src[at + 4]) << 32)
+        | (cast(u64, src[at + 5]) << 40)
+        | (cast(u64, src[at + 6]) << 48)
+        | (cast(u64, src[at + 7]) << 56)
+}
+
+fn write_user_json(out: mut u8[], w0: json::Writer, rec: u8[]) {
+    let id = read_u64_le(rec, 0)
+    let nl = cast(u64, rec[8])
+    let el = cast(u64, rec[9])
+    let mut w = json::begin_obj(out, w0)
+    w = json::field_u64(out, w, b"id", id)
+    w = json::field_string(out, w, b"name", rec[12..12 + nl])
+    w = json::field_string(out, w, b"email", rec[12 + name_cap()..12 + name_cap() + el])
+    json::end_obj(out, w)
+}
+
+fn list_users(users: u8[], ucount: u64, body: mut u8[]) {
+    let mut w = json::writer_new()
+    w = json::begin_obj(body, w)
+    w = json::write_key(body, w, b"users")
+    w = json::begin_arr(body, w)
+    let mut i = 0
+    while i < ucount && w.ok {
+        let off = i * user_stride()
+        w = write_user_json(body, w, users[off..off + user_stride()])
+        i = i + 1
+    }
+    w = json::end_arr(body, w)
+    w = json::end_obj(body, w)
+    w
+}
+
+fn email_ok(email: u8[]) {
+    let at = text::find_byte(email, '@', 0)
+    if !at.ok || at.index == 0 || at.index + 3 >= len(email) { return false }
+    let dot = text::find_byte(email, '.', at.index + 2)
+    dot.ok && dot.index + 1 < len(email)
+}
+
+fn duplicate_email(users: u8[], ucount: u64, email: u8[]) {
+    let mut i = 0
+    while i < ucount {
+        let off = i * user_stride()
+        let el = cast(u64, users[off + 9])
+        if text::equals_ascii_ci(users[off + 12 + name_cap()..off + 12 + name_cap() + el], email) {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+fn parse_and_store_user(users: mut u8[], ucount: u64, next_id: u64, raw: u8[], out: mut u8[], ctx: web::Context) {
+    let o = json::begin_object(raw, 0)
+    if o.status != json::Status::Ok { return web::send_error(out, ctx, 400, b"invalid json object") }
+    let mut name_buf = array(u8, 64)
+    let mut email_buf = array(u8, 96)
+    let mut nlen = 0
+    let mut elen = 0
+    let mut has_name = false
+    let mut has_email = false
+    let mut at = o.next
+    let mut first = true
+    while true {
+        let f = json::next_field(raw, at, first, 0)
+        first = false
+        if f.status == json::Status::Done {
+            if json::skip_ws(raw, f.next) != len(raw) {
+                return web::send_error(out, ctx, 400, b"trailing json")
+            }
+            if !has_name || !has_email {
+                return web::send_error(out, ctx, 422, b"name and email required")
+            }
+            if nlen == 0 {
+                return web::send_error(out, ctx, 422, b"name must not be empty")
+            }
+            if !email_ok(email_buf[..elen]) {
+                return web::send_error(out, ctx, 422, b"invalid email")
+            }
+            if duplicate_email(users, ucount, email_buf[..elen]) {
+                return web::send_error(out, ctx, 409, b"email already exists")
+            }
+            if ucount >= user_cap() {
+                return web::send_error(out, ctx, 503, b"user store full")
+            }
+            let off = ucount * user_stride()
+            write_u64_le(users, off, next_id)
+            users[off + 8] = cast(u8, nlen)
+            users[off + 9] = cast(u8, elen)
+            let ok1 = text::put(users, off + 12, name_buf[..nlen])
+            let ok2 = text::put(users, off + 12 + name_cap(), email_buf[..elen])
+            let mut body = array(u8, 384)
+            let w = write_user_json(body, json::writer_new(), users[off..off + user_stride()])
+            if !ok1 || !ok2 || !w.ok {
+                return web::send_error(out, ctx, 500, b"internal error")
+            }
+            return web::send_json(out, ctx, 201, body[..w.at])
+        }
+        if f.status != json::Status::Ok {
+            return web::send_error(out, ctx, 400, b"malformed json")
+        }
+        if json::key_equals(raw, f, b"name") {
+            if f.kind != json::Kind::String { return web::send_error(out, ctx, 422, b"name must be string") }
+            let ds = json::decode_string(raw, f.val_start, f.val_end, name_buf)
+            if ds.status != json::Status::Ok { return web::send_error(out, ctx, 422, b"invalid name") }
+            nlen = ds.count
+            has_name = true
+        } else if json::key_equals(raw, f, b"email") {
+            if f.kind != json::Kind::String { return web::send_error(out, ctx, 422, b"email must be string") }
+            let ds = json::decode_string(raw, f.val_start, f.val_end, email_buf)
+            if ds.status != json::Status::Ok { return web::send_error(out, ctx, 422, b"invalid email") }
+            elen = ds.count
+            has_email = true
+        } else {
+            return web::send_error(out, ctx, 422, b"unknown field")
+        }
+        at = f.next
+    }
+    web::send_error(out, ctx, 400, b"malformed json")
+}
+
+fn find_user_by_id(users: u8[], ucount: u64, want_id: u64) {
+    let mut i = 0
+    while i < ucount {
+        let off = i * user_stride()
+        if read_u64_le(users, off) == want_id { return i }
+        i = i + 1
+    }
+    ucount
+}
+
+fn route_request(ctx: web::Context, input: u8[], out: mut u8[], users: mut u8[], counters: mut u64[], json_buf: mut u8[]) {
+    if web::path_is(ctx, input, b"/health") {
+        if ctx.req.method != http::Method::Get && !ctx.head {
+            return web::send_allow(out, ctx, b"GET, HEAD")
+        }
+        return web::send_json(out, ctx, 200, b"{\"status\":\"ok\"}")
+    }
+    if web::path_is(ctx, input, b"/users") {
+        if ctx.req.method == http::Method::Get || ctx.head {
+            let w = list_users(users, counters[0], json_buf)
+            if !w.ok { return web::send_error(out, ctx, 500, b"response too large") }
+            return web::send_json(out, ctx, 200, json_buf[..w.at])
+        }
+        if ctx.req.method == http::Method::Post {
+            if !web::is_json_content(ctx, input) {
+                return web::send_error(out, ctx, 415, b"expected application/json")
+            }
+            let r = parse_and_store_user(users, counters[0], counters[1], input[ctx.body_start..ctx.body_end], out, ctx)
+            let ok_code = text::starts_with(out[..r.count], b"HTTP/1.1 201")
+            if r.status == http::Status::Ok && ok_code {
+                counters[0] = counters[0] + 1
+                counters[1] = counters[1] + 1
+            }
+            return r
+        }
+        return web::send_allow(out, ctx, b"GET, HEAD, POST")
+    }
+    if web::path_is(ctx, input, b"/users/:id") {
+        if ctx.req.method != http::Method::Get && !ctx.head {
+            return web::send_allow(out, ctx, b"GET, HEAD")
+        }
+        let id_sp = web::param(ctx, input, b"/users/:id", 0)
+        let id_num = text::parse_u64(input[id_sp.start..id_sp.end])
+        if id_num.status != text::Status::Ok {
+            return web::send_error(out, ctx, 400, b"invalid user id")
+        }
+        let idx = find_user_by_id(users, counters[0], id_num.value)
+        if idx >= counters[0] {
+            return web::send_error(out, ctx, 404, b"user not found")
+        }
+        let off = idx * user_stride()
+        let mut body = array(u8, 384)
+        let w = write_user_json(body, json::writer_new(), users[off..off + user_stride()])
+        if !w.ok { return web::send_error(out, ctx, 500, b"internal error") }
+        return web::send_json(out, ctx, 200, body[..w.at])
+    }
+    web::send_error(out, ctx, 404, b"not found")
+}
+
+fn sync_watch(s: mut u64[], want: u64) {
+    if s[f_watch()] != want {
+        let ignored = netx::watch(s[f_handle()], want)
+        s[f_watch()] = want
+    }
+}
+
+fn flush_out(s: mut u64[], out: u8[]) {
+    while s[f_osent()] < s[f_olen()] {
+        let part = netx::send(s[f_handle()], out[s[f_osent()]..s[f_olen()]])
+        if part.status == netx::Status::Again {
+            let mut dir = part.count & 3
+            if dir == 0 { dir = netx::watch_write() }
+            sync_watch(s, dir)
+            return 1
+        }
+        if part.status != netx::Status::Ok || part.count == 0 { return 2 }
+        s[f_osent()] = s[f_osent()] + part.count
+    }
+    s[f_osent()] = 0
+    s[f_olen()] = 0
+    0
+}
+
+fn refuse_conn(s: mut u64[], out: mut u8[], st: http::Status) {
+    let made = web::send_parse_error(out, st)
+    s[f_olen()] = made.count
+    s[f_osent()] = 0
+    s[f_ending()] = 2
+}
+
+fn process_conn(s: mut u64[], input: mut u8[], out: mut u8[], users: mut u8[], counters: mut u64[], json_buf: mut u8[], now: u64) {
+    let h = s[f_handle()]
+    let draining = counters[3] != 0
+    if s[f_phase()] == 1 {
+        let hs = netx::tls_handshake(h)
+        if hs.status == netx::Status::Again {
+            let mut dir = hs.count & 3
+            if dir == 0 { dir = netx::watch_read() }
+            sync_watch(s, dir)
+            return true
+        }
+        if hs.status != netx::Status::Ok { return false }
+        s[f_phase()] = 2
+        sync_watch(s, netx::watch_read())
+    }
+    while true {
+        if s[f_olen()] > 0 {
+            let f = flush_out(s, out)
+            if f == 1 { return true }
+            if f == 2 { return false }
+            if s[f_ending()] == 1 || (draining && s[f_ending()] == 0) {
+                if netx::is_tls(h) { let ig = netx::tls_shutdown(h) }
+                let ig2 = netx::shutdown_write(h)
+                return false
+            }
+            if s[f_ending()] == 2 {
+                s[f_phase()] = 3
+                s[f_have()] = 0
+                s[f_until()] = now + drain_ns()
+                sync_watch(s, netx::watch_read())
+                return true
+            }
+        }
+        if s[f_skip()] > 0 {
+            let mut n = s[f_skip()]
+            if n > s[f_have()] { n = s[f_have()] }
+            s[f_skip()] = s[f_skip()] - n
+            s[f_have()] = shift(input, n, s[f_have()])
+            if s[f_skip()] > 0 {
+                sync_watch(s, netx::watch_read())
+                return true
+            }
+        }
+        if s[f_have()] == 0 {
+            if draining { return false }
+            sync_watch(s, netx::watch_read())
+            return true
+        }
+        let p0 = load_parser(s)
+        let p = http::parse_step(p0, input[..s[f_have()]])
+        save_parser(s, p)
+        if p.status == http::Status::Partial {
+            sync_watch(s, netx::watch_read())
+            return true
+        }
+        if p.status != http::Status::Ok {
+            refuse_conn(s, out, p.status)
+        } else {
+            let req = http::parsed_request(p)
+            if req.body > max_body() {
+                let ctx = web::context(req, input[..s[f_have()]], counters[2])
+                counters[2] = counters[2] + 1
+                let made = web::send_error(out, ctx, 413, b"payload too large")
+                s[f_olen()] = made.count
+                s[f_osent()] = 0
+                s[f_ending()] = 2
+                reset_parser(s)
+            } else if s[f_have()] < req.head + req.body {
+                sync_watch(s, netx::watch_read())
+                return true
+            } else {
+                let ctx = web::context(req, input[..req.head + req.body], counters[2])
+                counters[2] = counters[2] + 1
+                let made = route_request(ctx, input[..req.head + req.body], out, users, counters, json_buf)
+                if made.status != http::Status::Ok { return false }
+                s[f_olen()] = made.count
+                s[f_osent()] = 0
+                let consumed = req.head + req.body
+                s[f_have()] = shift(input, consumed, s[f_have()])
+                s[f_until()] = now + patience_ns()
+                reset_parser(s)
+                if req.close || draining { s[f_ending()] = 1 }
+            }
+        }
+    }
+    true
+}
+
+fn on_event(s: mut u64[], input: mut u8[], out: mut u8[], users: mut u8[], counters: mut u64[], json_buf: mut u8[], now: u64) {
+    if s[f_phase()] == 1 {
+        return process_conn(s, input, out, users, counters, json_buf, now)
+    }
+    if s[f_olen()] == 0 {
+        if s[f_have()] >= len(input) { return false }
+        let got = netx::recv(s[f_handle()], input[s[f_have()]..])
+        if got.status == netx::Status::Again {
+            let mut dir = got.count & 3
+            if dir == 0 { dir = netx::watch_read() }
+            sync_watch(s, dir)
+            return true
+        }
+        if got.status != netx::Status::Ok { return false }
+        if s[f_phase()] == 3 {
+            s[f_skip()] = s[f_skip()] + got.count
+            return s[f_skip()] < 1048576
+        }
+        s[f_have()] = s[f_have()] + got.count
+    }
+    process_conn(s, input, out, users, counters, json_buf, now)
+}
+
+fn close_place(s: mut u64[], h2p: mut u64[]) {
+    let h = s[f_handle()]
+    if h != 0 {
+        h2p[h & 0xffff] = 0
+        let ignored = netx::close(h)
+    }
+    s[f_handle()] = 0
+    s[f_phase()] = 0
+    s[f_have()] = 0
+    s[f_olen()] = 0
+    s[f_osent()] = 0
+    s[f_skip()] = 0
+    s[f_ending()] = 0
+    s[f_watch()] = 0
+}
+
+fn announce(host: u8[], port: u64, tls: bool) {
+    let mut digits = array(u8, 20)
+    let d = text::format_u64(port, digits)
+    if tls {
+        let a = io::write_all(b"listening on https://")
+        let b = io::write_all(host)
+        let c = io::write_all(b":")
+        let e = io::write_all(digits[..d.count])
+        let f = io::write_all(b"\n")
+        return a.status == io::Status::Ok && b.status == io::Status::Ok && c.status == io::Status::Ok && e.status == io::Status::Ok && f.status == io::Status::Ok
+    }
+    let a = io::write_all(b"listening on http://")
+    let b = io::write_all(host)
+    let c = io::write_all(b":")
+    let e = io::write_all(digits[..d.count])
+    let f = io::write_all(b"\n")
+    a.status == io::Status::Ok && b.status == io::Status::Ok && c.status == io::Status::Ok && e.status == io::Status::Ok && f.status == io::Status::Ok
+}
+
+fn arg_u64(idx: u64, def: u64) {
+    let mut w = array(u8, 20)
+    let g = args::get(idx, w)
+    if g.status == args::Status::Missing { return text::Number { value: def, status: text::Status::Ok } }
+    if g.status != args::Status::Ok { return text::Number { value: 0, status: text::Status::Invalid } }
+    text::parse_u64(w[..g.count])
+}
+
+fn main() {
+    let port_arg = arg_u64(0, 8080)
+    let places_arg = arg_u64(2, 128)
+    let conns_arg = arg_u64(3, 0xffffffffffffffff)
+    if port_arg.status != text::Status::Ok || port_arg.value > 65535
+        || places_arg.status != text::Status::Ok || places_arg.value == 0 || places_arg.value > 2048
+        || conns_arg.status != text::Status::Ok { return 2 }
+    let places = places_arg.value
+    let mut host = own(u8, 255)
+    let mut hlen = 0
+    let hg = args::get(1, host)
+    if hg.status == args::Status::Ok { hlen = hg.count }
+    else if hg.status == args::Status::Missing {
+        let ok = text::put(host, 0, b"::")
+        hlen = 2
+    } else { return 2 }
+
+    let mut cert_name = own(u8, 255)
+    let cg = args::get(4, cert_name)
+    let mut use_tls = false
+    if cg.status == args::Status::Ok && cg.count > 0 {
+        let mut p12 = own(u8, 65536)
+        let rf = fs::read_file(cert_name[..cg.count], p12)
+        if rf.status != fs::Status::Ok { return 3 }
+        let mut pw = own(u8, 255)
+        let mut pwlen = 0
+        let pg = args::get(5, pw)
+        if pg.status == args::Status::Ok { pwlen = pg.count }
+        let cfg = netx::tls_set_identity(p12[..rf.count], pw[..pwlen])
+        if cfg.status != netx::Status::Ok { return 3 }
+        use_tls = true
+    }
+
+    let sig_ok = netx::enable_signals()
+    let mut flags = 0
+    if use_tls { flags = netx::flag_tls() }
+    let bound = netx::listen(host[..hlen], cast(u16, port_arg.value), flags)
+    if bound.status != netx::Status::Ok { return 3 }
+    let listener = bound.count
+    let actual_port = netx::port(listener)
+    if actual_port.status != netx::Status::Ok { return 3 }
+    if !announce(host[..hlen], actual_port.count, use_tls) { return 1 }
+
+    let mut room = 4096
+    if places > 128 { room = 2048 }
+    if places > 256 { room = 1024 }
+    if places > 512 { room = 512 }
+    if places > 1024 { room = 256 }
+    let mut reply = 1536
+    if places > 256 { reply = 512 }
+    if places > 1024 { reply = 256 }
+
+    let mut state = own(u64, places * slot_words())
+    let mut h2p = own(u64, 4096)
+    let mut free_q = own(u64, places)
+    let mut ftop = places
+    let mut init_i = 0
+    while init_i < places {
+        free_q[init_i] = places - 1 - init_i
+        init_i = init_i + 1
+    }
+    let mut inputs = own(u8, places * room)
+    let mut outs = own(u8, places * reply)
+    let mut users = own(u8, user_cap() * user_stride())
+    let mut json_buf = own(u8, 8192)
+    let mut counters = array(u64, 4)
+    counters[1] = 1
+    counters[2] = 1
+    let mut events = own(u8, 1024)
+
+    let mut accepted = 0
+    let mut open = 0
+    let mut last_sweep = netx::now()
+
+    while (counters[3] == 0 && accepted < conns_arg.value) || open > 0 {
+        let mut now = netx::now()
+        let until = now + 200000000
+        let w = netx::wait(until, events)
+        now = netx::now()
+        if w.status == netx::Status::Ok {
+            let mut ei = 0
+            while ei < w.count {
+                let eh = netx::event_handle(events, ei)
+                let em = netx::event_mask(events, ei)
+                if (em & netx::ev_shutdown()) != 0 || (em & netx::ev_cancel()) != 0 {
+                    counters[3] = 1
+                    let ig = netx::watch(listener, netx::watch_none())
+                } else if eh == listener {
+                    let mut more = true
+                    while more && counters[3] == 0 && open < places && accepted < conns_arg.value && ftop > 0 {
+                        let ac = netx::accept(listener, 0)
+                        if ac.status != netx::Status::Ok {
+                            more = false
+                        } else {
+                            ftop = ftop - 1
+                            let place = free_q[ftop]
+                            let at = place * slot_words()
+                            state[at + f_handle()] = ac.count
+                            state[at + f_have()] = 0
+                            state[at + f_olen()] = 0
+                            state[at + f_osent()] = 0
+                            state[at + f_skip()] = 0
+                            state[at + f_ending()] = 0
+                            state[at + f_until()] = now + patience_ns()
+                            state[at + f_watch()] = netx::watch_read()
+                            reset_parser(state[at..at + slot_words()])
+                            h2p[ac.count & 0xffff] = place + 1
+                            accepted = accepted + 1
+                            open = open + 1
+                            if use_tls {
+                                state[at + f_phase()] = 1
+                                let stays = process_conn(state[at..at + slot_words()],
+                                    inputs[place * room..place * room + room],
+                                    outs[place * reply..place * reply + reply],
+                                    users, counters, json_buf, now)
+                                if !stays {
+                                    close_place(state[at..at + slot_words()], h2p)
+                                    free_q[ftop] = place
+                                    ftop = ftop + 1
+                                    open = open - 1
+                                }
+                            } else {
+                                state[at + f_phase()] = 2
+                            }
+                        }
+                    }
+                    if accepted >= conns_arg.value {
+                        let ig = netx::watch(listener, netx::watch_none())
+                    }
+                } else {
+                    let pv = h2p[eh & 0xffff]
+                    if pv > 0 {
+                        let place = pv - 1
+                        let at = place * slot_words()
+                        if state[at + f_handle()] == eh && state[at + f_phase()] != 0 {
+                            let stays = on_event(state[at..at + slot_words()],
+                                inputs[place * room..place * room + room],
+                                outs[place * reply..place * reply + reply],
+                                users, counters, json_buf, now)
+                            if !stays {
+                                close_place(state[at..at + slot_words()], h2p)
+                                free_q[ftop] = place
+                                ftop = ftop + 1
+                                open = open - 1
+                            }
+                        }
+                    }
+                }
+                ei = ei + 1
+            }
+        }
+        if netx::shutdown_requested() && counters[3] == 0 {
+            counters[3] = 1
+            let ig = netx::watch(listener, netx::watch_none())
+        }
+        if open > 0 && now >= last_sweep + 250000000 {
+            last_sweep = now
+            let mut pi = 0
+            while pi < places {
+                let at = pi * slot_words()
+                if state[at + f_phase()] != 0 && now >= state[at + f_until()] {
+                    close_place(state[at..at + slot_words()], h2p)
+                    free_q[ftop] = pi
+                    ftop = ftop + 1
+                    open = open - 1
+                }
+                pi = pi + 1
+            }
+        }
+    }
+    let cl = netx::close(listener)
+    0
+}

@@ -24,7 +24,7 @@ static bool stated(const IR *p, const Function *f) {
 }
 static bool uses_host(unsigned op) {
   return op == READ_IN || op == WRITE_OUT || op == WRITE_ERR || is_access(op) ||
-         is_net(op);
+         is_net(op) || is_netx(op);
 }
 /* Whether a span is a name in the source, which the caller of the interface
    could have mistaken for another. */

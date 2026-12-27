@@ -237,7 +237,7 @@ static void check(const unsigned char *b, size_t n, const Request *is) {
   memcpy(own, b, n);
   const Request read = reads(own, n), *want = is ? is : &read;
   const Argument argument = {own, n};
-  const Grants grants = {NULL, NULL, &argument, 1, NULL};
+  const Grants grants = {NULL, NULL, &argument, 1, NULL, NULL};
   uint64_t v = 0;
   Error e;
   const bool ran = evaluate_granted(program, &grants, &v, &e);

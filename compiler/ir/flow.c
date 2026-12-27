@@ -187,6 +187,11 @@ static bool step(Flow *o, uint64_t *set, uint32_t *open, unsigned j) {
   case PUT_BYTES:
     written(o, set + o->facts, o->root[i->arg[0]]);
     break;
+  case NETX_RECV:
+  case NETX_WAIT:
+  case NETX_RESOLVE:
+    written(o, set + o->facts, o->root[i->arg[1]]);
+    break;
   default:
     break;
   }

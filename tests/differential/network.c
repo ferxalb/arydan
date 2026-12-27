@@ -521,7 +521,7 @@ static void one(uint64_t which, unsigned long natives) {
   other = begun;
   second = (Wire){.s = &other};
   const Net net = wire_net(&second);
-  const Grants grants = {NULL, NULL, NULL, 0, &net};
+  const Grants grants = {NULL, NULL, NULL, 0, &net, NULL};
   uint64_t v = 0;
   const bool ok = evaluate_granted(p, &grants, &v, &e);
   const Node *t = model.trap;

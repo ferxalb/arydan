@@ -1,5 +1,44 @@
 # Recorded results
 
+## Backend Development Core (0.14.0)
+
+Host and target: macOS 26 x86_64, native execution, Release build with Clang (`-std=c17 -O2` for emitted C, `-std=c++17 -O2` for `benchmarks/api_cpp.cpp`). Isolated runs with `ulimit -n 2048` where `conns > 250`, no competing build/test workload. Local profile; qualifies no release.
+
+**Legacy `examples/system/server.ery` (regression check vs 0.13.0):**
+
+| Connections (active/total) | Server | req/s | p50, us | p99, us | CPU, us/req | Peak, KiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 63/63 | `server.ery` (`--host` native) | 170,452 | 343.0 | 699.0 | 6.75 | 2,012 |
+| 63/63 | `server.ery` (`--backend c`) | 178,042 | 295.0 | 629.0 | 6.46 | 2,028 |
+| 8/63 | `server.ery` (`--host` native) | 157,897 | 53.0 | 75.0 | 7.26 | 1,764 |
+| 8/63 | `server.ery` (`--backend c`) | 167,339 | 40.0 | 71.0 | 6.81 | 1,772 |
+
+**`examples/backend/api.ery` vs equivalent C++17 (`benchmarks/api_cpp.cpp`), `benchmarks/bench_api.c` (2.0 s measured after 0.25 s warmup):**
+
+| Workload | Server | req/s | p50, us | p99, us | CPU, us/req | Peak, KiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| IPv4 `GET /health` 1/1 | `api.ery` | 50,740 | 15.0 | 28.0 | 10.51 | 9,272 |
+| IPv4 `GET /health` 1/1 | `api_cpp` | 47,258 | 17.0 | 37.0 | 10.89 | 9,320 |
+| IPv4 `GET /health` 63/63 | `api.ery` | 179,028 | 258.0 | 385.0 | 6.44 | 9,688 |
+| IPv4 `GET /health` 63/63 | `api_cpp` | 174,230 | 282.0 | 574.0 | 6.61 | 9,584 |
+| IPv4 `GET /health` 1/256 | `api.ery` | 51,582 | 15.0 | 24.0 | 10.55 | 9,436 |
+| IPv4 `GET /health` 1/256 | `api_cpp` | 47,022 | 17.0 | 33.0 | 11.05 | 10,896 |
+| IPv4 `GET /health` 64/256 | `api.ery` | 180,156 | 255.0 | 391.0 | 6.41 | 9,656 |
+| IPv4 `GET /health` 64/256 | `api_cpp` | 173,968 | 276.0 | 602.0 | 6.63 | 10,896 |
+| IPv4 `GET /health` 256/256 | `api.ery` | 179,626 | 1,086.0 | 1,710.0 | 6.43 | 10,328 |
+| IPv4 `GET /health` 256/256 | `api_cpp` | 178,156 | 1,237.0 | 1,729.0 | 6.48 | 10,896 |
+| IPv4 `GET /health` 1/500 | `api.ery` | 51,152 | 15.0 | 24.0 | 10.62 | 9,472 |
+| IPv4 `GET /health` 1/500 | `api_cpp` | 47,830 | 17.0 | 28.0 | 11.02 | 9,836 |
+| IPv6 `::1` `GET /health` 63/63 | `api.ery` | 149,080 | 320.0 | 577.0 | 7.73 | 9,648 |
+| IPv6 `::1` `GET /health` 63/63 | `api_cpp` | 147,126 | 328.0 | 722.0 | 7.83 | 9,584 |
+| HTTPS TLS 1.2 `GET /health` 1/1 | `api.ery` | 35,240 | 27.0 | 63.0 | 14.82 | 11,960 |
+| HTTPS TLS 1.2 `GET /health` 1/1 | `api_cpp` | 32,971 | 28.0 | 68.0 | 15.73 | 12,380 |
+| `GET /users` JSON(10) (before reuse) | `api.ery` | 38,311 | 23.0 | 60.0 | 14.60 | 9,620 |
+| `GET /users` JSON(10) (reusable buffer) | `api.ery` | 45,336 | 21.0 | 42.0 | 12.68 | 9,292 |
+| `GET /users` JSON(10) | `api_cpp` | 43,564 | 22.0 | 42.0 | 13.55 | 9,548 |
+
+Both `api.ery` and `api_cpp` link `Security.framework` and `CoreFoundation.framework`, accounting for ~7 MiB of shared framework RSS compared with `server_c` (~2 MiB). Reusing one pre-allocated 8 KiB JSON response buffer in `api.ery` eliminated one `calloc`/`free` per `GET /users` request (+18.3% throughput, -30% p99, -13% CPU/req).
+
 ## Darwin Native Core
 
 Host and target: Ubuntu 24 x86_64, native execution. Release build with GCC, C at `-O2` with GCC, one processor pinned for the kernels, a shared machine without reservation. Its speed changed by up to a fifth between runs, so only rows of one run are compared. This is a local profile and qualifies no release. Nothing of this version was measured on macOS.

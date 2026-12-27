@@ -210,7 +210,10 @@ static void ends(Inference *s, unsigned at) {
       i->op != PUT_BYTES && i->op != ALLOC && i->op != NEW && i->op != SLICE &&
       i->op != READ_IN && i->op != ARG_GET && i->op != READ_FILE &&
       (!is_net(i->op) || i->op == CLOCK || i->op == NET_READABLE ||
-       i->op == NET_WRITABLE || i->op == NET_SEND))
+       i->op == NET_WRITABLE || i->op == NET_SEND) &&
+      (!is_netx(i->op) || i->op == NETX_BIND || i->op == NETX_CONNECT ||
+       i->op == NETX_ACCEPT || i->op == NETX_SEND || i->op == NETX_CTL ||
+       i->op == NETX_TLS_CONFIG))
     return;
   Range r[READS], to = writes_of(w, at);
   unsigned n = moves ? reads_of(w, at, r) : 0;

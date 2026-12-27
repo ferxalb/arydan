@@ -149,8 +149,12 @@ static unsigned scan_byte(const unsigned char *s, unsigned n, unsigned i,
   *next += width(c);
   switch (c) {
   case '"':
+  case '\'':
   case '\\':
     *value = (unsigned char)c;
+    return 0;
+  case '0':
+    *value = 0;
     return 0;
   case 'n':
     *value = '\n';
@@ -208,6 +212,37 @@ static unsigned scan_bytes(const unsigned char *s, unsigned n, unsigned a,
   }
   *error = (Error){239, {a, i}, "byte literal is not closed", 0};
   return 0;
+}
+/* A single byte/character literal at s[a] starting with '\''. */
+static unsigned scan_char(const unsigned char *s, unsigned n, unsigned a,
+                          unsigned char *value, Error *error) {
+  if (a + 1 >= n || s[a + 1] == '\n' || s[a + 1] == '\r') {
+    *error = (Error){239, {a, a + 1}, "character literal is not closed", 0};
+    return 0;
+  }
+  if (s[a + 1] == '\'') {
+    *error = (Error){239, {a, a + 2}, "empty character literal", 0};
+    return 0;
+  }
+  unsigned next = a + 1;
+  unsigned code = scan_byte(s, n, a + 1, &next, value);
+  if (code) {
+    if (code == 239 && next > a + 1 &&
+        (s[next - 1] == '\n' || s[next - 1] == '\r'))
+      next--;
+    *error = (Error){code,
+                     {a + 1, next},
+                     code == 101 ? "unsupported character"
+                                 : "malformed escape in character literal",
+                     0};
+    return 0;
+  }
+  if (next >= n || s[next] != '\'') {
+    unsigned end = next < n ? next + 1 : next;
+    *error = (Error){239, {a, end}, "character literal is not closed", 0};
+    return 0;
+  }
+  return next + 1;
 }
 static const struct {
   char text[4];
@@ -302,6 +337,15 @@ static OUTLINE void byte_token(Parser *p, unsigned a) {
   p->tok = (Span){a, b ? b : a + 2};
   p->kind = b ? TK_BYTES : TK_BAD;
 }
+static OUTLINE void char_token(Parser *p, unsigned a) {
+  Error e;
+  unsigned char value = 0;
+  unsigned b = scan_char(p->src, p->length, a, &value, &e);
+  if (!b)
+    fail(p, e.code, e.at, e.message);
+  p->tok = (Span){a, b ? b : a + 1};
+  p->kind = b ? TK_CHAR : TK_BAD;
+}
 bool number_value(const Parser *p, Span at, uint64_t *out,
                   unsigned char *suffix) {
   const unsigned char *s = p->src;
@@ -372,6 +416,9 @@ void advance(Parser *p) {
     if (b < n && letter(s[b]))
       b = numeral(p, a, b);
     p->kind = TK_NUM;
+  } else if (c == '\'') {
+    char_token(p, a);
+    return;
   } else if (b < n && (two = pair(c, s[b])) != 0) {
     b++;
     p->kind = two;
@@ -537,6 +584,12 @@ static bool head_token(const unsigned char *s, unsigned n, unsigned *pos,
       }
     }
     *kind = TK_NUM;
+  } else if (c == '\'') {
+    unsigned char value = 0;
+    b = scan_char(s, n, a, &value, error);
+    if (!b)
+      return false;
+    *kind = TK_CHAR;
   } else if (b < n && (two = pair(c, s[b])) != 0) {
     b++;
     *kind = two;

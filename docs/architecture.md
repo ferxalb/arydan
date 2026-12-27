@@ -8,6 +8,18 @@ compiler/frontend scans UTF-8 bytes, interns names by spelling and performs type
 
 [Validated EryIR](internals/ir.md) feeds an independent interpreter, the [C emitter](internals/backend.md) and the [native backend](internals/native.md), which makes machine code for Linux and macOS on x86_64. None requires parser state. The POSIX adapter runs the configured C compiler, or for native code the configured linker. Region and owned buffers are the only run-time allocations: the interpreter manages its own, emitted C carries a few static functions for it, and a native program a fixed runtime of its own. No Erydan optimizer over EryIR, external IR reader, runtime library, verification engine or persistent query service exists. compile also allocates the validator workspace, sized to the program, and frees it before returning. The interpreter allocates one frame sized to the program and keeps a return stack of 64 entries, the depth that validation allows. New passes must revalidate outputs and preserve ordered traces. Add modules when concrete dependencies arise.
 
+## What is written in Erydan
+
+Erydan is moving into Erydan, one part after another, and C is what it moves away from.
+
+| Part | Language |
+| --- | --- |
+| the standard library, compiler/std | Erydan, over a few operations of EryIR that only the library can name |
+| tools of the repository, tooling/erydan | Erydan. The first is SHA-256, and a test compares it with the tools of others |
+| compiler, interpreter and driver | C17 |
+
+The build turns the library into bytes of the compiler, and a program compiles the modules that it imports like its own. So the library passes the same validator and witness as any program. A C17 compiler is still all that a fresh clone needs, and no part of the compiler depends on an Erydan that was built before.
+
 ## Subsystems
 
 Each subsystem owns its data alone. "Writes" names everyone who may change it.

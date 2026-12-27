@@ -7,6 +7,7 @@
 #ifdef MODULE_HOST
 #include "files.h"
 #include "modules.h"
+#include "netx.h"
 #include "network.h"
 #include "streams.h"
 #endif
@@ -358,7 +359,8 @@ static int execute(const Program *p, const char *cmd, const Request *r,
   if (r->application)
 #ifdef MODULE_HOST
     return run_application(p, r->files ? &working_directory : NULL,
-                           r->net ? &host_network_access : NULL, r->arguments,
+                           r->net ? &host_network_access : NULL,
+                           r->net ? &host_netx_access : NULL, r->arguments,
                            (unsigned)r->count, sources);
 #else
     return report(
@@ -394,7 +396,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.13.0");
+    puts("erydan 0.14.0");
     return 0;
   }
   Request how;

@@ -35,7 +35,7 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E507 | a library has an operation on its host |
 | E508 | a library has no function to export |
 | E218 | malformed integer literal |
-| E239 | malformed escape in a byte literal, or a byte literal that is not closed on its line |
+| E239 | malformed escape in a byte or character literal, one that is not closed on its line, or a character literal without exactly one byte |
 | E240 | byte literal bound by `let mut` |
 | E219 / E220 | unknown field or variant, construction without a field |
 | E221 | unsupported type declaration or use: empty, recursive, a storage field other than `own T[]`, a signed or `bool` backing type, a struct or enum element, an owning struct declared without a value |

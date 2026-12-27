@@ -2,7 +2,13 @@ pub enum Status: u8 { Ok = 0, Invalid = 1, Overflow = 2, Small = 3 }
 
 pub struct Number { value: u64, status: Status }
 
+pub struct SignedNumber { value: i64, status: Status }
+
 pub struct Digits { count: u64, status: Status }
+
+pub struct Range { start: u64, end: u64 }
+
+pub struct Found { index: u64, ok: bool }
 
 pub fn starts_with(bytes: u8[], prefix: u8[]) {
     if len(prefix) > len(bytes) { return false }
@@ -23,6 +29,77 @@ pub fn equals(a: u8[], b: u8[]) {
     len(a) == len(b) && starts_with(a, b)
 }
 
+fn lower_ascii(c: u8) {
+    if c >= 'A' && c <= 'Z' { return c + 32u8 }
+    c
+}
+
+pub fn starts_with_ascii_ci(bytes: u8[], prefix: u8[]) {
+    if len(prefix) > len(bytes) { return false }
+    let mut i = 0
+    while i < len(prefix) {
+        if lower_ascii(bytes[i]) != lower_ascii(prefix[i]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+pub fn equals_ascii_ci(a: u8[], b: u8[]) {
+    len(a) == len(b) && starts_with_ascii_ci(a, b)
+}
+
+pub fn find_byte(bytes: u8[], target: u8, from: u64) {
+    let mut i = from
+    while i < len(bytes) {
+        if bytes[i] == target { return Found { index: i, ok: true } }
+        i = i + 1
+    }
+    Found { index: len(bytes), ok: false }
+}
+
+fn if_min(a: u64, b: u64) {
+    if a < b { return a }
+    b
+}
+
+pub fn find_bytes(haystack: u8[], needle: u8[], from: u64) {
+    if len(needle) == 0 {
+        let at = if_min(from, len(haystack))
+        return Found { index: at, ok: true }
+    }
+    if len(needle) > len(haystack) { return Found { index: len(haystack), ok: false } }
+    let limit = len(haystack) - len(needle)
+    let first = needle[0]
+    let mut i = from
+    while i <= limit {
+        if haystack[i] == first && starts_with(haystack[i..], needle) {
+            return Found { index: i, ok: true }
+        }
+        i = i + 1
+    }
+    Found { index: len(haystack), ok: false }
+}
+
+pub fn contains(haystack: u8[], needle: u8[]) {
+    find_bytes(haystack, needle, 0).ok
+}
+
+fn is_ws(c: u8) {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+pub fn trim_ascii(bytes: u8[]) {
+    let mut low = 0
+    let mut high = len(bytes)
+    while low < high && is_ws(bytes[low]) { low = low + 1 }
+    while high > low && is_ws(bytes[high - 1]) { high = high - 1 }
+    Range { start: low, end: high }
+}
+
+pub fn split_once(bytes: u8[], sep: u8) {
+    find_byte(bytes, sep, 0)
+}
+
 pub fn parse_u64(digits: u8[]) {
     if len(digits) == 0 { return Number { value: 0, status: Status::Invalid } }
     let mut value = 0
@@ -30,14 +107,46 @@ pub fn parse_u64(digits: u8[]) {
     let mut i = 0
     while i < len(digits) {
         let c = digits[i]
-        if c < 48 || c > 57 { return Number { value: 0, status: Status::Invalid } }
-        let digit = cast(u64, c - 48)
+        if c < '0' || c > '9' { return Number { value: 0, status: Status::Invalid } }
+        let digit = cast(u64, c - '0')
         if value > (0xffffffffffffffff - digit) / 10 { fits = false }
         if fits { value = value * 10 + digit }
         i = i + 1
     }
     if !fits { return Number { value: 0, status: Status::Overflow } }
     Number { value: value, status: Status::Ok }
+}
+
+pub fn parse_u16(digits: u8[]) {
+    let n = parse_u64(digits)
+    if n.status != Status::Ok { return n }
+    if n.value > 65535 { return Number { value: 0, status: Status::Overflow } }
+    n
+}
+
+pub fn parse_i64(digits: u8[]) {
+    if len(digits) == 0 { return SignedNumber { value: 0, status: Status::Invalid } }
+    let mut neg = false
+    let mut start = 0
+    if digits[0] == '-' {
+        neg = true
+        start = 1
+    }
+    let mag = parse_u64(digits[start..])
+    if mag.status != Status::Ok { return SignedNumber { value: 0, status: mag.status } }
+    if neg {
+        if mag.value > 0x8000000000000000 {
+            return SignedNumber { value: 0, status: Status::Overflow }
+        }
+        if mag.value == 0x8000000000000000 {
+            return SignedNumber { value: -9223372036854775808i64, status: Status::Ok }
+        }
+        return SignedNumber { value: -cast(i64, mag.value), status: Status::Ok }
+    }
+    if mag.value > 0x7fffffffffffffff {
+        return SignedNumber { value: 0, status: Status::Overflow }
+    }
+    SignedNumber { value: cast(i64, mag.value), status: Status::Ok }
 }
 
 pub fn format_u64(value: u64, buffer: mut u8[]) {
@@ -52,12 +161,57 @@ pub fn format_u64(value: u64, buffer: mut u8[]) {
     let mut i = count
     while i > 0 {
         i = i - 1
-        buffer[i] = cast(u8, rest % 10) + 48
+        buffer[i] = cast(u8, rest % 10) + '0'
         rest = rest / 10
     }
     Digits { count: count, status: Status::Ok }
 }
 
+fn if_neg_mag(value: i64) {
+    if value == -9223372036854775808i64 { return 0x8000000000000000 }
+    cast(u64, -value)
+}
+
+pub fn format_i64(value: i64, buffer: mut u8[]) {
+    if value >= 0 { return format_u64(cast(u64, value), buffer) }
+    let mag = if_neg_mag(value)
+    let mut count = 2
+    let mut rest = mag / 10
+    while rest > 0 {
+        count = count + 1
+        rest = rest / 10
+    }
+    if count > len(buffer) { return Digits { count: count, status: Status::Small } }
+    buffer[0] = '-'
+    let d = format_u64(mag, buffer[1..])
+    Digits { count: count, status: d.status }
+}
+
 pub fn put(buffer: mut u8[], at: u64, bytes: u8[]) {
     bulk_put(buffer, at, bytes)
+}
+
+pub fn append(buffer: mut u8[], at: u64, bytes: u8[]) {
+    if at <= len(buffer) && bulk_put(buffer, at, bytes) { return at + len(bytes) }
+    len(buffer) + 1
+}
+
+pub fn append_byte(buffer: mut u8[], at: u64, b: u8) {
+    if at < len(buffer) {
+        buffer[at] = b
+        return at + 1
+    }
+    len(buffer) + 1
+}
+
+pub fn append_u64(buffer: mut u8[], at: u64, value: u64) {
+    let mut digits = array(u8, 20)
+    let d = format_u64(value, digits)
+    append(buffer, at, digits[..d.count])
+}
+
+pub fn append_i64(buffer: mut u8[], at: u64, value: i64) {
+    let mut digits = array(u8, 21)
+    let d = format_i64(value, digits)
+    append(buffer, at, digits[..d.count])
 }

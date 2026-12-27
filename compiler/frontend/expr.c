@@ -128,6 +128,91 @@ static bool access_operation(Parser *p, unsigned op, Span at, Value *out,
   i.arg[1] = op == NET_CLOSE ? 0 : bytes.reg;
   return emit(p, i, out);
 }
+/* Scalable network/DNS/TLS primitives (std::netx, EryIR 13). */
+static bool netx_operation(Parser *p, unsigned op, Span at, Value *out,
+                           unsigned depth) {
+  Inst i = {.op = (unsigned char)op, .type = U64, .at = at};
+  Value a, b, c;
+  switch (op) {
+  case NETX_BIND:
+  case NETX_CONNECT:
+    if (!expression(p, &a, depth + 1) || !require(p, &a, VIEW, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, U64, b.at) || !need(p, ',') ||
+        !expression(p, &c, depth + 1) || !require(p, &c, U64, c.at) ||
+        !need(p, ')'))
+      return false;
+    if (!unify(&p->types, a.elem, U8))
+      return fail(p, 208, a.at, "type mismatch");
+    i.n = 3;
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    i.arg[2] = c.reg;
+    return emit(p, i, out);
+  case NETX_ACCEPT:
+    if (!expression(p, &a, depth + 1) || !require(p, &a, U64, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, U64, b.at) || !need(p, ')'))
+      return false;
+    i.n = 2;
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    return emit(p, i, out);
+  case NETX_RECV:
+  case NETX_WAIT:
+  case NETX_SEND:
+    if (!expression(p, &a, depth + 1) || !require(p, &a, U64, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, VIEW, b.at) || !need(p, ')'))
+      return false;
+    if (!unify(&p->types, b.elem, U8))
+      return fail(p, 208, b.at, "type mismatch");
+    if (op != NETX_SEND)
+      written(p, b.root);
+    i.n = 2;
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    return emit(p, i, out);
+  case NETX_CTL:
+    if (!expression(p, &a, depth + 1) || !require(p, &a, U64, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, U64, b.at) || !need(p, ',') ||
+        !expression(p, &c, depth + 1) || !require(p, &c, U64, c.at) ||
+        !need(p, ')'))
+      return false;
+    i.n = 3;
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    i.arg[2] = c.reg;
+    return emit(p, i, out);
+  case NETX_TLS_CONFIG:
+    if (!expression(p, &a, depth + 1) || !require(p, &a, U64, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, VIEW, b.at) || !need(p, ',') ||
+        !expression(p, &c, depth + 1) || !require(p, &c, VIEW, c.at) ||
+        !need(p, ')'))
+      return false;
+    if (!unify(&p->types, b.elem, U8) || !unify(&p->types, c.elem, U8))
+      return fail(p, 208, at, "type mismatch");
+    i.n = 3;
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    i.arg[2] = c.reg;
+    return emit(p, i, out);
+  default: /* NETX_RESOLVE */
+    if (!expression(p, &a, depth + 1) || !require(p, &a, VIEW, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, VIEW, b.at) || !need(p, ')'))
+      return false;
+    if (!unify(&p->types, a.elem, U8) || !unify(&p->types, b.elem, U8))
+      return fail(p, 208, at, "type mismatch");
+    written(p, b.root);
+    i.n = 2;
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    return emit(p, i, out);
+  }
+}
 /* A copy of all bytes of one parameter into another one, if they fit there. */
 static bool bulk_operation(Parser *p, Span at, Value *out, unsigned depth) {
   Value to, place, from;
@@ -178,6 +263,15 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
          : spelled(p, id, "host_send")        ? NET_SEND
          : spelled(p, id, "host_close")       ? NET_CLOSE
          : spelled(p, id, "bulk_put")         ? PUT_BYTES
+         : spelled(p, id, "netx_bind")        ? NETX_BIND
+         : spelled(p, id, "netx_connect")     ? NETX_CONNECT
+         : spelled(p, id, "netx_accept")      ? NETX_ACCEPT
+         : spelled(p, id, "netx_recv")        ? NETX_RECV
+         : spelled(p, id, "netx_send")        ? NETX_SEND
+         : spelled(p, id, "netx_wait")        ? NETX_WAIT
+         : spelled(p, id, "netx_ctl")         ? NETX_CTL
+         : spelled(p, id, "netx_tls_config")  ? NETX_TLS_CONFIG
+         : spelled(p, id, "netx_resolve")     ? NETX_RESOLVE
                                               : 0;
   *known = op != 0;
   if (!op)
@@ -186,6 +280,8 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
     return host_operation(p, op, at, out, depth);
   if (is_access(op) || is_net(op))
     return access_operation(p, op, at, out, depth);
+  if (is_netx(op))
+    return netx_operation(p, op, at, out, depth);
   if (op == PUT_BYTES)
     return bulk_operation(p, at, out, depth);
   if (op == MOVE)
@@ -372,6 +468,18 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
   }
   if (p->kind == TK_NUM)
     return literal(p, at, false, out);
+  if (p->kind == TK_CHAR) {
+    unsigned char val = 0;
+    literal_byte(p, at.start + 1, &val);
+    Inst i = {.op = CONSTANT, .type = U8, .at = at, .value = val};
+    advance(p);
+    p->plain = true;
+    if (p->contextual) {
+      i.type = 0;
+      return contextual_number(p, i, false, out);
+    }
+    return emit(p, i, out);
+  }
   if (p->kind == TK_TRUE || p->kind == TK_FALSE) {
     Inst i = {.op = CONSTANT, .type = BOOL, .at = at};
     i.value = p->kind == TK_TRUE;

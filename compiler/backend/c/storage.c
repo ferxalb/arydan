@@ -245,6 +245,17 @@ bool memory(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "v%u=ery_put(p%u,n%u,v%u,p%u,n%u);\n", j, a, a, b,
             (unsigned)i->arg[2], (unsigned)i->arg[2]);
     return true;
+  case NETX_BIND:
+  case NETX_CONNECT:
+  case NETX_ACCEPT:
+  case NETX_RECV:
+  case NETX_SEND:
+  case NETX_WAIT:
+  case NETX_CTL:
+  case NETX_TLS_CONFIG:
+  case NETX_RESOLVE:
+    netx_operation(u, i, j);
+    return true;
   default:
     return false;
   }

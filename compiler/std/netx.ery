@@ -1,0 +1,211 @@
+pub enum Status: u8 {
+    Ok = 0, Again = 1, Closed = 2, Expired = 3, Refused = 4, InUse = 5, Exhausted = 6, Failed = 7,
+    Missing = 8, Busy = 9, Invalid = 10, End = 11
+}
+
+pub struct Result { count: u64, status: Status }
+
+fn outcome(said: u64) {
+    Result { count: said & 0xffffffff, status: cast(Status, cast(u8, said >> 32)) }
+}
+
+pub fn flag_tls() { 1 }
+pub fn flag_insecure() { 2 }
+pub fn flag_ipv4() { 4 }
+pub fn flag_ipv6() { 8 }
+
+pub fn watch_none() { 0 }
+pub fn watch_read() { 1 }
+pub fn watch_write() { 2 }
+pub fn watch_rw() { 3 }
+
+pub fn ev_read() { 1u8 }
+pub fn ev_write() { 2u8 }
+pub fn ev_error() { 4u8 }
+pub fn ev_shutdown() { 8u8 }
+pub fn ev_cancel() { 16u8 }
+
+pub fn now() { host_clock() }
+
+pub fn deadline(milliseconds: u64) {
+    let start = now()
+    if milliseconds > (0xffffffffffffffff - start) / 1000000 { return 0xffffffffffffffff }
+    start + milliseconds * 1000000
+}
+
+pub fn listen(host: u8[], port: u16, flags: u64) {
+    outcome(netx_bind(host, cast(u64, port), flags))
+}
+
+pub fn listen_tls(host: u8[], port: u16) {
+    outcome(netx_bind(host, cast(u64, port), flag_tls()))
+}
+
+pub fn connect(host: u8[], port: u16, flags: u64) {
+    outcome(netx_connect(host, cast(u64, port), flags))
+}
+
+pub fn connect_tls(host: u8[], port: u16, insecure: bool) {
+    let mut f = flag_tls()
+    if insecure { f = f | flag_insecure() }
+    outcome(netx_connect(host, cast(u64, port), f))
+}
+
+pub fn accept(listener: u64, flags: u64) {
+    outcome(netx_accept(listener, flags))
+}
+
+pub fn recv(handle: u64, buffer: mut u8[]) {
+    let got = outcome(netx_recv(handle, buffer))
+    if got.status == Status::Ok && got.count == 0 && len(buffer) > 0 {
+        return Result { count: 0, status: Status::End }
+    }
+    got
+}
+
+pub fn send(handle: u64, bytes: u8[]) {
+    outcome(netx_send(handle, bytes))
+}
+
+pub fn wait(until: u64, events: mut u8[]) {
+    outcome(netx_wait(until, events))
+}
+
+pub fn event_handle(events: u8[], idx: u64) {
+    let at = idx * 8
+    cast(u64, events[at])
+        | (cast(u64, events[at + 1]) << 8)
+        | (cast(u64, events[at + 2]) << 16)
+        | (cast(u64, events[at + 3]) << 24)
+}
+
+pub fn event_mask(events: u8[], idx: u64) {
+    events[idx * 8 + 4]
+}
+
+pub fn close(handle: u64) { outcome(netx_ctl(0, handle, 0)) }
+pub fn watch(handle: u64, mask: u64) { outcome(netx_ctl(1, handle, mask)) }
+pub fn port(handle: u64) { outcome(netx_ctl(2, handle, 0)) }
+pub fn connect_status(handle: u64) { outcome(netx_ctl(3, handle, 0)) }
+pub fn shutdown_write(handle: u64) { outcome(netx_ctl(4, handle, 0)) }
+pub fn enable_signals() { outcome(netx_ctl(5, 0, 0)) }
+pub fn shutdown_requested() { netx_ctl(6, 0, 0) & 1 != 0 }
+pub fn cancel(handle: u64) { outcome(netx_ctl(7, handle, 0)) }
+pub fn cancel_all() { outcome(netx_ctl(7, 0, 0)) }
+pub fn set_high_water(handle: u64, bytes: u64) { outcome(netx_ctl(8, handle, bytes)) }
+pub fn tls_handshake(handle: u64) { outcome(netx_ctl(9, handle, 0)) }
+pub fn tls_shutdown(handle: u64) { outcome(netx_ctl(10, handle, 0)) }
+pub fn is_tls(handle: u64) { (netx_ctl(11, handle, 0) & 1) != 0 }
+pub fn is_ipv6(handle: u64) { (netx_ctl(12, handle, 0) & 1) != 0 }
+pub fn tls_want_dir(handle: u64) { netx_ctl(13, handle, 0) & 3 }
+pub fn live_count() { netx_ctl(14, 0, 0) & 0xffffffff }
+pub fn capacity() { netx_ctl(15, 0, 0) & 0xffffffff }
+pub fn pending_bytes(handle: u64) { netx_ctl(16, handle, 0) & 0xffffffff }
+
+fn raw_tls_cfg(mode: u64, data: u8[], pass: u8[]) {
+    outcome(netx_tls_config(mode, data, pass))
+}
+
+pub fn tls_set_ca(pem_or_der: u8[]) {
+    raw_tls_cfg(0, pem_or_der, b"")
+}
+
+pub fn tls_set_identity(p12_bytes: u8[], password: u8[]) {
+    raw_tls_cfg(1, p12_bytes, password)
+}
+
+pub fn tls_reset_ca() {
+    raw_tls_cfg(2, b"", b"")
+}
+
+pub fn resolve(host: u8[], out: mut u8[]) {
+    outcome(netx_resolve(host, out))
+}
+
+fn wait_one(handle: u64, mask: u64, until: u64) {
+    let w = watch(handle, mask)
+    if w.status != Status::Ok { return w }
+    let mut ev = array(u8, 64)
+    while true {
+        let got = wait(until, ev)
+        if got.status != Status::Ok { return got }
+        let mut i = 0
+        while i < got.count {
+            let m = event_mask(ev, i)
+            if (m & ev_shutdown()) != 0 { return Result { count: 0, status: Status::Closed } }
+            if (m & ev_cancel()) != 0 { return Result { count: 0, status: Status::Closed } }
+            if event_handle(ev, i) == handle { return Result { count: cast(u64, m), status: Status::Ok } }
+            i = i + 1
+        }
+    }
+    Result { count: 0, status: Status::Expired }
+}
+
+pub fn handshake_until(handle: u64, until: u64) {
+    let mut r = tls_handshake(handle)
+    while r.status == Status::Again {
+        let mut dir = r.count & 3
+        if dir == 0 { dir = watch_read() }
+        let ready = wait_one(handle, dir, until)
+        if ready.status != Status::Ok { return ready }
+        r = tls_handshake(handle)
+    }
+    r
+}
+
+pub fn connect_until(host: u8[], port_num: u16, flags: u64, until: u64) {
+    let c = connect(host, port_num, flags)
+    if c.status != Status::Ok { return c }
+    let h = c.count
+    let mut st = connect_status(h)
+    while st.status == Status::Again {
+        let ready = wait_one(h, watch_write(), until)
+        if ready.status != Status::Ok {
+            let ignored = close(h)
+            return ready
+        }
+        st = connect_status(h)
+    }
+    if st.status != Status::Ok {
+        let ignored = close(h)
+        return st
+    }
+    if (flags & flag_tls()) != 0 {
+        let hs = handshake_until(h, until)
+        if hs.status != Status::Ok {
+            let ignored = close(h)
+            return hs
+        }
+    }
+    Result { count: h, status: Status::Ok }
+}
+
+pub fn recv_until(handle: u64, buffer: mut u8[], until: u64) {
+    let mut got = recv(handle, buffer)
+    while got.status == Status::Again {
+        let mut dir = got.count & 3
+        if dir == 0 { dir = watch_read() }
+        let ready = wait_one(handle, dir, until)
+        if ready.status != Status::Ok { return ready }
+        got = recv(handle, buffer)
+    }
+    got
+}
+
+pub fn send_all_until(handle: u64, bytes: u8[], until: u64) {
+    let mut sent = 0
+    while sent < len(bytes) {
+        let part = send(handle, bytes[sent..])
+        if part.status == Status::Again {
+            let mut dir = part.count & 3
+            if dir == 0 { dir = watch_write() }
+            let ready = wait_one(handle, dir, until)
+            if ready.status != Status::Ok { return Result { count: sent, status: ready.status } }
+        } else {
+            if part.status != Status::Ok { return Result { count: sent, status: part.status } }
+            if part.count == 0 { return Result { count: sent, status: Status::Closed } }
+            sent = sent + part.count
+        }
+    }
+    Result { count: sent, status: Status::Ok }
+}

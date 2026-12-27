@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.13.0 LANGUAGES C)
+project(erydan VERSION 0.14.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -36,11 +36,13 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
-  interpreter/eval.c interpreter/owning.c interpreter/host.c interpreter/access.c interpreter/network.c
+  interpreter/eval.c interpreter/owning.c interpreter/host.c interpreter/access.c
+  interpreter/network.c interpreter/netx.c
   compiler/backend/c/emit.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/c/access.c
   compiler/backend/c/network.c compiler/backend/c/ready.c
+  compiler/backend/c/netx.c compiler/backend/c/netx_tls.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
   compiler/backend/check/term.c
@@ -76,7 +78,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 # The standard library is Erydan text that the compiler holds as bytes.
-foreach(name io args fs text net http)
+foreach(name io args fs text net http json netx web)
   set(library_source ${PROJECT_SOURCE_DIR}/compiler/std/${name}.ery)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${library_source})
   file(READ ${library_source} ${name}_BYTES HEX)
@@ -88,7 +90,17 @@ add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
 if(UNIX)
   target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c
-    driver/network.c)
+    driver/network.c driver/netx.c driver/netx_tls.c)
+  if(APPLE)
+    target_link_libraries(erydan PRIVATE "-framework Security" "-framework CoreFoundation")
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(OpenSSL QUIET)
+    if(OpenSSL_FOUND)
+      target_link_libraries(erydan PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+      target_compile_definitions(erydan PRIVATE ERY_USE_OPENSSL=1)
+      target_compile_definitions(erydan PRIVATE HOST_TLS_OPENSSL=1)
+    endif()
+  endif()
   target_compile_definitions(erydan PRIVATE MODULE_HOST)
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
@@ -271,6 +283,11 @@ if(BUILD_TESTING)
   add_executable(http_test tests/conformance/http.c)
   target_link_libraries(http_test PRIVATE once ery)
   target_include_directories(http_test PRIVATE compiler)
+  add_executable(backend_core_test tests/conformance/backend_core.c)
+  target_link_libraries(backend_core_test PRIVATE ery)
+  target_include_directories(backend_core_test PRIVATE compiler)
+  add_test(NAME backend_core COMMAND backend_core_test)
+  set_tests_properties(backend_core PROPERTIES TIMEOUT 60)
   if(SANITIZE)
     set(http_requests 20000)
   else()

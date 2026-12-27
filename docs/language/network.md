@@ -1,6 +1,13 @@
 # Sockets, the clock and HTTP
 
-`import std::net` gives a program TCP over IPv4 and a monotonic clock, and `import std::http` the text of HTTP/1.1. As with [files](files.md), nothing else of the host has a form in the language. No operation waits unless it is given a time until when.
+| Module | Gives | Engines |
+| --- | --- | --- |
+| `std::net` | TCP over IPv4 for up to 64 sockets, which belong to bytes of a buffer, and a monotonic clock | all |
+| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | interpreter and C backend. The native backend refuses it with E504 |
+| [`std::http`](#http) | the text of HTTP/1.1. It does no transfers | all |
+| [`std::web`](#web) | routes, parameters and answers in JSON over `std::http` | all |
+
+As with [files](files.md), nothing else of the host has a form in the language. No operation of `std::net` waits unless it is given a time until when. Up to [HTTP](#http), this page is about `std::net`.
 
 ```erydan
 import std::http
@@ -31,7 +38,7 @@ erydan run program.ery --app --allow-net
 erydan build program.ery --native --app --allow-net --out program
 ```
 
-[examples/system/server.ery](../../examples/system/server.ery) is a server for up to 63 connections with one loop. Both modules are written in Erydan ([net](../../compiler/std/net.ery), [http](../../compiler/std/http.ery)).
+[examples/system/server.ery](../../examples/system/server.ery) is a server for up to 63 connections with one loop. All four modules are written in Erydan ([net](../../compiler/std/net.ery), [http](../../compiler/std/http.ery), [netx](../../compiler/std/netx.ery), [web](../../compiler/std/web.ery)).
 
 ## Sockets belong to bytes
 
@@ -91,6 +98,8 @@ One wait costs one system call, however many sockets ask. Nothing allocates.
 
 `std::http` reads and writes bytes and does no transfers.
 
+### A request at once
+
 `http::parse(bytes)` looks at the bytes received so far and gives a `Request`:
 
 | Status | Means | Answer |
@@ -112,25 +121,143 @@ It is strict, so that two readers of one connection cannot disagree about where 
 * no byte of a control character in a value, and only bytes of a token in a method and a name;
 * a target begins with `/`, or is `*` for `OPTIONS`. The absolute form is `Invalid`.
 
+### Answers
+
 `http::respond(buffer, code, extra, body, head, close)` writes a whole answer with its `Content-Length`. `extra` are fields of the program, each with its line end, and are copied as they are, so nothing that a client sent may go there unchecked. With `head` the body is left out and its length stays. The codes 204 and 304 have neither, whatever `body` is. If the buffer is too short, the status is `Large` and nothing in the buffer is an answer.
 
-Each call of `parse` reads from the start, so a head that comes byte by byte is read as often. The limit of 8,192 bytes bounds that. A chunked body, `Expect`, percent escapes, HTTP/2 and TLS are not implemented.
+`respond_json(buffer, code, body, head, close)` is the same with a `Content-Type` for JSON. For an answer that is made in parts there are:
+
+| Function | Writes |
+| --- | --- |
+| `http::write_head(buffer, code, extra, length, close)` | the head of a body of `length` bytes, which the program sends itself |
+| `http::write_chunked_head(buffer, code, extra, close)` | the head of a chunked body |
+| `http::write_chunk(buffer, bytes)` | one chunk. No bytes give nothing, since an empty chunk is the end |
+| `http::write_chunk_end(buffer)` | the end of a chunked body |
+
+### A request in parts
+
+Each call of `parse` reads from the start, so a head that comes byte by byte is read as often. The limit of 8,192 bytes bounds that. A `StreamParser` keeps its place and reads each byte once:
+
+```erydan
+import std::http
+
+fn main() {
+    let bytes = b"GET /users/7?full=1 HTTP/1.1\r\nHost: a\r\n\r\n"
+    let mut p = http::parser_new()
+    p = http::parse_step(p, bytes[..10])
+    if p.status != http::Status::Partial { return 1 }
+    p = http::parse_step(p, bytes)
+    if p.status != http::Status::Ok { return 2 }
+    let request = http::parsed_request(p)
+    let path = http::path_of(request, bytes)
+    if !http::route_match(bytes[path.start..path.end], b"/users/:id") { return 3 }
+    0
+}
+```
+
+Every call gets all bytes of the request so far, from its start. The rules and statuses are those of `parse`. `parse_step` refuses a transfer coding as `parse` does. `parse_stream_step` accepts `chunked` alone, and then `p.chunked` is true and the body starts at `head`.
+
+`http::chunk_new(limit)` and `http::chunk_next(state, bytes)` read such a body. `bytes` is the body so far, from its start, and `limit` the most bytes of content:
+
+| `status` | Means |
+| --- | --- |
+| `Data` | `data_start..data_end` is content. Call again with the state |
+| `NeedMore` | receive more and call again |
+| `Done` | the body ends at `cursor` |
+| `Invalid`, `Large` | it is no chunked body, or it is over a limit. Fields after the last chunk are skipped, up to 8,192 bytes |
+
+### Parts of a request
+
+These give a `Span { start: u64, end: u64, ok: bool }`, with positions in the bytes that they were given:
+
+| Function | Finds |
+| --- | --- |
+| `http::find_header(bytes, head, name)` | the value of the first field of that name, which is written in lower case |
+| `http::path_of(request, bytes)`, `http::query_of(request, bytes)` | the target before `?`, and after it |
+| `http::query_param(bytes, query, key)` | the value of a key in the span of a query |
+| `http::route_param(path, pattern, index)` | the part of the path at the parameter with that number, from 0 |
+
+`http::route_match(path, pattern)` says whether a path has the form of a pattern, in which `:name` stands for one part that is not empty.
+
+Percent escapes are not decoded in any of them. `Expect` and HTTP/2 are not implemented.
+
+## Web
+
+`std::web` puts these together for a server. `web::context(request, bytes, id)` makes a `Context` from a request and a number for it, and the functions take that and the same bytes:
+
+| Function | Does |
+| --- | --- |
+| `web::is_route(context, bytes, method, pattern)`, `web::path_is(context, bytes, pattern)` | asks for a route, with and without the method |
+| `web::param(context, bytes, pattern, index)`, `web::query(context, bytes, key)`, `web::header(context, bytes, name)` | finds a part, as a `Span` in `bytes` |
+| `web::is_json_content(context, bytes)` | whether the type of the body begins with `application/json` |
+| `web::send_json(buffer, context, code, body)`, `web::send_text(…)` | writes an answer into the buffer |
+| `web::send_error(buffer, context, code, message)` | writes `{"error":message,"status":code}`. `Large` if that is over 256 bytes |
+| `web::send_allow(buffer, context, methods)` | writes a 405 with `Allow` |
+| `web::send_parse_error(buffer, status)` | writes the answer to a request that `std::http` refused, and closes |
+
+In spite of its name, `send_` sends nothing. It fills a buffer like `http::respond` and gives the same `Response`. All but the last add `X-Request-Id` with the number and `X-Content-Type-Options: nosniff`. `methods` is copied as it is, so nothing that a client sent may go there.
+
 
 ## Permission
 
 `inspect --schema 8` lists `clock`, `connect` and `listen` where `main` can reach them.
 
-| Command | A program that imports `std::net` |
+| Command | A program that imports `std::net` or `std::netx` |
 | --- | --- |
 | `run FILE --json`, `run FILE --app` | refused, E017 |
 | `run FILE --app --allow-net [-- arguments]` | runs |
 | `build ...` without `--app --allow-net` | refused, E017 |
 | `build ... --app --allow-net --out PATH` | builds |
 
-The program is refused if it imports the module, whether or not it gets to a call. `--allow-net` stands after `--app`, once, before or after `--allow-files`. It lets a program listen at and connect to every address that its process may. `std::http` needs no permission.
+The program is refused if it imports the module, whether or not it gets to a call. `--allow-net` stands after `--app`, once, before or after `--allow-files`. It lets a program listen at and connect to every address that its process may. `std::http` and `std::web` need no permission.
 
 In the interpreter an operation costs one unit, and one more for each 8 bytes, or part of them, that are offered. Waiting costs no more than that. The [budget](semantics.md#termination-and-interpreter-budget) so ends a server after some requests, and built programs have none.
 
+## Many connections
+
+`std::netx` is for servers and clients that need more than `std::net` has. A socket is a number, its **handle**, and not a byte of a buffer. The program closes it with `netx::close`. A handle that was closed is `Missing` from then on, also when its place has another socket. The end of a program and a trap close every socket. [examples/backend/api.ery](../../examples/backend/api.ery) is a server over HTTP and HTTPS.
+
+```sh
+erydan run program.ery --app --allow-net
+erydan build program.ery --backend c --app --allow-net --out program
+```
+
+| Function | Does |
+| --- | --- |
+| `netx::listen(host, port, flags)`, `netx::listen_tls(host, port)` | listens. `count` is the handle |
+| `netx::connect(host, port, flags)`, `netx::connect_tls(host, port, insecure)` | begins a connection. `count` is the handle, and `connect_status` says how it goes |
+| `netx::accept(listener, flags)` | the next connection. `count` is its handle |
+| `netx::recv(handle, buffer)`, `netx::send(handle, bytes)` | moves what it can without waiting |
+| `netx::close(handle)`, `netx::shutdown_write(handle)` | closes it, or only the direction out |
+| `netx::watch(handle, mask)` | what a wait looks for: `watch_none()`, `watch_read()`, `watch_write()` or `watch_rw()` |
+| `netx::wait(until, events)` | waits for all that are watched. `count` is how many events there are |
+| `netx::event_handle(events, index)`, `netx::event_mask(events, index)` | which socket, and what: `ev_read()`, `ev_write()`, `ev_error()`, `ev_shutdown()`, `ev_cancel()` |
+| `netx::connect_until`, `handshake_until`, `recv_until`, `send_all_until` | the same with a time until when, for a program with one connection at a time |
+| `netx::resolve(host, buffer)` | writes the first address of a name as text. `count` is its length |
+| `netx::port(handle)`, `is_ipv6(handle)`, `is_tls(handle)`, `pending_bytes(handle)` | asks about a socket |
+| `netx::live_count()`, `netx::capacity()` | how many sockets there are, and the most there can be |
+| `netx::now()`, `netx::deadline(milliseconds)` | the clock, as in `std::net` |
+
+* **Hosts.** A host is an address or a name, as bytes. `b"::"`, or none for `listen`, means every address of the machine over IPv6 and IPv4. The flags `flag_ipv4()` and `flag_ipv6()` allow one of the two.
+* **A name can hold the program up.** `listen`, `connect` and `resolve` ask the resolver of the system for a name, and no deadline ends that, not even in `connect_until`. A server that must not stop uses addresses.
+* **Events.** A new socket is watched for reading, and one that is connecting for writing. An event takes 8 bytes of the buffer, and one wait gives at most 128. `Again` from a wait means to wait again.
+* **`Again` from a transfer** has in `count` what to watch for, where the socket knows it. With TLS a `recv` may have to write first.
+* **The end.** After `enable_signals()` SIGINT and SIGTERM do not end the program. A wait gives `ev_shutdown()` instead, with the handle 0. `cancel_all()` wakes a wait with `ev_cancel()`, `cancel(handle)` makes every later transfer of that socket `Closed`, and `shutdown_requested()` asks without waiting.
+* **No limit on what is under way.** `set_high_water(handle, bytes)` keeps the number and nothing reads it yet. A program that must bound this asks `pending_bytes`, which knows the answer only on macOS and is 0 elsewhere.
+
+The statuses are those of `std::net` by name, with the same meaning. Their numbers differ, so compare them by name.
+
+### TLS
+
+TLS is that of the system. On macOS it is always there. On Linux it is only in programs built with the C backend, if OpenSSL was found when Erydan was configured, and never in the interpreter. Without it every operation of TLS is `Failed`, and a listener with TLS is `Invalid`.
+
+* A client requires TLS 1.2, a certificate that the system trusts and the name of the host in it. `insecure`, or `flag_insecure()`, turns both checks off and is for tests only.
+* `netx::tls_set_ca(certificate)` trusts one certificate, as PEM or DER, for the connections after it. `netx::tls_reset_ca()` goes back to the system's.
+* `netx::tls_set_identity(bytes, password)` gives a server its certificate and key as PKCS#12. It comes before the listener, which is `Invalid` without it.
+* After a connection is made or accepted, `netx::tls_handshake(handle)` goes on with the handshake until it is no longer `Again`. `netx::tls_shutdown(handle)` ends TLS before `close`.
+
+All of these take bytes and read no file. What the checks are and who is trusted is in the [security model](../security-model.md#scalable-sockets-and-tls-stdnetx).
+
 ## Not provided
 
-Names of hosts, IPv6, datagrams, other kinds of sockets, options of sockets, closing one direction, the address of the other side, TLS, the time of day and threads.
+By no module: datagrams, other kinds of sockets, options of sockets, the address of the other side, the time of day and threads. `std::net` also has no names of hosts, no IPv6, no TLS and no closing of one direction, which `std::netx` has.

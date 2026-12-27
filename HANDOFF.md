@@ -1,3 +1,30 @@
+# Backend Development Core · 2026-12-27
+
+Version 0.14.0, on top of `680ba68` (0.13.0). Primary platform: `macOS 26 x86_64`, preserving ARM64 and Linux compatibility.
+
+What was added:
+
+* **Character literals** (`TK_CHAR` in `compiler/frontend/lexer.c`, `expr.c`): `'a'`, `'\r'`, `'\n'`, `'\t'`, `'\\'`, `'\''`, `'\0'`, `'\xHH'`, participating in contextual integer inference alongside numeric literals. `\0` is also accepted in byte literals.
+* **`std::text` extensions** (`compiler/std/text.ery`): `equals_ascii_ci`, `starts_with_ascii_ci`, `find_byte`, `find_bytes`, `contains`, `trim_ascii`, `split_once`, `parse_u16`, `parse_i64`, `format_i64`, `append`, `append_byte`, `append_u64`, `append_i64`.
+* **`std::json`** (`compiler/std/json.ery`): strict bounded RFC 8259 decoder and encoder over `u8[]`/`mut u8[]` with zero heap allocation, depth limit 32, full `\uXXXX` and UTF-16 surrogate pair decoding, exact checked `u64`/`i64` parsing, trailing-garbage rejection, control-character escaping, and `bulk_put` run copies.
+* **`std::http` extensions** (`compiler/std/http.ery`): incremental `StreamParser` (`parser_new`, `parse_step`, `parse_stream_step`, `parsed_request`) scanning each byte at most once; chunked transfer-encoding decoder (`chunk_new`, `chunk_next`); streaming response writers (`write_head`, `write_chunked_head`, `write_chunk`, `write_chunk_end`, `respond_json`); `find_header`, `path_of`, `query_of`, `query_param`, `route_match`, `route_param`; additional status reason phrases while preserving existing `http::parse`/`http::respond` contracts (including `304`).
+* **EryIR 13 & `std::netx`** (`NETX_BIND`, `NETX_CONNECT`, `NETX_ACCEPT`, `NETX_RECV`, `NETX_SEND`, `NETX_WAIT`, `NETX_CTL`, `NETX_TLS_CONFIG`, `NETX_RESOLVE`): dual-stack IPv4/IPv6 sockets, DNS via `getaddrinfo`, scalable generational opaque handle table up to `NETX_SOCKETS = 4096` (beyond the legacy 64-socket `std::net` table, which stays unchanged), persistent `kqueue` on macOS / `epoll` on Linux / `poll` fallback, `EVFILT_SIGNAL` (`SIGINT`/`SIGTERM`) graceful shutdown, `EVFILT_USER` cancellation wakeup, backpressure (`SO_NWRITE` / writable transitions), deadlines, and public Darwin `Security.framework` TLS 1.2+ (`SSLContext` + `SecTrustEvaluateWithError` hostname verification + `SecPKCS12Import` + PEM/DER custom CA anchors) with optional OpenSSL provider on Linux. Handled in `compiler/backend/c/netx.c`, `compiler/backend/c/netx_tls.c`, `interpreter/netx.c`, and `driver/netx.c`. Enforces `--allow-net` (`E017`) and `inspect --schema 8`; native backend rejects `std::netx` with `E504` (no silent fallback).
+* **`std::web`** (`compiler/std/web.ery`): `Context`, routing, path param extraction (absolute offsets into the request buffer), query/header lookup, `is_json_content`, and middleware headers (`X-Request-Id`, `X-Content-Type-Options: nosniff`) with JSON error helpers. `compiler/frontend/link.c` now resolves transitive `std::` imports only for actually imported standard modules.
+* **`examples/backend/api.ery`**: real dual-stack HTTP/HTTPS API implementing `GET /health`, `GET /users`, `GET /users/:id`, `POST /users` (strict JSON validation, `400`/`404`/`405`/`409`/`415`/`422`/`413`/`431` JSON errors), persistent keep-alive, incremental parsing, reusable response buffer (avoiding per-request `own(u8, 8192)` allocation), `>64` concurrent sockets, and graceful `SIGTERM` shutdown.
+* **`tests/conformance/backend_core.c`**: registered CTest suite `backend_core` covering char literals, `std::text`, `std::json`, `std::http` incremental/chunked/routing, `std::web`, and `std::netx` `E017`/`E504` contracts.
+* **`benchmarks/api_cpp.cpp`** and **`benchmarks/bench_api.c`**: equivalent optimized C++17 server and macOS `kqueue`/TLS benchmark + functional verifier.
+
+* **Documentation**: README.md is now for new readers and holds no version news. Commands, options, exit statuses and record versions moved to docs/cli.md. The audit of the tests of 0.9.0 was removed. The rules are in AGENTS.md under Documentation scope. text.md, network.md and modules.md in docs/language describe the modules as they are now, and json.md is new. docs/architecture.md says what is written in Erydan.
+* **Found while documenting, not changed**: `netx::set_high_water` stores its number and nothing reads it. The interpreter has no TLS on Linux, only emitted C has. `netx::connect_until` has no deadline while the host looks up a name.
+
+Measured on `macOS 26 x86_64` (see `benchmarks/results.md`): `api.ery` matches or exceeds the equivalent `-O2` C++17 server across `1/1`, `63/63`, `1/256`, `64/256`, `256/256`, `1/500`, IPv6 `::1`, TLS 1.2 HTTPS (`35,240 req/s` vs `32,971 req/s`), and `GET /users` JSON(10) (`45,336 req/s` vs `43,564 req/s` after eliminating a per-request buffer allocation). Legacy `examples/system/server.ery` shows no regression (`170,452 req/s` native, `178,042 req/s` C backend at `63/63`).
+
+Limits & remaining items:
+
+* `std::netx` is supported by the interpreter and the C backend (`--backend c --app --allow-net`); the native x86_64 and ARM64 backends refuse it with `E504`. Existing `std::net` remains unchanged on native x86_64 (`64` sockets).
+* Darwin TLS uses `Security.framework` `SSLContext` (TLS 1.2, strict `SecTrustEvaluateWithError` certificate and hostname verification). Linux OpenSSL integration is compiled optionally when `OpenSSL` is found at configure time and was not executed on Linux here.
+* Qualification status: see the final `cmake -Djobs=1 -Dprofile=full -P tooling/gates.cmake` run reported at completion.
+
 # Darwin Native Core · 2026-12-27
 
 Version 0.13.0, on top of `5f45c71` and the Native Platform Core below. The decisions are in docs/adr/030-darwin-native-core.md, the contracts in docs/internals/native.md and targets.md, what is trusted in docs/security-model.md, numbers in benchmarks/results.md.
@@ -296,7 +323,7 @@ Not done: The longer campaigns of tooling/exhaustive.cmake were not run.
 
 # Test infrastructure · 2026-12-25
 
-Maintenance of version 0.9.0. Compiler, language, runtimes and generated code are unchanged. [TEST_AUDIT.md](TEST_AUDIT.md) has the timings, the inventory and what is outstanding.
+Maintenance of version 0.9.0. Compiler, language, runtimes and generated code are unchanged.
 
 * **Profiles.** tests/profiles.cmake lists every suite once and a configure fails if the list and the registration differ. Each suite has its own directory. `ctest --parallel` is safe, `driver` runs alone. No suite was removed, shortened or given more time. `pr` holds every suite.
 * **Gates.** tooling/gates.cmake names no suite and takes `-Dprofile=` and `-Djobs=`.

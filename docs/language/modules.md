@@ -2,7 +2,7 @@
 
 ## Modules
 
-A module is one file. The root is the file named to the compiler. Every other module `name` is the file `name.ery` in the root's directory. There are no subdirectories and no search path. `import std::io` names a module of the library, which is no file. There are four: [`io`](streams.md), [`args` and `fs`](files.md) and [`text`](text.md).
+A module is one file. The root is the file named to the compiler. Every other module `name` is the file `name.ery` in the root's directory. There are no subdirectories and no search path. `import std::io` names a module of the library, which is no file. There are nine, all written in Erydan: [`io`](streams.md), [`args` and `fs`](files.md), [`text`](text.md), [`net`, `http`, `netx` and `web`](network.md) and [`json`](json.md).
 
 ```erydan
 import shapes
@@ -24,7 +24,7 @@ pub fn area(b: Box) { cast(u64, b.w * b.h) }
 * The signature of a `pub` function and the fields of a `pub` struct name no private type.
 * Imports form no cycle. A module is read once, after everything it imports, so within a program as within a file a name is used only after its declaration.
 * Two types of the same name in two modules are two types. A type reached through two import paths is one.
-* Modules of the library come before every module that is a file, wherever their imports stand, in the order `io`, `args`, `fs`, `text`. Only those that some module imports are there, so `std::io` has number 0 in EryIR, inspection and traps wherever it is used. Each counts towards the limits, once however many modules import it. In inspection its name is `std::io`. They import nothing, and no error of a source is reported in one. The interpreter's budget can end in one (E003), which [diagnostic v3](../../schemas/diagnostic.v3.json) states.
+* Modules of the library come before every module that is a file, wherever their imports stand, in the order `io`, `args`, `fs`, `text`, `net`, `http`, `json`, `netx`, `web`. Only those that some module imports are there, so `std::io` has number 0 in EryIR, inspection and traps wherever it is used. Each counts towards the limits, once however many modules import it. In inspection its name is `std::io`. `web` imports `http`, `json` and `text`, which are then there too, and the others import nothing. A program still names what it uses in imports of its own. No error of a source is reported in one. The interpreter's budget can end in one (E003), which [diagnostic v3](../../schemas/diagnostic.v3.json) states.
 * `root` cannot be imported. It names the root module in inspection.
 * The types of a function without annotations are decided by its own module alone. A caller in another module never changes them.
 

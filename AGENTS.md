@@ -23,6 +23,7 @@ A fresh Git clone is complete. Work may run in a temporary virtual machine that 
 | --- | --- | --- |
 | include/erydan | public compiler interface | opaque `Program` handle only |
 | compiler/frontend, compiler/semantic | parsing and names | no file, path or process access |
+| compiler/std, tooling/erydan | the standard library and the tools written in Erydan | checked like any program, by the validator and the witness |
 | compiler/ir | EryIR and its validator | the only gate to execution and emission |
 | interpreter | reference semantics | consumes validated EryIR |
 | compiler/backend | code emission | consumes validated EryIR, never user spellings |
@@ -81,7 +82,8 @@ A fresh Git clone is complete. Work may run in a temporary virtual machine that 
 * A bug fix starts from a reproducer that fails without the fix.
 * Every test that runs a native program or may not terminate has an enforced timeout.
 * A language or IR change updates the grammar or semantics, the relevant ADR and the schemas it touches.
-* Run `cmake -P tooling/gates.cmake` on a POSIX host as described in DEVELOPMENT.md. If it cannot run, say so.
+* Locally on macOS Intel x86_64, run only the host-relevant `local` profile (`cmake -Dprofile=local -Djobs=2 -P tooling/gates.cmake`) or focused CTest suites directly affected by the change, using incremental Release builds, at most 2 compilation jobs, 1 test suite at a time, and no overlapping builds, tests or benchmarks. Exclude ARM64, Linux-specific, cross-target, exhaustive campaigns and large generated workloads locally.
+* Full Release and ASan/UBSan qualification, Linux and ARM64 validation, cross-compilation, exhaustive differential testing, large mutation campaigns and stress tests run in CI only (`.github/workflows/ci.yml` and `.github/workflows/exhaustive.yml`). Do not start full gates locally. A release is qualified only after CI passes the complete matrix.
 * A change to a rule of the validator, to ownership or to loans plants a defect in that rule and shows which suite notices it. Add it to tests/defects.cmake.
 * Never disable, skip or weaken a test, warning, sanitizer or check to make a change pass.
 * State what was run and what was not. Report host and target separately. Tests are not proofs. Cross compilation is not target execution.
@@ -113,6 +115,13 @@ Keep private material outside the repository or in an ignored directory. Run `cm
 ## Documentation scope
 
 Documentation describes Erydan: its behavior, contracts, limits and the requirements behind each decision. Bibliographies, working notes and comparisons with other projects stay out of the repository. Standards and tools that Erydan requires or targets may be named. Outside code or text is not accepted.
+
+* **README.md is for someone who has never seen Erydan.** It says what the language is, how to start, a few short examples, the platforms, where to read on and the license. It changes only when one of these changes for that reader.
+* **README.md never holds** the name of a phase, what a version added, the version of EryIR or of a schema, measurements, qualification results or lists of options and codes. Every command and program in it must run as written.
+* **One home for each fact.** Commands, options, exit statuses and record versions go in docs/cli.md, the language in docs/language, the compiler in docs/internals, decisions in docs/adr. README.md links to them and repeats none.
+* **HANDOFF.md stays one file** and holds the state, the changes of each version and what remains. There is no changelog before the first public release. A maintainer decides these rules again at that release.
+* **No document for one moment.** An audit, plan or report of one version is not a file of the repository. What still matters from it goes in HANDOFF.md or the document it concerns.
+* **No document that is out of date.** A change that makes a document wrong corrects it or removes it in the same change. Add a new one only if later versions will need it and no existing one can hold it.
 
 ## Dependencies and licensing
 

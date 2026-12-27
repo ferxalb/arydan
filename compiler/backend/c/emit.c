@@ -327,6 +327,7 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
             .root = NULL,
             .transit = 1,
             .network = uses_network(program),
+            .netx = uses_netx(program),
             .modules = module_count(p),
             .mode = mode};
   bool reads = false, writes = false, puts = false;
@@ -388,6 +389,8 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
     fputs("#include <netinet/in.h>\n#include <poll.h>\n"
           "#include <sys/socket.h>\n#include <time.h>\n",
           out);
+  if (u.netx)
+    netx_headers(out);
   fputs("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n"
         "#include <string.h>\n",
         out);
@@ -416,6 +419,8 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   access_functions(out, reach);
   if (u.network)
     network_functions(&u);
+  if (u.netx)
+    netx_functions(out);
   declared_types(&u);
   bool written = true;
   for (unsigned k = 0; written && k < p->nf; k++) {

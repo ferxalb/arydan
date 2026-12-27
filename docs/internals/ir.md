@@ -1,3 +1,7 @@
+# EryIR 13
+
+EryIR 13 extends EryIR 12 with nine scalable networking and platform TLS operations (`NETX_BIND`, `NETX_CONNECT`, `NETX_ACCEPT`, `NETX_RECV`, `NETX_SEND`, `NETX_WAIT`, `NETX_CTL`, `NETX_TLS_CONFIG`, `NETX_RESOLVE`) behind `std::netx`, preserving all EryIR 12 instruction numbers and meanings. Written slice parameters (`NETX_RECV`, `NETX_WAIT`, `NETX_RESOLVE`) require `LOAN` access and are tracked as origin writes in validation and flow analysis; read-only parameters require `VIEW` or `LOAN`. `NETX_RESOLVE` forbids aliasing its two slice parameters. All outcomes pack `NetOutcome` above `OUTCOME_SHIFT` and a count or generational opaque handle below it; no OS descriptor or error number is exposed. `uses_network` and `inspect --schema 8` cover `std::netx`. Native backends refuse these operations with `E504`.
+
 # EryIR 12
 
 A program is a module table, a type table and a list of functions. Each function owns contiguous ranges of blocks, instructions and typed slots, and functions partition each table in order. A function's first block is its entry. A block owns a contiguous instruction range and ends in exactly one terminator.

@@ -110,6 +110,17 @@ enum {
   PUT_BYTES, /* the bytes of the parameter arg[2], a slice of u8, into another
                 one, the LOAN arg[0], from the place arg[1] on, and whether they
                 fit there. If not, nothing is written */
+  /* EryIR 13. Scalable dual-stack sockets, DNS, persistent kqueue/epoll,
+     cancellation, graceful shutdown and platform TLS (std::netx). */
+  NETX_BIND,       /* host VIEW, port u64, flags u64 -> outcome|handle */
+  NETX_CONNECT,    /* host VIEW, port u64, flags u64 -> outcome|handle */
+  NETX_ACCEPT,     /* listener u64, flags u64 -> outcome|handle */
+  NETX_RECV,       /* handle u64, buf LOAN -> outcome|count */
+  NETX_SEND,       /* handle u64, buf VIEW -> outcome|count */
+  NETX_WAIT,       /* deadline u64, events LOAN -> outcome|count */
+  NETX_CTL,        /* cmd u64, handle u64, arg u64 -> outcome|value */
+  NETX_TLS_CONFIG, /* mode u64, data VIEW, pass VIEW -> outcome|0 */
+  NETX_RESOLVE,    /* host VIEW, out LOAN -> outcome|bytes */
   OPCODES
 };
 /* The host operations. Each asks the host once for a transfer of at most the
@@ -126,6 +137,10 @@ static inline bool is_access(unsigned op) {
 /* The operations on sockets and the clock. */
 static inline bool is_net(unsigned op) {
   return op >= CLOCK && op <= NET_CLOSE;
+}
+/* The operations on scalable sockets, DNS, persistent readiness and TLS. */
+static inline bool is_netx(unsigned op) {
+  return op >= NETX_BIND && op <= NETX_RESOLVE;
 }
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most names and numbers a bound may be a sum of, for two ranges to be

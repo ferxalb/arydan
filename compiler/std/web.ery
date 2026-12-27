@@ -1,0 +1,99 @@
+import std::http
+import std::json
+import std::text
+
+pub struct Context {
+    req: http::Request, path_start: u64, path_end: u64,
+    query_start: u64, query_end: u64, has_query: bool,
+    body_start: u64, body_end: u64, req_id: u64, head: bool, close: bool
+}
+
+pub fn context(req: http::Request, bytes: u8[], req_id: u64) {
+    let p = http::path_of(req, bytes)
+    let q = http::query_of(req, bytes)
+    Context {
+        req: req, path_start: p.start, path_end: p.end,
+        query_start: q.start, query_end: q.end, has_query: q.ok,
+        body_start: req.head, body_end: req.head + req.body,
+        req_id: req_id, head: req.method == http::Method::Head, close: req.close
+    }
+}
+
+pub fn is_route(ctx: Context, bytes: u8[], method: http::Method, pattern: u8[]) {
+    ctx.req.method == method && http::route_match(bytes[ctx.path_start..ctx.path_end], pattern)
+}
+
+pub fn path_is(ctx: Context, bytes: u8[], pattern: u8[]) {
+    http::route_match(bytes[ctx.path_start..ctx.path_end], pattern)
+}
+
+pub fn param(ctx: Context, bytes: u8[], pattern: u8[], idx: u64) {
+    let sp = http::route_param(bytes[ctx.path_start..ctx.path_end], pattern, idx)
+    if !sp.ok { return sp }
+    http::Span { start: ctx.path_start + sp.start, end: ctx.path_start + sp.end, ok: true }
+}
+
+pub fn header(ctx: Context, bytes: u8[], lower_name: u8[]) {
+    http::find_header(bytes, ctx.req.head, lower_name)
+}
+
+pub fn query(ctx: Context, bytes: u8[], key: u8[]) {
+    http::query_param(bytes, http::Span { start: ctx.query_start, end: ctx.query_end, ok: ctx.has_query }, key)
+}
+
+pub fn is_json_content(ctx: Context, bytes: u8[]) {
+    let h = header(ctx, bytes, b"content-type")
+    if !h.ok { return false }
+    text::starts_with_ascii_ci(bytes[h.start..h.end], b"application/json")
+}
+
+fn base_headers(buf: mut u8[], req_id: u64, ctype: u8[]) {
+    let mut at = text::append(buf, 0, b"Content-Type: ")
+    at = text::append(buf, at, ctype)
+    at = text::append(buf, at, b"\r\nX-Request-Id: ")
+    at = text::append_u64(buf, at, req_id)
+    text::append(buf, at, b"\r\nX-Content-Type-Options: nosniff\r\n")
+}
+
+pub fn send_json(out: mut u8[], ctx: Context, code: u64, body: u8[]) {
+    let mut hdr = array(u8, 160)
+    let hn = base_headers(hdr, ctx.req_id, b"application/json")
+    http::respond(out, code, hdr[..hn], body, ctx.head, ctx.close)
+}
+
+pub fn send_text(out: mut u8[], ctx: Context, code: u64, body: u8[]) {
+    let mut hdr = array(u8, 160)
+    let hn = base_headers(hdr, ctx.req_id, b"text/plain")
+    http::respond(out, code, hdr[..hn], body, ctx.head, ctx.close)
+}
+
+pub fn send_error(out: mut u8[], ctx: Context, code: u64, msg: u8[]) {
+    let mut body = array(u8, 256)
+    let mut w = json::writer_new()
+    w = json::begin_obj(body, w)
+    w = json::field_string(body, w, b"error", msg)
+    w = json::field_u64(body, w, b"status", code)
+    w = json::end_obj(body, w)
+    if !w.ok { return http::Response { count: 0, status: http::Status::Large } }
+    send_json(out, ctx, code, body[..w.at])
+}
+
+pub fn send_allow(out: mut u8[], ctx: Context, allow: u8[]) {
+    let mut hdr = array(u8, 224)
+    let mut hn = base_headers(hdr, ctx.req_id, b"application/json")
+    hn = text::append(hdr, hn, b"Allow: ")
+    hn = text::append(hdr, hn, allow)
+    hn = text::append(hdr, hn, b"\r\n")
+    http::respond(out, 405, hdr[..hn], b"{\"error\":\"method not allowed\",\"status\":405}", ctx.head, ctx.close)
+}
+
+pub fn send_parse_error(out: mut u8[], st: http::Status) {
+    let code = http::code_of(st)
+    let mut body = array(u8, 128)
+    let mut w = json::writer_new()
+    w = json::begin_obj(body, w)
+    w = json::field_string(body, w, b"error", b"bad request")
+    w = json::field_u64(body, w, b"status", code)
+    w = json::end_obj(body, w)
+    http::respond(out, code, b"Content-Type: application/json\r\n", body[..w.at], false, true)
+}

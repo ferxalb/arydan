@@ -380,6 +380,16 @@ static OUTLINE bool rare(Machine *m, const Inst *i, unsigned j) {
   case NET_SEND:
   case NET_CLOSE:
     return host_network(m, i, j);
+  case NETX_BIND:
+  case NETX_CONNECT:
+  case NETX_ACCEPT:
+  case NETX_RECV:
+  case NETX_SEND:
+  case NETX_WAIT:
+  case NETX_CTL:
+  case NETX_TLS_CONFIG:
+  case NETX_RESOLVE:
+    return host_netx(m, i, j);
   default:
     return storage(m, i, j);
   }
@@ -600,7 +610,11 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
     *e = (Error){16, {0, 0}, "program needs permission for files", 0};
     return false;
   }
-  if (!(grants && grants->net) && uses_network(program)) {
+  if (!(grants && (grants->net || grants->netx)) && uses_network(program)) {
+    *e = (Error){17, {0, 0}, "program needs permission for the network", 0};
+    return false;
+  }
+  if (!(grants && grants->netx) && uses_netx(program)) {
     *e = (Error){17, {0, 0}, "program needs permission for the network", 0};
     return false;
   }
@@ -727,6 +741,9 @@ bool evaluate_run(const Program *program, Run *run, uint64_t *result,
     run->abandoned = m->owned;
   reclaim(m);
   unwind(m, 0);
+  if (uses_netx(program) && run->grants && run->grants->netx &&
+      run->grants->netx->cleanup)
+    run->grants->netx->cleanup(run->grants->netx->context);
   free(m);
   return ok;
 }

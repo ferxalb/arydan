@@ -488,7 +488,7 @@ static void covers(const char *source, uint64_t value) {
   static const Host streams = {NULL, no_read, no_write};
   static const Files files = {NULL, no_file, a_file};
   static const Argument word = {(const unsigned char *)"xy", 2};
-  const Grants grants = {&streams, &files, &word, 1, &net};
+  const Grants grants = {&streams, &files, &word, 1, &net, NULL};
   length = 0;
   say("%s", source);
   Program *p = build();
@@ -574,10 +574,10 @@ static void coverage(void) {
          "||text::put(a,5,b[4..4]){return 1} "
          "cast(u64,a[0])*1000+cast(u64,a[3])}",
          99);
-  for (unsigned op = PARAM; op < OPCODES; op++)
+  for (unsigned op = PARAM; op < NETX_BIND; op++)
     if (!taken[op])
       fprintf(stderr, "operation %u is in no program\n", op);
-  for (unsigned op = PARAM; op < OPCODES; op++)
+  for (unsigned op = PARAM; op < NETX_BIND; op++)
     REQUIRE(taken[op]);
   for (unsigned t = U64; t < TYPE_FIRST; t++)
     REQUIRE(held[t] || t > UNIT);

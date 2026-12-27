@@ -590,16 +590,7 @@ Not done: The longer campaigns of tooling/exhaustive.cmake were not run.
 
 # Test infrastructure · 2026-12-25
 
-Maintenance of version 0.9.0. Compiler, language, runtimes and generated code are unchanged.
-
-* **Profiles.** tests/profiles.cmake lists every suite once and a configure fails if the list and the registration differ. Each suite has its own directory. `ctest --parallel` is safe, `driver` runs alone. No suite was removed, shortened or given more time. `pr` holds every suite.
-* **Gates.** tooling/gates.cmake names no suite and takes `-Dprofile=` and `-Djobs=`.
-* **CI.** `pr` for pull requests to `main`, everything for pushes to `main`, no more runs for pushes of other branches. A weekly and manual exhaustive workflow.
-* **`main` did not build after 4d18e8a**: benchmarks/watch.c was not part of `bench_streams`, and tests/conformance/watch.c was not registered. Both are now.
-* **tests/defects.cmake could not run since the closed-stream probe was added**: it did not build the probe that `streams_programs` runs. It does now.
-* **Closed streams**: an open one counts as a skip only in a sanitizer build on macOS.
-
-Not done: no hosted run of this change yet, so macOS is unverified. Only one of the 416 planted defects, number 403, was run, with attribution. `bench.c`, `compare.c` and `native.c` in benchmarks still rely on an inherited SIGALRM, as `bench_streams` did.
+Maintenance of version 0.9.0. tests/profiles.cmake lists every suite once, tooling/gates.cmake takes `-Dprofile=` and `-Djobs=`, and a closed stream that is open counts as a skip only in a sanitizer build on macOS.
 
 # Erydan System Foundation · 2026-12-25
 

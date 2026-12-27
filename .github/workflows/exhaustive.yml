@@ -25,3 +25,56 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/cmake
       - run: cmake -Dpart=${{ matrix.part }} -Dshard=${{ matrix.shard || 0 }} -Dshards=4 -Djobs=4 -Dwork="$RUNNER_TEMP/exhaustive" -P tooling/exhaustive.cmake
+      # The result of every defect, with the commit that it is about.
+      - name: Results by defect
+        if: always() && matrix.part == 'defects'
+        shell: bash
+        run: |
+          {
+            echo "## Planted defects on ${RUNNER_OS} ${RUNNER_ARCH}, commit ${GITHUB_SHA}"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/exhaustive/results.tsv" || echo "none: the suites did not pass without a defect"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.part == 'defects'
+        with:
+          name: planted-defects-linux-${{ matrix.shard }}-${{ github.sha }}
+          path: ${{ runner.temp }}/exhaustive/results.tsv
+          if-no-files-found: warn
+          retention-days: 90
+  # The defects that only macOS can show, for they are in files that its linker
+  # makes. Three need arm64 and one x86_64. The others run above, on Linux only.
+  defects-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cmake
+      - run: cmake -Dpart=defects -Dsystem=ON -Dwork="$RUNNER_TEMP/exhaustive" -P tooling/exhaustive.cmake
+      # The result of every defect, with the commit that it is about.
+      - name: Results by defect
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Planted defects on ${RUNNER_OS} ${RUNNER_ARCH}, commit ${GITHUB_SHA}"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/exhaustive/results.tsv" || echo "none: the suites did not pass without a defect"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: planted-defects-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/exhaustive/results.tsv
+          if-no-files-found: warn
+          retention-days: 90

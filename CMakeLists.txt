@@ -211,6 +211,11 @@ endif()
 # Whether the driver links native code for this host, and what that target is.
 set(links ${direct})
 set(host_target x86_64-linux)
+# Linux on ARM64 has a name of its own, for which nothing is linked: the backend
+# refuses that target.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  set(host_target aarch64-linux)
+endif()
 if(macos_target)
   set(links ON)
   set(host_target ${macos_target})
@@ -456,9 +461,10 @@ if(BUILD_TESTING)
   target_include_directories(infer_test PRIVATE compiler)
   # Sources whose header annotations must not matter.
   file(GLOB annotated CONFIGURE_DEPENDS examples/*.ery examples/*/*.ery benchmarks/kernels/*.ery)
-  # One of these is no program by itself, and the types of a library are its
-  # interface for C, which nothing in it decides.
-  list(FILTER annotated EXCLUDE REGEX "/examples/(modules|library)/")
+  # modules and portable hold programs of several files, whose modules are no
+  # programs by themselves, and the types of a library are its interface for C,
+  # which nothing in it decides.
+  list(FILTER annotated EXCLUDE REGEX "/examples/(modules|library|portable)/")
   add_test(NAME infer COMMAND infer_test ${annotated})
   set_tests_properties(infer PROPERTIES TIMEOUT 120)
   add_executable(context_test tests/conformance/context.c)
@@ -826,6 +832,10 @@ if(BUILD_TESTING)
       target_link_libraries(bench_http PRIVATE Threads::Threads)
       add_executable(http_c benchmarks/http_c.c)
     endif()
+    # Whole processes, for the ARM Lab (tooling/arm_lab.cmake).
+    add_executable(arm_bench benchmarks/arm_bench.c)
+    target_link_libraries(arm_bench PRIVATE ery)
+    target_include_directories(arm_bench PRIVATE compiler)
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)
     target_link_libraries(bench_scale PRIVATE ery)

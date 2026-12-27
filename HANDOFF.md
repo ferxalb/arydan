@@ -1,3 +1,38 @@
+# ARM Lab and CI Corrections · 2026-12-27
+
+On top of `a1d54ed` (0.16.0). No change of the compiler or its version. Host of the checks: Ubuntu 24 x86_64, a container. Nothing ran on ARM64.
+
+## The two failures of CI at 0.16.0
+
+* **`forged_access`, case 31.** The test changes bytes at fixed places of the generated code. Since the allocator of 0.15.1 the parameters of that function stay in their argument registers, so the move of the index is at 0x0a and was looked for at 0x10. The code is right, and the same wrong register is planted at the new place. The witness refuses it for the same reason.
+* **`infer`, `examples/portable`.** 0.16.0 added a program of two files under the examples that the suite reads one file at a time. `exchange.ery` has no `main` (E201) and `service.ery` imports it, so neither could pass. CI named E224 because the message showed the error of the second, erased compile. The directory is now left out, as `modules` and `library` are. Without annotations `exchange.ery` would be ambiguous anyway: `Request` and `Reply` share field names.
+
+## ARM Lab
+
+`.github/workflows/arm-lab.yml` with tooling/arm_lab.cmake, its two parts, arm_lab_wasm.mjs and benchmarks/arm_bench.c. How to use it is in DEVELOPMENT.md. The pinned CMake now exists for Linux arm64: the digest of the archive as downloaded equals the one in Kitware's list from two of its servers; the signature of that list was not verified. CMake on Linux arm64 no longer calls its host `x86_64-linux`. New dependency of the workflow: `actions/upload-artifact` (MIT), pinned.
+
+The request asked for CPU information and compiler versions. The reports give architecture, processor features and major versions only, as AGENTS.md demands. A maintainer decides whether more may be published.
+
+## Evidence
+
+* `forged_access` and `infer` failed before and pass now, Release, x86_64.
+* tooling/arm_lab.cmake ran here in its check mode (`-Dexpect=x86_64`): `smoke`, 8 suites and the probes, and `benchmark` with workloads divided by 1,000, with and without an earlier result. It refused this host where ARM64 was asked for. These are checks of the script and no measurements.
+* The sources of the compiler pass a syntax check of Clang for `aarch64-linux`, and `-DERYDAN_C_PARTS=ON` builds with GCC on x86_64.
+* The workflow passes actionlint. The publication check passes.
+
+## Limits and what remains
+
+* **The workflow has never run.** It can be started only once it is on `main`. The first runs may find errors of the script or of the suites on macOS 26 and Linux arm64, where no suite has ever run.
+* **Linux arm64 has no native backend** (E503), and macOS arm64 has none for arguments, files, sockets, the clock and libraries, nor vectorized byte operations.
+* **Benchmarks** are whole processes on shared virtual machines. Results with a spread above 5% claim nothing, and that may be many of them.
+* **Peak memory of a build** is that of the direct child only. Latency of servers is not measured, and there is no server benchmark for ARM64.
+* The other jobs of CI for 0.16.0 and these changes have not been seen to pass.
+
+## File size review (>700 lines)
+
+* `CMakeLists.txt` (871): the build and the list of the suites, as before. The second is still the part to move out.
+* The script of the lab would have had about 900 lines, so probes and measurements are files of their own.
+
 # Native Independence and Portable Execution · 2026-12-27
 
 Version 0.16.0, on top of `bd6e58e` (0.15.2). Host and target: `macOS 26 x86_64`, and WebAssembly in Node.js on it.
@@ -147,18 +182,6 @@ Incremental Release build (`--parallel 2`, `-Wall -Wextra -Wpedantic -Werror -Wc
 * **C backend & Apple tools**: `HOST_CC` remains CMake-configured for the C backend; macOS linking still requires installed Apple developer tools (`xcrun`, `ld`, SDK).
 * **`benchmarks/api_cpp.cpp`**: pre-existing file fails `bench_api verify` on duplicate-email `409 Conflict` (returned `201 Created`). Not modified in 0.15.1.
 * **Not re-run after final SIMD v2/`facts.c` edits**: `native_test`, `arm64_test`, `access_test`, `spared_test`, `inline_test`, `darwin_test`, `library_test`, `macho_test`.
-
-## Reproduction commands
-
-```sh
-cmake --build build --target erydan generated_tool bulk_test facts_test bench_native bench_bytes driver_test revision_test archive_test --parallel 2
-./build/bulk_test && ./build/facts_test && ./build/backend_core_test && ./build/http_test 20000
-./build/driver_test && ./build/revision_test && ./build/archive_test
-ctest --test-dir build -j 1 --output-on-failure -R '^(protocol|macho_programs)$'
-clang++ -std=c++20 -O3 -shared -fPIC benchmarks/bytes_cpp.cpp -o build/bytes_cpp.dylib && ./build/bench_bytes build/bytes_cpp.dylib 7
-./build/bench_native ./build/generated_tool "$PWD/benchmarks" build/ery_native_work 5 /usr/bin/cc /usr/bin/clang++
-cmake -P tooling/public.cmake
-```
 
 # Native Self-Hosting and Interoperability · 2026-12-27
 

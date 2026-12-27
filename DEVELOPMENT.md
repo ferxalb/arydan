@@ -2,6 +2,37 @@
 
 Use CMake 4.5+ and a hosted C17 compiler with exact 16/64-bit unsigned types and at least 32-bit unsigned int. Use the README commands for a single build. Locally on macOS Intel x86_64, run the host-relevant `local` profile (`cmake -Dprofile=local -Djobs=2 -P tooling/gates.cmake`) with an incremental Release build, at most 2 compilation jobs, 1 test suite at a time, and no overlapping builds, tests or benchmarks. Do not run `full` gates locally; full Release and Debug ASan + UBSan qualification, Linux and ARM64 validation, cross-compilation, exhaustive differential tests, large mutation campaigns and stress tests run in CI only. On other hosts or in CI, `cmake -P tooling/gates.cmake` runs the publication check, then builds Release and Debug with ASan + UBSan in separate trees and runs every suite of each. It stops at the first build whose suites fail, after all of them ran. Use fresh directories for qualification. Format C and headers with clang-format (LLVM style). No package installation step in CMake.
 
+## ARM Lab
+
+.github/workflows/arm-lab.yml runs builds, suites and measurements on hosted ARM64 runners, so none of it has to run on the computer you work on. It is started by hand only, and it replaces nothing of CI. It uses standard runners, which a public repository has at no cost, and no secret beyond the token of the job.
+
+With the GitHub CLI, from a clone:
+
+```sh
+gh workflow run arm-lab.yml                                  # macos-15, smoke
+gh workflow run arm-lab.yml --ref BRANCH -f platform=all -f mode=native
+gh run list --workflow arm-lab.yml --limit 5
+gh run watch RUN
+gh run download RUN --dir lab
+```
+
+On the web: the repository, **Actions**, **ARM Lab**, **Run workflow**, then the branch, the platform and the mode. GitHub offers this only once the workflow is on the default branch. A newer run for the same branch and mode cancels the older one.
+
+| Input | Values |
+| --- | --- |
+| `platform` | `macos-15` (default), `macos-26`, `ubuntu-24.04-arm`, `all` |
+| `mode` | `smoke` (default), `native`, `simd`, `memory`, `network`, `interop`, `wasm`, `benchmark`, `qualification` |
+
+Every run first proves the host: `uname`, what the runner says, no Rosetta or emulated processor, and the architecture of the executables it built. It then probes each backend with one program of each kind and runs the suites of the mode. `memory` and `qualification` also build with ASan and UBSan. `benchmark` and `qualification` measure the kernels of benchmarks/kernels as native code (macOS only), by the C backend and as the same C++ built with `clang++ -O3`.
+
+**Read the results with the target in mind.** On macOS the native backend covers programs without arguments, files, sockets, the clock and libraries, and has no vectorized ARM64 code. On Linux ARM64 it refuses every program with E503, so nothing there is evidence of native execution. The report says `unsupported` for these, never `passed`.
+
+The job summary has the capability matrix, the suites, the speed and the commands to reproduce. The artifact `arm-lab-PLATFORM-MODE` has `summary.md`, `results.json`, JUnit files, logs and disassembly of some kernels, also when the run fails. It is kept for 30 days. As AGENTS.md demands of everything published, it names a system and a compiler by their major version, and the processor by its architecture and features only.
+
+A regression is suspected when the ratio of a side to `clang++` is more than 10% above that of the last `benchmark` run of the platform on the default branch, and both runs were stable.
+
+The work is in tooling/arm_lab.cmake, which also runs by hand on an ARM64 host: `cmake -Dmode=smoke -Dplatform=macos-15 -P tooling/arm_lab.cmake`. The upload uses the action `actions/upload-artifact` (MIT license), pinned to a commit.
+
 ## Profiles
 
 [tests/profiles.cmake](tests/profiles.cmake) lists every registered suite once, with its profile and where it exists. A configure fails if a suite is registered and not listed, or listed and not registered. Each suite runs in a directory of its own below `test-work` of the build tree, so suites can run at the same time. One build tree takes one `ctest` at a time.
@@ -18,7 +49,7 @@ The gates and the profiles use two places unless `-Djobs=` or `--parallel` says 
 
 `cmake -Dprofile=local -Djobs=2 -P tooling/gates.cmake` runs the publication check, an incremental Release build (up to 2 jobs), and the `local` suites one at a time. `cmake -Dprofile=fast -P tooling/gates.cmake` and `-Dprofile=pr` run the gates with those profiles. `PART` of exhaustive is `campaigns`, `mutation` or `defects`: all three together are the exhaustive profile, beside the full gates. Hosted CI runs `pr` for a pull request and `full` (Release and ASan/UBSan across Ubuntu 24, macOS arm64 and macOS Intel x86_64) for a push to `main` (.github/workflows/ci.yml), and exhaustive weekly and on request (.github/workflows/exhaustive.yml). A release is qualified only when CI passes the complete matrix.
 
-Hosted CI runner images carry an older CMake, so .github/workflows/ci.yml fetches one pinned Kitware release of CMake 4.5 per host with the preinstalled GitHub CLI and checks its SHA-256 before unpacking it. CMake is distributed under the BSD 3-Clause license. It is a build tool only and no part of it is stored in this repository. To change the release, update the file names and all three digests together from the published checksum list.
+Hosted CI runner images carry an older CMake, so .github/workflows/ci.yml fetches one pinned Kitware release of CMake 4.5 per system and architecture (Linux x86_64, Linux arm64 and universal macOS) with the preinstalled GitHub CLI and checks its SHA-256 before unpacking it. CMake is distributed under the BSD 3-Clause license. It is a build tool only and no part of it is stored in this repository. To change the release, update the file names and all three digests together from the published checksum list.
 
 CTest limits suites to 120 seconds (170 for the memory, resource, composition, mutation and native suites), CLI children to 35 seconds and native programs to five. `cmake --build build --target bench` runs the [benchmarks](benchmarks/README.md) on POSIX. Windows is not covered by CI and has no native driver. Configure separate build directories for different compilers. Never infer target execution from cross compilation. A cross build runs `stage` while it builds and needs CMAKE_CROSSCOMPILING_EMULATOR for that ([ADR 031](docs/adr/031-erydan-in-erydan.md)).
 

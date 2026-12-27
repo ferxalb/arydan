@@ -1,0 +1,208 @@
+import std::text
+
+fn put_text(out: mut u8[], at: u64, before: u8[], name: u8[], after: u8[]) {
+    let mut next = text::append(out, at, before)
+    next = text::append(out, next, name)
+    text::append(out, next, after)
+}
+
+fn put_number(out: mut u8[], at: u64, before: u8[], value: u64) {
+    let next = text::append(out, at, before)
+    text::append_u64(out, next, value)
+}
+
+fn put_truth(out: mut u8[], at: u64, before: u8[], value: bool) {
+    let next = text::append(out, at, before)
+    if value { return text::append(out, next, b"true") }
+    text::append(out, next, b"false")
+}
+
+fn put_span(out: mut u8[], at: u64, start: u64, end: u64) {
+    let mut next = put_number(out, at, b"\"span\":{\"end\":", end)
+    next = put_number(out, next, b",\"start\":", start)
+    text::append(out, next, b"}")
+}
+
+fn word(words: u32[], at: u64) { cast(u64, words[at]) }
+
+fn has(set: u64, bit: u64) { set & bit != 0 }
+
+fn is_library(name: u8[]) { text::starts_with(name, b"std::") }
+
+pub fn inspect_diagnostic(code: u64, start: u64, end: u64, message: u8[], module: u8[], out: mut u8[]) -> u64 {
+    let mut at = text::append(out, 0, b"{\"code\":\"E")
+    if code < 100 { at = text::append(out, at, b"0") }
+    if code < 10 { at = text::append(out, at, b"0") }
+    at = text::append_u64(out, at, code)
+    at = put_text(out, at, b"\",\"kind\":\"diagnostic\",\"message\":\"", message, b"\",")
+    let mut version = 1
+    if len(module) > 0 {
+        at = put_text(out, at, b"\"module\":\"", module, b"\",")
+        version = 2
+        if is_library(module) { version = 3 }
+    }
+    at = text::append(out, at, b"\"ok\":false,\"repairs\":[],")
+    at = put_span(out, at, start, end)
+    at = put_number(out, at, b",\"version\":", version)
+    text::append(out, at, b"}\n")
+}
+
+pub fn inspect_status(code: u64) -> u64 {
+    if code == 10 || code == 12 || code == 13 { return 2 }
+    if code >= 15 && code <= 17 { return 2 }
+    1
+}
+
+pub fn inspect_uses_version(uses: u64) -> u64 {
+    if has(uses, 1) { return 8 }
+    if has(uses, 2) { return 7 }
+    1
+}
+
+pub fn inspect_module_version(name: u8[]) -> u64 {
+    if is_library(name) { return 6 }
+    1
+}
+
+pub fn inspect_function_version(words: u32[], text: u8[], modules: u64) -> u64 {
+    if has(word(words, 2), 2) || modules > 1 { return 5 }
+    let result = word(words, 10)
+    let mut buffer = has(result, 1) || text[word(words, 11)] == '('
+    if has(result, 2) && !has(result, 1) { return 4 }
+    let mut k = 0
+    while k < word(words, 3) {
+        let kind = word(words, 15 + 11 * k + 6)
+        if has(kind, 2) {
+            if !has(kind, 1) { return 4 }
+            buffer = true
+        }
+        k = k + 1
+    }
+    if buffer { return 3 }
+    2
+}
+
+pub fn inspect_entry(start: u64, end: u64, terms: u64, out: mut u8[]) -> u64 {
+    let mut at = text::append(out, 0, b"{\"effects\":[],\"kind\":\"inspect\",\"ok\":true,\"returns\":\"u64\",")
+    at = put_span(out, at, start, end)
+    at = put_number(out, at, b",\"symbol\":\"root::main\",\"terms\":", terms)
+    text::append(out, at, b",\"version\":1}\n")
+}
+
+fn put_effect(out: mut u8[], at: u64, reached: u64, bit: u64, name: u8[]) {
+    if !has(reached, bit) { return at }
+    let mut next = at
+    if reached & (bit - 1) != 0 { next = text::append(out, next, b",") }
+    put_text(out, next, b"\"", name, b"\"")
+}
+
+pub fn inspect_open(reached: u64, out: mut u8[]) -> u64 {
+    let mut at = text::append(out, 0, b"{\"effects\":[")
+    at = put_effect(out, at, reached, 1, b"arguments")
+    at = put_effect(out, at, reached, 2, b"clock")
+    at = put_effect(out, at, reached, 4, b"connect")
+    at = put_effect(out, at, reached, 8, b"create_file")
+    at = put_effect(out, at, reached, 16, b"listen")
+    at = put_effect(out, at, reached, 32, b"read_file")
+    at = put_effect(out, at, reached, 64, b"stderr")
+    at = put_effect(out, at, reached, 128, b"stdin")
+    at = put_effect(out, at, reached, 256, b"stdout")
+    text::append(out, at, b"],\"entry\":\"root::main\",\"functions\":[")
+}
+
+fn put_type(out: mut u8[], at: u64, words: u32[], text: u8[], version: u64) {
+    let mut next = text::append(out, at, b"\"type\":\"")
+    if has(word(words, 0), 4) && version > 4 {
+        next = put_text(out, next, b"", text[word(words, 3)..word(words, 4)], b"::")
+    }
+    next = text::append(out, next, text[word(words, 1)..word(words, 2)])
+    if has(word(words, 0), 1) { return text::append(out, next, b"[]\"") }
+    text::append(out, next, b"\"")
+}
+
+fn put_access(out: mut u8[], at: u64, access: u64) {
+    let next = text::append(out, at, b"{\"access\":\"")
+    if access == 0 { return text::append(out, next, b"copy") }
+    if access == 1 { return text::append(out, next, b"shared") }
+    if access == 2 { return text::append(out, next, b"exclusive") }
+    text::append(out, next, b"move")
+}
+
+fn put_parameter(out: mut u8[], at: u64, words: u32[], text: u8[], version: u64) {
+    let mut next = put_access(out, at, word(words, 0))
+    next = put_truth(out, next, b"\",\"inferred\":", word(words, 1) != 0)
+    next = put_text(out, next, b",\"name\":\"", text[word(words, 4)..word(words, 5)], b"\",")
+    next = put_span(out, next, word(words, 2), word(words, 3))
+    next = text::append(out, next, b",")
+    next = put_type(out, next, words[6..11], text, version)
+    text::append(out, next, b"}")
+}
+
+pub fn inspect_function(words: u32[], text: u8[], version: u64, out: mut u8[]) -> u64 {
+    let flags = word(words, 2)
+    let name = 6
+    let mut at = 0
+    if word(words, 0) > 0 { at = text::append(out, at, b",") }
+    at = text::append(out, at, b"{")
+    if version > 4 {
+        at = put_number(out, at, b"\"module\":", word(words, 1))
+        at = put_text(out, at, b",\"name\":\"", text[word(words, name)..word(words, name + 1)], b"\",")
+    }
+    at = text::append(out, at, b"\"parameters\":[")
+    let mut k = 0
+    while k < word(words, 3) {
+        if k > 0 { at = text::append(out, at, b",") }
+        let low = 15 + 11 * k
+        at = put_parameter(out, at, words[low..low + 11], text, version)
+        k = k + 1
+    }
+    at = text::append(out, at, b"],")
+    if version > 4 {
+        at = put_truth(out, at, b"\"public\":", has(flags, 1))
+        at = text::append(out, at, b",")
+    }
+    at = put_truth(out, at, b"\"returns\":{\"inferred\":", has(flags, 4))
+    if version > 3 { at = put_truth(out, at, b",\"owned\":", has(word(words, 10), 2)) }
+    at = text::append(out, at, b",")
+    at = put_type(out, at, words[10..15], text, version)
+    at = text::append(out, at, b"},")
+    at = put_span(out, at, word(words, 4), word(words, 5))
+    if version > 4 { at = put_truth(out, at, b",\"specialized\":", has(flags, 2)) }
+    at = put_text(out, at, b",\"symbol\":\"", text[word(words, 8)..word(words, 9)], b"::")
+    put_text(out, at, b"", text[word(words, name)..word(words, name + 1)], b"\"}")
+}
+
+pub fn inspect_functions_end(version: u64, out: mut u8[]) -> u64 {
+    let at = text::append(out, 0, b"],\"kind\":\"inspect\",")
+    if version > 4 { return text::append(out, at, b"\"modules\":[") }
+    at
+}
+
+pub fn inspect_module(id: u64, imported: u8[], name: u8[], revision: u8[], out: mut u8[]) -> u64 {
+    let mut at = 0
+    if id > 0 { at = text::append(out, at, b",") }
+    at = put_number(out, at, b"{\"id\":", id)
+    at = text::append(out, at, b",\"imports\":[")
+    let mut some = false
+    let mut other = 0
+    while other < len(imported) {
+        if imported[other] != 0 {
+            if some { at = text::append(out, at, b",") }
+            at = text::append_u64(out, at, other)
+            some = true
+        }
+        other = other + 1
+    }
+    at = put_text(out, at, b"],\"name\":\"", name, b"\",\"revision\":\"sha256:")
+    put_text(out, at, b"", revision, b"\"}")
+}
+
+pub fn inspect_close(version: u64, terms: u64, out: mut u8[]) -> u64 {
+    let mut at = 0
+    if version > 4 { at = text::append(out, at, b"],") }
+    at = put_number(out, at, b"\"ok\":true,\"terms\":", terms)
+    at = put_number(out, at, b",\"version\":", version)
+    text::append(out, at, b"}\n")
+}
+
+fn main() { 0 }

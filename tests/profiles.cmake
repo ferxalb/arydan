@@ -64,6 +64,7 @@ set(suites
   library:fast:1:all
   revision:fast:1:all
   archive:fast:1:all
+  inspect:fast:1:all
   abi:fast:1:all
   guard:fast:1:all
   oom:fast:1:linux
@@ -147,7 +148,7 @@ set(local_suites
   core protocol control memory resource compose hostile separate
   native_code reciprocal facts bulk image macho darwin macho_programs
   spared inline forged forged_memory forged_streams streams forged_access
-  access forged_network network http backend_core reach heap library revision archive abi
+  access forged_network network http backend_core reach heap library revision archive inspect abi
   guard infer context whole types modules flow driver native modules_native
   direct streams_programs access_programs network_programs ready
   library_programs tools x64_selection x64_native streams_probe)

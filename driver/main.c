@@ -414,15 +414,8 @@ static int execute(const Program *p, const char *cmd, const Request *r,
     printf("{\"backend\":\"interpreter\",\"kind\":\"run\",\"ok\":true,"
            "\"value\":\"%" PRIu64 "\",\"version\":1}\n",
            value);
-  } else if (!strcmp(cmd, "inspect") &&
-             (r->version > 1 || least_version(p, sources) > 1)) {
-    return inspect(p, sources, r->version);
   } else if (!strcmp(cmd, "inspect")) {
-    Span s = entry(p);
-    printf("{\"effects\":[],\"kind\":\"inspect\",\"ok\":true,\"returns\":"
-           "\"u64\",\"span\":{\"end\":%u,\"start\":%u},\"symbol\":\"root::"
-           "main\",\"terms\":%u,\"version\":1}\n",
-           s.end, s.start, terms(p));
+    return inspect(p, sources, r->version);
   } else
     puts("{\"kind\":\"check\",\"ok\":true,\"version\":1}");
   return 0;

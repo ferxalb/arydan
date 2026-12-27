@@ -184,14 +184,20 @@ static bool save(const char *path, mode_t mode, const unsigned char *bytes,
   }
   return !close(fd) && !n;
 }
-bool publish_program(const Object *image, const char *out) {
+static bool publish(const Object *image, const char *out, mode_t mode) {
   Scratch s;
   if (!scratch_open(&s, out, "unit"))
     return false;
   const bool ok =
-      save(s.image, 0777, image->bytes, image->size) && link(s.image, out) == 0;
+      save(s.image, mode, image->bytes, image->size) && link(s.image, out) == 0;
   scratch_close(&s);
   return ok;
+}
+bool publish_program(const Object *image, const char *out) {
+  return publish(image, out, 0777);
+}
+bool publish_bytes(const Object *o, const char *out) {
+  return publish(o, out, 0666);
 }
 bool publish_library(const Program *p, const Source *root,
                      const unsigned char *bytes, size_t n, const char *out,

@@ -16,8 +16,9 @@ Erydan is moving into Erydan, one part after another, and C is what it moves awa
 | --- | --- |
 | the standard library, compiler/std | Erydan, over a few operations of EryIR that only the library can name |
 | tools of the repository, tooling/erydan | Erydan. The first is SHA-256, and a test compares it with the tools of others |
-| of the driver, SHA-256 (tooling/erydan/revision.ery) and the archive of a library (archive.ery) | Erydan. The build makes verified machine code of them on x86_64 Linux and macOS, and C elsewhere ([ADR 031](adr/031-erydan-in-erydan.md)) |
-| compiler, interpreter and the rest of the driver | C17 |
+| of the driver, SHA-256 (tooling/erydan/revision.ery), the archive of a library (archive.ery), the records of `inspect` (inspect.ery) and what a command line means (command.ery) | Erydan. The build makes verified machine code of them on x86_64 Linux and macOS, and C elsewhere ([ADR 031](adr/031-erydan-in-erydan.md)) |
+| of the compiler, every byte of a WebAssembly module and its check (tooling/erydan/wasm_*.ery) | Erydan, made in the same way. The tables it reads and its memory are C ([WebAssembly](internals/wasm.md)) |
+| the rest of the compiler and driver, and the interpreter | C17 |
 
 The build turns the library into bytes of the compiler, and a program compiles the modules that it imports like its own. So the library passes the same validator and witness as any program. A C17 compiler is still all that a fresh clone needs, and nothing depends on an Erydan that was built before: `stage` (tooling/stage.c), which is the compiler as a library, makes the parts of the driver while it is built: an object and a header, or C.
 
@@ -39,6 +40,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | arguments and files of a run in the interpreter | what they are (`Grants`, `Files`) | the caller, which for the driver is driver/streams.c and files.c | one run | `Grants` in include/erydan/ery.h |
 | sockets and the clock of a run in the interpreter | the places and which byte each belongs to (`Machine`). What a socket is (`Net`) is the caller's, which for the driver is driver/network.c | interpreter, and the caller for its own | one run | `Net` in include/erydan/ery.h |
 | compiler/backend/c | nothing beyond its position in the output (`Unit`) | backend | one call of `emit_c` | emitter.h, `emit_c` |
+| compiler/backend/wasm, tooling/erydan/wasm_*.ery | the table of each function and the bytes of the module (`Unit`). The object is the caller's once it is returned | backend | one call of `emit_wasm`; the object until `free_object` | unit.h and wasm.h, `emit_wasm` |
 | compiler/backend/x64.c | register selection for a leaf | backend | one call of `emit_x64_body` | `emit_x64_body` |
 | compiler/backend/native | the targets; places, frames and machine instructions of one function (`Work`, `Selection`); text, links and object of a program (`Code`, `Object`) | native backend. The object is the caller's once it is returned | one function, one call of `emit_native`; the object until `free_object` | native.h, `emit_native`, `find_target` |
 | compiler/backend/native/x64 | the convention, encodings and the runtimes of x86-64 | its files | as above | x64.h, build.h, and the functions that native.h declares for it |
@@ -87,7 +89,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | frontend/owner.c, apart.c | moves, replacement and release, which slices of a call are separate |
 | ir/validate.c, rules.c | tables, order and limits, each instruction by itself |
 | ir/graph.c, arena.c, streams.c | imports and identities, where the tables live, which streams, arguments, files and sockets a program can reach |
-| driver/main.c, modules.c, inspect.c, sha256.c, posix.c, streams.c, files.c, network.c, archive.c | commands, module files, observations, revisions, the C compiler and the linker, a run with `--app` and its streams, its files, its sockets, the archive of a library |
+| driver/main.c, command.c, modules.c, inspect.c, sha256.c, posix.c, streams.c, files.c, network.c, archive.c | commands, what a command line asks for, module files, observations, revisions, the C compiler and the linker, a run with `--app` and its streams, its files, its sockets, the archive of a library |
 | ir/flow.c, separate.c | what depends on paths, what one call may reach twice |
 | interpreter/eval.c, owning.c, host.c, access.c, network.c | the frame and dispatch loop, instructions on structs that own buffers, operations on streams, on arguments and files, on sockets and the clock |
 | backend/native/native.c, target.c, profile.c, elf.c, macho.c | the order of the stages and their workspace, targets, what is refused, the object file of each system |
@@ -115,6 +117,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | backend/check/parts.c, term.c | the values of a function, which terms are equal |
 | backend/check/runtimes.c, digest.c | the known runtimes of both systems and where the calls of a text may lead, SHA-256 |
 | backend/check/object.c, macho.c | the object and the linked file, of Linux and of macOS |
+| backend/wasm/lower.c, emit.c, check.c | EryIR as tables, the choice of functions and the joining of a module, what the check is given |
 | backend/c/emit.c, scalar.c, storage.c, runtime.c, access.c, network.c | types and control flow, arithmetic, storage and calls, the functions a program carries, those for arguments and files, those for sockets and the clock |
 
 ### Dependencies
@@ -124,7 +127,7 @@ driver -> include/erydan/ery.h
 frontend -> std
 compile.c -> frontend -> semantic -> ir
 compile.c -> interpreter -> ir
-driver -> backend/c, backend/native (through ery.h) -> ir
+driver -> backend/c, backend/native, backend/wasm (through ery.h) -> ir
 backend/x64.c -> ir
 backend/native -> backend/check -> ir
 ```

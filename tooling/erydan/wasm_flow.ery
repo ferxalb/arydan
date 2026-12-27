@@ -1,0 +1,96 @@
+pub enum Term: u32 { Jump = 1, Branch = 2, Return = 3 }
+
+pub struct Block { first: u64, end: u64, term: Term, value: u64, to: u64, other: u64 }
+
+pub fn block(blocks: u32[], b: u64) {
+    let at = 6 * b
+    Block {
+        first: cast(u64, blocks[at]),
+        end: cast(u64, blocks[at + 1]),
+        term: cast(Term, blocks[at + 2]),
+        value: cast(u64, blocks[at + 3]),
+        to: cast(u64, blocks[at + 4]),
+        other: cast(u64, blocks[at + 5])
+    }
+}
+
+fn edge(ends: mut u32[], starts: mut u32[], from: u64, to: u64) {
+    let mark = cast(u32, from + 1)
+    if to <= from {
+        if ends[to] < mark { ends[to] = mark }
+        return
+    }
+    if to > from + 1 && starts[to] == 0 { starts[to] = mark }
+}
+
+fn close_loops(ends: mut u32[], outer: mut u32[], count: u64) {
+    let mut h = count
+    while h > 0 {
+        h = h - 1
+        if ends[h] != 0 {
+            let mut k = h + 1
+            while k < cast(u64, ends[h]) {
+                if ends[k] > ends[h] { ends[h] = ends[k] }
+                k = k + 1
+            }
+            outer[cast(u64, ends[h])] = cast(u32, h + 1)
+        }
+    }
+}
+
+fn earlier(marks: u32[], e: u64, start: u32) {
+    if marks[e] != 0 && marks[e] < start { return marks[e] }
+    start
+}
+
+fn enters_loop(ends: u32[], start: u64, to: u64) {
+    let mut h = start
+    while h < to {
+        if cast(u64, ends[h]) > to { return true }
+        h = h + 1
+    }
+    false
+}
+
+pub fn plan(blocks: u32[], count: u64, ends: mut u32[], starts: mut u32[], outer: mut u32[]) {
+    let mut k = 0
+    while k <= count {
+        ends[k] = 0
+        starts[k] = 0
+        outer[k] = 0
+        k = k + 1
+    }
+    let mut b = 0
+    while b < count {
+        let x = block(blocks, b)
+        if x.term != Term::Return { edge(ends, starts, b, x.to) }
+        if x.term == Term::Branch { edge(ends, starts, b, x.other) }
+        b = b + 1
+    }
+    close_loops(ends, outer, count)
+    let mut t = 1
+    while t < count {
+        if starts[t] != 0 {
+            let mut start = starts[t]
+            let mut e = t - 1
+            while e >= cast(u64, start) {
+                start = earlier(starts, e, start)
+                start = earlier(outer, e, start)
+                e = e - 1
+            }
+            starts[t] = start
+            if enters_loop(ends, cast(u64, start), t) { return false }
+        }
+        t = t + 1
+    }
+    true
+}
+
+pub fn label(stack: u32[], depth: u64, wanted: u64) {
+    let mut k = depth
+    while k > 0 {
+        k = k - 1
+        if cast(u64, stack[k]) == wanted { return depth - 1 - k }
+    }
+    depth
+}

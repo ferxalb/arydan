@@ -1,0 +1,258 @@
+import wasm_read
+
+pub struct State { at: u64, height: u64, depth: u64, ok: bool }
+
+fn word(words: u32[], at: u64) { cast(u64, words[at]) }
+
+fn failed(s: State) { State { at: s.at, height: s.height, depth: s.depth, ok: false } }
+
+fn moved(s: State, at: u64) {
+    State { at: at, height: s.height, depth: s.depth, ok: s.ok && at != wasm_read::nowhere() }
+}
+
+fn push(stack: mut u8[], s: State, type: u64) {
+    if type == 0 { return s }
+    if s.height >= len(stack) { return failed(s) }
+    stack[s.height] = cast(u8, type)
+    State { at: s.at, height: s.height + 1, depth: s.depth, ok: s.ok }
+}
+
+fn pop(stack: u8[], scopes: u32[], s: State, type: u64) {
+    if type == 0 || !s.ok { return s }
+    let scope = 4 * (s.depth - 1)
+    if s.height == word(scopes, scope + 2) {
+        if scopes[scope + 3] == 1u32 { return s }
+        return failed(s)
+    }
+    State { at: s.at, height: s.height - 1, depth: s.depth, ok: cast(u64, stack[s.height - 1]) == type }
+}
+
+fn enter(scopes: mut u32[], s: State, kind: u64, result: u64) {
+    if 4 * s.depth + 4 > len(scopes) { return failed(s) }
+    let scope = 4 * s.depth
+    scopes[scope] = cast(u32, kind)
+    scopes[scope + 1] = cast(u32, result)
+    scopes[scope + 2] = cast(u32, s.height)
+    scopes[scope + 3] = 0
+    State { at: s.at, height: s.height, depth: s.depth + 1, ok: s.ok }
+}
+
+fn dead(scopes: mut u32[], s: State) {
+    if !s.ok { return s }
+    let scope = 4 * (s.depth - 1)
+    scopes[scope + 3] = 1
+    State { at: s.at, height: word(scopes, scope + 2), depth: s.depth, ok: true }
+}
+
+fn finish(stack: u8[], scopes: u32[], s: State) {
+    let scope = 4 * (s.depth - 1)
+    let after = pop(stack, scopes, s, word(scopes, scope + 1))
+    if after.height != word(scopes, scope + 2) { return failed(after) }
+    after
+}
+
+fn label(scopes: u32[], s: State, distance: u64) {
+    if distance >= s.depth { return 3 }
+    let scope = 4 * (s.depth - 1 - distance)
+    if scopes[scope] == 2u32 { return 0 }
+    word(scopes, scope + 1)
+}
+
+fn opened(m: u8[], stack: u8[], scopes: mut u32[], s: State, op: u64) {
+    let b = wasm_read::byte(m, s.at)
+    let mut result = 0
+    if b.value != 0x40 { result = wasm_read::type(m, s.at).value }
+    if b.value != 0x40 && result == 0 { return failed(s) }
+    let mut next = moved(s, b.next)
+    if op == 4 { next = pop(stack, scopes, next, 1) }
+    enter(scopes, next, op - 1, result)
+}
+
+fn closed(stack: mut u8[], scopes: mut u32[], s: State, op: u64) {
+    let scope = 4 * (s.depth - 1)
+    let kind = word(scopes, scope)
+    let result = word(scopes, scope + 1)
+    let after = finish(stack, scopes, s)
+    if !after.ok { return after }
+    if op == 5 {
+        if kind != 3 { return failed(after) }
+        return enter(scopes, State { at: after.at, height: after.height, depth: after.depth - 1, ok: true }, 4, result)
+    }
+    if kind == 3 && result != 0 { return failed(after) }
+    push(stack, State { at: after.at, height: after.height, depth: after.depth - 1, ok: true }, result)
+}
+
+fn branch(m: u8[], stack: mut u8[], scopes: mut u32[], s: State, op: u64) {
+    let distance = wasm_read::unsigned(m, s.at)
+    let mut next = moved(s, distance.next)
+    if !next.ok { return next }
+    let result = label(scopes, next, distance.value)
+    if result == 3 { return failed(next) }
+    if op == 0x0d { next = pop(stack, scopes, next, 1) }
+    next = pop(stack, scopes, next, result)
+    if op == 0x0d { return push(stack, next, result) }
+    dead(scopes, next)
+}
+
+fn control(m: u8[], stack: mut u8[], scopes: mut u32[], s: State, op: u64) {
+    if op == 0 { return dead(scopes, s) }
+    if op >= 2 && op <= 4 { return opened(m, stack, scopes, s, op) }
+    if op == 5 || op == 0x0b { return closed(stack, scopes, s, op) }
+    if op == 0x0c || op == 0x0d { return branch(m, stack, scopes, s, op) }
+    if op == 0x0f { return dead(scopes, pop(stack, scopes, s, word(scopes, 1))) }
+    failed(s)
+}
+
+fn call(m: u8[], types: u32[], stack: mut u8[], scopes: u32[], s: State, own: u64) {
+    let callee = wasm_read::unsigned(m, s.at)
+    let mut next = moved(s, callee.next)
+    if !next.ok || callee.value >= own { return failed(next) }
+    let count = wasm_read::unsigned(m, word(types, callee.value))
+    let mut k = count.value
+    while k > 0 {
+        k = k - 1
+        next = pop(stack, scopes, next, wasm_read::type(m, count.next + k).value)
+    }
+    let results = wasm_read::byte(m, count.next + count.value)
+    if results.value == 0 { return next }
+    push(stack, next, wasm_read::type(m, results.next).value)
+}
+
+fn local(m: u8[], stack: mut u8[], scopes: u32[], locals: u8[], count: u64, s: State, op: u64) {
+    let which = wasm_read::unsigned(m, s.at)
+    let next = moved(s, which.next)
+    if !next.ok || which.value >= count { return failed(next) }
+    let type = cast(u64, locals[which.value])
+    if op == 0x20 { return push(stack, next, type) }
+    let after = pop(stack, scopes, next, type)
+    if op == 0x21 { return after }
+    push(stack, after, type)
+}
+
+struct Access { size: u64, type: u64 }
+
+fn access(op: u64) {
+    if op == 0x28 || op == 0x36 { return Access { size: 2, type: 1 } }
+    if op == 0x29 || op == 0x37 { return Access { size: 3, type: 2 } }
+    if op == 0x2d || op == 0x3a { return Access { size: 0, type: 1 } }
+    if op == 0x30 || op == 0x31 || op == 0x3c { return Access { size: 0, type: 2 } }
+    if op == 0x32 || op == 0x33 || op == 0x3d { return Access { size: 1, type: 2 } }
+    if op == 0x34 || op == 0x35 || op == 0x3e { return Access { size: 2, type: 2 } }
+    Access { size: 0, type: 0 }
+}
+
+fn memory(m: u8[], stack: mut u8[], scopes: u32[], s: State, op: u64) {
+    let a = access(op)
+    let align = wasm_read::unsigned(m, s.at)
+    let offset = wasm_read::unsigned(m, align.next)
+    let mut next = moved(s, offset.next)
+    if a.type == 0 || align.value > a.size { return failed(next) }
+    if op >= 0x36 { next = pop(stack, scopes, next, a.type) }
+    next = pop(stack, scopes, next, 1)
+    if op >= 0x36 { return next }
+    push(stack, next, a.type)
+}
+
+fn numeric(stack: mut u8[], scopes: u32[], s: State, op: u64) {
+    let mut from = 0
+    let mut to = 0
+    let mut two = true
+    if op >= 0x45 && op <= 0x4f {
+        from = 1
+        to = 1
+        two = op != 0x45
+    }
+    if op >= 0x50 && op <= 0x5a {
+        from = 2
+        to = 1
+        two = op != 0x50
+    }
+    if (op >= 0x6a && op <= 0x6c) || op == 0x71 || op == 0x72 {
+        from = 1
+        to = 1
+    }
+    if op >= 0x7c && op <= 0x88 {
+        from = 2
+        to = 2
+    }
+    if op == 0xa7 {
+        from = 2
+        to = 1
+        two = false
+    }
+    if op == 0xad {
+        from = 1
+        to = 2
+        two = false
+    }
+    if from == 0 { return failed(s) }
+    let mut next = pop(stack, scopes, s, from)
+    if two { next = pop(stack, scopes, next, from) }
+    push(stack, next, to)
+}
+
+fn constant(m: u8[], stack: mut u8[], s: State, op: u64) {
+    let mut bits = 32
+    if op == 0x42 { bits = 64 }
+    push(stack, moved(s, wasm_read::signed(m, s.at, bits).next), op - 0x40)
+}
+
+fn arguments(m: u8[], at: u64, locals: mut u8[]) {
+    let count = wasm_read::unsigned(m, at)
+    if count.value > len(locals) { return len(locals) + 1 }
+    let mut k = 0
+    while k < count.value {
+        locals[k] = cast(u8, wasm_read::type(m, count.next + k).value)
+        k = k + 1
+    }
+    k
+}
+
+pub fn valid(m: u8[], low: u64, high: u64, types: u32[], own: u64, stack: mut u8[], scopes: mut u32[], locals: mut u8[]) {
+    let mut count = arguments(m, word(types, own), locals)
+    let results = wasm_read::byte(m, word(types, own) + 1 + count)
+    let mut result = 0
+    if results.value == 1 { result = wasm_read::type(m, results.next).value }
+    let groups = wasm_read::unsigned(m, low)
+    let mut at = groups.next
+    let mut g = 0
+    while g < groups.value {
+        let many = wasm_read::unsigned(m, at)
+        let type = wasm_read::type(m, many.next)
+        at = type.next
+        if at == wasm_read::nowhere() || count > len(locals) || many.value > len(locals) - count { return false }
+        let mut k = 0
+        while k < many.value {
+            locals[count + k] = cast(u8, type.value)
+            k = k + 1
+        }
+        count = count + many.value
+        g = g + 1
+    }
+    if count > len(locals) { return false }
+    let mut s = State { at: at, height: 0, depth: 0, ok: true }
+    s = enter(scopes, s, 0, result)
+    while s.ok && s.depth > 0 {
+        let op = wasm_read::byte(m, s.at)
+        if op.next > high { return false }
+        s = moved(s, op.next)
+        if op.value < 0x10 {
+            s = control(m, stack, scopes, s, op.value)
+        } else {
+            if op.value == 0x10 { s = call(m, types, stack, scopes, s, own) } else {
+                if op.value >= 0x20 && op.value <= 0x22 {
+                    s = local(m, stack, scopes, locals, count, s, op.value)
+                } else {
+                    if op.value >= 0x28 && op.value <= 0x3e { s = memory(m, stack, scopes, s, op.value) } else {
+                        if op.value == 0x41 || op.value == 0x42 {
+                            s = constant(m, stack, s, op.value)
+                        } else {
+                            s = numeric(stack, scopes, s, op.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    s.ok && s.at == high
+}

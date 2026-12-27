@@ -1,0 +1,72 @@
+import std::text
+import exchange
+
+fn plain(response: mut u8[], status: u64, body: u8[]) {
+    let mut r = exchange::reply(response, status)
+    r = exchange::add_header(response, r, b"content-type", b"text/plain")
+    r = exchange::add(response, r, body)
+    exchange::finish(response, r)
+}
+
+fn total(body: u8[], response: mut u8[]) {
+    let mut sum = 0
+    let mut count = 0
+    let mut at = 0
+    while at < len(body) {
+        let comma = text::find_byte(body, ',', at)
+        let n = text::parse_u64(body[at..comma.index])
+        if n.status != text::Status::Ok || n.value > 0xffffffffffffffff - sum {
+            return plain(response, 422, b"not a list of numbers")
+        }
+        sum = sum + n.value
+        count = count + 1
+        at = comma.index
+        if comma.ok { at = at + 1 }
+    }
+    let mut r = exchange::reply(response, 200)
+    r = exchange::add_header(response, r, b"content-type", b"application/json")
+    r = exchange::add(response, r, b"{\"count\":")
+    r = exchange::add_number(response, r, count)
+    r = exchange::add(response, r, b",\"sum\":")
+    r = exchange::add_number(response, r, sum)
+    r = exchange::add(response, r, b"}")
+    exchange::finish(response, r)
+}
+
+pub fn handle(request: u8[], response: mut u8[]) -> u64 {
+    let r = exchange::request(request)
+    if !r.ok { return exchange::invalid() }
+    let target = request[r.target..r.headers]
+    if text::equals(target, b"/health") {
+        if r.method != 1 { return plain(response, 405, b"use GET") }
+        return plain(response, 200, b"ok")
+    }
+    if text::equals(target, b"/echo") {
+        if r.method != 3 { return plain(response, 405, b"use POST") }
+        let mut reply = exchange::reply(response, 200)
+        let kind = exchange::header(request, r, b"content-type")
+        if kind.ok {
+            reply = exchange::add_header(response, reply, b"content-type", request[kind.start..kind.end])
+        }
+        reply = exchange::add(response, reply, request[r.body..r.end])
+        return exchange::finish(response, reply)
+    }
+    if text::equals(target, b"/sum") {
+        if r.method != 3 { return plain(response, 405, b"use POST") }
+        return total(request[r.body..r.end], response)
+    }
+    plain(response, 404, b"nothing here")
+}
+
+fn main() {
+    let request = b"\x01\x01\x03\x00\x04\x00\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00/sum12,30,5"
+    let mut response = array(u8, 128)
+    let size = handle(request, response)
+    let mut digest = 14695981039346656037
+    let mut k = 0
+    while k < size {
+        digest = wrapping_mul(digest ^ cast(u64, response[k]), 1099511628211)
+        k = k + 1
+    }
+    digest
+}

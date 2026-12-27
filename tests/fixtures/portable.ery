@@ -1,0 +1,51 @@
+pub fn sum(bytes: u8[]) -> u64 {
+    let mut n = 0
+    let mut i = 0
+    while i < len(bytes) {
+        n = n + cast(u64, bytes[i])
+        i = i + 1
+    }
+    n
+}
+
+pub fn fill(words: mut u32[], value: u32) {
+    let mut i = 0
+    while i < len(words) {
+        words[i] = value
+        i = i + 1
+    }
+}
+
+pub fn apart(a: mut u8[], b: u8[]) -> u64 {
+    if len(b) > 0 { a[0] = b[0] }
+    len(a) + len(b)
+}
+
+pub fn narrow(a: u8, b: i8) -> u8 {
+    if b < 0 { return a - cast(u8, -b) }
+    a + cast(u8, b)
+}
+
+pub fn flip(a: bool) -> bool { !a }
+
+pub fn wide(a: u64, b: i64) -> u64 {
+    a ^ (cast(u64, b + 9223372036854775807i64 + 1i64) | 0x8000000000000000)
+}
+
+pub fn nothing() { }
+
+pub fn boxes(count: u64, bad: bool) -> u64 {
+    let mut n = 0
+    region {
+        let a = alloc(u8, count)
+        let mut by = 1
+        if bad { by = 0 }
+        n = len(a) / by
+    }
+    n
+}
+
+fn main() {
+    let x = b"\x04\x05"
+    sum(x[..])
+}

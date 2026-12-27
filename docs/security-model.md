@@ -70,6 +70,18 @@ A program with an operation on its host is refused (E507), so the only calls of 
 
 A call has no limit of time. Memory is bounded for each call and not for all threads together.
 
+## WebAssembly modules
+
+A [module](language/portable.md) has no imports, so it can do nothing to its host but compute and write its own memory. An engine keeps it there, and Erydan relies on that and does not show it.
+
+* **Inside a module** the checks of the language stand before each operation, as in C. That they are there and right is shown by tests and not by a witness. The emitter is trusted for the meaning of a module.
+* **The check of the bytes** (E510) is by code that shares nothing with the emitter. It shows that a module is well formed, asks for nothing, has a memory that cannot grow and calls in one direction only, so that its stack is bounded.
+* **At an entry** a slice outside the exchange memory, or a `mut` one over another, is refused before anything runs (E411). This catches a mistake of the host. A host can write every byte of a module and is trusted by it.
+* **A frame** of a request is hostile input to the function that reads it. examples/portable/exchange.ery checks every length against what there is before it is used, and a mistake there would still end in a trap and not beyond the slice.
+* **Time** has no limit. Whoever runs a module that is not trusted needs one of their own.
+
+Who made a file cannot be seen from it. `ery.abi` is a number and no signature.
+
 ## Memory
 
 The validator checks types, targets, reachability, definition-before-use, region balance, storage lifetime, the exclusivity of loans and the owner of every owned buffer, alone or in a struct, on every path, so EryIR that passes cannot use released or moved storage or a forged handle, release a buffer twice, lose one, let region storage leave its region, write through a read-only window, or give a callee an exclusive slice that overlaps another of its arguments or has elements of another type. Each large table records its room, the validator refuses a count beyond it, and every consumer must stay below the validated counts. It does not prove index or slice bounds. Those are checked at run time by the interpreter and by the emitted C, before any address is formed.

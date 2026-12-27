@@ -374,5 +374,11 @@ bool matches_object(const Object *, const unsigned char *image, size_t);
    as it loads. */
 bool matches_library(const Object *, const unsigned char *image, size_t,
                      const char *install);
+/* A WebAssembly module for `wasm32-core`: the core instructions of version 1, no
+   import and one memory that cannot grow. It exports main and every public
+   function of the root module, whose source is `root`. An independent check has
+   accepted it. False with a diagnostic for a program outside the profile. This
+   one is in the library ery_wasm, which is made with this compiler. */
+bool emit_wasm(const Program *, const Source *root, Object *, Error *);
 void free_object(Object *);
 #endif

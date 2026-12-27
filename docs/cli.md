@@ -8,6 +8,7 @@ erydan run FILE --json
 erydan run FILE --app [--allow-files] [--allow-net] [-- ARGUMENTS]
 erydan build FILE BACKEND [--app] --out PROGRAM [OPTIONS]
 erydan build FILE BACKEND (--library | --object | --dynamic) --out OUT --header HEADER [--json]
+erydan build FILE --backend wasm --target wasm32-core --out OUT [--json]
 ```
 
 FILE is the root module. Its [imports](language/modules.md#files) are read from its directory. Options stand in the order shown, and anything else is E012.
@@ -27,8 +28,9 @@ FILE is the root module. Its [imports](language/modules.md#files) are read from 
 | `--backend native --target NAME` | machine code for a named [target](internals/targets.md#native-backend) |
 | `--native` | the same as `--backend native --target x86_64-linux`, on every host |
 | `--host` | machine code for the system that `erydan` runs on |
+| `--backend wasm --target wasm32-core` | a [WebAssembly module](language/portable.md) that asks its host for nothing. It takes no option but `--json` |
 
-The native backend uses no C compiler or assembler. It refuses what it does not cover, with E503 for a target and E504 for a program, and never falls back to C. A program is linked only on the system it is for. Libraries, objects and `--no-linker` files can be made on any POSIX host.
+The native backend uses no C compiler or assembler. It refuses what it does not cover, with E503 for a target and E504 for a program, and never falls back to C. A program is linked only on the system it is for. Libraries, objects and `--no-linker` files can be made on any POSIX host. So can WebAssembly modules, which are refused with E509 for a program they do not cover and with E503 for another target.
 
 ## Build options
 
@@ -77,6 +79,7 @@ The version of a build record follows from what was built. The first row that fi
 
 | Build | Schema |
 | --- | --- |
+| `--backend wasm` | [build.v11](../schemas/build.v11.json) |
 | native, for macOS on arm64 | [build.v9](../schemas/build.v9.json) |
 | native, for macOS on x86_64 | [build.v8](../schemas/build.v8.json) |
 | `--no-linker` | [build.v7](../schemas/build.v7.json) |

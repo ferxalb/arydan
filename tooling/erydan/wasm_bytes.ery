@@ -1,0 +1,89 @@
+import std::text
+
+pub fn byte(at: u64, out: mut u8[], value: u64) {
+    text::append_byte(out, at, cast(u8, value & 255))
+}
+
+pub fn code(at: u64, out: mut u8[], bytes: u8[]) {
+    text::append(out, at, bytes)
+}
+
+pub fn unsigned(at: u64, out: mut u8[], value: u64) {
+    let mut rest = value
+    let mut next = at
+    while rest > 127 {
+        next = byte(next, out, (rest & 127) | 128)
+        rest = rest >> 7
+    }
+    byte(next, out, rest)
+}
+
+fn seventh(value: u64) {
+    if value >> 63 == 1 { return (value >> 7) | 0xfe00000000000000 }
+    value >> 7
+}
+
+pub fn signed(at: u64, out: mut u8[], value: u64) {
+    let mut rest = value
+    let mut next = at
+    while rest >= 64 && rest < 0xffffffffffffffc0 {
+        next = byte(next, out, (rest & 127) | 128)
+        rest = seventh(rest)
+    }
+    byte(next, out, rest & 127)
+}
+
+pub fn get(at: u64, out: mut u8[], local: u64) {
+    unsigned(byte(at, out, 0x20), out, local)
+}
+
+pub fn set(at: u64, out: mut u8[], local: u64) {
+    unsigned(byte(at, out, 0x21), out, local)
+}
+
+pub fn number(at: u64, out: mut u8[], value: u64) {
+    signed(byte(at, out, 0x42), out, value)
+}
+
+pub fn small(at: u64, out: mut u8[], value: u64) {
+    let mut wide = value
+    if value >= 0x80000000 { wide = value | 0xffffffff00000000 }
+    signed(byte(at, out, 0x41), out, wide)
+}
+
+pub fn call(at: u64, out: mut u8[], function: u64) {
+    unsigned(byte(at, out, 0x10), out, function)
+}
+
+pub fn both(at: u64, out: mut u8[], a: u64, b: u64, operation: u8[]) {
+    code(get(get(at, out, a), out, b), out, operation)
+}
+
+pub fn with(at: u64, out: mut u8[], a: u64, value: u64, operation: u8[]) {
+    code(number(get(at, out, a), out, value), out, operation)
+}
+
+pub fn hold(at: u64, out: mut u8[]) {
+    code(at, out, b"\x00\x00\x00\x00\x00")
+}
+
+pub fn padded(at: u64, out: mut u8[], value: u64) {
+    if at > len(out) || len(out) - at < 5 { return len(out) + 1 }
+    let mut rest = value
+    let mut k = 0
+    while k < 5 {
+        let mut part = rest & 127
+        if k < 4 { part = part | 128 }
+        out[at + k] = cast(u8, part)
+        rest = rest >> 7
+        k = k + 1
+    }
+    at + 5
+}
+
+pub fn settle(at: u64, out: mut u8[], end: u64) {
+    if end > len(out) { return end }
+    let behind = padded(at, out, end - at - 5)
+    if behind > end { return behind }
+    end
+}

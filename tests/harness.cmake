@@ -56,13 +56,15 @@ function(ask suite)
 endfunction()
 
 # The suites of a kind, in the order in which they are asked without a history:
-# the emitted C (ON), the front (OFF), the native backend (CODE) or programs in
-# the language itself (SERVED).
+# the emitted C (ON), the front (OFF), the native backend (CODE), programs in
+# the language itself (SERVED) or WebAssembly and the command line (WASM).
 function(suites_of kind)
   if(kind STREQUAL "CODE")
     set(list ${code})
   elseif(kind STREQUAL "NETX")
     set(list ${netx})
+  elseif(kind STREQUAL "WASM")
+    set(list ${wasm})
   elseif(kind STREQUAL "SERVED")
     set(list ${served})
   elseif(kind)
@@ -133,7 +135,7 @@ endfunction()
 # Without a defect every suite that is asked has to pass. Notes how long each took.
 function(control)
   step("${CMAKE_COMMAND}" --build "${build}" --parallel 2 --target ${targets})
-  foreach(kind OFF ON CODE SERVED)
+  foreach(kind OFF ON CODE SERVED WASM)
     suites_of(${kind})
     foreach(suite IN LISTS list)
       string(TIMESTAMP from "%s")
@@ -224,7 +226,9 @@ function(plant file right wrong)
   string(SUBSTRING "${text}" 0 ${first} head)
   string(SUBSTRING "${text}" ${rest} -1 tail)
   file(WRITE "${work}/src/${file}" "${head}${wrong}${tail}")
-  if(file MATCHES "backend/(check|native)|driver/(posix|main)")
+  if(file MATCHES "^tooling/erydan/(wasm|command)|backend/wasm")
+    set(kind WASM)
+  elseif(file MATCHES "backend/(check|native)|driver/(posix|main)")
     set(kind CODE)
   elseif(file MATCHES "^(compiler/std|examples)/")
     set(kind SERVED)

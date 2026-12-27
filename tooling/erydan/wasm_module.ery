@@ -1,0 +1,289 @@
+import std::text
+import wasm_bytes
+import wasm_code
+import wasm_function
+
+pub fn wasm_function(table: mut u32[], work: mut u32[], out: mut u8[]) -> u64 {
+    wasm_function::function(table, work, out)
+}
+
+pub fn wasm_constants(table: mut u32[], pool: mut u8[], used: u64, base: u64) -> u64 {
+    wasm_function::constants(table, pool, used, base)
+}
+
+pub fn wasm_size(size: u64, out: mut u8[]) -> u64 {
+    wasm_bytes::unsigned(0, out, size)
+}
+
+pub fn wasm_helper(which: u64, out: mut u8[]) -> u64 {
+    if which == 0 {
+        return wasm_bytes::code(0, out, b"\x00\x41\x10\x20\x00\x36\x02\x00\x41\x10\x20\x01\x36\x02\x04\x41\x10\x20\x02\x36\x02\x08\x41\x10\x20\x03\x36\x02\x0c\x00\x0b")
+    }
+    if which == 1 {
+        return wasm_bytes::code(0, out, b"\x00\x02\x40\x03\x40\x20\x01\x45\x0d\x01\x20\x01\x41\x08\x6b\x21\x01\x20\x00\x20\x01\x6a\x42\x00\x37\x00\x00\x0c\x00\x0b\x0b\x0b")
+    }
+    if which == 2 {
+        let next = wasm_bytes::code(0, out, b"\x00\x02\x40\x03\x40\x20\x02\x41\x08\x49\x0d\x01\x20\x02\x41\x08\x6b\x21\x02\x20\x00\x20\x02\x6a\x20\x01\x20\x02\x6a\x29\x00\x00\x37\x00\x00\x0c\x00\x0b\x0b")
+        return wasm_bytes::code(next, out, b"\x02\x40\x03\x40\x20\x02\x45\x0d\x01\x20\x02\x41\x01\x6b\x21\x02\x20\x00\x20\x02\x6a\x20\x01\x20\x02\x6a\x2d\x00\x00\x3a\x00\x00\x0c\x00\x0b\x0b\x0b")
+    }
+    if which == 3 {
+        return wasm_bytes::code(0, out, b"\x00\x02\x40\x03\x40\x20\x03\x20\x01\x5a\x0d\x01\x20\x00\x20\x03\xa7\x6a\x31\x00\x00\x20\x02\x51\x04\x40\x20\x03\x0f\x0b\x20\x03\x42\x01\x7c\x21\x03\x0c\x00\x0b\x0b\x20\x01\x0b")
+    }
+    if which == 4 {
+        return wasm_bytes::code(0, out, b"\x01\x01\x7e\x02\x40\x03\x40\x20\x03\x20\x01\x5a\x0d\x01\x20\x04\x20\x00\x20\x03\xa7\x6a\x31\x00\x00\x20\x02\x51\xad\x7c\x21\x04\x20\x03\x42\x01\x7c\x21\x03\x0c\x00\x0b\x0b\x20\x04\x0b")
+    }
+    if which == 5 {
+        return wasm_bytes::code(0, out, b"\x00\x02\x40\x03\x40\x20\x02\x45\x0d\x01\x20\x02\x41\x01\x6b\x21\x02\x20\x00\x20\x02\x6a\x2d\x00\x00\x20\x01\x20\x02\x6a\x2d\x00\x00\x47\x04\x40\x42\x00\x0f\x0b\x0c\x00\x0b\x0b\x42\x01\x0b")
+    }
+    let next = text::append(out, 0, b"\x01\x01\x7f\x20\x00\x42\x80\x80\xc0\x00\x41\x28\x29\x00\x00\x7d\x56\x41\x24\x28\x02\x00\x41\x80\x20\x46\x72\x04\x40\x41\x00\x0f\x0b")
+    let after = text::append(out, next, b"\x41\x20\x28\x02\x00\x21\x02\x20\x00\xa7\x20\x01\x6c\x41\x07\x6a\x41\x78\x71\x21\x01\x41\x20\x20\x02\x20\x01\x6a\x36\x02\x00")
+    text::append(out, after, b"\x41\x24\x41\x24\x28\x02\x00\x41\x01\x6a\x36\x02\x00\x41\x28\x41\x28\x29\x00\x00\x20\x00\x7c\x37\x00\x00\x20\x02\x20\x01\x10\x01\x20\x02\x0b")
+}
+
+fn word(words: u32[], at: u64) { cast(u64, words[at]) }
+
+fn signature(facts: u32[], k: u64) { word(facts, 8 + k) }
+
+fn exported(facts: u32[], e: u64) { word(facts, 5) + 3 * e }
+
+fn helper_types(at: u64, out: mut u8[]) {
+    let next = wasm_bytes::code(at, out, b"\x60\x04\x7f\x7f\x7f\x7f\x00\x60\x02\x7f\x7f\x00\x60\x03\x7f\x7f\x7f\x00")
+    wasm_bytes::code(next, out, b"\x60\x04\x7f\x7e\x7e\x7e\x01\x7e\x60\x04\x7f\x7e\x7e\x7e\x01\x7e\x60\x03\x7f\x7f\x7f\x01\x7e\x60\x02\x7e\x7f\x01\x7f")
+}
+
+fn outer_type(type: u64) {
+    if wasm_code::width(type) == 8 { return 0x7e }
+    0x7f
+}
+
+fn put_type(at: u64, out: mut u8[], s: u32[], outer: bool) {
+    let arity = word(s, 0)
+    let mut count = arity
+    let mut k = 0
+    while k < arity {
+        if wasm_code::is_slice(word(s, 2 + k)) { count = count + 1 }
+        k = k + 1
+    }
+    let mut next = wasm_bytes::unsigned(wasm_bytes::byte(at, out, 0x60), out, count)
+    k = 0
+    while k < arity {
+        let type = word(s, 2 + k)
+        if wasm_code::is_slice(type) {
+            next = wasm_bytes::byte(next, out, 0x7f)
+            if outer { next = wasm_bytes::byte(next, out, 0x7f) } else { next = wasm_bytes::byte(next, out, 0x7e) }
+        } else {
+            if outer { next = wasm_bytes::byte(next, out, outer_type(type)) } else { next = wasm_bytes::byte(next, out, 0x7e) }
+        }
+        k = k + 1
+    }
+    let result = word(s, 1)
+    if result == 0 { return wasm_bytes::byte(next, out, 0) }
+    next = wasm_bytes::byte(next, out, 1)
+    if outer { return wasm_bytes::byte(next, out, outer_type(result)) }
+    wasm_bytes::byte(next, out, 0x7e)
+}
+
+fn section(at: u64, out: mut u8[], id: u64, count: u64) {
+    wasm_bytes::unsigned(wasm_bytes::padded(wasm_bytes::byte(at, out, id), out, 0), out, count)
+}
+
+fn types(facts: u32[], out: mut u8[], at: u64, all: u64) {
+    let mut next = helper_types(section(at, out, 1, all), out)
+    let mut k = 0
+    while k < word(facts, 0) {
+        let s = signature(facts, k)
+        next = put_type(next, out, facts[s..s + 2 + word(facts, s)], false)
+        k = k + 1
+    }
+    k = 0
+    while k < word(facts, 1) {
+        let s = signature(facts, word(facts, exported(facts, k)))
+        next = put_type(next, out, facts[s..s + 2 + word(facts, s)], true)
+        k = k + 1
+    }
+    wasm_bytes::settle(at + 1, out, next)
+}
+
+fn functions(at: u64, out: mut u8[], all: u64) {
+    let mut next = section(at, out, 3, all)
+    let mut k = 0
+    while k < all {
+        next = wasm_bytes::unsigned(next, out, k)
+        k = k + 1
+    }
+    wasm_bytes::settle(at + 1, out, next)
+}
+
+fn constant(at: u64, out: mut u8[], value: u64) {
+    let next = wasm_bytes::small(wasm_bytes::code(at, out, b"\x7f\x00"), out, value)
+    wasm_bytes::byte(next, out, 0x0b)
+}
+
+fn memory_and_globals(facts: u32[], out: mut u8[], at: u64) {
+    let mut next = wasm_bytes::code(section(at, out, 5, 1), out, b"\x01")
+    next = wasm_bytes::unsigned(next, out, word(facts, 2))
+    next = wasm_bytes::unsigned(next, out, word(facts, 2))
+    next = wasm_bytes::settle(at + 1, out, next)
+    let globals = next
+    next = section(globals, out, 6, 4)
+    next = constant(next, out, 1)
+    next = constant(next, out, 16)
+    next = constant(next, out, word(facts, 3))
+    next = constant(next, out, word(facts, 4))
+    wasm_bytes::settle(globals + 1, out, next)
+}
+
+fn named(at: u64, out: mut u8[], before: u8[], name: u8[], kind: u64, index: u64) {
+    let mut next = wasm_bytes::unsigned(at, out, len(before) + len(name))
+    next = wasm_bytes::code(wasm_bytes::code(next, out, before), out, name)
+    wasm_bytes::unsigned(wasm_bytes::byte(next, out, kind), out, index)
+}
+
+fn exports(facts: u32[], names: u8[], out: mut u8[], at: u64) {
+    let count = word(facts, 1)
+    let mut next = section(at, out, 7, count + 5)
+    next = named(next, out, b"memory", b"", 2, 0)
+    next = named(next, out, b"ery.abi", b"", 3, 0)
+    next = named(next, out, b"ery.trap", b"", 3, 1)
+    next = named(next, out, b"ery.exchange", b"", 3, 2)
+    next = named(next, out, b"ery.exchange_size", b"", 3, 3)
+    let mut k = 0
+    while k < count {
+        let e = exported(facts, k)
+        next = named(next, out, b"ery_", names[word(facts, e + 1)..word(facts, e + 2)], 0, wasm_code::helpers() + word(facts, 0) + k)
+        k = k + 1
+    }
+    wasm_bytes::settle(at + 1, out, next)
+}
+
+pub fn wasm_head(facts: u32[], names: u8[], code: u64, out: mut u8[]) -> u64 {
+    let all = wasm_code::helpers() + word(facts, 0) + word(facts, 1)
+    let mut at = wasm_bytes::code(0, out, b"\x00asm\x01\x00\x00\x00")
+    at = types(facts, out, at, all)
+    at = functions(at, out, all)
+    at = memory_and_globals(facts, out, at)
+    at = exports(facts, names, out, at)
+    let begin = section(at, out, 10, all)
+    let behind = wasm_bytes::padded(at + 1, out, begin - at - 6 + code)
+    if behind > begin { return behind }
+    begin
+}
+
+pub fn wasm_data(address: u64, size: u64, out: mut u8[]) -> u64 {
+    let mut next = section(0, out, 11, 1)
+    next = wasm_bytes::small(wasm_bytes::byte(next, out, 0), out, address)
+    next = wasm_bytes::unsigned(wasm_bytes::byte(next, out, 0x0b), out, size)
+    let behind = wasm_bytes::padded(1, out, next - 6 + size)
+    if behind > next { return behind }
+    next
+}
+
+struct Given { local: u64, type: u64 }
+
+fn given(s: u32[], k: u64) {
+    let mut at = 0
+    let mut j = 0
+    while j < k {
+        at = at + 1
+        if wasm_code::is_slice(word(s, 2 + j)) { at = at + 1 }
+        j = j + 1
+    }
+    Given { local: at, type: word(s, 2 + k) }
+}
+
+fn behind(at: u64, out: mut u8[], g: Given) {
+    let mut next = wasm_bytes::get(at, out, g.local)
+    next = wasm_bytes::get(wasm_bytes::byte(next, out, 0xad), out, g.local + 1)
+    next = wasm_bytes::number(wasm_bytes::byte(next, out, 0xad), out, wasm_code::width(g.type))
+    wasm_bytes::code(next, out, b"\x7e\x7c")
+}
+
+fn begins_before(at: u64, out: mut u8[], a: Given, b: Given) {
+    let next = wasm_bytes::get(at, out, a.local)
+    wasm_bytes::code(behind(wasm_bytes::byte(next, out, 0xad), out, b), out, b"\x54")
+}
+
+fn check_range(facts: u32[], out: mut u8[], at: u64, g: Given) {
+    let mut next = wasm_bytes::get(at, out, g.local + 1)
+    next = wasm_bytes::small(next, out, 1048576)
+    next = wasm_code::trap(wasm_bytes::code(next, out, b"\x4b"), out, 410, 0, 0, 0)
+    next = wasm_bytes::get(next, out, g.local + 1)
+    next = wasm_bytes::code(next, out, b"\x41\x00\x47")
+    next = wasm_bytes::get(next, out, g.local)
+    next = wasm_bytes::small(next, out, word(facts, 3))
+    next = behind(wasm_bytes::code(next, out, b"\x49"), out, g)
+    next = wasm_bytes::number(next, out, word(facts, 3) + word(facts, 4))
+    wasm_code::trap(wasm_bytes::code(next, out, b"\x56\x72\x71"), out, 411, 0, 0, 0)
+}
+
+fn check_apart(at: u64, out: mut u8[], a: Given, b: Given) {
+    let mut next = wasm_bytes::get(at, out, a.local + 1)
+    next = wasm_bytes::code(next, out, b"\x41\x00\x47")
+    next = wasm_bytes::get(next, out, b.local + 1)
+    next = wasm_bytes::code(next, out, b"\x41\x00\x47\x71")
+    next = wasm_bytes::code(begins_before(next, out, a, b), out, b"\x71")
+    next = wasm_bytes::code(begins_before(next, out, b, a), out, b"\x71")
+    wasm_code::trap(next, out, 411, 0, 0, 0)
+}
+
+fn check_slices(facts: u32[], s: u32[], out: mut u8[], at: u64) {
+    let arity = word(s, 0)
+    let mut next = at
+    let mut k = 0
+    while k < arity {
+        let a = given(s, k)
+        if wasm_code::is_slice(a.type) {
+            next = check_range(facts, out, next, a)
+        }
+        k = k + 1
+    }
+    k = 0
+    while k < arity {
+        let a = given(s, k)
+        let mut j = 0
+        while j < k {
+            let b = given(s, j)
+            if wasm_code::is_slice(a.type) && wasm_code::is_slice(b.type) && (a.type | b.type) & 64 != 0 {
+                next = check_apart(next, out, a, b)
+            }
+            j = j + 1
+        }
+        k = k + 1
+    }
+    next
+}
+
+fn inward(at: u64, out: mut u8[], g: Given) {
+    let mut next = wasm_bytes::get(at, out, g.local)
+    if wasm_code::is_slice(g.type) {
+        next = wasm_bytes::get(next, out, g.local + 1)
+        return wasm_bytes::byte(next, out, 0xad)
+    }
+    if wasm_code::width(g.type) == 8 { return next }
+    next = wasm_bytes::byte(next, out, 0xad)
+    if g.type & 128 != 0 { return wasm_bytes::code(next, out, b"\x42\x01\x83") }
+    wasm_code::narrowed(next, out, g.type)
+}
+
+pub fn wasm_entry(facts: u32[], e: u64, out: mut u8[]) -> u64 {
+    let position = word(facts, exported(facts, e))
+    let at = signature(facts, position)
+    let s = facts[at..at + 2 + word(facts, at)]
+    let mut next = wasm_bytes::code(0, out, b"\x00\x41\x10\x41\x00\x36\x02\x00")
+    if word(facts, 6) != 0 {
+        next = wasm_bytes::number(wasm_bytes::small(next, out, 32), out, word(facts, 6))
+        next = wasm_bytes::code(next, out, b"\x37\x00\x00\x41\x28\x42\x00\x37\x00\x00")
+    }
+    next = check_slices(facts, s, out, next)
+    let mut k = 0
+    while k < word(s, 0) {
+        next = inward(next, out, given(s, k))
+        k = k + 1
+    }
+    next = wasm_bytes::call(next, out, wasm_code::helpers() + position)
+    let result = word(s, 1)
+    if result != 0 && wasm_code::width(result) < 8 { next = wasm_bytes::byte(next, out, 0xa7) }
+    wasm_bytes::byte(next, out, 0x0b)
+}
+
+fn main() { 0 }

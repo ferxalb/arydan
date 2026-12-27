@@ -1,0 +1,309 @@
+import wasm_bytes
+import wasm_code
+import wasm_flow
+
+struct Locals { given: u64, narrow: u64, wide: u64, slots: u64 }
+
+struct Run { end: u64, stores: u64 }
+
+fn word(words: u32[], at: u64) { cast(u64, words[at]) }
+
+fn record(k: u64) { 8 + 12 * k }
+
+fn place(table: mut u32[]) {
+    let count = word(table, 0)
+    let arity = word(table, 4)
+    let mut given = 0
+    let mut narrow = 0
+    let mut wide = word(table, 2) + 1
+    let mut k = 0
+    while k < count {
+        let at = record(k)
+        let type = word(table, at + 1)
+        let slice = wasm_code::is_slice(type)
+        if k < arity {
+            table[at + 10] = cast(u32, given)
+            table[at + 11] = cast(u32, given + 1)
+            given = given + 1
+            if slice { given = given + 1 }
+        } else {
+            if type != 0 { wide = wide + 1 }
+            if slice { narrow = narrow + 1 }
+        }
+        k = k + 1
+    }
+    let mut address = given
+    let mut value = given + narrow
+    k = arity
+    while k < count {
+        let at = record(k)
+        let type = word(table, at + 1)
+        if type != 0 {
+            table[at + 11] = cast(u32, value)
+            table[at + 10] = cast(u32, value)
+            value = value + 1
+            if wasm_code::is_slice(type) {
+                table[at + 10] = cast(u32, address)
+                address = address + 1
+            }
+        }
+        k = k + 1
+    }
+    Locals { given: given, narrow: narrow, wide: wide, slots: value }
+}
+
+fn local(table: u32[], register: u64, part: u64) {
+    word(table, record(register) + 10 + part)
+}
+
+fn operand(table: u32[], at: u64, k: u64, part: u64) {
+    if k >= word(table, at + 9) { return 0 }
+    local(table, word(table, at + 4 + k), part)
+}
+
+fn extent(table: u32[], at: u64, op: wasm_code::Op) {
+    let size = wasm_code::width(word(table, at + 2))
+    if op == wasm_code::Op::Duplicate { return word(table, at + 5) * size }
+    if op == wasm_code::Op::Array || op == wasm_code::Op::Data { return word(table, at + 4) * size }
+    0
+}
+
+fn step_at(table: u32[], k: u64, l: Locals) {
+    let at = record(k)
+    let op = cast(wasm_code::Op, table[at])
+    wasm_code::Step {
+        op: op,
+        type: word(table, at + 1),
+        elem: word(table, at + 2),
+        target: word(table, at + 3),
+        a: operand(table, at, 0, 0),
+        b: operand(table, at, 1, 0),
+        c: operand(table, at, 2, 0),
+        an: operand(table, at, 0, 1),
+        bn: operand(table, at, 1, 1),
+        cn: operand(table, at, 2, 1),
+        d: word(table, at + 10),
+        dn: word(table, at + 11),
+        start: word(table, at + 7),
+        end: word(table, at + 8),
+        module: word(table, 3),
+        slots: l.slots,
+        spare: l.slots + word(table, 2),
+        value: word(table, at + 4) | (word(table, at + 5) << 32),
+        bytes: extent(table, at, op),
+        source: word(table, at + 5)
+    }
+}
+
+fn call(table: u32[], k: u64, out: mut u8[], at: u64) {
+    let r = record(k)
+    let first = word(table, 7) + word(table, r + 4)
+    let count = word(table, r + 5)
+    let mut next = at
+    let mut a = 0
+    while a < count {
+        let register = word(table, first + a)
+        next = wasm_bytes::get(next, out, local(table, register, 0))
+        if wasm_code::is_slice(word(table, record(register) + 1)) {
+            next = wasm_bytes::get(next, out, local(table, register, 1))
+        }
+        a = a + 1
+    }
+    next = wasm_bytes::call(next, out, wasm_code::helpers() + word(table, r + 3))
+    if word(table, r + 1) == 0 { return next }
+    wasm_bytes::set(next, out, local(table, k, 0))
+}
+
+fn jump(at: u64, out: mut u8[], stack: u32[], depth: u64, from: u64, to: u64, operation: u64) {
+    let mut wanted = 2 * to
+    if to <= from { wanted = wanted + 1 }
+    let distance = wasm_flow::label(stack, depth, wanted)
+    if distance == depth { return len(out) + 1 }
+    wasm_bytes::unsigned(wasm_bytes::byte(at, out, operation), out, distance)
+}
+
+fn leave(table: u32[], out: mut u8[], at: u64, stack: u32[], depth: u64, from: u64, x: wasm_flow::Block) {
+    if x.term == wasm_flow::Term::Return {
+        let mut next = at
+        if word(table, 5) != 0 { next = wasm_bytes::get(next, out, local(table, x.value, 0)) }
+        return wasm_bytes::code(next, out, b"\x0f")
+    }
+    if x.term == wasm_flow::Term::Jump || x.to == x.other {
+        if x.to == from + 1 { return at }
+        return jump(at, out, stack, depth, from, x.to, 0x0c)
+    }
+    let mut next = wasm_bytes::get(at, out, local(table, x.value, 0))
+    if x.to == from + 1 {
+        next = wasm_bytes::code(next, out, b"\x50")
+        return jump(next, out, stack, depth, from, x.other, 0x0d)
+    }
+    next = wasm_bytes::code(next, out, b"\xa7")
+    next = jump(next, out, stack, depth, from, x.to, 0x0d)
+    if x.other == from + 1 { return next }
+    jump(next, out, stack, depth, from, x.other, 0x0c)
+}
+
+fn declare(out: mut u8[], l: Locals) {
+    let mut next = 0
+    if l.narrow == 0 {
+        next = wasm_bytes::byte(next, out, 1)
+    } else {
+        next = wasm_bytes::byte(next, out, 2)
+        next = wasm_bytes::unsigned(next, out, l.narrow)
+        next = wasm_bytes::byte(next, out, 0x7f)
+    }
+    next = wasm_bytes::unsigned(next, out, l.wide)
+    wasm_bytes::byte(next, out, 0x7e)
+}
+
+fn block_steps(table: u32[], out: mut u8[], at: u64, x: wasm_flow::Block, l: Locals) {
+    let mut next = at
+    let mut k = x.first
+    while k < x.end {
+        if table[record(k)] == 30u32 {
+            next = call(table, k, out, next)
+        } else {
+            if table[record(k)] != 0u32 {
+                let mut low = 0
+                let mut high = 0
+                if table[record(k)] == 42u32 {
+                    low = word(table, 7) + word(table, record(k) + 5)
+                    high = low + word(table, record(k) + 6)
+                }
+                next = wasm_code::step(next, out, step_at(table, k, l), table[low..high])
+            }
+        }
+        k = k + 1
+    }
+    next
+}
+
+fn scope_end(ends: u32[], entry: u32) {
+    let b = cast(u64, entry >> 1)
+    if entry & 1u32 == 1u32 { return cast(u64, ends[b]) }
+    b
+}
+
+fn body(table: u32[], out: mut u8[], ends: u32[], starts: u32[], stack: mut u32[], l: Locals) {
+    let count = word(table, 1)
+    let blocks = table[word(table, 6)..word(table, 7)]
+    let mut at = declare(out, l)
+    let mut depth = 0
+    let mut b = 0
+    while b < count {
+        while depth > 0 && scope_end(ends, stack[depth - 1]) == b {
+            at = wasm_bytes::code(at, out, b"\x0b")
+            depth = depth - 1
+        }
+        let mut t = count
+        while t > b {
+            if cast(u64, ends[b]) == t {
+                at = wasm_bytes::code(at, out, b"\x03\x40")
+                stack[depth] = cast(u32, 2 * b + 1)
+                depth = depth + 1
+            }
+            if cast(u64, starts[t]) == b + 1 {
+                at = wasm_bytes::code(at, out, b"\x02\x40")
+                stack[depth] = cast(u32, 2 * t)
+                depth = depth + 1
+            }
+            t = t - 1
+        }
+        let x = wasm_flow::block(blocks, b)
+        at = block_steps(table, out, at, x, l)
+        at = leave(table, out, at, stack, depth, b, x)
+        b = b + 1
+    }
+    while depth > 0 {
+        at = wasm_bytes::code(at, out, b"\x0b")
+        depth = depth - 1
+    }
+    wasm_bytes::code(at, out, b"\x00\x0b")
+}
+
+pub fn function(table: mut u32[], work: mut u32[], out: mut u8[]) -> u64 {
+    let l = place(table)
+    let count = word(table, 1)
+    let a = count + 1
+    let b = a + count + 1
+    let c = b + count + 1
+    let blocks = table[word(table, 6)..word(table, 7)]
+    if !wasm_flow::plan(blocks, count, work[..a], work[a..b], work[b..c]) { return 0 }
+    body(table, out, work[..a], work[a..b], work[c..], l)
+}
+
+fn constant_at(table: u32[], register: u64) {
+    table[record(register)] == 1u32
+}
+
+fn literal_end(table: u32[], start: u64, end: u64) {
+    let extent = word(table, record(start) + 4)
+    let mut last = start + 1
+    let mut stores = 0
+    let mut k = start + 1
+    while k < end {
+        let at = record(k)
+        let op = table[at]
+        if op == 33u32 {
+            if word(table, at + 4) != start { return Run { end: last, stores: stores } }
+            let index = word(table, at + 5)
+            if !constant_at(table, index) || !constant_at(table, word(table, at + 6)) {
+                return Run { end: last, stores: stores }
+            }
+            if word(table, record(index) + 5) != 0 || word(table, record(index) + 4) >= extent {
+                return Run { end: last, stores: stores }
+            }
+            stores = stores + 1
+            last = k + 1
+        } else {
+            if op != 1u32 { return Run { end: last, stores: stores } }
+        }
+        k = k + 1
+    }
+    Run { end: last, stores: stores }
+}
+
+fn keep(table: mut u32[], start: u64, end: u64, pool: mut u8[]) {
+    let size = wasm_code::width(word(table, record(start) + 2))
+    let mut k = start + 1
+    while k < end {
+        let at = record(k)
+        if table[at] == 33u32 {
+            let to = word(table, record(word(table, at + 5)) + 4) * size
+            let from = record(word(table, at + 6))
+            let value = word(table, from + 4) | (word(table, from + 5) << 32)
+            let mut b = 0
+            while b < size {
+                pool[to + b] = cast(u8, (value >> (8 * b)) & 255)
+                b = b + 1
+            }
+            table[at] = 0
+        }
+        k = k + 1
+    }
+}
+
+pub fn constants(table: mut u32[], pool: mut u8[], used: u64, base: u64) -> u64 {
+    let blocks = word(table, 6)
+    let mut next = used
+    let mut b = 0
+    while b < word(table, 1) {
+        let end = word(table, blocks + 6 * b + 1)
+        let mut k = word(table, blocks + 6 * b)
+        while k < end {
+            if table[record(k)] == 2u32 {
+                let run = literal_end(table, k, end)
+                let bytes = word(table, record(k) + 4) * wasm_code::width(word(table, record(k) + 2))
+                if run.stores > 1 && bytes <= len(pool) - next {
+                    keep(table, k, run.end, pool[next..next + bytes])
+                    table[record(k)] = 4
+                    table[record(k) + 5] = cast(u32, base + next)
+                    next = next + bytes
+                }
+            }
+            k = k + 1
+        }
+        b = b + 1
+    }
+    next
+}

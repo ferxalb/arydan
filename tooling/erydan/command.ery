@@ -1,0 +1,154 @@
+import std::text
+
+enum Field: u64 {
+    Command = 0, Version = 1, Application = 2, Files = 3, Network = 4, Arguments = 5,
+    Backend = 6, Target = 7, Out = 8, Header = 9, Plain = 10, Record = 11,
+    Alone = 12, Object = 13, Dynamic = 14
+}
+
+fn width() { 32 }
+
+fn is(words: u8[], k: u64, name: u8[]) {
+    let at = k * width()
+    if at + width() > len(words) { return false }
+    text::equals(words[at..at + len(name)], name) && words[at + len(name)] == 0
+}
+
+fn put(to: mut u32[], field: Field, value: u64) {
+    to[cast(u64, field)] = cast(u32, value)
+}
+
+fn once(to: mut u32[], field: Field) {
+    let at = cast(u64, field)
+    if to[at] != 0 { return false }
+    to[at] = 1
+    true
+}
+
+fn permission(words: u8[], k: u64, to: mut u32[]) {
+    if is(words, k, b"--allow-files") { return once(to, Field::Files) }
+    is(words, k, b"--allow-net") && once(to, Field::Network)
+}
+
+fn option(words: u8[], k: u64, to: mut u32[], native: bool) {
+    if is(words, k, b"--json") { return once(to, Field::Record) }
+    if is(words, k, b"--app") { return once(to, Field::Application) }
+    if is(words, k, b"--no-linker") { return native && once(to, Field::Alone) }
+    permission(words, k, to)
+}
+
+fn options(words: u8[], count: u64, first: u64, to: mut u32[], native: bool) {
+    let mut chosen = native
+    let mut k = first
+    while k < count {
+        if is(words, k, b"--opt") {
+            if chosen || k + 1 >= count { return false }
+            chosen = true
+            k = k + 1
+            if is(words, k, b"0") { put(to, Field::Plain, 1) } else {
+                if !is(words, k, b"2") { return false }
+            }
+        } else {
+            if !option(words, k, to, native) { return false }
+        }
+        k = k + 1
+    }
+    to[2] == 1 || (to[3] == 0 && to[4] == 0)
+}
+
+fn library(words: u8[], count: u64, k: u64, to: mut u32[]) {
+    if count < k + 5 || !is(words, k + 1, b"--out") || !is(words, k + 3, b"--header") { return false }
+    if is(words, k, b"--object") { put(to, Field::Object, 1) }
+    if is(words, k, b"--dynamic") { put(to, Field::Dynamic, 1) }
+    put(to, Field::Out, k + 2)
+    put(to, Field::Header, k + 4)
+    if count == k + 5 { return true }
+    count == k + 6 && is(words, k + 5, b"--json") && once(to, Field::Record)
+}
+
+fn module(words: u8[], count: u64, to: mut u32[]) {
+    put(to, Field::Backend, 3)
+    if count < 9 || !is(words, 5, b"--target") || !is(words, 7, b"--out") { return false }
+    put(to, Field::Target, 6)
+    put(to, Field::Out, 8)
+    if count == 9 { return true }
+    count == 10 && is(words, 9, b"--json") && once(to, Field::Record)
+}
+
+fn program(words: u8[], count: u64, first: u64, to: mut u32[], native: bool) {
+    let mut k = first
+    if k < count && is(words, k, b"--app") {
+        put(to, Field::Application, 1)
+        k = k + 1
+        while k < count && permission(words, k, to) { k = k + 1 }
+    }
+    if count < k + 2 || !is(words, k, b"--out") { return false }
+    put(to, Field::Out, k + 1)
+    options(words, count, k + 2, to, native)
+}
+
+fn build(words: u8[], count: u64, to: mut u32[]) {
+    let mut k = 4
+    if is(words, 3, b"--host") { put(to, Field::Target, 1) } else {
+        if !is(words, 3, b"--native") {
+            if count < 5 || !is(words, 3, b"--backend") { return false }
+            if is(words, 4, b"wasm") { return module(words, count, to) }
+            if is(words, 4, b"c") {
+                put(to, Field::Backend, 1)
+                return program(words, count, 5, to, false)
+            }
+            if count < 7 || !is(words, 4, b"native") || !is(words, 5, b"--target") { return false }
+            put(to, Field::Target, 6)
+            k = 7
+        }
+    }
+    put(to, Field::Backend, 2)
+    if k < count && (is(words, k, b"--library") || is(words, k, b"--object") || is(words, k, b"--dynamic")) {
+        return library(words, count, k, to)
+    }
+    program(words, count, k, to, true)
+}
+
+fn application(words: u8[], count: u64, to: mut u32[]) {
+    put(to, Field::Application, 1)
+    let mut k = 4
+    while k < count && permission(words, k, to) { k = k + 1 }
+    put(to, Field::Arguments, k + 1)
+    k == count || is(words, k, b"--")
+}
+
+fn version(words: u8[], to: mut u32[]) {
+    let at = 5 * width()
+    let digit = words[at]
+    if digit < '2' || digit > '8' || words[at + 1] != 0 { return false }
+    put(to, Field::Version, cast(u64, digit - '0'))
+    is(words, 4, b"--schema")
+}
+
+fn read(words: u8[], count: u64, to: mut u32[]) -> bool {
+    if count < 4 { return false }
+    put(to, Field::Version, 1)
+    if is(words, 1, b"build") {
+        put(to, Field::Command, 4)
+        return build(words, count, to)
+    }
+    if is(words, 1, b"run") {
+        put(to, Field::Command, 3)
+        if is(words, 3, b"--app") { return application(words, count, to) }
+        return count == 4 && is(words, 3, b"--json")
+    }
+    if !is(words, 3, b"--json") { return false }
+    if is(words, 1, b"check") {
+        put(to, Field::Command, 1)
+        return count == 4
+    }
+    put(to, Field::Command, 2)
+    is(words, 1, b"inspect") && (count == 4 || (count == 6 && version(words, to)))
+}
+
+pub fn command_read(words: u8[], count: u64, to: mut u32[]) -> u64 {
+    if read(words, count, to) { return 1 }
+    0
+}
+
+fn main() { 0 }

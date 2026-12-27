@@ -65,7 +65,11 @@ set(suites
   library:fast:1:all
   revision:fast:1:all
   archive:fast:1:all
+  wasm:fast:2:all
+  wasm_modules:fast:5:engine
+  wasm_host:fast:3:engine
   inspect:fast:1:all
+  command:fast:3:all
   abi:fast:1:all
   guard:fast:1:all
   oom:fast:1:linux
@@ -122,6 +126,10 @@ set(need_linux FALSE)
 set(need_direct FALSE)
 set(need_x64 FALSE)
 set(need_macos FALSE)
+set(need_engine FALSE)
+if(NODE AND native) # which no build needs, so only the host can say
+  set(need_engine TRUE)
+endif()
 if(macos_target) # the linker and the SDK are there, which only the host can say
   set(need_macos TRUE)
 endif()
@@ -149,7 +157,7 @@ set(local_suites
   core protocol control memory resource compose hostile separate
   native_code reciprocal facts bulk image macho darwin macho_programs
   spared inline forged forged_memory forged_streams streams forged_access
-  access forged_network network http backend_core reach heap library revision archive inspect abi netx
+  access forged_network network http backend_core reach heap library revision archive wasm wasm_modules wasm_host inspect command abi netx
   guard infer context whole types modules flow driver native modules_native
   direct streams_programs access_programs network_programs ready
   library_programs tools x64_selection x64_native streams_probe)

@@ -122,6 +122,7 @@ This one is for Linux on x86_64. [Libraries](docs/language/library.md) has the f
 | [`examples/system/`](examples/system/) | command-line tools and a small HTTP server |
 | [`examples/backend/`](examples/backend/) | a JSON API over HTTP and HTTPS |
 | [`examples/library/`](examples/library/) | a library and its clients |
+| [`examples/portable/`](examples/portable/) | one request handler as native code and as WebAssembly |
 
 ## Standard library
 
@@ -142,6 +143,8 @@ Every module is [written in Erydan](compiler/std/).
 | macOS x86_64 | yes | yes, except `std::netx` |
 | macOS arm64 | yes | programs without arguments, files, sockets or libraries |
 | Windows | no | no |
+
+A program that only computes can also become a [WebAssembly module](docs/language/portable.md) that asks its host for nothing. Linux and macOS can make one.
 
 [Targets](docs/internals/targets.md) says what was built and run on each of them.
 

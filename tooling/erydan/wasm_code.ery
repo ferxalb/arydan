@@ -1,0 +1,438 @@
+import wasm_bytes
+
+pub enum Op: u32 {
+    Nothing = 0, Constant = 1, Array = 2, Duplicate = 3, Data = 4,
+    Add = 5, Sub = 6, Mul = 7, Div = 8, Rem = 9, Neg = 10, Not = 11,
+    And = 12, Or = 13, Xor = 14, Shl = 15, Shr = 16,
+    WrapAdd = 17, WrapSub = 18, WrapMul = 19,
+    Eq = 20, Ne = 21, Lt = 22, Le = 23, Gt = 24, Ge = 25, Flip = 26,
+    Cast = 27, Load = 28, Store = 29,
+    Call = 30, Length = 31, Index = 32, Set = 33, Slice = 34,
+    Put = 35, Find = 36, Count = 37, Equal = 38, Prefix = 39, Take = 40, Give = 41, Variant = 42,
+    Enter = 43, Exit = 44, Alloc = 45
+}
+
+pub enum Helper: u8 { Trap = 0, Zero = 1, Move = 2, Find = 3, Count = 4, Same = 5, Alloc = 6 }
+
+pub fn helpers() { 7 }
+
+pub struct Step {
+    op: Op, type: u64, elem: u64, target: u64,
+    a: u64, b: u64, c: u64, an: u64, bn: u64, cn: u64,
+    d: u64, dn: u64, start: u64, end: u64,
+    module: u64, slots: u64, spare: u64,
+    value: u64, bytes: u64, source: u64
+}
+
+pub fn width(type: u64) { type & 15 }
+
+pub fn is_signed(type: u64) { type & 16 != 0 }
+
+pub fn is_slice(type: u64) { type & 32 != 0 }
+
+pub fn mask(type: u64) { 0xffffffffffffffff >> (64 - 8 * width(type)) }
+
+pub fn sign(type: u64) {
+    if !is_signed(type) { return 0 }
+    1 << (8 * width(type) - 1)
+}
+
+fn least(type: u64) { ~(sign(type) - 1) }
+
+pub fn helper(at: u64, out: mut u8[], which: Helper) {
+    wasm_bytes::call(at, out, cast(u64, cast(u8, which)))
+}
+
+pub fn trap(at: u64, out: mut u8[], code: u64, start: u64, end: u64, module: u64) {
+    let mut next = wasm_bytes::code(at, out, b"\x04\x40")
+    next = wasm_bytes::small(next, out, code)
+    next = wasm_bytes::small(next, out, start)
+    next = wasm_bytes::small(next, out, end)
+    next = wasm_bytes::small(next, out, module)
+    next = wasm_bytes::call(next, out, 0)
+    wasm_bytes::code(next, out, b"\x00\x0b")
+}
+
+fn stop(at: u64, out: mut u8[], i: Step, code: u64) {
+    trap(at, out, code, i.start, i.end, i.module)
+}
+
+fn pair(at: u64, out: mut u8[], i: Step, operation: u8[]) {
+    let next = wasm_bytes::both(at, out, i.a, i.b, operation)
+    wasm_bytes::set(next, out, i.d)
+}
+
+fn outside(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::get(at, out, i.d)
+    if is_signed(i.type) {
+        next = wasm_bytes::number(next, out, sign(i.type))
+        next = wasm_bytes::code(next, out, b"\x7c")
+    }
+    next = wasm_bytes::number(next, out, mask(i.type))
+    next = wasm_bytes::code(next, out, b"\x56")
+    stop(next, out, i, 401)
+}
+
+fn add(at: u64, out: mut u8[], i: Step) {
+    let mut next = pair(at, out, i, b"\x7c")
+    if width(i.type) < 8 { return outside(next, out, i) }
+    if is_signed(i.type) {
+        next = wasm_bytes::both(next, out, i.a, i.d, b"\x85")
+        next = wasm_bytes::both(next, out, i.b, i.d, b"\x85\x83\x42\x00\x53")
+    } else {
+        next = wasm_bytes::both(next, out, i.d, i.a, b"\x54")
+    }
+    stop(next, out, i, 401)
+}
+
+fn sub(at: u64, out: mut u8[], i: Step) {
+    let mut next = pair(at, out, i, b"\x7d")
+    if width(i.type) < 8 { return outside(next, out, i) }
+    if is_signed(i.type) {
+        next = wasm_bytes::both(next, out, i.a, i.b, b"\x85")
+        next = wasm_bytes::both(next, out, i.a, i.d, b"\x85\x83\x42\x00\x53")
+    } else {
+        next = wasm_bytes::both(next, out, i.a, i.b, b"\x54")
+    }
+    stop(next, out, i, 401)
+}
+
+fn magnitude(at: u64, out: mut u8[], local: u64) {
+    let mut next = wasm_bytes::with(at, out, local, 63, b"\x87")
+    next = wasm_bytes::get(next, out, local)
+    next = wasm_bytes::code(next, out, b"\x85")
+    next = wasm_bytes::with(next, out, local, 63, b"\x87")
+    wasm_bytes::code(next, out, b"\x7d")
+}
+
+fn nonzero(at: u64, out: mut u8[], local: u64) {
+    let next = wasm_bytes::get(at, out, local)
+    wasm_bytes::code(wasm_bytes::get(next, out, local), out, b"\x50\xad\x84")
+}
+
+fn mul(at: u64, out: mut u8[], i: Step) {
+    let mut next = pair(at, out, i, b"\x7e")
+    if width(i.type) < 8 { return outside(next, out, i) }
+    if !is_signed(i.type) {
+        next = wasm_bytes::get(next, out, i.a)
+        next = wasm_bytes::number(next, out, 0xffffffffffffffff)
+        next = nonzero(next, out, i.b)
+        next = wasm_bytes::code(next, out, b"\x80\x56")
+        return stop(next, out, i, 401)
+    }
+    next = magnitude(next, out, i.b)
+    next = wasm_bytes::set(next, out, i.spare)
+    next = magnitude(next, out, i.a)
+    next = wasm_bytes::both(next, out, i.a, i.b, b"\x85")
+    next = wasm_bytes::number(next, out, 63)
+    next = wasm_bytes::code(next, out, b"\x88")
+    next = wasm_bytes::number(next, out, 0x7fffffffffffffff)
+    next = wasm_bytes::code(next, out, b"\x7c")
+    next = nonzero(next, out, i.spare)
+    next = wasm_bytes::code(next, out, b"\x80\x56")
+    stop(next, out, i, 401)
+}
+
+fn divide(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::get(at, out, i.b)
+    next = wasm_bytes::code(next, out, b"\x50")
+    next = stop(next, out, i, 402)
+    let quotient = i.op == Op::Div
+    if is_signed(i.type) {
+        next = wasm_bytes::with(next, out, i.a, least(i.type), b"\x51")
+        next = wasm_bytes::with(next, out, i.b, 0xffffffffffffffff, b"\x51\x71")
+        next = stop(next, out, i, 401)
+        if quotient { return pair(next, out, i, b"\x7f") }
+        return pair(next, out, i, b"\x81")
+    }
+    if quotient { return pair(next, out, i, b"\x80") }
+    pair(next, out, i, b"\x82")
+}
+
+fn negate(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::with(at, out, i.a, least(i.type), b"\x51")
+    next = stop(next, out, i, 401)
+    next = wasm_bytes::number(next, out, 0)
+    next = wasm_bytes::get(next, out, i.a)
+    next = wasm_bytes::code(next, out, b"\x7d")
+    wasm_bytes::set(next, out, i.d)
+}
+
+fn invert(at: u64, out: mut u8[], i: Step) {
+    let mut all = 0xffffffffffffffff
+    if !is_signed(i.type) { all = mask(i.type) }
+    let next = wasm_bytes::with(at, out, i.a, all, b"\x85")
+    wasm_bytes::set(next, out, i.d)
+}
+
+pub fn narrowed(at: u64, out: mut u8[], type: u64) {
+    if width(type) == 8 { return at }
+    if is_signed(type) {
+        let lost = 64 - 8 * width(type)
+        let mut next = wasm_bytes::number(at, out, lost)
+        next = wasm_bytes::code(next, out, b"\x86")
+        next = wasm_bytes::number(next, out, lost)
+        return wasm_bytes::code(next, out, b"\x87")
+    }
+    let next = wasm_bytes::number(at, out, mask(type))
+    wasm_bytes::code(next, out, b"\x83")
+}
+
+fn wrapped(at: u64, out: mut u8[], i: Step, operation: u8[]) {
+    let mut next = wasm_bytes::both(at, out, i.a, i.b, operation)
+    next = narrowed(next, out, i.type)
+    wasm_bytes::set(next, out, i.d)
+}
+
+fn shift_count(at: u64, out: mut u8[], i: Step) {
+    let next = wasm_bytes::with(at, out, i.b, 8 * width(i.type), b"\x5a")
+    stop(next, out, i, 408)
+}
+
+fn shift_left(at: u64, out: mut u8[], i: Step) {
+    let mut next = shift_count(at, out, i)
+    next = wasm_bytes::get(next, out, i.a)
+    let mut most = mask(i.type)
+    if is_signed(i.type) {
+        next = wasm_bytes::with(next, out, i.a, 63, b"\x87\x85")
+        most = sign(i.type) - 1
+    }
+    next = wasm_bytes::number(next, out, most)
+    next = wasm_bytes::get(next, out, i.b)
+    next = wasm_bytes::code(next, out, b"\x88\x56")
+    next = stop(next, out, i, 401)
+    pair(next, out, i, b"\x86")
+}
+
+fn shift_right(at: u64, out: mut u8[], i: Step) {
+    let next = shift_count(at, out, i)
+    if is_signed(i.type) { return pair(next, out, i, b"\x87") }
+    pair(next, out, i, b"\x88")
+}
+
+fn ordered(at: u64, out: mut u8[], i: Step, signed: u8[], unsigned: u8[]) {
+    if is_signed(i.elem) { return pair(at, out, i, signed) }
+    pair(at, out, i, unsigned)
+}
+
+fn compare(at: u64, out: mut u8[], i: Step) {
+    if i.op == Op::Eq { return pair(at, out, i, b"\x51\xad") }
+    if i.op == Op::Ne { return pair(at, out, i, b"\x52\xad") }
+    if i.op == Op::Lt { return ordered(at, out, i, b"\x53\xad", b"\x54\xad") }
+    if i.op == Op::Le { return ordered(at, out, i, b"\x57\xad", b"\x58\xad") }
+    if i.op == Op::Gt { return ordered(at, out, i, b"\x55\xad", b"\x56\xad") }
+    ordered(at, out, i, b"\x59\xad", b"\x5a\xad")
+}
+
+fn move_local(at: u64, out: mut u8[], to: u64, from: u64) {
+    wasm_bytes::set(wasm_bytes::get(at, out, from), out, to)
+}
+
+fn convert(at: u64, out: mut u8[], i: Step) {
+    let to = i.type
+    let mut next = at
+    if is_signed(i.elem) && is_signed(to) {
+        if width(to) < 8 {
+            next = wasm_bytes::with(next, out, i.a, sign(to), b"\x7c")
+            next = wasm_bytes::number(next, out, mask(to))
+            next = stop(wasm_bytes::code(next, out, b"\x56"), out, i, 407)
+        }
+    } else {
+        let mut most = mask(to)
+        if is_signed(to) { most = sign(to) - 1 }
+        if is_signed(i.elem) { most = most & 0x7fffffffffffffff }
+        if most != 0xffffffffffffffff {
+            next = wasm_bytes::with(next, out, i.a, most, b"\x56")
+            next = stop(next, out, i, 407)
+        }
+    }
+    move_local(next, out, i.d, i.a)
+}
+
+fn address(at: u64, out: mut u8[], base: u64, index: u64, size: u64) {
+    let mut next = wasm_bytes::get(at, out, base)
+    next = wasm_bytes::get(next, out, index)
+    next = wasm_bytes::code(next, out, b"\xa7")
+    if size > 1 {
+        next = wasm_bytes::small(next, out, size)
+        next = wasm_bytes::code(next, out, b"\x6c")
+    }
+    wasm_bytes::code(next, out, b"\x6a")
+}
+
+fn inside(at: u64, out: mut u8[], i: Step) {
+    let next = wasm_bytes::both(at, out, i.b, i.an, b"\x5a")
+    stop(next, out, i, 403)
+}
+
+fn index(at: u64, out: mut u8[], i: Step) {
+    let mut next = inside(at, out, i)
+    let size = width(i.type)
+    next = address(next, out, i.a, i.b, size)
+    let mut load = 0x31
+    if size == 2 { load = 0x33 }
+    if size == 4 { load = 0x35 }
+    if is_signed(i.type) { load = load - 1 }
+    if size == 8 { load = 0x29 }
+    next = wasm_bytes::byte(next, out, load)
+    wasm_bytes::set(wasm_bytes::code(next, out, b"\x00\x00"), out, i.d)
+}
+
+fn store(at: u64, out: mut u8[], i: Step) {
+    let mut next = inside(at, out, i)
+    let size = width(i.elem)
+    next = address(next, out, i.a, i.b, size)
+    next = wasm_bytes::get(next, out, i.c)
+    if size == 1 { return wasm_bytes::code(next, out, b"\x3c\x00\x00") }
+    if size == 2 { return wasm_bytes::code(next, out, b"\x3d\x00\x00") }
+    if size == 4 { return wasm_bytes::code(next, out, b"\x3e\x00\x00") }
+    wasm_bytes::code(next, out, b"\x37\x00\x00")
+}
+
+fn window(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::both(at, out, i.b, i.c, b"\x56")
+    next = wasm_bytes::both(next, out, i.c, i.an, b"\x56\x72")
+    next = stop(next, out, i, 404)
+    next = wasm_bytes::set(address(next, out, i.a, i.b, width(i.elem)), out, i.d)
+    next = wasm_bytes::both(next, out, i.c, i.b, b"\x7d")
+    wasm_bytes::set(next, out, i.dn)
+}
+
+fn fixed(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::small(at, out, i.target)
+    next = wasm_bytes::set(next, out, i.d)
+    let bytes = i.bytes
+    next = wasm_bytes::get(next, out, i.d)
+    if i.op == Op::Array {
+        next = wasm_bytes::small(next, out, (bytes + 7) / 8 * 8)
+        next = helper(next, out, Helper::Zero)
+    } else {
+        if i.op == Op::Data {
+            next = wasm_bytes::small(next, out, i.source)
+        } else {
+            next = wasm_bytes::get(next, out, i.a)
+        }
+        next = wasm_bytes::small(next, out, bytes)
+        next = helper(next, out, Helper::Move)
+    }
+    next = wasm_bytes::number(next, out, bytes / width(i.elem))
+    wasm_bytes::set(next, out, i.dn)
+}
+
+fn put(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::both(at, out, i.b, i.an, b"\x58")
+    next = wasm_bytes::get(next, out, i.cn)
+    next = wasm_bytes::both(next, out, i.an, i.b, b"\x7d\x58\x71\xad")
+    next = wasm_bytes::set(next, out, i.d)
+    next = wasm_bytes::get(next, out, i.d)
+    next = wasm_bytes::code(next, out, b"\xa7\x04\x40")
+    next = address(next, out, i.a, i.b, 1)
+    next = wasm_bytes::both(next, out, i.c, i.cn, b"\xa7")
+    next = helper(next, out, Helper::Move)
+    wasm_bytes::code(next, out, b"\x0b")
+}
+
+fn search(at: u64, out: mut u8[], i: Step, which: Helper) {
+    let mut next = wasm_bytes::both(at, out, i.a, i.an, b"")
+    next = wasm_bytes::both(next, out, i.b, i.c, b"")
+    wasm_bytes::set(helper(next, out, which), out, i.d)
+}
+
+fn same(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::both(at, out, i.bn, i.an, b"")
+    if i.op == Op::Equal {
+        next = wasm_bytes::code(next, out, b"\x51")
+    } else {
+        next = wasm_bytes::code(next, out, b"\x58")
+    }
+    next = wasm_bytes::code(next, out, b"\x04\x7e")
+    next = wasm_bytes::both(next, out, i.a, i.b, b"")
+    next = wasm_bytes::get(next, out, i.bn)
+    next = helper(wasm_bytes::code(next, out, b"\xa7"), out, Helper::Same)
+    next = wasm_bytes::code(next, out, b"\x05\x42\x00\x0b")
+    wasm_bytes::set(next, out, i.d)
+}
+
+fn exchange(at: u64, out: mut u8[], i: Step) {
+    let next = wasm_bytes::small(at, out, i.target)
+    if i.op == Op::Take {
+        return wasm_bytes::set(wasm_bytes::code(next, out, b"\x29\x00\x00"), out, i.d)
+    }
+    wasm_bytes::code(wasm_bytes::get(next, out, i.a), out, b"\x37\x00\x00")
+}
+
+fn variant(at: u64, out: mut u8[], i: Step, values: u32[]) {
+    let mut next = wasm_bytes::small(at, out, 0)
+    let mut k = 0
+    while k < len(values) {
+        next = wasm_bytes::with(next, out, i.a, cast(u64, values[k]) | (cast(u64, values[k + 1]) << 32), b"\x51\x72")
+        k = k + 2
+    }
+    next = stop(wasm_bytes::code(next, out, b"\x45"), out, i, 409)
+    move_local(next, out, i.d, i.a)
+}
+
+fn copy_state(at: u64, out: mut u8[], to: u64, from: u64) {
+    let mut next = at
+    let mut k = 0
+    while k < 16 {
+        next = wasm_bytes::small(wasm_bytes::small(next, out, to + k), out, from + k)
+        next = wasm_bytes::code(next, out, b"\x29\x00\x00\x37\x00\x00")
+        k = k + 8
+    }
+    next
+}
+
+fn allocate(at: u64, out: mut u8[], i: Step) {
+    let mut next = wasm_bytes::small(wasm_bytes::get(at, out, i.a), out, width(i.elem))
+    next = wasm_bytes::set(helper(next, out, Helper::Alloc), out, i.d)
+    next = wasm_bytes::code(wasm_bytes::get(next, out, i.d), out, b"\x45")
+    move_local(stop(next, out, i, 405), out, i.dn, i.a)
+}
+
+fn arithmetic(at: u64, out: mut u8[], i: Step) {
+    if i.op == Op::Add { return add(at, out, i) }
+    if i.op == Op::Sub { return sub(at, out, i) }
+    if i.op == Op::Mul { return mul(at, out, i) }
+    if i.op == Op::Div || i.op == Op::Rem { return divide(at, out, i) }
+    if i.op == Op::Neg { return negate(at, out, i) }
+    if i.op == Op::Not { return invert(at, out, i) }
+    if i.op == Op::And { return pair(at, out, i, b"\x83") }
+    if i.op == Op::Or { return pair(at, out, i, b"\x84") }
+    if i.op == Op::Xor { return pair(at, out, i, b"\x85") }
+    if i.op == Op::Shl { return shift_left(at, out, i) }
+    if i.op == Op::Shr { return shift_right(at, out, i) }
+    if i.op == Op::WrapAdd { return wrapped(at, out, i, b"\x7c") }
+    if i.op == Op::WrapSub { return wrapped(at, out, i, b"\x7d") }
+    wrapped(at, out, i, b"\x7e")
+}
+
+pub fn step(at: u64, out: mut u8[], i: Step, values: u32[]) {
+    let op = cast(u32, i.op)
+    if i.op == Op::Constant {
+        return wasm_bytes::set(wasm_bytes::number(at, out, i.value), out, i.d)
+    }
+    if op <= 4 { return fixed(at, out, i) }
+    if op <= 19 { return arithmetic(at, out, i) }
+    if op <= 25 { return compare(at, out, i) }
+    if i.op == Op::Flip {
+        let next = wasm_bytes::code(wasm_bytes::get(at, out, i.a), out, b"\x50\xad")
+        return wasm_bytes::set(next, out, i.d)
+    }
+    if i.op == Op::Cast { return convert(at, out, i) }
+    if i.op == Op::Load { return move_local(at, out, i.d, i.slots + i.target) }
+    if i.op == Op::Store { return move_local(at, out, i.slots + i.target, i.a) }
+    if i.op == Op::Length { return move_local(at, out, i.d, i.an) }
+    if i.op == Op::Index { return index(at, out, i) }
+    if i.op == Op::Set { return store(at, out, i) }
+    if i.op == Op::Slice { return window(at, out, i) }
+    if i.op == Op::Variant { return variant(at, out, i, values) }
+    if i.op == Op::Enter { return copy_state(at, out, i.target, 32) }
+    if i.op == Op::Exit { return copy_state(at, out, 32, i.target) }
+    if i.op == Op::Alloc { return allocate(at, out, i) }
+    if op >= 40 { return exchange(at, out, i) }
+    if i.op == Op::Put { return put(at, out, i) }
+    if i.op == Op::Find { return search(at, out, i, Helper::Find) }
+    if i.op == Op::Count { return search(at, out, i, Helper::Count) }
+    same(at, out, i)
+}

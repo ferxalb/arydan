@@ -118,4 +118,10 @@ tests/conformance/darwin.c calls each adapter with a system made up in the test,
 
 tests/conformance/netx.c fills sockets of `std::netx` whose peer does not read, asks the system after each write, and requires that no more than the limit is queued and that all of it arrives.
 
+## WebAssembly and the command line
+
+tests/conformance/wasm.c needs no engine. It has the refusals with their places, results written out by hand at the edges of encodings and operations, and the check of a finished module: every cut, sections too many, another signature, calls of itself, data and memory in the wrong place, and single bytes changed. Changes that the check lets pass are kept for an engine, which has to find them valid. tests/differential/wasm.c takes the generator of typed.c, whose evaluator says what each program gives, and requires the same of the interpreter, of native code and, through wasm.mjs, of the module, with the place of each trap. exports.mjs calls exports with every wrong window. portable.mjs and portable.c give about a thousand requests to one function as a module and as native code and compare all bytes. The suites `wasm_modules` and `wasm_host` run modules in Node.js if there is one, and do not exist otherwise.
+
+tests/conformance/command.c holds command.ery against the same rules in C for 3.4 million command lines.
+
 The witness and these suites check structure and sample behavior. Neither is a proof that native code means what its source does. Native code runs on Linux x86_64 and, since version 0.12.0, on macOS x86_64. HANDOFF.md says what ran where for each version.

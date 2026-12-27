@@ -1,0 +1,102 @@
+import std::text
+
+pub struct Request {
+    method: u16, target: u64, headers: u64, body: u64, end: u64, ok: bool
+}
+
+pub struct Part { start: u64, end: u64, ok: bool }
+
+pub struct Reply { at: u64, headers: u64, body: u64 }
+
+fn read(frame: u8[], at: u64, bytes: u64) {
+    let mut value = 0
+    let mut k = 0
+    while k < bytes {
+        value = value | (cast(u64, frame[at + k]) << (8 * k))
+        k = k + 1
+    }
+    value
+}
+
+fn write(frame: mut u8[], at: u64, bytes: u64, value: u64) {
+    let mut k = 0
+    while k < bytes {
+        frame[at + k] = cast(u8, (value >> (8 * k)) & 255)
+        k = k + 1
+    }
+}
+
+fn headers_whole(frame: u8[], low: u64, high: u64) {
+    let mut at = low
+    while at < high {
+        if high - at < 4 { return false }
+        let size = read(frame, at, 2) + read(frame, at + 2, 2)
+        if size > high - at - 4 { return false }
+        at = at + 4 + size
+    }
+    true
+}
+
+pub fn request(frame: u8[]) {
+    let bad = Request { method: 0, target: 0, headers: 0, body: 0, end: 0, ok: false }
+    if len(frame) < 16 { return bad }
+    if frame[0] != 1 || frame[1] != 1 { return bad }
+    let headers = 16 + read(frame, 4, 4)
+    let body = headers + read(frame, 8, 4)
+    let end = body + read(frame, 12, 4)
+    if end != len(frame) || !headers_whole(frame, headers, body) { return bad }
+    Request {
+        method: cast(u16, read(frame, 2, 2)), target: 16, headers: headers, body: body, end: end, ok: true
+    }
+}
+
+pub fn header(frame: u8[], r: Request, name: u8[]) {
+    let mut at = r.headers
+    while at < r.body {
+        let value = at + 4 + read(frame, at, 2)
+        let end = value + read(frame, at + 2, 2)
+        if text::equals_ascii_ci(frame[at + 4..value], name) {
+            return Part { start: value, end: end, ok: true }
+        }
+        at = end
+    }
+    Part { start: 0, end: 0, ok: false }
+}
+
+pub fn reply(frame: mut u8[], status: u64) {
+    if len(frame) < 16 { return Reply { at: len(frame) + 1, headers: 0, body: 0 } }
+    let head = b"\x01\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    let at = text::append(frame, 0, head[..])
+    write(frame, 2, 2, status)
+    Reply { at: at, headers: 0, body: 0 }
+}
+
+pub fn add_header(frame: mut u8[], r: Reply, name: u8[], value: u8[]) {
+    let size = 4 + len(name) + len(value)
+    if r.at > len(frame) || size > len(frame) - r.at || len(name) > 65535 || len(value) > 65535 {
+        return Reply { at: len(frame) + 1, headers: 0, body: 0 }
+    }
+    write(frame, r.at, 2, len(name))
+    write(frame, r.at + 2, 2, len(value))
+    let next = text::append(frame, r.at + 4, name)
+    Reply { at: text::append(frame, next, value), headers: r.headers + size, body: 0 }
+}
+
+pub fn add(frame: mut u8[], r: Reply, bytes: u8[]) {
+    Reply { at: text::append(frame, r.at, bytes), headers: r.headers, body: r.body + len(bytes) }
+}
+
+pub fn add_number(frame: mut u8[], r: Reply, value: u64) {
+    let mut digits = array(u8, 20)
+    let d = text::format_u64(value, digits)
+    add(frame, r, digits[..d.count])
+}
+
+pub fn finish(frame: mut u8[], r: Reply) {
+    if r.at > len(frame) { return 2 << 32 }
+    write(frame, 8, 4, r.headers)
+    write(frame, 12, 4, r.body)
+    r.at
+}
+
+pub fn invalid() { 4 << 32 }

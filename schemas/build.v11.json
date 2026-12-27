@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:11",
+  "$comment": "a WebAssembly module",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 11
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "backend": {
+      "const": "wasm"
+    },
+    "target": {
+      "enum": ["wasm32-core"]
+    },
+    "abi": {
+      "$comment": "the version of the contract with the host, which the module also exports as ery.abi",
+      "const": 1
+    },
+    "module": {
+      "$comment": "the file itself",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 8
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "backend", "target", "abi", "module"],
+  "additionalProperties": false
+}

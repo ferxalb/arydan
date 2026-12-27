@@ -1,0 +1,72 @@
+pub struct Read { value: u64, next: u64 }
+
+pub fn nowhere() { 0x100000000 }
+
+pub fn bad() { Read { value: 0, next: nowhere() } }
+
+pub fn byte(m: u8[], at: u64) {
+    if at >= len(m) { return bad() }
+    Read { value: cast(u64, m[at]), next: at + 1 }
+}
+
+pub fn unsigned(m: u8[], at: u64) {
+    let mut value = 0
+    let mut next = at
+    let mut k = 0
+    while k < 5 {
+        let b = byte(m, next)
+        if b.next == nowhere() || (k == 4 && b.value > 15) { return bad() }
+        value = value | ((b.value & 127) << (7 * k))
+        next = b.next
+        if b.value < 128 { return Read { value: value, next: next } }
+        k = k + 1
+    }
+    bad()
+}
+
+fn last_fits(value: u64, bits: u64) {
+    if bits == 64 { return value == 0 || value == 127 }
+    value < 8 || (value >= 120 && value < 128)
+}
+
+pub fn signed(m: u8[], at: u64, bits: u64) {
+    let last = bits / 7
+    let mut value = 0
+    let mut next = at
+    let mut k = 0
+    while k <= last {
+        let b = byte(m, next)
+        if b.next == nowhere() || (k == last && !last_fits(b.value, bits)) { return bad() }
+        next = b.next
+        if k == 9 {
+            value = value | ((b.value & 1) << 63)
+        } else {
+            value = value | ((b.value & 127) << (7 * k))
+        }
+        if b.value < 128 {
+            if b.value >= 64 && k < 9 { value = value | ~((1 << (7 * k + 7)) - 1) }
+            return Read { value: value, next: next }
+        }
+        k = k + 1
+    }
+    bad()
+}
+
+pub fn type(m: u8[], at: u64) {
+    let b = byte(m, at)
+    if b.value == 0x7f { return Read { value: 1, next: b.next } }
+    if b.value == 0x7e { return Read { value: 2, next: b.next } }
+    bad()
+}
+
+pub fn section(m: u8[], wanted: u64) {
+    let mut at = 8
+    while at < len(m) {
+        let id = byte(m, at)
+        let size = unsigned(m, id.next)
+        if size.next == nowhere() || size.value > len(m) - size.next { return bad() }
+        if id.value == wanted { return Read { value: size.next + size.value, next: size.next } }
+        at = size.next + size.value
+    }
+    bad()
+}

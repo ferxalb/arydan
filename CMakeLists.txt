@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.15.2 LANGUAGES C)
+project(erydan VERSION 0.16.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -124,20 +124,32 @@ function(erydan_part file root)
   add_custom_command(OUTPUT ${out}
     COMMAND stage ${how} ${sources} DEPENDS stage ${sources} VERBATIM)
   set_source_files_properties(${file} PROPERTIES OBJECT_DEPENDS "${out}"
-    INCLUDE_DIRECTORIES ${made})
+    INCLUDE_DIRECTORIES "${made};${PROJECT_SOURCE_DIR}/tooling/erydan")
   set(parts ${parts} ${out} PARENT_SCOPE)
 endfunction()
 erydan_part(driver/sha256.c revision sha256)
 erydan_part(driver/archive.c archive)
 erydan_part(driver/inspect.c inspect)
+erydan_part(driver/command.c command)
+erydan_part(compiler/backend/wasm/emit.c wasm_module wasm_function wasm_code wasm_flow wasm_bytes)
+erydan_part(compiler/backend/wasm/check.c wasm_check wasm_body wasm_read)
 if(parts_target)
-  set_property(SOURCE driver/sha256.c driver/archive.c driver/inspect.c APPEND PROPERTY
+  set_property(SOURCE driver/sha256.c driver/archive.c driver/inspect.c driver/command.c
+    compiler/backend/wasm/emit.c compiler/backend/wasm/check.c APPEND PROPERTY
     COMPILE_DEFINITIONS ERYDAN_NATIVE_PARTS)
 endif()
 add_custom_target(made DEPENDS ${parts})
-add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
+# The WebAssembly backend is written in Erydan, so it is a library of its own that
+# `stage` does not link.
+add_library(ery_wasm STATIC compiler/backend/wasm/lower.c
+  compiler/backend/wasm/emit.c compiler/backend/wasm/check.c)
+target_include_directories(ery_wasm PRIVATE compiler)
+target_link_libraries(ery_wasm PUBLIC ery ${wasm_module_object} ${wasm_check_object})
+add_dependencies(ery_wasm made)
+add_executable(erydan driver/main.c driver/command.c driver/inspect.c driver/sha256.c)
 add_dependencies(erydan made)
-target_link_libraries(erydan PRIVATE ery ${revision_object} ${inspect_object})
+target_link_libraries(erydan PRIVATE ery_wasm ery ${revision_object} ${inspect_object}
+  ${command_object})
 if(UNIX)
   add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
     runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
@@ -409,6 +421,11 @@ if(BUILD_TESTING)
   add_executable(inspect_test tests/conformance/inspect.c driver/inspect.c driver/sha256.c)
   target_link_libraries(inspect_test PRIVATE ery ${revision_object} ${inspect_object})
   add_dependencies(inspect_test made)
+  add_executable(command_test tests/conformance/command.c driver/command.c)
+  target_link_libraries(command_test PRIVATE ery ${command_object})
+  add_dependencies(command_test made)
+  add_test(NAME command COMMAND command_test)
+  set_tests_properties(command PROPERTIES TIMEOUT 60)
   add_test(NAME inspect COMMAND inspect_test)
   set_tests_properties(inspect PROPERTIES TIMEOUT 120)
   add_executable(library_test tests/conformance/library.c)
@@ -580,6 +597,28 @@ if(BUILD_TESTING)
     -P ${PROJECT_SOURCE_DIR}/tests/differential/typed.cmake)
   add_test(NAME typed_programs COMMAND typed_generated . 10000 0 10000 0)
   set_tests_properties(typed_native typed_random typed_programs PROPERTIES TIMEOUT 170)
+  add_executable(wasm_test tests/conformance/wasm.c)
+  target_link_libraries(wasm_test PRIVATE ery_wasm ery)
+  target_include_directories(wasm_test PRIVATE compiler)
+  add_test(NAME wasm COMMAND wasm_test)
+  set_tests_properties(wasm PROPERTIES TIMEOUT 60)
+  # The same programs as WebAssembly. An engine is no requirement of the build, so
+  # the suite that runs them exists where there is one.
+  add_executable(wasm_generated tests/differential/wasm.c tests/differential/typed_program.c
+    tests/differential/typed_run.c)
+  target_link_libraries(wasm_generated PRIVATE once ery_wasm ery)
+  find_program(NODE node)
+  if(NODE AND native)
+    set(in_engine ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan> -Dnode=${NODE}
+      -Droot=${PROJECT_SOURCE_DIR})
+    add_test(NAME wasm_modules COMMAND ${in_engine} -Dpart=modules -Dcount=2000
+      -Dtest=$<TARGET_FILE:wasm_test> -Dtool=$<TARGET_FILE:wasm_generated>
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/wasm.cmake)
+    add_test(NAME wasm_host COMMAND ${in_engine} -Dpart=host -Dstage=$<TARGET_FILE:stage>
+      -Dcc=${CMAKE_C_COMPILER} -Dlibrary=${links_all}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/wasm.cmake)
+    set_tests_properties(wasm_modules wasm_host PROPERTIES TIMEOUT 170)
+  endif()
   add_test(NAME direct COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${links} -Dtarget=${host_target}
     -P ${PROJECT_SOURCE_DIR}/tests/differential/direct.cmake)

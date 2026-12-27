@@ -18,12 +18,16 @@ The standard library was the only part of the product in Erydan. A part of the c
 
 On x86_64 Linux and macOS `stage` makes of each part an object with `emit_library`, which the witness accepts or the build fails, and a header. No C of the part is written or compiled. `-DERYDAN_C_PARTS=ON` and every other host keep the C.
 
-* The entries are those of a [library](../language/library.md), so they are named `ery_` and not `erydan_`, and a trap is a value. The driver ends the process on one, so both builds behave alike (driver/part.h).
+* The entries are those of a [library](../language/library.md), so they are named `ery_` and not `erydan_`, and a trap is a value. The driver ends the process on one, so both builds behave alike (tooling/erydan/part.h).
 * An entry takes at most 1,048,576 elements of a slice. So SHA-256 is fed in pieces, and the archiver sees the first and last piece of an object, which hold all that it reads, while C copies the object.
 * `stage` links the compiler alone and never a part, so nothing depends on itself.
+
+## Extension in 0.16.0
+
+The meaning of a command line (command.ery) is a part too, and the [WebAssembly backend](032-portable-modules.md) is the first of the compiler, as a library that `stage` does not link. The C that command.ery took the place of is the reference of its suite, and nowhere else.
 
 ## Consequences
 
 * What `stage` is linked with cannot itself be in Erydan this way: the frontend, the validator and the C backend. For them another start is needed, and this decision makes none. The driver, and the native backend if it becomes a library of its own, can follow.
 * A cross build has to run `stage` while it builds, by `CMAKE_CROSSCOMPILING_EMULATOR`. Without one it stops there.
-* A mistake in the C backend can now change the driver. So each part has a suite with expectations of its own: `revision` has values of the standard and of another tool, `archive` puts the bytes together by itself.
+* A mistake in the C backend can now change the driver. So each part has a suite with expectations of its own: `revision` has values of the standard and of another tool, `archive` puts the bytes together by itself, `command` has the same rules in C.

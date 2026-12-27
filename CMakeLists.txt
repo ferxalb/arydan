@@ -456,9 +456,10 @@ if(BUILD_TESTING)
   target_include_directories(infer_test PRIVATE compiler)
   # Sources whose header annotations must not matter.
   file(GLOB annotated CONFIGURE_DEPENDS examples/*.ery examples/*/*.ery benchmarks/kernels/*.ery)
-  # One of these is no program by itself, and the types of a library are its
-  # interface for C, which nothing in it decides.
-  list(FILTER annotated EXCLUDE REGEX "/examples/(modules|library)/")
+  # modules and portable hold programs of several files, whose modules are no
+  # programs by themselves, and the types of a library are its interface for C,
+  # which nothing in it decides.
+  list(FILTER annotated EXCLUDE REGEX "/examples/(modules|library|portable)/")
   add_test(NAME infer COMMAND infer_test ${annotated})
   set_tests_properties(infer PROPERTIES TIMEOUT 120)
   add_executable(context_test tests/conformance/context.c)

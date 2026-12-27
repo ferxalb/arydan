@@ -38,7 +38,7 @@ enum {
   SECOND_ADDRESS = 0x2e,
   SECOND_RESULT = 0x39,
   /* That of `one` for an argument, whose index comes in r8, */
-  ARGUMENT_INDEX = 0x10,
+  ARGUMENT_INDEX = 0x0a,
   /* and that of `twice` for a file: the address is in rbx, the byte in rbp. */
   AGAIN = 0x26
 };

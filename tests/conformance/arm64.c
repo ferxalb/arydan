@@ -251,6 +251,11 @@ static const struct {
     {"fn g(a:u64)->u64{let mut b=a b+2} fn f(a:u64)->u64{g(a)*3} "
      "fn main()->u64{f(3)}",
      {{0xd10043ff, 0, 2, 0}, {0xf94007fe, 0, 2, 0}},
+     false},
+    /* What a function in C gives is in x0 and has to be moved. */
+    {"import std::netx fn f(h:u64)->u64{let mut b=array(u8,8) "
+     "let r=netx::recv(h,b[..]) r.count} fn main()->u64{f(3)}",
+     {{0xaa0003e8, 0, 1, 0}}, /* mov x8, x0 */
      false}};
 static struct {
   const Edit *edit;
@@ -368,7 +373,12 @@ static void claims_of(const char *source, void (*to)(void *, unsigned, Claim *),
   Layout layout;
   Observer seen = {.claimed = to};
   hand.edit = edit;
+  /* The one before main, or that of the library that calls the runtime. */
   hand.function = p->ir.nf - 2;
+  for (unsigned k = 0; k < p->ir.nf; k++)
+    for (unsigned j = p->ir.f[k].first; j < p->ir.f[k].end; j++)
+      if (p->ir.ins[j].op == NETX_RECV)
+        hand.function = k;
   hand.same = stays;
   hand.seen = false;
   layout_all(&p->ir, &layout);

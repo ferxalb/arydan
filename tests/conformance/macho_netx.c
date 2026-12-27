@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
                  nlinks = get(object.bytes + 32 + 72 + 60, 4);
   const unsigned stub = arm64 ? 12 : 6;
   unsigned followed = 0;
-  unsigned char seen[64] = {0};
+  unsigned char seen[512] = {0};
   for (uint64_t k = 0; k < nlinks; k++) {
     const size_t at = code + get(object.bytes + links + 8 * k, 4);
     int64_t to = (int32_t)get(image + at, 4);

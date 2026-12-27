@@ -255,6 +255,43 @@ static void drop(Made *m) {
   free_object(&m->object);
   release(m->p);
 }
+/* The entries of a library for ARM64, for the witness alone. Every bit of them
+   is changed, each instruction is left out in favor of the one before it, and
+   an entry says that it ends elsewhere. One has more words than the registers
+   of C and of a function hold, of every width. */
+static void entered(void) {
+  static const char wide[] =
+      "pub fn wide(a:u8[],b:mut i16[],d:i8,e:bool,f:u16,g:i32,c:u32[],h:u64)"
+      "->i64{b[0]=1 cast(i64,len(a)+len(c)+h)+cast(i64,d)+cast(i64,g)}"
+      "pub fn less(a:i8,b:u16,c:bool,d:i32,e:u32)->bool{c}"
+      "pub fn none(){}pub fn seven(a:u8[],b:u8[],c:u8[],d:u32)->u16{7}"
+      "fn main()->u64{1}";
+  static Made m;
+  make(&m, wide, (Needs){0}, true, true);
+  REQUIRE(m.t.nexported == 4 && witness_exports(&m.t));
+  unsigned char *text = m.c.text;
+  for (uint32_t k = m.t.nf; k < m.t.nf + m.t.nexported; k++) {
+    for (uint32_t at = m.start[k]; at < m.end[k]; at += 4) {
+      const uint32_t was = (uint32_t)get(text + at, 4);
+      for (unsigned bit = 0; bit < 32; bit++) {
+        set(text + at, was ^ UINT32_C(1) << bit, 4);
+        REQUIRE(!witness_exports(&m.t));
+        refused++;
+      }
+      const uint32_t before = (uint32_t)get(text + at - 4, 4);
+      set(text + at, before, 4);
+      REQUIRE(before == was || !witness_exports(&m.t));
+      set(text + at, was, 4);
+    }
+    for (int by = -8; by <= 8; by += 4) {
+      m.end[k] += (uint32_t)by;
+      REQUIRE(witness_exports(&m.t) == !by);
+      m.end[k] -= (uint32_t)by;
+    }
+  }
+  REQUIRE(witness_exports(&m.t));
+  drop(&m);
+}
 
 static bool passes(const Text *t, const unsigned char *bytes, size_t size) {
   const bool ok = witness_macho(t, bytes, size);
@@ -607,6 +644,8 @@ int main(int argc, char **argv) {
     misled(&m);
     drop(&m);
   }
+  if (argc == 1)
+    entered();
   REQUIRE(argc > 1 || absent);
   if (!writes)
     printf("files refused: %lu\n", refused);

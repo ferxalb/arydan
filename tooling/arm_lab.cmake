@@ -328,6 +328,11 @@ set(failed_total 0)
 set(skipped_total 0)
 function(suites tree label pattern seconds)
   set(junit "${out}/junit/${label}.xml")
+  # Two at a time with sanitizers, as in gates.cmake: more of them on three
+  # processors pass the limit of a suite, which is meant for the suite alone.
+  if(label STREQUAL "sanitizer")
+    set(test_jobs 2)
+  endif()
   step(ctest-${label} ${seconds} ok "${CMAKE_CTEST_COMMAND}" --test-dir "${tree}"
     --parallel ${test_jobs} -R "${pattern}" --no-tests=error --output-on-failure
     --output-junit "${junit}")

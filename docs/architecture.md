@@ -80,15 +80,20 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | backend/native/native.c, target.c, profile.c, elf.c, macho.c | the order of the stages and their workspace, targets, what is refused, the object file of each system |
 | backend/native/parts.c | what values registers and slots are, and what each instruction reads, writes and copies |
 | backend/native/live.c, allocate.c | what needs a place and for how long, which place |
+| backend/native/inline.c | the program without calls of short functions, for the generator |
+| backend/native/turn.c, x64/steady.c | where the condition of a loop stands, which constants a loop keeps in registers |
 | backend/native/orders.c, facts.c, carry.c | the order of values in a block, what each instruction shows and makes unnecessary, what holds from one block to the next |
 | backend/native/reciprocal.c | the multiplier that divides by a constant |
 | backend/native/x64/select.c, encode.c | scalar operations and control flow, and the bytes of all instructions |
 | backend/native/x64/call.c, storage.c | how functions begin, end and call, storage with structs and owners |
 | backend/native/x64/runtime.c, memory.c, host.c, access.c, network.c | the runtime of programs without and with buffers, the same with streams or as applications, and those with arguments, files or sockets |
-| backend/native/x64/darwin.c | what a runtime asks libSystem for instead of the kernel of Linux |
+| backend/native/x64/darwin.c, queue.c | what a runtime asks libSystem for instead of the kernel of Linux, and its wait with a kqueue |
+| backend/native/arm64/encode.c, bulk.c, runtime.c | the selected operations as instructions of ARM64, the copy of bytes, the runtime for macOS there |
 | backend/native/library.c, x64/library.c | what a library exports and its header, and the entries for C with their runtime |
 | backend/check/witness.c, decode.c, machine.c | blocks and edges, bytes to instructions, what each instruction does |
 | backend/check/meaning.c, storage.c | what each operation of EryIR means, for scalars and calls, and for storage, structs and owners |
+| backend/check/decode_arm64.c, machine_arm64.c | the same for ARM64: bytes to instructions, and what each does |
+| backend/check/inline.c | the program without calls of short functions, as the witness reads it |
 | backend/check/facts.c | why a check or a read may be missing: orders, known elements and the facts of a claim |
 | backend/check/together.c | what one call reaches at once, and which region is open |
 | backend/check/library.c | the entries of a library |
@@ -113,4 +118,4 @@ backend/native -> backend/check -> ir
 
 An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backends and the validator do not know each other or the frontend. backend/check knows nothing of backend/native: it takes bytes and a claim and gives a verdict. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.
 
-See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [ADR 021](adr/021-native-memory.md), [ADR 022](adr/022-checked-optimization.md), [ADR 023](adr/023-standard-streams.md), [ADR 024](adr/024-arguments-and-files.md), [ADR 025](adr/025-sockets.md), [ADR 026](adr/026-c-libraries.md), [ADR 027](adr/027-bulk-bytes.md), [ADR 028](adr/028-direct-executable.md), [ADR 029](adr/029-native-macos.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).
+See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [ADR 021](adr/021-native-memory.md), [ADR 022](adr/022-checked-optimization.md), [ADR 023](adr/023-standard-streams.md), [ADR 024](adr/024-arguments-and-files.md), [ADR 025](adr/025-sockets.md), [ADR 026](adr/026-c-libraries.md), [ADR 027](adr/027-bulk-bytes.md), [ADR 028](adr/028-direct-executable.md), [ADR 029](adr/029-native-macos.md), [ADR 030](adr/030-darwin-native-core.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).

@@ -496,7 +496,40 @@ static void absent(void) {
           e.code == 503 && !o.bytes);
   release(p);
 }
+/* Frames of every size around one, two and three pages, with each number of
+   registers that a function saves: an odd one leaves a word without a store. */
+static void frames(void) {
+  for (unsigned pages = 1; pages <= 3; pages++)
+    for (unsigned kept = 0; kept <= 11; kept++)
+      for (unsigned n = 512 * pages - 24; n <= 512 * pages + 4; n++) {
+        char text[1024], want[32];
+        int at = snprintf(text, sizeof text,
+                          "fn g(a:u64)->u64{let mut b=a b+1} fn f(a:u64)->u64{"
+                          "let mut x=array(u64,%u) x[a]=a x[%u]=a+1 ",
+                          n, n - 1);
+        uint64_t sum = 4 + 3 + 4;
+        for (unsigned k = 0; k < kept; k++) {
+          at += snprintf(text + at, sizeof text - (size_t)at, "let v%u=a*%u ",
+                         k, k + 2);
+          sum += 3 * (k + 2);
+        }
+        at += snprintf(text + at, sizeof text - (size_t)at,
+                       "let r=g(a) r+x[a]+x[%u]", n - 1);
+        for (unsigned k = 0; k < kept; k++)
+          at += snprintf(text + at, sizeof text - (size_t)at, "+v%u", k);
+        snprintf(text + at, sizeof text - (size_t)at, "} fn main()->u64{f(3)}");
+        snprintf(want, sizeof want, "%" PRIu64 "\n", sum);
+        now = text;
+        Program *p = made(text);
+        const char *wrong = arm64_differs(p, want, 0);
+        if (wrong)
+          fprintf(stderr, "%s\n", wrong);
+        REQUIRE(!wrong);
+        release(p);
+      }
+}
 int main(void) {
+  frames();
   for (unsigned k = 0; k < PROGRAMS; k++)
     program(programs[k]);
   for (unsigned k = 0; k < sizeof edits / sizeof *edits; k++)

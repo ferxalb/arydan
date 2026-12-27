@@ -338,11 +338,17 @@ _Static_assert(FRAME_WORDS < (1 << 24) / 8 - 2, "two instructions add a frame");
 static void enter(Out *b, const Work *w) {
   const uint32_t whole = 8 * (w->frame + 1), first = first_step(w, whole);
   uint32_t rest = whole - first;
+  /* The lowest word has nothing if their number is odd, and that word counts
+     for the distance to the next one that is written. */
+  uint32_t gap = first - 8 * (w->saved + 1);
   step(b, true, STACK_POINTER, STACK_POINTER, first);
   saved(b, w, first, true);
-  for (; rest > REST; rest -= PAGE) {
-    step(b, true, STACK_POINTER, STACK_POINTER, PAGE);
+  while (rest && gap + rest > REST) {
+    const uint32_t by = gap ? REST : PAGE;
+    step(b, true, STACK_POINTER, STACK_POINTER, by);
     word(b, 0xf9000000 | STACK_POINTER << 5 | ZERO);
+    rest -= by;
+    gap = 0;
   }
   if (rest)
     step(b, true, STACK_POINTER, STACK_POINTER, rest);

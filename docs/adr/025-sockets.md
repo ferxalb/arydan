@@ -19,6 +19,6 @@ A program needs connections, times and waiting for several connections at once, 
 ## Consequences
 
 * A server holds all its memory from its start, reuses it, and makes no allocation for a request. This is a property of the program and shown for examples/system/server.ery by measurement.
-* 64 sockets are the most, for `ppoll` with a table on the stack. A server for more needs another operation, and the limit then has to be a decision of its own.
+* 64 sockets are the most, for `ppoll` with a table on the stack. A server for more needs another operation, and the limit then has to be a decision of its own. A native wait on macOS has a queue since [ADR 030](030-darwin-native-core.md), and the limit stayed: the table of places is part of every runtime and of the interpreter.
 * `leave` and `drop` of a runtime with sockets look through the table when they release a buffer that can have any. Programs without sockets have the runtimes they had, byte for byte.
 * A program that leaves a socket open holds it until the buffer goes. That is by design of the owner, and visible in the source.

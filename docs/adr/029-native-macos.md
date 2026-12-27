@@ -1,5 +1,7 @@
 # ADR 029 · Accepted for Native Platform Core
 
+[ADR 030](030-darwin-native-core.md) replaces what is said here of arm64, `poll` and local symbols.
+
 Native code for macOS on x86_64. Contracts: [native backend](../internals/native.md#macos), [targets](../internals/targets.md#native-backend). Extends [ADR 019](019-native-backend.md) and [ADR 025](025-sockets.md).
 
 ## Context

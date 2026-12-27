@@ -1,3 +1,50 @@
+# Darwin Native Core · 2026-12-27
+
+Version 0.13.0, on top of `5f45c71` and the Native Platform Core below. The decisions are in docs/adr/030-darwin-native-core.md, the contracts in docs/internals/native.md and targets.md, what is trusted in docs/security-model.md, numbers in benchmarks/results.md.
+
+What there is:
+
+* **`aarch64-macos`**: numbers, structs, storage, regions, owners and the standard streams, with an encoder, a runtime, a decoder and an account of the processor of its own. Arguments, files, sockets and the clock are E504, libraries and `--no-linker` E503. The record is schemas/build.v9.json.
+* **`--host`** builds for the system at hand. `--native` still means x86_64-linux.
+* **Waits on macOS x86_64** ask one kqueue that the program keeps. A first version read it from a wrong place in the state and crashed on macOS. A hosted job found that, and it is repaired.
+* **Short functions** are put in the place of their calls, by the generator and again by the witness, and their steps are folded when the call gives constants. Loops test at their end, keep constants in registers and prefer registers for what is used in them.
+* **Names** `_ery_fN` for functions in objects for macOS.
+* **tooling/erydan/digest.ery**, SHA-256, is the first tool in Erydan. C stays the reference.
+
+Defects found and repaired on the way:
+
+* The check of a linked file took the first symbol for the entry after the local names were added, and refused every program that the linker of macOS made. The library test had the same mistake.
+* A function for ARM64 with a frame above a page that saves an odd number of registers was refused with E505, benchmarks/kernels/stencil.ery among them. `arm64` now has every such frame around one, two and three pages.
+* `runtime_2` and `runtime_3` of version 0.12.0: these suites take about 110 s on a usual hosted Mac of a limit of 170 s, and all four reached it on one that was two to four times slower, where they are killed. They are eight suites now with the same cases. That the kill of 0.12.0 was the same is likely and not proven.
+* Eleven planted defects no longer matched the code. They do again.
+
+Qualification:
+
+What ran for this version is recorded after the gates of its last commit.
+
+What is planted: 654 defects on Linux, 661 on macOS. The 19 for short functions and the 24 for ARM64 were each seen to be noticed. The whole list was not run for this version, nor were the eleven that were brought back.
+
+Limits, for the next release:
+
+* **ARM64:** in `lend` and `stencil` the witness refuses the first code of a function with "an element is not read as it must be", so it is made again with every check. The result is right and slower. An element at a constant distance behind an indexed one in an array of the frame is where to look.
+* **ARM64** uses the selection for x86-64, and nothing was measured there.
+* Behind C at `-O2` with the same checks: `parcel` 1.49, `bytes` 1.32, `stencil` 1.26, `collatz` 1.25 and `mix` 1.15 times as long. `bytes` needs several bytes at once, which was not begun.
+* A register keeps one value for its whole life: there is no splitting of live ranges beyond what loops keep.
+* 64 sockets stay the most. An executable for macOS needs the system's linker, whose time was not measured again.
+* No comparison with C++ was made, only with C at `-O2`.
+
+To qualify on a Mac, from a fresh clone, with nothing else running:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure -R '^(macho|macho_programs|darwin|direct|library|native_code|arm64|inline|tools|streams_programs)$'
+cmake -P tooling/gates.cmake
+build/erydan build examples/calculate.ery --host --out calculate && ./calculate
+build/bench_native build/generated_tool "$PWD/benchmarks" bench-work 7 /usr/bin/cc
+```
+
+`bench_native` is for x86_64 only. If a build ends with E505 "linked program failed its independent check", the linker wrote something that the check does not list: `macho_programs` shows it alone.
+
 # Native Platform Core · 2026-12-26
 
 Version 0.12.0, on top of `5f45c71`. Native code for macOS on x86_64, `--backend native --target x86_64-macos`. The decision is in docs/adr/029-native-macos.md, the contracts in docs/internals/native.md#macos and docs/internals/targets.md, what it trusts in docs/security-model.md, the record in schemas/build.v8.json.

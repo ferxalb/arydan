@@ -125,3 +125,21 @@ pub fn text(s: State, out: mut u8[]) {
     hex(s.g, out[48..56])
     hex(s.h, out[56..64])
 }
+
+pub fn resume(words: u32[]) {
+    State {
+        a: words[0], b: words[1], c: words[2], d: words[3],
+        e: words[4], f: words[5], g: words[6], h: words[7]
+    }
+}
+
+pub fn keep(s: State, words: mut u32[]) {
+    words[0] = s.a
+    words[1] = s.b
+    words[2] = s.c
+    words[3] = s.d
+    words[4] = s.e
+    words[5] = s.f
+    words[6] = s.g
+    words[7] = s.h
+}

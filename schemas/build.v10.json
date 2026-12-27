@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:10",
+  "$comment": "a dynamic library for C on macOS",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 10
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "backend": {
+      "const": "native"
+    },
+    "output": {
+      "$comment": "a dynamic library that the system linker made of the object",
+      "const": "dynamic"
+    },
+    "exports": {
+      "$comment": "the names in C, in the order of their functions. The symbols of the object have one more underscore before them",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^ery_[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "target": {
+      "enum": ["x86_64-macos"]
+    },
+    "object": {
+      "$comment": "the relocatable object: what the program was linked from, the member of an archive, or the file itself",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "backend", "output", "exports", "target", "object"],
+  "additionalProperties": false
+}

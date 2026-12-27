@@ -13,6 +13,12 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <stdint.h>
+#endif
+#include <limits.h>
+#include <stdio.h>
 /* The driver test builds with a short deadline and a stand-in for each tool. */
 #ifndef TOOL_DEADLINE_MS
 #define TOOL_DEADLINE_MS 30000
@@ -240,6 +246,29 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
   *n = size;
   return bytes;
 }
+#if defined(HOST_SDK) && defined(HOST_NETX)
+/* The runtime of std::netx: beside the driver as it was built, or in
+   ../lib/erydan from where it was installed. No path of a build tree is in the
+   driver. */
+static bool netx_runtime(char out[4096]) {
+  char self[4096], real[PATH_MAX];
+  uint32_t n = sizeof self;
+  if (_NSGetExecutablePath(self, &n) || !realpath(self, real))
+    return false;
+  char *slash = strrchr(real, '/');
+  if (!slash)
+    return false;
+  *slash = 0;
+  static const char *const places[] = {"libery_netx.a",
+                                       "../lib/erydan/libery_netx.a"};
+  for (unsigned k = 0; k < 2; k++) {
+    const int length = snprintf(out, 4096, "%s/%s", real, places[k]);
+    if (length > 0 && length < 4096 && !access(out, R_OK))
+      return true;
+  }
+  return false;
+}
+#endif
 /* Links an object into a program for this host, which is static on Linux and
    has libSystem alone on macOS. The linker is not believed: its output
    is read back and compared with the object, and what is published is a copy of
@@ -271,7 +300,12 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
                         "program",
                         "unit.o",
                         NULL};
-#ifdef HOST_NETX_LIB
+#ifdef HOST_NETX
+  char runtime[4096];
+  if (with_netx && !netx_runtime(runtime)) {
+    scratch_close(&s);
+    return LINK_FAILED;
+  }
   char *args_netx[] = {HOST_LD,
                        "-arch",
                        HOST_ARCH,
@@ -295,7 +329,7 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
                        "-o",
                        "program",
                        "unit.o",
-                       HOST_NETX_LIB,
+                       runtime,
                        NULL};
   char **args = with_netx ? args_netx : args_plain;
 #else
@@ -322,5 +356,61 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
   free(image);
   scratch_close(&s);
   return result;
+}
+/* The same for a library that is loaded: its name is found by the run path of
+   whoever links it. */
+Linked link_shared(const Object *o, const char *out, unsigned char **image,
+                   size_t *size) {
+  *image = NULL;
+#ifdef HOST_SDK
+  enum { HEADERS = 1 << 20, NAME = 512 };
+  const char *slash = strrchr(out, '/');
+  char install[NAME];
+  const int length =
+      snprintf(install, sizeof install, "@rpath/%s", slash ? slash + 1 : out);
+  Scratch s;
+  if (length < 0 || length >= NAME || !scratch_open(&s, out, "unit.o"))
+    return LINK_FAILED;
+  char *args[] = {HOST_LD,
+                  "-dylib",
+                  "-arch",
+                  HOST_ARCH,
+                  "-platform_version",
+                  "macos",
+                  "13.0",
+                  "13.0",
+                  "-syslibroot",
+                  HOST_SDK,
+                  "-lSystem",
+                  "-install_name",
+                  install,
+                  "-fixup_chains",
+                  "-no_function_starts",
+                  "-no_data_in_code_info",
+                  "-o",
+                  "program",
+                  "unit.o",
+                  NULL};
+  Linked result = LINK_FAILED;
+  size_t n;
+  if (save(s.unit, 0600, o->bytes, o->size) && tool(s.dir, args) &&
+      (*image = load(s.program, o->size + HEADERS, &n))) {
+    if (!matches_library(o, *image, n, install)) {
+      result = LINK_REFUSED;
+    } else {
+      *size = n;
+      result = LINK_DONE;
+    }
+  }
+  if (result != LINK_DONE) {
+    free(*image);
+    *image = NULL;
+  }
+  scratch_close(&s);
+  return result;
+#else
+  (void)o, (void)out, (void)size;
+  return LINK_FAILED;
+#endif
 }
 #endif

@@ -2,43 +2,49 @@ import std::text
 
 struct Globals { symbols: u64, names: u64, count: u64, each: u64 }
 
-fn little(bytes: u8[], at: u64, n: u64) {
+fn byte(head: u8[], tail: u8[], size: u64, at: u64) {
+    if at < len(head) { return head[at] }
+    tail[at - (size - len(tail))]
+}
+
+fn little(head: u8[], tail: u8[], size: u64, at: u64, n: u64) {
     let mut value = 0
     let mut k = 0
     while k < n {
-        value = value | (cast(u64, bytes[at + k]) << (8 * k))
+        value = value | (cast(u64, byte(head, tail, size, at + k)) << (8 * k))
         k = k + 1
     }
     value
 }
 
-fn is_macho(object: u8[]) {
-    object[0] == 0xcfu8
+fn is_macho(head: u8[]) {
+    head[0] == 0xcfu8
 }
 
-fn macho_globals(object: u8[]) {
+fn macho_globals(head: u8[], tail: u8[], size: u64) {
     let symtab = 208
     let dysymtab = symtab + 24
     Globals {
-        symbols: little(object, symtab + 8, 4) + little(object, dysymtab + 16, 4) * 16,
-        names: little(object, symtab + 16, 4),
-        count: little(object, dysymtab + 20, 4),
+        symbols: little(head, tail, size, symtab + 8, 4) + little(head, tail, size, dysymtab + 16, 4) * 16,
+        names: little(head, tail, size, symtab + 16, 4),
+        count: little(head, tail, size, dysymtab + 20, 4),
         each: 16
     }
 }
 
-fn elf_globals(object: u8[]) {
-    let table = little(object, 40, 8)
-    let sections = little(object, 60, 2)
+fn elf_globals(head: u8[], tail: u8[], size: u64) {
+    let table = little(head, tail, size, 40, 8)
+    let sections = little(head, tail, size, 60, 2)
     let mut k = 1
     while k < sections {
         let s = table + 64 * k
-        if little(object, s + 4, 4) == 2 {
-            let first = little(object, s + 44, 4)
+        if little(head, tail, size, s + 4, 4) == 2 {
+            let first = little(head, tail, size, s + 44, 4)
+            let strings = table + 64 * little(head, tail, size, s + 40, 4)
             return Globals {
-                symbols: little(object, s + 24, 8) + first * 24,
-                names: little(object, table + 64 * little(object, s + 40, 4) + 24, 8),
-                count: little(object, s + 32, 8) / 24 - first,
+                symbols: little(head, tail, size, s + 24, 8) + first * 24,
+                names: little(head, tail, size, strings + 24, 8),
+                count: little(head, tail, size, s + 32, 8) / 24 - first,
                 each: 24
             }
         }
@@ -47,40 +53,52 @@ fn elf_globals(object: u8[]) {
     Globals { symbols: 0, names: 0, count: 0, each: 24 }
 }
 
-fn globals(object: u8[]) {
-    if is_macho(object) { return macho_globals(object) }
-    elf_globals(object)
+fn globals(head: u8[], tail: u8[], size: u64) {
+    if is_macho(head) { return macho_globals(head, tail, size) }
+    elf_globals(head, tail, size)
 }
 
-fn name_at(object: u8[], g: Globals, k: u64) {
-    g.names + little(object, g.symbols + k * g.each, 4)
+fn name_at(head: u8[], tail: u8[], size: u64, g: Globals, k: u64) {
+    g.names + little(head, tail, size, g.symbols + k * g.each, 4)
 }
 
-fn name_end(object: u8[], g: Globals, k: u64) {
-    text::find_byte(object, 0, name_at(object, g, k)).index + 1
+fn name_end(head: u8[], tail: u8[], size: u64, at: u64) {
+    let mut end = at
+    while byte(head, tail, size, end) != 0u8 { end = end + 1 }
+    end + 1
 }
 
-fn names_size(object: u8[], g: Globals) {
-    let mut size = 0
+fn names_size(head: u8[], tail: u8[], size: u64, g: Globals) {
+    let mut total = 0
     let mut k = 0
     while k < g.count {
-        size = size + name_end(object, g, k) - name_at(object, g, k)
+        let low = name_at(head, tail, size, g, k)
+        total = total + name_end(head, tail, size, low) - low
         k = k + 1
     }
-    size
+    total
 }
 
 fn rounded(n: u64, unit: u64) {
     (n + unit - 1) / unit * unit
 }
 
-fn index_size(object: u8[], g: Globals) {
-    if is_macho(object) { return 20 + 4 + 8 * g.count + 4 + rounded(names_size(object, g), 8) }
-    rounded(4 + 4 * g.count + names_size(object, g), 2)
+fn index_size(head: u8[], tail: u8[], size: u64, g: Globals) {
+    let names = names_size(head, tail, size, g)
+    if is_macho(head) { return 20 + 4 + 8 * g.count + 4 + rounded(names, 8) }
+    rounded(4 + 4 * g.count + names, 2)
 }
 
 fn copy_to(out: mut u8[], at: u64, bytes: u8[]) {
     if !text::put(out, at, bytes) { out[len(out)] = 0 }
+}
+
+fn copy_name(head: u8[], tail: u8[], size: u64, low: u64, high: u64, out: mut u8[], to: u64) {
+    let mut k = low
+    while k < high {
+        out[to + (k - low)] = byte(head, tail, size, k)
+        k = k + 1
+    }
 }
 
 fn put_little(out: mut u8[], at: u64, value: u64) {
@@ -116,67 +134,74 @@ fn put_header(out: mut u8[], at: u64, called: u8[], size: u64) {
     copy_to(out, at + 58, b"`\n")
 }
 
-fn write_macho(object: u8[], g: Globals, out: mut u8[]) {
-    let index = index_size(object, g)
+fn lead_macho(head: u8[], tail: u8[], size: u64, g: Globals, out: mut u8[]) {
+    let index = index_size(head, tail, size, g)
     let member = 8 + 60 + index
     put_header(out, 8, b"#1/20", index)
     copy_to(out, 68, b"__.SYMDEF")
     put_little(out, 88, 8 * g.count)
     let strings = 92 + 8 * g.count
-    put_little(out, strings, rounded(names_size(object, g), 8))
+    put_little(out, strings, rounded(names_size(head, tail, size, g), 8))
     let mut from = 0
     let mut k = 0
     while k < g.count {
-        let low = name_at(object, g, k)
-        let high = name_end(object, g, k)
+        let low = name_at(head, tail, size, g, k)
+        let high = name_end(head, tail, size, low)
         put_little(out, 92 + 8 * k, from)
         put_little(out, 96 + 8 * k, member)
-        copy_to(out, strings + 4 + from, object[low..high])
+        copy_name(head, tail, size, low, high, out, strings + 4 + from)
         from = from + high - low
         k = k + 1
     }
-    put_header(out, member, b"#1/12", 12 + rounded(len(object), 8))
+    put_header(out, member, b"#1/12", 12 + rounded(size, 8))
     copy_to(out, member + 60, b"unit.o")
-    copy_to(out, member + 72, object)
+    member + 72
 }
 
-fn write_elf(object: u8[], g: Globals, out: mut u8[]) {
-    let index = index_size(object, g)
+fn lead_elf(head: u8[], tail: u8[], size: u64, g: Globals, out: mut u8[]) {
+    let index = index_size(head, tail, size, g)
     let member = 8 + 60 + index
     put_header(out, 8, b"/", index)
     put_big(out, 68, g.count)
     let mut to = 72 + 4 * g.count
     let mut k = 0
     while k < g.count {
-        let low = name_at(object, g, k)
-        let high = name_end(object, g, k)
+        let low = name_at(head, tail, size, g, k)
+        let high = name_end(head, tail, size, low)
         put_big(out, 72 + 4 * k, member)
-        copy_to(out, to, object[low..high])
+        copy_name(head, tail, size, low, high, out, to)
         to = to + high - low
         k = k + 1
     }
-    put_header(out, member, b"unit.o/", len(object))
-    copy_to(out, member + 60, object)
-    if len(object) % 2 == 1 { out[member + 60 + len(object)] = '\n' }
+    put_header(out, member, b"unit.o/", size)
+    member + 60
 }
 
-pub fn archive_size(object: u8[]) -> u64 {
-    let member = 8 + 60 + index_size(object, globals(object)) + 60
-    if is_macho(object) { return member + 12 + rounded(len(object), 8) }
-    member + rounded(len(object), 2)
+pub fn archive_size(head: u8[], tail: u8[], size: u64) -> u64 {
+    let g = globals(head, tail, size)
+    let member = 8 + 60 + index_size(head, tail, size, g) + 60
+    if is_macho(head) { return member + 12 + rounded(size, 8) }
+    member + rounded(size, 2)
 }
 
-pub fn archive_write(object: u8[], out: mut u8[]) {
+pub fn archive_lead(head: u8[], tail: u8[], size: u64, out: mut u8[]) -> u64 {
     copy_to(out, 0, b"!<arch>\n")
-    if is_macho(object) { write_macho(object, globals(object), out) }
-    else { write_elf(object, globals(object), out) }
+    let g = globals(head, tail, size)
+    if is_macho(head) { return lead_macho(head, tail, size, g, out) }
+    lead_elf(head, tail, size, g, out)
 }
 
-pub fn archive_symbol(object: u8[], k: u64) -> u64 {
-    let g = globals(object)
+pub fn archive_pad(head: u8[], size: u64) -> u64 {
+    if is_macho(head) { return 0 }
+    size % 2
+}
+
+pub fn archive_symbol(head: u8[], tail: u8[], size: u64, k: u64) -> u64 {
+    let g = globals(head, tail, size)
     if k >= g.count { return 0 }
-    if is_macho(object) { return name_at(object, g, k) + 1 }
-    name_at(object, g, k)
+    let at = name_at(head, tail, size, g, k)
+    if is_macho(head) { return at + 1 }
+    at
 }
 
 fn main() { 0 }

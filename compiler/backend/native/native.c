@@ -394,6 +394,12 @@ bool matches_object(const Object *object, const unsigned char *image,
   return (macos ? witness_macho_image
                 : witness_image)(object->bytes, object->size, image, size);
 }
+bool matches_library(const Object *object, const unsigned char *image,
+                     size_t size, const char *install) {
+  return object->size && object->bytes[0] == 0xcf &&
+         witness_macho_dylib(object->bytes, object->size, image, size,
+                             install);
+}
 void free_object(Object *object) {
   free(object->bytes);
   *object = (Object){0};

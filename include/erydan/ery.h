@@ -369,5 +369,10 @@ bool emit_header(const Program *, const Source *root, FILE *, Error *);
 /* Whether an executable file holds exactly the code of that object, linked at
    its entry, and no other code, writable memory or loader. */
 bool matches_object(const Object *, const unsigned char *image, size_t);
+/* Whether a dynamic library of macOS holds exactly the code of that object of
+   emit_library, offers exactly its symbols, is named `install` and runs nothing
+   as it loads. */
+bool matches_library(const Object *, const unsigned char *image, size_t,
+                     const char *install);
 void free_object(Object *);
 #endif

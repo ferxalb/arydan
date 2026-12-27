@@ -13,6 +13,11 @@ typedef enum {
 } Linked;
 /* Through the host linker. Only where one was configured. */
 Linked link_native(const Object *, const char *out, bool with_netx);
+/* A dynamic library of macOS from an object of emit_library, for a file of this
+   name. The bytes are the caller's, and are only given if they passed the
+   check. */
+Linked link_shared(const Object *, const char *out, unsigned char **image,
+                   size_t *size);
 /* A program that is complete, as a new file that can run. No tool is needed. */
 bool publish_program(const Object *image, const char *out);
 /* The bytes of a library and its header, both or neither. No tool is needed.

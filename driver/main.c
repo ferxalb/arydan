@@ -30,6 +30,7 @@ typedef struct {
      only the object in it. */
   const char *header;
   bool object;
+  bool dynamic; /* `out` is a library that is loaded */
 } Build;
 /* What a command line asks for. */
 typedef struct {
@@ -76,13 +77,14 @@ static bool options(int argc, char **argv, int k, Build *b) {
   }
   return (!b->files && !b->net) || b->mode == MODE_APPLICATION;
 }
-/* --library or --object, --out and a path, --header and a path, and maybe
-   --json. */
+/* --library, --object or --dynamic, --out and a path, --header and a path, and
+   maybe --json. */
 static bool library(int argc, char **argv, int k, Build *b) {
   if (argc < k + 5 || strcmp(argv[k + 1], "--out") ||
       strcmp(argv[k + 3], "--header"))
     return false;
   b->object = !strcmp(argv[k], "--object");
+  b->dynamic = !strcmp(argv[k], "--dynamic");
   b->out = argv[k + 2];
   b->header = argv[k + 4];
   b->record = argc == k + 6 && !strcmp(argv[k + 5], "--json");
@@ -128,7 +130,8 @@ static bool build(int argc, char **argv, Build *b) {
   } else if (strcmp(argv[4], "c"))
     return false;
   if (argc > k && b->direct &&
-      (!strcmp(argv[k], "--library") || !strcmp(argv[k], "--object")))
+      (!strcmp(argv[k], "--library") || !strcmp(argv[k], "--object") ||
+       !strcmp(argv[k], "--dynamic")))
     return library(argc, argv, k, b);
   if (argc > k && !strcmp(argv[k], "--app")) {
     b->mode = MODE_APPLICATION;
@@ -203,7 +206,7 @@ static void record_macos(const Build *b, const Object *o, const char *made,
   printf("\"kind\":\"build\",%s\"object\":{\"bytes\":%zu,\"sha256\":\"%s\"},"
          "\"ok\":true,\"output\":\"%s\",%s\"target\":\"%s\",\"version\":%d}\n",
          application(b), o->size, digest, made, permissions(b), t->name,
-         t->isa == ISA_AARCH64 ? 9 : 8);
+         b->dynamic ? 10 : t->isa == ISA_AARCH64 ? 9 : 8);
 }
 #endif
 static unsigned record_version(const Build *b, unsigned otherwise) {
@@ -285,6 +288,40 @@ static int build_direct(const Program *p, const Build *b,
 #endif
   return report(e, sources);
 }
+#ifdef HOST_CC
+/* A library that is loaded needs the linker of macOS, and is published only if
+   it is the object. */
+static int build_shared(const Program *p, const Build *b, const Target *t,
+                        Object *o, const Source *sources) {
+  Error e = {503, {0, 0}, "no linker for this native target on this host", 0};
+#ifdef HOST_SDK
+  if (!strcmp(t->name, HOST_TARGET)) {
+    unsigned char *image = NULL;
+    size_t n = 0;
+    const Linked linked = link_shared(o, b->out, &image, &n);
+    const bool done =
+        linked == LINK_DONE &&
+        publish_library(p, sources, image, n, b->out, b->header);
+    free(image);
+    if (done && b->record)
+      record_macos(b, o, "dynamic", t);
+    free_object(o);
+    if (done)
+      return 0;
+    e = linked == LINK_REFUSED
+            ? (Error){505, {0, 0}, "linked program failed its independent check",
+                      0}
+            : (Error){501, {0, 0}, "native build failed or destination exists",
+                      0};
+    return report(e, sources);
+  }
+#else
+  (void)p, (void)b, (void)t;
+#endif
+  free_object(o);
+  return report(e, sources);
+}
+#endif
 /* A library for C. No linker has a part in it, so any host can make one. */
 static int build_library(const Program *p, const Build *b,
                          const Source *sources) {
@@ -294,6 +331,8 @@ static int build_library(const Program *p, const Build *b,
   Object o;
   if (!t || !emit_library(p, t, sources, &o, &e))
     return report(e, sources);
+  if (b->dynamic)
+    return build_shared(p, b, t, &o, sources);
   size_t n = o.size;
   unsigned char *made = b->object ? o.bytes : archive(&o, &n);
   const bool done =

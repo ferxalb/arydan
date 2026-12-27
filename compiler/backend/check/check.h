@@ -229,6 +229,8 @@ bool witness_target(const Text *, const uint32_t routine[ROUTINES],
    executable that a linker made of it has that text, reaches those functions in
    libSystem and has no other code, writable memory that runs or library. */
 bool witness_macho(const Text *, const unsigned char *, size_t);
+bool witness_macho_dylib(const unsigned char *object, size_t,
+                         const unsigned char *bytes, size_t, const char *install);
 bool witness_macho_image(const unsigned char *object, size_t,
                          const unsigned char *, size_t);
 /* library.c. Whether a library exports what it has to, and each entry has the

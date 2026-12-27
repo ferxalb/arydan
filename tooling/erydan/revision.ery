@@ -1,23 +1,29 @@
 import sha256
 
-pub fn digest(bytes: u8[], out: mut u8[]) {
+pub fn digest_start(state: mut u32[]) { sha256::keep(sha256::start(), state) }
+
+pub fn digest_blocks(state: mut u32[], bytes: u8[]) {
     let mut k = array(u32, 64)
     sha256::constants(k)
-    let mut state = sha256::start()
-    let size = len(bytes)
+    let mut s = sha256::resume(state)
     let mut at = 0
-    while size - at >= 64 {
-        state = sha256::block(state, bytes[at..at + 64], k)
+    while at < len(bytes) {
+        s = sha256::block(s, bytes[at..at + 64], k)
         at = at + 64
     }
+    sha256::keep(s, state)
+}
+
+pub fn digest_end(state: u32[], tail: u8[], total: u64, out: mut u8[]) {
+    let mut k = array(u32, 64)
+    sha256::constants(k)
     let mut last = array(u8, 64)
-    let mut rest = 0
-    while at < size {
-        last[rest] = bytes[at]
-        rest = rest + 1
+    let mut at = 0
+    while at < len(tail) {
+        last[at] = tail[at]
         at = at + 1
     }
-    sha256::text(sha256::finish(state, last, size, k), out)
+    sha256::text(sha256::finish(sha256::resume(state), last, total, k), out)
 }
 
 fn main() { 0 }

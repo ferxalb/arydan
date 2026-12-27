@@ -88,31 +88,55 @@ endforeach()
 configure_file(compiler/std/library.c.in ${CMAKE_CURRENT_BINARY_DIR}/library.c @ONLY)
 target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
 # What of the driver is written in Erydan. The compiler, which is a library here,
-# makes C of it, so a build starts from a C compiler alone. A cross build runs
-# `stage` by CMAKE_CROSSCOMPILING_EMULATOR.
+# makes it, so a build starts from a C compiler alone and nothing that `stage`
+# links with depends on what it makes. On a host with native libraries it makes a
+# verified object and its header, and elsewhere C. A cross build runs `stage` by
+# CMAKE_CROSSCOMPILING_EMULATOR.
+option(ERYDAN_C_PARTS "Build the parts in Erydan by way of C, for reference" OFF)
+set(parts_target)
+if(NOT ERYDAN_C_PARTS AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SIZEOF_VOID_P EQUAL 8
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(parts_target x86_64-linux)
+  elseif(APPLE AND (NOT CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64"))
+    set(parts_target x86_64-macos)
+  endif()
+endif()
 add_executable(stage tooling/stage.c)
 target_link_libraries(stage PRIVATE ery)
 set(made ${CMAKE_CURRENT_BINARY_DIR}/made)
 file(MAKE_DIRECTORY ${made})
-# erydan_part(FILE.c ROOT [MODULE...]): FILE.c includes ROOT_part.c, which is made
-# of these files of tooling/erydan.
+# erydan_part(FILE.c ROOT [MODULE...]): FILE.c includes what is made of these
+# files of tooling/erydan, and what links FILE.c links ${ROOT_object} too.
 set(parts)
 function(erydan_part file root)
   list(TRANSFORM ARGN PREPEND ${PROJECT_SOURCE_DIR}/tooling/erydan/)
   list(TRANSFORM ARGN APPEND .ery)
   set(sources ${PROJECT_SOURCE_DIR}/tooling/erydan/${root}.ery ${ARGN})
-  add_custom_command(OUTPUT ${made}/${root}_part.c
-    COMMAND stage ${made}/${root}_part.c ${sources} DEPENDS stage ${sources} VERBATIM)
-  set_source_files_properties(${file} PROPERTIES OBJECT_DEPENDS ${made}/${root}_part.c
+  if(parts_target)
+    set(out ${made}/${root}_part.o ${made}/${root}_part.h)
+    set(how --native ${parts_target} ${out})
+    set(${root}_object ${made}/${root}_part.o PARENT_SCOPE)
+  else()
+    set(out ${made}/${root}_part.c)
+    set(how ${out})
+  endif()
+  add_custom_command(OUTPUT ${out}
+    COMMAND stage ${how} ${sources} DEPENDS stage ${sources} VERBATIM)
+  set_source_files_properties(${file} PROPERTIES OBJECT_DEPENDS "${out}"
     INCLUDE_DIRECTORIES ${made})
-  set(parts ${parts} ${made}/${root}_part.c PARENT_SCOPE)
+  set(parts ${parts} ${out} PARENT_SCOPE)
 endfunction()
 erydan_part(driver/sha256.c revision sha256)
 erydan_part(driver/archive.c archive)
+if(parts_target)
+  set_property(SOURCE driver/sha256.c driver/archive.c APPEND PROPERTY
+    COMPILE_DEFINITIONS ERYDAN_NATIVE_PARTS)
+endif()
 add_custom_target(made DEPENDS ${parts})
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 add_dependencies(erydan made)
-target_link_libraries(erydan PRIVATE ery)
+target_link_libraries(erydan PRIVATE ery ${revision_object})
 if(UNIX)
   add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
     runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
@@ -138,6 +162,7 @@ if(UNIX)
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
   target_sources(erydan PRIVATE driver/posix.c driver/archive.c)
+  target_link_libraries(erydan PRIVATE ${archive_object})
   target_compile_definitions(erydan PRIVATE HOST_CC="${CMAKE_C_COMPILER}")
   # The native backend needs only a linker, and only for the target that is here.
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_LINKER AND
@@ -165,7 +190,7 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
       target_compile_definitions(erydan PRIVATE HOST_LD="${MACOS_LD}" HOST_SDK="${MACOS_SDK}"
         HOST_ARCH="${CMAKE_SYSTEM_PROCESSOR}" HOST_TARGET="${macos_target}")
       if(macos_target STREQUAL "x86_64-macos")
-        target_compile_definitions(erydan PRIVATE HOST_NETX_LIB="$<TARGET_FILE:ery_netx>")
+        target_compile_definitions(erydan PRIVATE HOST_NETX=1)
       endif()
     endif()
   endif()
@@ -369,10 +394,11 @@ if(BUILD_TESTING)
   set_tests_properties(sockets sockets_1 PROPERTIES TIMEOUT 170)
   add_executable(revision_test tests/conformance/revision.c driver/sha256.c)
   add_dependencies(revision_test made)
+  target_link_libraries(revision_test PRIVATE ${revision_object})
   add_test(NAME revision COMMAND revision_test)
   set_tests_properties(revision PROPERTIES TIMEOUT 120)
   add_executable(archive_test tests/conformance/archive.c driver/archive.c)
-  target_link_libraries(archive_test PRIVATE ery)
+  target_link_libraries(archive_test PRIVATE ery ${archive_object})
   add_dependencies(archive_test made)
   add_test(NAME archive COMMAND archive_test)
   set_tests_properties(archive PROPERTIES TIMEOUT 120)
@@ -758,4 +784,12 @@ endif()
 if(BUILD_TESTING)
   # Last: it checks that every suite above is listed, and states how each runs.
   include(tests/profiles.cmake)
+endif()
+
+# A distribution: the compiler, and behind it what it links programs with. The
+# compiler finds that from its own place, not from the build tree.
+if(UNIX)
+  include(GNUInstallDirs)
+  install(TARGETS erydan RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(TARGETS ery_netx ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
 endif()

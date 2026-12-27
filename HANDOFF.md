@@ -20,7 +20,18 @@ Defects found and repaired on the way:
 
 Qualification:
 
-What ran for this version is recorded after the gates of its last commit.
+**This version is not qualified yet.** The complete gates have not passed on its last code in one run. A local run was stopped while it built, before any suite. Hosted jobs of the same gates were started for that code on Ubuntu 24 x86_64, macOS 15 x86_64 and macOS 15 arm64, Release and sanitizers, and had not ended when this was written. What ended before:
+
+| Host | What ran | Result |
+| --- | --- | --- |
+| Ubuntu 24 x86_64 | all suites with sanitizers, before short functions | 83 of 83 |
+| Ubuntu 24 x86_64 | all suites, Release, with short functions | 83 of 84. `oom` failed for a mistake of a test helper, was repaired and passed alone |
+| Ubuntu 24 x86_64 | `arm64` in Release with the last code, frames included | passed. Without the repair the new cases fail |
+| macOS 15 x86_64 | hosted jobs of an earlier state, both modes | failed: every program that was linked was refused, and four `runtime` suites reached their limit. Both are repaired since, and not yet seen to pass there |
+| macOS 15 arm64 | hosted job of that state, with sanitizers | 66 of 79. `native_code`, `arm64` and all of `runtime` passed on the processor. The 13 that failed link programs, for the same reason |
+
+So no program linked for macOS is known to run with this version until those jobs or a Mac say so.
+
 
 What is planted: 654 defects on Linux, 661 on macOS. The 19 for short functions and the 24 for ARM64 were each seen to be noticed. The whole list was not run for this version, nor were the eleven that were brought back.
 

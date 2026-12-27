@@ -254,7 +254,7 @@ What the 141 bytes do is trusted like the contract of a routine, and tests follo
 
 ### Read-only bulk byte operations
 
-`FIND_BYTE`, `COUNT_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` lower to four fixed machine-code sequences in `native/x64/bulk.c` (independently mirrored in `check/bulk.c`) and to four portable scalar sequences in `native/arm64/bulk.c` (mirrored in `check/decode_arm64.c`). On x86_64:
+`FIND_BYTE`, `COUNT_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` lower to four fixed machine-code sequences in `native/x64/bulk.c` (independently mirrored in `check/bulk.c`) and to four in `native/arm64/bulk.c` (mirrored in `check/decode_arm64.c`), [described below](#macos-on-arm64). On x86_64:
 
 * Parameters arrive in `rdi`, `rsi`, `rdx` and `rcx`; the result is returned in `rax`.
 * Each sequence preserves `rbx`, `rbp`, `rsp` and `r12`–`r15`, touches no stack word, and reads strictly within `[ptr, ptr + len)` with zero out-of-bounds vector loads (including tails and page boundaries).
@@ -349,7 +349,7 @@ A program for `x86_64-macos` has the functions of the one for Linux, byte for by
 
 A mapping made and returned costs about 4 microseconds here, so the adapters of `mmap` and `munmap` keep some for the next request. A mapping of up to 256 KiB is made as large as its class, a power of two from 4 KiB, of which there are seven. At its release it goes on the list of its class if that has less than 256 KiB: 64 mappings of the first class and one of the last, so at most 1,792 KiB are kept. The next request of the class takes the one released last and clears every byte that was asked for. A larger mapping goes to the system both ways.
 
-The heads of the lists and their lengths are in a page behind the arena, which is mapped and returned with it. A mapping on a list has the address of the next in its first 8 bytes. When the arena is returned, at the end and before a trap is printed, all that is on the lists is returned first. A mapping that the system refuses is refused to the program as before, and the lists are not emptied for another try. What the runtime asks for is the same as on Linux, so its routines, their distances and their contracts are too. Linux and ARM64 keep nothing.
+The heads of the lists and their lengths are in a page behind the arena, which is mapped and returned with it. A mapping on a list has the address of the next in its first 8 bytes. When the arena is returned, at the end and before a trap is printed, all that is on the lists is returned first. A mapping that the system refuses is refused to the program as before, and the lists are not emptied for another try. What the runtime asks for is the same as on Linux, so its routines, their distances and their contracts are too. Linux keeps nothing. ARM64 has [its own classes](#macos-on-arm64).
 
 **The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls. Before these it has a local symbol for the start of each function, `_ery_f0` and on, and of each routine. No name comes from the source but those of exports.
 
@@ -363,11 +363,26 @@ The heads of the lists and their lengths are in a page behind the arena, which i
 
 ### macOS on ARM64
 
-`aarch64-macos` takes programs with numbers, structs, storage, regions, owners, copies of bytes and the standard streams, as a program that prints its result or as an application. Operations on arguments, files, sockets and the clock are E504, and libraries and `--no-linker` E503, before any code exists. The record is [version 9](../../schemas/build.v9.json).
+`aarch64-macos` takes every program that `x86_64-macos` does: arguments, files, sockets, the clock, `std::netx` and libraries for C included. `--no-linker` is E503. The record is [version 9](../../schemas/build.v9.json), or [version 12](../../schemas/build.v12.json) for a library and a program with files or sockets.
 
 Everything up to the selection is that of x86-64. native/arm64/encode.c turns each selected operation into one or a few instructions, with `x16` and `x17` for what one of them needs in between. `x18` is the system's and is never touched, `x29` and `x30` are kept as Darwin asks, and `sp` is a multiple of 16. A result of a function is in `x8`. Pages are 16 KiB, and a frame is still taken in steps of 4 KiB.
 
-native/arm64/runtime.c is a runtime of its own that calls libSystem by the convention of the system. The witness knows it by digests and reads functions with a decoder and an account of the processor of its own, which gives terms to the same rules for EryIR. In the executable it also requires the three instructions of each jump to the system and a signature, which the linker makes and the kernel checks. The witness does not read the signature.
+native/arm64/runtime.c, kept.c, access.c and network.c are a runtime of its own that calls libSystem by the convention of the system: the stack at a multiple of 16, arguments behind the named ones of `fcntl` and `open` on the stack, `x18` untouched. The state is in `x24`, which C keeps. Its sources are C for the reader in host_source.c, which no build compiles. The witness knows it by digests and reads functions with a decoder and an account of the processor of its own, which gives terms to the same rules for EryIR. In the executable it also requires the three instructions of each jump to the system and a signature, which the linker makes and the kernel checks. The witness does not read the signature.
+
+| Program | Runtime, bytes |
+| --- | --- |
+| allocates nothing, without and with streams | 284, 476 |
+| with buffers, without and with streams | 1,604, 1,796 |
+| arguments | 2,000 |
+| files | 3,000 |
+| sockets or the clock | 5,560 |
+| both | 6,560 |
+
+**`std::netx`** is nine calls into `libery_netx.a` by the convention of Darwin, whose result is in `x0`. The generator moves it to `x8`. The driver links the archive that stands beside it, and the witness follows each `bl` and each jump of three instructions as for the system.
+
+**Operations on bytes** use vectors of 16 bytes, which every ARM64 processor has, so nothing is asked of the processor. A slice of 16 bytes or more is read 16 at a time by loads that need no alignment, and what is left at its end is read once more as its last 16 bytes. A shorter one goes a byte at a time, and `PUT_BYTES` in two or three moves that overlap. No byte outside of a slice is read or written. They change `v0` to `v2`, which nothing else here uses, and none of the registers that C keeps. The witness accepts each only as a whole.
+
+**Mappings that are kept** have five classes, from the page of 16 KiB to 256 KiB, and up to 256 KiB on the list of each: 16 of the first and one of the last, so at most 1,280 KiB. All else is as [above](#mappings-that-are-kept).
 
 ## Libraries
 
@@ -386,6 +401,8 @@ For macOS the global symbols have one more underscore, as every name of C has th
 **The runtime** has the routines for buffers of version 2 at other distances, with one change: a mapping that the system does not take back is left. return checks that no buffer or region is left, unmaps everything and gives 0 in `rax` and `rdx`. trap unmaps everything from wherever it is called, drops all frames below the entry and gives the code and start in `rax` and the end and module in `rdx`, as C returns a struct of four 32-bit integers. Both restore the registers of the caller. There is no `syscall` but for `mmap` and `munmap`.
 
 **The witness** decides from EryIR which functions have an entry, writes down the bytes that each has to have from the types alone, and compares them, the extension and the check of every argument included. It requires that every call of a function and every jump to a routine is one of the links it saw. In the object it requires a global symbol `ery_` and the name in the source for each entry, at its beginning, no other global one and none that is undefined. The archive is made by the driver around the object that passed.
+
+**On ARM64** the same holds with these differences. The entry keeps `x19` to `x30` in 96 bytes, takes 320 for the state and the address of the result, and points `x24` at them. C hands over eight integers in registers and lays each further one at a multiple of its own size, as Darwin has it and AAPCS64 does not. The functions take six, so the entry moves the others. The trap comes back in `x0` and `x1`. check/library_arm64.c says again what each instruction of an entry has to be.
 
 An entry goes down 368 bytes with its return address and the registers, and the pushes for arguments write each word, so the rule for the [guard](#the-stack-and-its-guard) holds from the caller's frame on.
 

@@ -242,8 +242,9 @@ static bool lookup_fixup_import(const File *f, uint64_t fix_at, uint64_t fix_sz,
   if (imp_fmt != 1 || imp_off > fix_sz || sym_off >= fix_sz ||
       imp_cnt > (fix_sz - imp_off) / 4)
     return false;
-  /* Chained bind (DYLD_CHAINED_PTR_64 / _OFFSET): bit 63 = bind. */
-  if (!(slot_val >> 63))
+  /* Chained bind (DYLD_CHAINED_PTR_64 / _OFFSET): bit 63 = bind. Bits 24 to 50
+     are what the loader adds to the address, and nothing: 0. */
+  if (!(slot_val >> 63) || slot_val >> 24 & 0x7ffffff)
     return false;
   const uint32_t ordinal = (uint32_t)(slot_val & 0xffffffu);
   if (ordinal >= imp_cnt)
@@ -324,6 +325,8 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
 
   SegInfo segs[8];
   unsigned nsegs = 0;
+  /* Where the kernel maps the code and the pointers. */
+  const SegInfo *code = NULL, *consts = NULL;
   uint64_t text_at = 0, text_sz = 0, text_vm = 0;
   uint64_t stubs_at = 0, stubs_sz = 0;
   uint64_t got_at = 0, got_sz = 0, got_vm = 0;
@@ -369,8 +372,9 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
         if (s.vmaddr != 0 || s.filesize != 0 || s.initprot || s.maxprot)
           return false;
       } else if (ucalled(&f, at + 8, "__TEXT")) {
-        if (s.initprot != 5 || s.maxprot != 5 || s.fileoff != 0)
+        if (code || s.initprot != 5 || s.maxprot != 5 || s.fileoff != 0)
           return false;
+        code = &segs[nsegs];
         for (uint32_t j = 0; j < s.nsects; j++) {
           const uint64_t c = at + SEG + (uint64_t)j * SECT;
           if (ucalled(&f, c, "__text")) {
@@ -383,8 +387,9 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
           }
         }
       } else if (ucalled(&f, at + 8, "__DATA_CONST")) {
-        if (s.initprot != 3 || s.maxprot != 3 || s.flags != 0x10)
+        if (consts || s.initprot != 3 || s.maxprot != 3 || s.flags != 0x10)
           return false;
+        consts = &segs[nsegs];
         for (uint32_t j = 0; j < s.nsects; j++) {
           const uint64_t c = at + SEG + (uint64_t)j * SECT;
           if (ucalled(&f, c, "__got")) {
@@ -501,6 +506,15 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
   for (unsigned k = 1; k < nsegs; k++)
     if (segs[k].vmaddr != segs[k - 1].vmaddr + segs[k - 1].vmsize)
       return false;
+  /* What a section says of its address is for tools. It has to be where the
+     segment puts these bytes. */
+  if (!code || !consts || text_vm != code->vmaddr + text_at ||
+      text_at > code->filesize || text_sz > code->filesize - text_at ||
+      stubs_at > code->filesize || stubs_sz > code->filesize - stubs_at ||
+      got_at < consts->fileoff || got_at - consts->fileoff > consts->filesize ||
+      got_sz > consts->filesize - (got_at - consts->fileoff) ||
+      got_vm != consts->vmaddr + (got_at - consts->fileoff))
+    return false;
   if (text_sz < o.size || text_at < cmd_end || !uwithin(&f, text_at, text_sz) ||
       main_off != text_at + entry_off)
     return false;

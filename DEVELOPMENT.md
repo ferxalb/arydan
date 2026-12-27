@@ -25,13 +25,13 @@ On the web: the repository, **Actions**, **ARM Lab**, **Run workflow**, then the
 
 Every run first proves the host: `uname`, what the runner says, no Rosetta or emulated processor, and the architecture of the executables it built. It then probes each backend with one program of each kind and runs the suites of the mode. `memory` and `qualification` also build with ASan and UBSan. `benchmark` and `qualification` measure the kernels of benchmarks/kernels as native code (macOS only), by the C backend and as the same C++ built with `clang++ -O3`.
 
-**Read the results with the target in mind.** On macOS the native backend covers programs without arguments, files, sockets, the clock and libraries, and has no vectorized ARM64 code. On Linux ARM64 it refuses every program with E503, so nothing there is evidence of native execution. The report says `unsupported` for these, never `passed`.
+**Read the results with the target in mind.** On macOS a run also makes a static, an object and a dynamic library and calls them from C, counts the vector instructions in a program that it ran, and serves examples/backend/api.ery over HTTP and HTTPS, with a certificate made for that run. `simd`, `benchmark` and `qualification` compare the operations on bytes with clang++. On Linux ARM64 it refuses every program with E503, so nothing there is evidence of native execution. The report says `unsupported` for these, never `passed`.
 
 The job summary has the capability matrix, the suites, the speed and the commands to reproduce. The artifact `arm-lab-PLATFORM-MODE` has `summary.md`, `results.json`, JUnit files, logs and disassembly of some kernels, also when the run fails. It is kept for 30 days. As AGENTS.md demands of everything published, it names a system and a compiler by their major version, and the processor by its architecture and features only.
 
 A regression is suspected when the ratio of a side to `clang++` is more than 10% above that of the last `benchmark` run of the platform on the default branch, and both runs were stable.
 
-The work is in tooling/arm_lab.cmake, which also runs by hand on an ARM64 host: `cmake -Dmode=smoke -Dplatform=macos-15 -P tooling/arm_lab.cmake`. The upload uses the action `actions/upload-artifact` (MIT license), pinned to a commit.
+The work is in tooling/arm_lab.cmake and the three files that it includes, which also runs by hand on an ARM64 host: `cmake -Dmode=smoke -Dplatform=macos-15 -P tooling/arm_lab.cmake`. The upload uses the action `actions/upload-artifact` (MIT license), pinned to a commit.
 
 ## Profiles
 

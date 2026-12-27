@@ -1,5 +1,7 @@
 # ADR 030 · Accepted for Darwin Native Core
 
+Amended in 0.16.1: what is refused below for ARM64 is there now, by the means that this decision names, except for a file without a linker. The adapters are machine code known by digests, as for x86-64, and `std::netx` is linked from `libery_netx.a`. [Version 12](../../schemas/build.v12.json) is the record where version 9 has no word for a build.
+
 Native code for macOS on ARM64, a queue in native waits on macOS, and calls of short functions that need no call. Contracts: [native backend](../internals/native.md), [targets](../internals/targets.md#native-backend). Extends [ADR 022](022-checked-optimization.md), [ADR 025](025-sockets.md) and [ADR 029](029-native-macos.md), and replaces what ADR 029 says of arm64, of `poll` and of local symbols.
 
 ## Context

@@ -3,7 +3,7 @@
 | Module | Gives | Engines |
 | --- | --- | --- |
 | `std::net` | TCP over IPv4 for up to 64 sockets, which belong to bytes of a buffer, and a monotonic clock | all |
-| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | interpreter, C backend, and native `x86_64-macos`. Other native targets refuse it with E504 |
+| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | interpreter, C backend, and native for macOS on x86_64 and arm64. `x86_64-linux` refuses it with E504 |
 | [`std::http`](#http) | the text of HTTP/1.1. It does no transfers | all |
 | [`std::web`](#web) | routes, parameters and answers in JSON over `std::http` | all |
 

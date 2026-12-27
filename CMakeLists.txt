@@ -316,6 +316,14 @@ if(BUILD_TESTING)
     add_test(NAME macho_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dtool=$<TARGET_FILE:macho_test> -Dtarget=${host_target}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/macho.cmake)
+    # The same for one with the runtime of std::netx.
+    add_executable(macho_netx_test tests/conformance/macho_netx.c)
+    target_link_libraries(macho_netx_test PRIVATE ery)
+    target_include_directories(macho_netx_test PRIVATE compiler)
+    add_test(NAME macho_netx COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Dtool=$<TARGET_FILE:macho_netx_test> -Dtarget=${host_target} -Droot=${PROJECT_SOURCE_DIR}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/macho_netx.cmake)
+    set_tests_properties(macho_netx PROPERTIES TIMEOUT 120)
   endif()
   add_executable(spared_test tests/conformance/spared.c)
   target_link_libraries(spared_test PRIVATE once ery)

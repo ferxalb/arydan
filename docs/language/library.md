@@ -28,11 +28,11 @@ if (trap.code)
   return complain(trap); /* n is as it was */
 ```
 
-[examples/library](../../examples/library/) has a library with a client in C and C++, one in Rust, one in Zig and one in Swift. `--native` is for Linux. For macOS write `--backend native --target x86_64-macos` in its place, on any host with files. No linker, C compiler or assembler takes part in the build. `--backend c` refuses both options with E012.
+[examples/library](../../examples/library/) has a library with a client in C and C++, one in Rust, one in Zig and one in Swift. `--native` is for Linux. For macOS write `--backend native --target x86_64-macos` or `aarch64-macos` in its place, on any host with files. No linker, C compiler or assembler takes part in the build. `--backend c` refuses both options with E012.
 
 ## A library that is loaded
 
-On macOS x86_64, and for that host only, the driver can also have the system linker make a dynamic library:
+On macOS, and for that host only, the driver can also have the system linker make a dynamic library:
 
 ```sh
 erydan build parts.ery --host --dynamic --out libparts.dylib --header parts.h

@@ -71,18 +71,19 @@ struct Witness {
     Term a, b, result;
   } flags;
   /* By instruction, as parts.c finds them. */
-  uint32_t *base;    /* the first value of its register */
-  uint32_t *extent;  /* of an array */
-  uint32_t *root;    /* the register that owns what a window reaches */
-  uint32_t *part;    /* and which buffer of it */
-  uint32_t *windows; /* the first window into it */
-  uint32_t *window;  /* the next window into the same */
-  uint32_t *listed;  /* the next of one of these three lists */
-  uint32_t *rank;    /* its number among the arrays */
-  uint32_t *reads;   /* of a LOAD: the first of its block with this value */
-  uint32_t *reading; /* by slot, while `reads` is found */
-  bool read_known;   /* whether `reads` is of this function */
-  uint32_t *open;    /* by block: the innermost region that is open, or 0 */
+  uint32_t *base;     /* the first value of its register */
+  uint32_t *extent;   /* of an array */
+  uint32_t *root;     /* the register that owns what a window reaches */
+  uint32_t *part;     /* and which buffer of it */
+  uint32_t *windows;  /* the first window into it */
+  uint32_t *window;   /* the next window into the same */
+  uint32_t *listed;   /* the next of one of these three lists */
+  uint32_t *rank;     /* its number among the arrays */
+  uint32_t *reads;    /* of a LOAD: the first of its block with this value */
+  uint32_t *reading;  /* by slot, while `reads` is found */
+  bool read_known;    /* whether `reads` is of this function */
+  uint32_t *position; /* by block: where in the order of the code it lies */
+  uint32_t *open;     /* by block: the innermost region that is open, or 0 */
   unsigned char *visited;           /* by block, while `open` is found */
   uint32_t around[REGIONS + 1];     /* by region: the one that it opens in */
   uint32_t owners, buffers, arrays; /* owners, region buffers and arrays */
@@ -104,6 +105,7 @@ struct Witness {
   unsigned char kept[KEPT];
   uint32_t at, end; /* the next instruction and the end of the block */
   uint32_t link;    /* the next link */
+  uint32_t linked;  /* how many of them belong to a call that was followed */
   /* facts.c */
   bool learned, learns; /* whether the claim leaves anything out, and whether
                            this block needs to know why */
@@ -259,7 +261,12 @@ bool buffer_at(const Witness *, unsigned reg, unsigned buffer, uint32_t *);
 bool leaf_at(const Witness *, unsigned reg, unsigned leaf, unsigned member,
              uint32_t *, unsigned *buffer);
 uint32_t number_all(Witness *);
-/* witness.c. The branch that leaves for a block, or for a trap. */
+/* witness.c. Where the code of a block starts, counted from the first one of
+   the function. */
+static inline uint32_t start_of(const Witness *w, unsigned block) {
+  return w->c->block[w->position[block - w->f->block]];
+}
+/* The branch that leaves for a block, or for a trap. */
 bool reaches(Witness *, unsigned block, Term taken);
 /* What a trap at this place is reported as, without its code. */
 void reported(const Witness *, Span, uint64_t half[2]);

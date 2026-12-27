@@ -55,13 +55,15 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/reciprocal.c
   compiler/backend/native/parts.c compiler/backend/native/orders.c
   compiler/backend/native/facts.c compiler/backend/native/carry.c
-  compiler/backend/native/live.c
+  compiler/backend/native/live.c compiler/backend/native/turn.c
   compiler/backend/native/allocate.c
   compiler/backend/native/x64/storage.c compiler/backend/native/x64/call.c
+  compiler/backend/native/x64/steady.c
   compiler/backend/native/x64/memory.c
   compiler/backend/native/x64/select.c compiler/backend/native/x64/encode.c
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
+  compiler/backend/native/x64/queue.c
   compiler/backend/native/x64/library.c compiler/backend/native/library.c
   compiler/backend/native/elf.c compiler/backend/native/macho.c
   compiler/backend/native/image.c compiler/backend/native/x64/darwin.c

@@ -1,5 +1,6 @@
 /* What each decoded instruction does to registers, frame and flags. */
 #include "backend/check/witness.h"
+#include <string.h>
 const unsigned char argument_register[ARGUMENTS] = {R_DI, R_SI, R_DX,
                                                     R_CX, R_8,  R_9};
 bool is_kept(unsigned r) { return r == R_BX || r == R_BP || r >= R_12; }
@@ -215,6 +216,32 @@ static bool divide(Witness *w, const Decoded *d) {
   flags(w, F_NONE, 0, 0, 0);
   return true;
 }
+/* An unsigned division that is made in 32 bits if both operands have no more.
+   With a the dividend in rax and d the divisor in rcx:
+
+     mov rdx, rax    or rdx, rcx    shr rdx, 32    jne long
+     div ecx         jmp done
+     long: xor edx, edx    div rcx
+     done:
+
+   Without the jump rdx is 0, so a and d are both below 2^32, and edx:eax is a.
+   The quotient is at most a and the rest below d, so both fit in 32 bits, and
+   writing eax and edx clears the upper halves. With it this is the plain form.
+   Either way rax is a / d and rdx a % d, and the instruction faults only for a
+   d of 0. The first instruction has the form that the decoder refuses, so
+   nothing else begins like this, and no jump leads into the middle. */
+static const unsigned char shortest[] = {
+    0x48, 0x89, 0xc2, 0x48, 0x09, 0xca, 0x48, 0xc1, 0xea, 0x20, 0x75,
+    0x04, 0xf7, 0xf1, 0xeb, 0x05, 0x31, 0xd2, 0x48, 0xf7, 0xf1};
+static bool shortest_at(const unsigned char *code, size_t n) {
+  return n >= sizeof shortest && code[1] == shortest[1] &&
+         !memcmp(code, shortest, sizeof shortest);
+}
+static bool divide_shortest(Witness *w) {
+  static const Decoded plain = {.op = D_DIV, .a = {.at = AT_REG, .reg = R_CX}};
+  w->reg[R_DX] = t_constant(&w->terms, 0);
+  return divide(w, &plain);
+}
 static bool execute(Witness *w, const Decoded *d) {
   static const unsigned char kinds[] = {
       [D_ADD] = T_ADD, [D_OR] = T_OR,   [D_AND] = T_AND, [D_SUB] = T_SUB,
@@ -317,6 +344,12 @@ Event step_machine(Witness *w) {
       w->at += bulk;
       return (Event){.kind = E_PUT};
     }
+    if (shortest_at(w->c->code + start, w->end - start)) {
+      w->at += sizeof shortest;
+      if (!divide_shortest(w))
+        return (Event){.kind = E_REFUSED};
+      continue;
+    }
     if (!next(w, &d))
       return (Event){.kind = E_REFUSED};
     /* Where a jump goes, if that is inside the function. */
@@ -339,6 +372,7 @@ Event step_machine(Witness *w) {
         refuse(w, "a call has no link");
         return (Event){.kind = E_REFUSED};
       }
+      w->linked++;
       return (Event){.kind = E_CALL, .to = w->c->links[w->link++].target};
     default: {
       Event e;

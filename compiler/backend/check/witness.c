@@ -102,7 +102,7 @@ Witness *witness_open(const IR *p, const Layout *layout) {
          rows = (n.rows + 1) * sizeof(uint64_t),
          words =
              (buckets + 2 * (n.terms + 1) + BY_INSTRUCTION * n.instructions +
-              2 * n.slots + n.blocks + n.values + n.frame) *
+              2 * n.slots + 2 * n.blocks + n.values + n.frame) *
              sizeof(uint32_t);
   unsigned char *at =
       calloc(1, head + nodes + cells + rows + words + n.values + 2 * n.blocks);
@@ -130,6 +130,7 @@ Witness *witness_open(const IR *p, const Layout *layout) {
   w->slot = next;
   w->reading = next += n.slots;
   w->open = next += n.slots;
+  w->position = next += n.blocks;
   w->crosses = next += n.blocks;
   w->area = next += n.values;
   w->address = (unsigned char *)(next + n.frame);
@@ -184,6 +185,7 @@ static bool trap_code(Witness *w) {
   if (at > c->size || c->size - at < 6)
     return refuse(w, "the code of the traps is not complete");
   uint32_t last = c->size - 6;
+  w->link = c->nlinks - (c->nlinks > 0); /* it is behind every other call */
   static const DecodedOp shape[] = {D_MOV, D_MOV, D_JMP};
   unsigned k = 0;
   while (at < last) {
@@ -198,7 +200,7 @@ static bool trap_code(Witness *w) {
       d.distance || c->code[last + 5] != 0xcc || w->link == c->nlinks ||
       c->links[w->link].at != last + 1 || c->links[w->link].target != LINK_TRAP)
     return refuse(w, "the call of the trap routine is not as it must be");
-  w->link++;
+  w->linked++;
   return true;
 }
 static bool expected(const Claim *c, unsigned block, uint32_t k) {
@@ -211,6 +213,31 @@ static bool spoken(const Claim *c, unsigned block, uint32_t k) {
 }
 bool expects(const Witness *w, unsigned block, uint32_t v) {
   return w->crosses[v] && expected(w->c, block, w->crosses[v] - 1);
+}
+/* The constants that a block may count on. `reaches` asks for them on every way
+   in and `enter` takes them, and the first block has none. */
+static bool lasts(const Steady *s, unsigned block) {
+  return block >= s->first && block <= s->last;
+}
+static bool steady_there(Witness *w, unsigned block) {
+  for (uint32_t k = 0; k < w->c->nsteady; k++) {
+    const Steady *s = &w->c->steady[k];
+    if (lasts(s, block) && (!usable(w, s->reg) ||
+                            w->reg[s->reg] != t_constant(&w->terms, s->value)))
+      return refuse(w, "a constant is not where the next block expects it");
+  }
+  return true;
+}
+static bool steady_here(Witness *w, unsigned block) {
+  for (uint32_t k = 0; k < w->c->nsteady; k++) {
+    const Steady *s = &w->c->steady[k];
+    if (!lasts(s, block))
+      continue;
+    if (!usable(w, s->reg) || w->reg[s->reg])
+      return refuse(w, "a claim puts a constant where something else is");
+    w->reg[s->reg] = t_constant(&w->terms, s->value);
+  }
+  return true;
 }
 /* Every value that a block expects is in its place when the code goes there,
    and what is claimed of the block holds. */
@@ -228,7 +255,8 @@ bool reaches(Witness *w, unsigned block, Term taken) {
         (placed && (!place || *place != cell->term)))
       return refuse(w, "a value is not where the next block expects it");
   }
-  return facts_hold(w, block - w->f->block, taken);
+  return steady_there(w, block - w->f->block) &&
+         facts_hold(w, block - w->f->block, taken);
 }
 /* Assumes what the claim says of a block. That is sound because `reaches` asks
    it of every way in, the first block has none, and no two values may claim one
@@ -248,7 +276,7 @@ static bool enter(Witness *w, unsigned block) {
       *place = x;
     w->value[v] = (Cell){x, w->stamp};
   }
-  return begin_facts(w, block);
+  return steady_here(w, block) && begin_facts(w, block);
 }
 /* The arguments of a function when it is called, and how many words above the
    return address its caller has for them and for the result. */
@@ -281,16 +309,46 @@ static void clear(Witness *w) {
     w->reg[r] = 0;
   w->flags.by = F_NONE;
 }
+/* Each block has to lie at one place, so that the code from the first to the
+   last is that of the blocks and of nothing else. What comes before runs into
+   the one that lies first, which therefore is the first of the function. */
+static bool ordered(Witness *w) {
+  const Claim *c = w->c;
+  for (uint32_t b = 0; b < c->blocks; b++)
+    w->position[b] = c->turn ? c->blocks : b;
+  for (uint32_t n = 0; c->turn && n < c->blocks; n++) {
+    const uint32_t b = c->turn[n];
+    if (b >= c->blocks || w->position[b] != c->blocks || (!n && b))
+      return refuse(w, "a claim puts the blocks in no order");
+    w->position[b] = n;
+  }
+  return true;
+}
+/* The first link that is not before an offset. Every call has to be at the link
+   that is next, and blocks do not overlap, so none is taken twice. */
+static uint32_t link_from(const Claim *c, uint32_t at) {
+  uint32_t low = 0, high = c->nlinks;
+  while (low < high) {
+    const uint32_t middle = low + (high - low) / 2;
+    if (c->links[middle].at < at)
+      low = middle + 1;
+    else
+      high = middle;
+  }
+  return low;
+}
 bool witness_function(Witness *w, unsigned k, const Claim *c) {
   const Function *f = &w->p->f[k];
   w->reason = NULL;
   w->c = c;
   w->f = f;
   uint32_t values = number_all(w);
-  w->at = w->link = 0;
+  w->at = w->link = w->linked = 0;
   w->terms.full = false;
   if (c->values != values || c->blocks != f->block_end - f->block)
     return refuse(w, "a claim speaks of another function");
+  if (!ordered(w))
+    return false;
   if (c->nglobal > values || c->nglobal > 64 * (uint64_t)c->words)
     return refuse(w, "a claim names too many values");
   for (uint32_t n = 0; n < c->nglobal; n++)
@@ -310,8 +368,9 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
     return false;
   for (unsigned b = f->block; b < f->block_end; b++) {
     const Block *block = &w->p->blocks[b];
-    w->at = c->block[b - f->block];
-    w->end = c->block[b - f->block + 1];
+    w->at = start_of(w, b);
+    w->link = link_from(c, w->at);
+    w->end = c->block[w->position[b - f->block] + 1];
     if (w->end < w->at || w->end > c->size)
       return refuse(w, "a block lies outside the function");
     clear(w);
@@ -320,6 +379,9 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
     if (b == f->block) {
       for (uint32_t n = 0; n < c->words; n++)
         if (c->live[n] || (c->known && c->known[n]))
+          return refuse(w, "the first block expects something");
+      for (uint32_t n = 0; n < c->nsteady; n++)
+        if (!c->steady[n].first)
           return refuse(w, "the first block expects something");
       arguments(w);
       begin_facts(w, 0);
@@ -335,5 +397,5 @@ bool witness_function(Witness *w, unsigned k, const Claim *c) {
   }
   if (!trap_code(w))
     return false;
-  return w->link == c->nlinks || refuse(w, "a link belongs to no call");
+  return w->linked == c->nlinks || refuse(w, "a link belongs to no call");
 }

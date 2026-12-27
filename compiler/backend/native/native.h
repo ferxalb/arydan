@@ -15,8 +15,11 @@ typedef enum {
   ROLE_CONSTANT, /* written out where it is used */
   ROLE_FLAGS,    /* a comparison that the next branch tests */
   ROLE_AREA,     /* the address of an array in the frame */
-  ROLE_ALIAS     /* always equal to the value in `same`, and read there */
+  ROLE_ALIAS,    /* always equal to the value in `same`, and read there */
+  ROLE_OFFSET    /* a constant more than the value in `same`: only elements are
+                    reached with it, and the constant is a part of the address */
 } Role;
+enum { STEADY = 64 }; /* the most constants of one function in registers */
 /* The state of one function. The arrays are sized to the largest of the program
    and allocated once. Values are those of the registers of the function, then
    those of its slots, as parts.c counts them. Positions grow along the code:
@@ -58,13 +61,16 @@ typedef struct {
   unsigned char *omit; /* as a Claim has it */
   /* By block. */
   uint32_t *nest;         /* loops around it */
-  uint32_t *offset;       /* where its code starts */
+  uint32_t *turn;         /* by place in the code: which one lies there */
+  uint32_t *offset;       /* by place too: where its code starts */
   uint64_t *live, *kill;  /* rows of `words` */
   uint64_t *known, *made; /* the same for what only the claim speaks of */
   uint32_t words;
   Inference *inference;
   Fact *fact; /* what the claim says of blocks, in their order */
   uint32_t nfacts;
+  Steady steady[STEADY]; /* constants that loops keep in registers */
+  uint32_t nsteady;
   bool leaves_out;  /* whether anything is omitted */
   bool speaks;      /* whether `known` has any value */
   bool every_check; /* whether nothing may be */
@@ -196,6 +202,11 @@ typedef struct {
   unsigned nresults; /* words of a result that registers hand over */
 } Registers;
 void allocate(Work *, const Registers *);
+/* Lays out the frame once every register that is used is known. */
+void lay_out(Work *, const Registers *);
+
+/* turn.c. In which order the code of the blocks lies. */
+void arrange(Work *);
 
 /* The text of the program as it grows. */
 typedef struct {
@@ -217,6 +228,8 @@ void selection_close(Selection *);
 /* The second when the runtime keeps one for itself. */
 extern const Registers x64_registers, x64_fewer_registers;
 bool x64_select(Selection *, Work *);
+/* x64/steady.c. Constants that loops keep in registers that are left over. */
+void x64_steady(Work *, const Registers *);
 bool x64_encode(const Selection *, Work *, Code *);
 /* x64/runtime.c. The entry of the process and the routines that functions call,
    from the one of the fixed runtimes that has what the program needs. */

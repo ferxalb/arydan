@@ -125,6 +125,58 @@ static void aliases(Work *w) {
       w->last[of] = NOWHERE;
   }
 }
+/* The largest constant that every element's address has room for. */
+enum { OFFSET_MOST = 1 << 24 };
+/* Whether instruction k is a sum or a difference that cannot trap, of a value
+   and a small constant. */
+static bool offsets(const Work *w, unsigned k) {
+  const Inst *i = &w->p->ins[k];
+  uint64_t by, first;
+  return (i->op == ADD || i->op == SUB) && i->type == U64 &&
+         leaves(w, k, OMIT_FIRST) && constant_value(w, i->arg[1], &by) &&
+         by <= OFFSET_MOST && !constant_value(w, i->arg[0], &first);
+}
+/* A sum that is only ever the index of an element needs no register: the
+   address of the element takes the constant. Only if no check asks for it. */
+static void offset_block(Work *w, const Block *b) {
+  uint32_t *other = w->next; /* by value: the uses that need a number */
+  Range r[READS];
+  for (unsigned k = b->first; k < b->end; k++)
+    if (offsets(w, k))
+      other[value_of(w, k)] = w->uses[value_of(w, k)];
+  for (unsigned k = b->first; k < b->end; k++) {
+    const Inst *i = &w->p->ins[k];
+    if ((i->op != INDEX && i->op != SET) || !leaves(w, k, OMIT_FIRST) ||
+        i->arg[1] < b->first || !offsets(w, i->arg[1]))
+      continue;
+    const uint32_t v = value_of(w, i->arg[1]);
+    unsigned n = reads_of(w, k, r);
+    for (unsigned j = 0; j < n; j++)
+      if (v >= r[j].first && v < r[j].first + r[j].n)
+        other[v]--;
+    /* As the value that is written it is a number. */
+    other[v] += i->op == SET && i->arg[2] == i->arg[1];
+  }
+  for (unsigned k = b->first; k < b->end; k++) {
+    if (!offsets(w, k))
+      continue;
+    uint32_t v = value_of(w, k), of = value_of(w, w->p->ins[k].arg[0]);
+    if (other[v] || w->role[v] != ROLE_PLACE || w->last[v] == NOWHERE ||
+        w->alias[v] != NOWHERE)
+      continue;
+    if (w->role[of] == ROLE_ALIAS)
+      of = w->same[of];
+    if (w->role[of] != ROLE_PLACE)
+      continue;
+    w->role[v] = ROLE_OFFSET;
+    w->same[v] = of;
+    w->uses[of] += w->uses[v] - 1;
+    if (w->last[of] != NOWHERE && w->home[of] == w->home[v])
+      w->last[of] = w->last[v] > w->last[of] ? w->last[v] : w->last[of];
+    else
+      w->last[of] = NOWHERE;
+  }
+}
 /* Uses and constants. */
 static void count(Work *w) {
   const Function *f = w->f;
@@ -142,6 +194,8 @@ static void count(Work *w) {
       w->role[v] = ROLE_CONSTANT;
   }
   aliases(w);
+  for (unsigned b = 0; b < w->blocks; b++)
+    offset_block(w, &w->p->blocks[f->block + b]);
 }
 /* A LOAD whose last use comes no later than the next STORE to its slot is that
    slot. The STORE may be that use, since it reads before it writes. */
@@ -221,7 +275,8 @@ static void touch(Work *w, uint32_t v, uint32_t at, unsigned block) {
 }
 /* The value whose place holds this one, or NOWHERE. */
 static uint32_t held(const Work *w, uint32_t v) {
-  if (w->role[v] == ROLE_SHARED || w->role[v] == ROLE_ALIAS)
+  if (w->role[v] == ROLE_SHARED || w->role[v] == ROLE_ALIAS ||
+      w->role[v] == ROLE_OFFSET)
     v = w->same[v];
   return w->role[v] == ROLE_PLACE ? v : NOWHERE;
 }
@@ -274,7 +329,7 @@ static void block_facts(Work *w, unsigned b) {
         read(w, v, at, b);
         continue;
       }
-      if (w->role[v] == ROLE_ALIAS)
+      if (w->role[v] == ROLE_ALIAS || w->role[v] == ROLE_OFFSET)
         continue;
       for (unsigned n = 0; n < i->n; n++)
         read(w, value_of(w, i->arg[n]), at, b);
@@ -524,7 +579,8 @@ void analyze(Work *w, unsigned function) {
       w->role[value_of(w, block->value)] = ROLE_FLAGS;
   }
   for (uint32_t v = 0; v < w->registers; v++)
-    if (w->role[v] == ROLE_ALIAS && w->role[w->same[v]] == ROLE_SHARED)
+    if ((w->role[v] == ROLE_ALIAS || w->role[v] == ROLE_OFFSET) &&
+        w->role[w->same[v]] == ROLE_SHARED)
       w->same[v] = w->same[w->same[v]];
   if (w->leaves_out)
     spoken(w, false);

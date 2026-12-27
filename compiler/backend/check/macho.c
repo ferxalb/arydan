@@ -96,6 +96,8 @@ static const char *function_name(uint32_t external) {
     return "_getsockopt";
   case EXTERNAL_KQUEUE:
     return "_kqueue";
+  case EXTERNAL_KEVENT:
+    return "_kevent";
   default:
     return NULL;
   }

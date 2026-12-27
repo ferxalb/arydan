@@ -35,7 +35,7 @@ typedef enum {
   M_IMUL, /* to = to * from, or to = from * value */
   M_IMUL3,
   M_MUL,
-  M_DIV,
+  M_SHORTEST, /* rax by rcx without sign, in 32 bits if both have no more */
   M_IDIV,
   M_NEG,
   M_NOT,
@@ -103,6 +103,7 @@ struct Selection {
   Work *w;
   Machine *code;
   uint32_t n, room;
+  uint32_t block; /* the one that is being made, by its own number */
   struct TrapSite {
     uint32_t what[2];
   } *trap;
@@ -116,6 +117,8 @@ struct Selection {
 /* bulk.c. The copy of bytes, which every PUT_BYTES has in its place. */
 enum { BULK_BYTES = 141 };
 extern const unsigned char x64_bulk[BULK_BYTES];
+/* encode.c. The bytes of M_SHORTEST. */
+enum { SHORTEST_BYTES = 21 };
 /* A runtime as bytes: where the call of main has its distance and where each
    routine is, 0 for one it lacks. */
 typedef struct {
@@ -137,8 +140,23 @@ extern const Runtime64 x64_network_part;
 enum { ACCESS_RUNTIME = 1603 + NETWORK_PART };
 void x64_access_runtime(bool with_files, bool with_network, Runtime64 *r,
                         unsigned char to[ACCESS_RUNTIME]);
+/* What stands on macOS between a runtime and the functions of the system. */
+typedef struct {
+  const unsigned char *bytes;
+  uint32_t size;
+} Part64;
+/* queue.c. Those that are others in a program with sockets. */
+typedef enum {
+  QUEUE_SHUT,
+  QUEUE_SPARE,
+  QUEUE_SOCKET,
+  QUEUE_ACCEPT,
+  QUEUE_WAIT,
+  QUEUE_PARTS
+} QueuePart;
+extern const Part64 x64_queue_part[QUEUE_PARTS];
 /* darwin.c. What macOS has before a runtime, and what it does to the one that
    begins at `from` and ends with the text. */
-bool x64_darwin_entry(Code *);
+bool x64_darwin_entry(Code *, bool with_network);
 bool x64_darwin(Code *, uint32_t from);
 #endif

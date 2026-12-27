@@ -81,6 +81,7 @@ enum {
   EXTERNAL_POLL,
   EXTERNAL_GETSOCKOPT,
   EXTERNAL_KQUEUE,
+  EXTERNAL_KEVENT,
   EXTERNALS
 };
 #define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
@@ -110,6 +111,13 @@ typedef struct {
   uint32_t a, b, c;
   int64_t k;
 } Fact;
+/* A constant that a register holds whenever one of these blocks is entered. */
+typedef struct {
+  uint32_t first, last; /* blocks, both of them included */
+  uint32_t before;      /* the one that sets it, which nobody has to believe */
+  uint32_t reg;         /* its hardware number */
+  uint64_t value;
+} Steady;
 /* What the maker says about the code of one function. Values are counted in the
    order of the registers of the function, then of its slots. One of them stands
    for a scalar and for a register that holds nothing. Storage is two, its
@@ -127,7 +135,10 @@ typedef struct {
   /* How many values and blocks it speaks of, which have to be those of the
      function, since the arrays below are as long as these say. */
   uint32_t values, blocks;
-  const uint32_t *block;  /* where each block starts, and where the last ends */
+  const uint32_t *block;  /* where the code of each block starts, one after the
+                             other as they lie, and where the last ends */
+  const uint32_t *turn;   /* which block lies at each of these places, the first
+                             one at the first. NULL: each at its own number */
   const uint32_t *place;  /* by value */
   const uint32_t *global; /* the values that cross from block to block */
   uint32_t nglobal;
@@ -142,6 +153,8 @@ typedef struct {
   const unsigned char *omit; /* by instruction of the function: OMIT_ */
   const Fact *facts;         /* by increasing block */
   uint32_t nfacts;
+  const Steady *steady;
+  uint32_t nsteady;
 } Claim;
 typedef struct Witness Witness;
 /* A workspace for the functions of one program, or NULL without memory. */

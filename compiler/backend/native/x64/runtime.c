@@ -110,7 +110,7 @@ bool x64_runtime(Code *c, Needs needs, System system, uint32_t main_id,
     r = &composed;
   }
   *entry = c->size;
-  if (system == OS_MACOS && !x64_darwin_entry(c))
+  if (system == OS_MACOS && !x64_darwin_entry(c, needs.network))
     return false;
   if (!code_reserve(c, r->size, 1))
     return false;

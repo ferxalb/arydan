@@ -300,6 +300,44 @@ static void damage_left_out(const Setting *s, Damaged *d,
       witnessed(s, d);
       o->omit[k] ^= (unsigned char)bits;
     }
+  for (uint32_t b = 0; b < d->claim.blocks; b++) {
+    for (unsigned n = 0; n < 6; n++) {
+      o->turn[b] += changes[n];
+      REQUIRE(!witnessed(s, d)); /* some block then has no place */
+      o->turn[b] -= changes[n];
+    }
+    /* Two that change places. Only blocks without code can. */
+    for (uint32_t k = 0; k < b; k++) {
+      const uint32_t was = o->turn[b];
+      o->turn[b] = o->turn[k];
+      o->turn[k] = was;
+      witnessed(s, d);
+      if (d->block[b] != d->block[b + 1] && d->block[k] != d->block[k + 1])
+        REQUIRE(!witnessed(s, d));
+      o->turn[k] = o->turn[b];
+      o->turn[b] = was;
+    }
+  }
+  for (uint32_t k = 0; k < d->claim.nsteady; k++) {
+    const Steady was = o->steady[k];
+    for (unsigned n = 0; n < 6; n++) {
+      o->steady[k].first += changes[n];
+      witnessed(s, d);
+      o->steady[k] = was;
+      o->steady[k].last += changes[n];
+      witnessed(s, d);
+      o->steady[k] = was;
+      o->steady[k].reg += changes[n];
+      REQUIRE(!witnessed(s, d));
+      o->steady[k] = was;
+      o->steady[k].value += changes[n];
+      REQUIRE(!witnessed(s, d));
+      o->steady[k] = was;
+    }
+    o->steady[k].first = 0; /* and nothing leads into the first block */
+    REQUIRE(!witnessed(s, d));
+    o->steady[k] = was;
+  }
   uint32_t facts = d->claim.nfacts;
   for (uint32_t k = 0; k < facts; k++) {
     const Fact was = o->facts[k];

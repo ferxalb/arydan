@@ -87,16 +87,34 @@ static bool library(int argc, char **argv, int k, Build *b) {
   b->record = argc == k + 6 && !strcmp(argv[k + 5], "--json");
   return argc == k + 5 || b->record;
 }
-/* build <file>, then a backend in full or --native, which is machine code for
-   the one target there is, then the output and the options. --app may stand
-   before the output too, and permissions after it. */
+/* The target of the system that this driver was built for, whether there is a
+   backend for it or not. A system that is none of these has no name, and asking
+   for it says so. */
+#if defined(__linux__)
+#define HOST_SYSTEM "linux"
+#elif defined(__APPLE__)
+#define HOST_SYSTEM "macos"
+#else
+#define HOST_SYSTEM "other"
+#endif
+#if defined(__x86_64__)
+#define HOST_NAME "x86_64-" HOST_SYSTEM
+#elif defined(__aarch64__)
+#define HOST_NAME "aarch64-" HOST_SYSTEM
+#else
+#define HOST_NAME "other-" HOST_SYSTEM
+#endif
+/* build <file>, then a backend in full, --native, which is machine code for
+   x86_64-linux on every host, or --host, which is that for the host itself.
+   Then the output and the options. --app may stand before the output too, and
+   permissions after it. */
 static bool build(int argc, char **argv, Build *b) {
   int k = 5;
   if (argc < 4)
     return false;
-  if (!strcmp(argv[3], "--native")) {
+  if (!strcmp(argv[3], "--native") || !strcmp(argv[3], "--host")) {
     b->direct = true;
-    b->target = "x86_64-linux";
+    b->target = !strcmp(argv[3], "--host") ? HOST_NAME : "x86_64-linux";
     k = 4;
   } else if (argc < 5 || strcmp(argv[3], "--backend"))
     return false;

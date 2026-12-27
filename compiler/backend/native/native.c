@@ -58,7 +58,7 @@ static void *workspace(Work *w) {
   }
   enum { BY_VALUE = 14 };
   size_t words = BY_VALUE * values + 2 * slots + 3 * registers +
-                 (registers + 1) + (2 * registers + 3) + 2 * (blocks + 1),
+                 (registers + 1) + (2 * registers + 3) + 3 * (blocks + 1),
          facts = blocks * FACTS * sizeof(Fact);
   /* Validation bounds the leaves of all structs, so this stays below 48 MiB. */
   uint64_t *space = malloc(
@@ -90,7 +90,8 @@ static void *workspace(Work *w) {
   w->calls = w->partner + registers;
   w->head = w->calls + registers + 1;
   w->nest = w->head + 2 * registers + 3;
-  w->offset = w->nest + blocks + 1;
+  w->turn = w->nest + blocks + 1;
+  w->offset = w->turn + blocks + 1;
   w->role = (unsigned char *)(w->offset + blocks + 1);
   w->crosses = w->role + values;
   w->spoken = w->crosses + values;
@@ -109,7 +110,11 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
   begin(o, STAGE_ANALYZE);
   analyze(w, k);
   begin(o, STAGE_ALLOCATE);
-  allocate(w, w->stateful ? &x64_fewer_registers : &x64_registers);
+  const Registers *lent = w->stateful ? &x64_fewer_registers : &x64_registers;
+  allocate(w, lent);
+  x64_steady(w, lent);
+  lay_out(w, lent);
+  arrange(w);
   begin(o, STAGE_SELECT);
   if (!x64_select(s, w)) {
     e->code = 505;
@@ -130,6 +135,7 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
                  .values = w->values,
                  .blocks = w->f->block_end - w->f->block,
                  .block = w->offset,
+                 .turn = w->turn,
                  .place = w->place,
                  .global = w->global,
                  .nglobal = w->nglobal,
@@ -138,7 +144,9 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
                  .known = w->leaves_out && w->speaks ? w->known : NULL,
                  .omit = w->leaves_out ? w->omit : NULL,
                  .facts = w->fact,
-                 .nfacts = w->nfacts};
+                 .nfacts = w->nfacts,
+                 .steady = w->steady,
+                 .nsteady = w->nsteady};
   if (o) {
     for (unsigned v = 0; v < w->values; v++)
       o->values += w->role[v] == ROLE_PLACE;
@@ -169,7 +177,7 @@ static bool function(Work *w, Selection *s, Witness *witness, Code *c,
   w->every_check = false;
   if (attempt(w, s, witness, c, k, o, e, &refused))
     return true;
-  if (refused && w->leaves_out) {
+  if (refused && (w->leaves_out || w->nsteady)) {
     c->size = size;
     c->nlinks = nlinks;
     if (o)

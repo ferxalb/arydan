@@ -185,6 +185,25 @@ Term t_is(Terms *t, Condition c, Term a, Term b) {
     a = b;
     b = swap;
   }
+  /* x * k has an upper half exactly if x is above what 2^64 - 1 has room for k
+     times, and code may ask either. */
+  bool left = is_constant(t, a), right = is_constant(t, b);
+  if (c == IS_HIGH && left != right) {
+    Term k = right ? b : a, x = right ? a : b;
+    if (t->node[k].value)
+      return t_is(t, IS_BELOW, t_constant(t, UINT64_MAX / t->node[k].value), x);
+  }
+  /* Of two constants only the answer counts, as it can be asked in more than
+     one way: 0 < 1 stands for yes and 0 < 0 for no. */
+  if ((c == IS_HIGH || c == IS_BELOW) && left && right) {
+    const uint64_t x = t->node[a].value, y = t->node[b].value;
+    const bool yes = c == IS_BELOW ? x < y : upper_product(x, y) != 0;
+    a = t_constant(t, 0);
+    b = t_constant(t, yes);
+    c = IS_BELOW;
+    if (!a || !b)
+      return 0;
+  }
   return intern(t, T_IS + (uint32_t)c, a, b, 0);
 }
 Term t_at(Terms *t, Term base, Term index, unsigned scale, uint64_t distance) {
@@ -193,6 +212,20 @@ Term t_at(Terms *t, Term base, Term index, unsigned scale, uint64_t distance) {
   if (is_constant(t, index)) {
     distance += t->node[index].value * scale;
     index = 0;
+  }
+  /* An address is a number modulo 2^64, so what is added to the index can be
+     added to the distance instead, whether the sum wrapped or not. */
+  while (index) {
+    const Node *i = &t->node[index];
+    if (i->kind == T_ADD && is_constant(t, i->a)) {
+      distance += t->node[i->a].value * scale;
+      index = i->b;
+    } else if ((i->kind == T_ADD || i->kind == T_SUB) && is_constant(t, i->b)) {
+      const uint64_t by = t->node[i->b].value * scale;
+      distance += i->kind == T_ADD ? by : 0 - by;
+      index = i->a;
+    } else
+      break;
   }
   if (!index && !distance)
     return base;

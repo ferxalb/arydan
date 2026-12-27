@@ -35,6 +35,8 @@ typedef struct {
   uint64_t *known;
   unsigned char *omit;
   Fact *facts;
+  uint32_t *turn;
+  Steady *steady;
   size_t rows, instructions; /* words of the first, bytes of the second */
 } LeftOut;
 static void *kept_copy(const void *from, size_t n) {
@@ -51,12 +53,17 @@ static LeftOut copy_left_out(const IR *p, unsigned k, const Claim *from,
   to->known = o.known = kept_copy(from->known, o.rows * sizeof *o.known);
   to->omit = o.omit = kept_copy(from->omit, o.instructions);
   to->facts = o.facts = kept_copy(from->facts, from->nfacts * sizeof *o.facts);
+  to->turn = o.turn = kept_copy(from->turn, from->blocks * sizeof *o.turn);
+  to->steady = o.steady =
+      kept_copy(from->steady, from->nsteady * sizeof *o.steady);
   return o;
 }
 static void free_left_out(LeftOut *o) {
   free(o->known);
   free(o->omit);
   free(o->facts);
+  free(o->turn);
+  free(o->steady);
 }
 static const char *const holding[] = {
     /* Arrays, copies, views and loans of a signed type. */

@@ -41,7 +41,8 @@ static const char *const system_name[EXTERNALS] = {
     [EXTERNAL_CONNECT] = "_connect",
     [EXTERNAL_POLL] = "_poll",
     [EXTERNAL_GETSOCKOPT] = "_getsockopt",
-    [EXTERNAL_KQUEUE] = "_kqueue"};
+    [EXTERNAL_KQUEUE] = "_kqueue",
+    [EXTERNAL_KEVENT] = "_kevent"};
 static const char process[] = "_main", stem[] = "_ery_";
 enum { STEM = sizeof stem - 1 };
 _Static_assert(STEM == EXPORT_PREFIX + 1, "ery_ as C has it on macOS");

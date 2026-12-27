@@ -14,7 +14,7 @@ const Registers x64_fewer_registers = {scratch, kept, argument, 6, 5, 6, 3};
    x64_most has those for one instruction of EryIR. */
 enum {
   EACH_VALUE = 3,
-  AT_END = 24,
+  AT_END = 24 + 6, /* with the constants of the loops that follow */
   AT_START = 40 + 2 * (8 * FRAME_WORDS / 4096 + 1),
   TRAPS_EACH = 2,
   EACH_TRAP = 4
@@ -82,6 +82,18 @@ static void arithmetic(Selection *s, const Inst *i, unsigned at) {
     x = y;
     y = swap;
   }
+  Operand by = value(s, y);
+  if (i->op == MUL && i->type == U64 && checked && by.kind == NUMBER &&
+      value(s, x).kind != NUMBER && limits_product(by.value)) {
+    /* The largest factor whose product fits is known, and to compare with it
+       takes less than to make the upper half of the product. */
+    Operand a = value(s, x), r = to.kind == REGISTER ? to : reg(RAX);
+    two(s, M_CMP, in_register(s, UINT64_MAX / by.value, RCX), a);
+    trap(s, CC_B, 401, i->at);
+    put(s, (Machine){.op = M_IMUL3, .to = r, .from = a, .value = by.value});
+    move(s, to, r);
+    return;
+  }
   if (i->op == MUL && i->type == U64 && checked) {
     /* Only the one-operand form tells whether the upper half is used. */
     Operand b = held(s, y, RCX);
@@ -143,8 +155,12 @@ static bool by_constant(Selection *s, const Inst *i, Operand to, uint64_t d,
   Reciprocal by;
   if (a.kind == NUMBER || !reciprocal(64, d, &by))
     return false;
-  two(s, M_MOV, reg(RAX), number(by.multiplier));
-  one(s, M_MUL, a);
+  Operand m = in_register(s, by.multiplier, RAX);
+  if (m.reg != RAX) {
+    move(s, reg(RAX), a);
+    one(s, M_MUL, m);
+  } else
+    one(s, M_MUL, a);
   if (by.extra) {
     /* The upper half of a product with 2^64 more is that much more by x, and
        half of the sum always fits: h + (x - h) / 2. */
@@ -176,9 +192,17 @@ static bool by_constant(Selection *s, const Inst *i, Operand to, uint64_t d,
     move(s, to, reg(RDX));
   return true;
 }
+/* Leaves in the flags whether a register is 0. An operation on bits that has
+   just made it has left that already. */
+static void test_zero(Selection *s, Operand r) {
+  const Machine *m = s->n ? &s->code[s->n - 1] : NULL;
+  if (!m || (m->op != M_AND && m->op != M_OR && m->op != M_XOR) ||
+      !same_operand(m->to, r))
+    one(s, M_TEST, r);
+}
 static void compare_zero(Selection *s, Operand o) {
   if (o.kind == REGISTER)
-    one(s, M_TEST, o);
+    test_zero(s, o);
   else
     two(s, M_CMP, o, number(0));
 }
@@ -194,7 +218,12 @@ static void division(Selection *s, const Inst *i, unsigned at) {
   uint64_t d = constant ? b.value : 0;
   if (!sign && constant && by_constant(s, i, to, d, both, rest))
     return;
-  b = held(s, i->arg[1], RCX);
+  if (sign)
+    b = held(s, i->arg[1], RCX);
+  else {
+    move(s, reg(RCX), b);
+    b = reg(RCX);
+  }
   if ((!constant || !d) && !leaves(s->w, at, OMIT_FIRST)) {
     compare_zero(s, b);
     trap(s, CC_E, 402, i->at);
@@ -210,11 +239,11 @@ static void division(Selection *s, const Inst *i, unsigned at) {
     trap(s, CC_E, 401, i->at);
   }
   move(s, reg(RAX), value(s, i->arg[0]));
-  if (sign)
+  if (sign) {
     one(s, M_CQO, reg(RDX));
-  else
-    two(s, M_MOV, reg(RDX), number(0));
-  one(s, sign ? M_IDIV : M_DIV, b);
+    one(s, M_IDIV, b);
+  } else
+    one(s, M_SHORTEST, b); /* rdx:rax = the rest and the quotient */
   if (first || both)
     move(s, to, reg(RAX));
   if (!first || both)
@@ -271,7 +300,7 @@ static unsigned comparison(Selection *s, const Inst *i) {
     a = reg(RAX);
   }
   if (a.kind == REGISTER && b.kind == NUMBER && !b.value && k < 2)
-    one(s, M_TEST, a);
+    test_zero(s, a);
   else if (a.kind == STACK && b.kind == REGISTER) {
     /* Memory is only ever the second operand, or compared with a constant. */
     two(s, M_CMP, b, a);
@@ -301,7 +330,8 @@ static void instruction(Selection *s, unsigned at) {
   Operand to, r;
   /* One that repeats a value has no code, but for the check of an INDEX. */
   if (divided_before(s->w, at) ||
-      (s->w->role[value_of(s->w, at)] == ROLE_ALIAS && i->op != INDEX))
+      (s->w->role[value_of(s->w, at)] == ROLE_ALIAS && i->op != INDEX) ||
+      s->w->role[value_of(s->w, at)] == ROLE_OFFSET)
     return;
   switch (i->op) {
   case PARAM:
@@ -381,7 +411,8 @@ static void instruction(Selection *s, unsigned at) {
   if (!x64_storage(s, i, at))
     arithmetic(s, i, at);
 }
-static void terminator(Selection *s, unsigned b) {
+/* `next` is the block whose code comes after that of b. */
+static void terminator(Selection *s, unsigned b, unsigned next) {
   const Function *f = s->w->f;
   const Block *block = &s->p->blocks[f->block + b];
   uint32_t to = block->to - f->block, other = block->other - f->block;
@@ -401,7 +432,7 @@ static void terminator(Selection *s, unsigned b) {
       } else
         compare_zero(s, v);
     }
-    if (cc != ALWAYS && to == b + 1) {
+    if (cc != ALWAYS && to == next) {
       jump(s, cc ^ 1, other);
       return;
     }
@@ -410,7 +441,7 @@ static void terminator(Selection *s, unsigned b) {
       to = other;
     }
   }
-  if (to != b + 1)
+  if (to != next)
     jump(s, ALWAYS, to);
 }
 bool x64_select(Selection *s, Work *w) {
@@ -419,7 +450,8 @@ bool x64_select(Selection *s, Work *w) {
   s->overflow = false;
   const Function *f = w->f;
   x64_start(s);
-  for (unsigned b = 0; b < w->blocks; b++) {
+  for (unsigned n = 0; n < w->blocks; n++) {
+    const unsigned b = s->block = w->turn[n];
     const Block *block = &s->p->blocks[f->block + b];
     if (b)
       put(s, (Machine){.op = M_LABEL, .label = b});
@@ -427,7 +459,10 @@ bool x64_select(Selection *s, Work *w) {
       /* A comparison that the branch alone reads is made there. */
       if (w->role[value_of(w, at)] != ROLE_FLAGS)
         instruction(s, at);
-    terminator(s, b);
+    for (uint32_t k = 0; k < w->nsteady; k++)
+      if (w->steady[k].before == b)
+        two(s, M_MOV, reg(w->steady[k].reg), number(w->steady[k].value));
+    terminator(s, b, n + 1 < w->blocks ? w->turn[n + 1] : w->blocks);
   }
   put(s, (Machine){.op = M_LABEL, .label = w->blocks + s->trap_room});
   /* Each trap says what it is and goes to the one call at the end. */

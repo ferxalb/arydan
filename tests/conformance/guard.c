@@ -299,7 +299,7 @@ static void aggregates(unsigned names) {
 typedef struct {
   unsigned char code[8192];
   Link link[32];
-  uint32_t block[8], place[1024], global[1024];
+  uint32_t block[8], turn[8], place[1024], global[1024];
   uint64_t live[128];
   Claim claim;
 } Grown;
@@ -364,6 +364,8 @@ static void grow(void *context, unsigned function, Claim *c) {
     grown.block[k] = c->block[k] + moved;
   for (uint32_t k = 0; k < c->values; k++)
     grown.place[k] = c->place[k] + (c->place[k] >= PLACE_FRAME ? more : 0);
+  REQUIRE(c->turn && !c->nsteady);
+  memcpy(grown.turn, c->turn, c->blocks * sizeof *c->turn);
   if (c->nglobal)
     memcpy(grown.global, c->global, c->nglobal * sizeof *c->global);
   if (c->words)
@@ -375,6 +377,7 @@ static void grow(void *context, unsigned function, Claim *c) {
   grown.claim.size = c->size + moved;
   grown.claim.links = grown.link;
   grown.claim.block = grown.block;
+  grown.claim.turn = grown.turn;
   grown.claim.place = grown.place;
   grown.claim.global = grown.global;
   grown.claim.live = grown.live;

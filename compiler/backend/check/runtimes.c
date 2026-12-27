@@ -176,10 +176,17 @@ static const Known *recognized(const Text *t) {
 }
 /* The same runtimes for macOS: the bytes that enter the kernel are calls of
    adapters behind them, and one that starts a process has 2 more bytes at its
-   start. Each call of the system is a part of the digest, as 4 bytes for where
-   it is and 1 for the function, behind all bytes of the runtime. So none can go
-   to another function than the one that was reviewed. */
-enum { SHIFTED = 2, CALL_BYTES = 5, CALLS = 64, LONGEST = 8192 };
+   start, or 9 with sockets, as the state of their queue is made there. Each
+   call of the system is a part of the digest, as 4 bytes for where it is and 1
+   for the function, behind all bytes of the runtime. So none can go to another
+   function than the one that was reviewed. */
+enum {
+  SHIFTED = 2,
+  WITH_QUEUE = 9,
+  CALL_BYTES = 5,
+  CALLS = 64,
+  LONGEST = 8192
+};
 static const struct {
   unsigned char like; /* its place in the table above */
   uint32_t size, digest[8];
@@ -224,21 +231,21 @@ static const struct {
                      {0xe0e2098d, 0xb11b2898, 0x7b28adc4, 0xc6bdebc1,
                       0xaf253c2f, 0x5d5bd0ee, 0xc2aa59ef, 0x12cbec1c}},
                     {10,
-                     3717,
-                     {0xb83d027f, 0xe5912d63, 0x092e9b87, 0xa6652a3a,
-                      0x49c55251, 0x077ba08e, 0xd6492388, 0x615d4cf8}},
+                     4341,
+                     {0x3523f991, 0xe357c1a1, 0x6650f221, 0x63e19966,
+                      0x6903c392, 0x9b938f5b, 0x3ce925f6, 0xe4a9fdd1}},
                     {11,
-                     3717,
-                     {0x8ec9edda, 0xcbf19d9e, 0x9a6d0888, 0x154ab0f0,
-                      0x157c466f, 0x9c545a65, 0x9747f89a, 0x1903f460}},
+                     4341,
+                     {0xaf705f6b, 0x3fbdd44b, 0xbbbd9b0d, 0x80bacdda,
+                      0xd0b2c0d2, 0x6b21bc05, 0xcef0a01b, 0xdfc17f76}},
                     {12,
-                     4220,
-                     {0x25363848, 0xa067f8b4, 0x2735be22, 0xc3ebb247,
-                      0x664956f1, 0xabb5204c, 0x55c56e58, 0xb4ff0c1c}},
+                     4844,
+                     {0x8ff3710b, 0xac10c6d5, 0x754e971b, 0xc7d26dd9,
+                      0xdb8101ce, 0x9ad25794, 0xae61a03e, 0x2acfc99a}},
                     {13,
-                     4220,
-                     {0xa85211a9, 0x6d413815, 0xa490b659, 0x345ce4a2,
-                      0xe4e56e66, 0x7509a41c, 0x91ffc27a, 0x1c6e0f63}},
+                     4844,
+                     {0xa03d6275, 0x4aaaf53f, 0x94e3c5f5, 0xf94cf031,
+                      0x1d0c8aae, 0x89ca6079, 0x2a026d44, 0x41739f27}},
                     {14,
                      1037,
                      {0xc8364541, 0x7189c34b, 0x22a6559a, 0x172dbf29,
@@ -269,9 +276,11 @@ static bool recognized_darwin(const Text *t, Known *found) {
       *found = known_runtime[known_darwin[k].like];
       if (found->routine[ROUTINE_RETURN])
         return true;
-      found->main += SHIFTED;
+      const uint32_t shift =
+          found->routine[ROUTINE_LISTEN] ? WITH_QUEUE : SHIFTED;
+      found->main += shift;
       for (unsigned j = 0; j < ROUTINES; j++)
-        found->routine[j] += found->routine[j] ? SHIFTED : 0;
+        found->routine[j] += found->routine[j] ? shift : 0;
       return true;
     }
   return false;

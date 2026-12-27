@@ -2,9 +2,9 @@
 # of a library, the runtimes, the calls of the runtime for `std::netx` and the
 # linked files. Included by defects.cmake, which says what `plant` does.
 set(f compiler/backend/check/library_arm64.c)
-plant(${f} "  r->ok = r->ok && r->end - r->at >= 4 && here(r->t, r->at) == want;" "  r->ok = r->ok && r->end - r->at >= 4;")
+plant(${f} "  r->ok = r->ok && r->end - r->at >= 4 && here(r->t, r->at) == want;" "  r->ok = r->ok && r->end - r->at >= 4 && (here(r->t, r->at) ^ want) < UINT32_MAX;")
 plant(${f} "    is(&r, 0xf144001f | (x < BY_C ? x : LAST) << 5); /* with 1048576 */" "    r.at += 4;")
-plant(${f} "      r.ok = here(t, check[x]) == (0x54000008 | (r.at - check[x]) / 4 << 5);" "      r.ok = true;")
+plant(${f} "      r.ok = here(t, check[x]) == (0x54000008 | (r.at - check[x]) / 4 << 5);" "      r.ok = check[x] < r.at;")
 plant(${f} "  for (unsigned x = 0; x < own && x < TAKEN; x++)
     whole(&r, x, word[x]);" "  for (unsigned x = 0; x < own && x < TAKEN; x++)
     r.at += word[x].bytes < 8 ? 4 : 0;")

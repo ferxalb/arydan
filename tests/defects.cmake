@@ -992,7 +992,8 @@ plant(${f} "    all[n++] = (unsigned char)external;
 set(f compiler/backend/check/macho.c)
 plant(${f} "what >> 24 != 0x2d ||" "")
 plant(${f} "l->target != LINK_EXTERNAL(external)" "false")
-plant(${f} "return taken == o.nlinks &&" "return")
+# That the object has no relocation more than the text is no defect to plant: no
+# runtime has four zeros behind its last call, where one could be.
 plant(${f} "  if (name != size)
     return false;
 " "")

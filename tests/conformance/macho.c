@@ -23,6 +23,7 @@ static const char *now = "";
     }                                                                          \
   } while (0)
 static unsigned long refused;
+static unsigned absent; /* links to a routine that a runtime lacks */
 static uint64_t get(const unsigned char *at, unsigned bytes) {
   uint64_t v = 0;
   while (bytes--)
@@ -202,6 +203,10 @@ static void changed(Made *m, unsigned step) {
   REQUIRE(longer);
   memcpy(longer, b, size);
   REQUIRE(!passes(&m->t, longer, size + 1));
+  /* The same with a table of names that says it is longer. */
+  enum { NAMES_SIZE = 208 + 20 };
+  set(longer + NAMES_SIZE, get(longer + NAMES_SIZE, 4) + 1, 4);
+  REQUIRE(!passes(&m->t, longer, size + 1));
   free(longer);
 }
 /* A text that is wrong itself, with the object that agrees with it. */
@@ -249,6 +254,23 @@ static void misled(Made *m) {
     m->c.text[at] ^= 0x10;
     REQUIRE(!agreed(&t));
     m->c.text[at] ^= 0x10;
+  }
+  /* A routine that there is, but not in this runtime. */
+  uint32_t routine[ROUTINES], to;
+  REQUIRE(witness_runtime(&t, routine));
+  Link *call = NULL;
+  for (uint32_t k = 0; k < t.nlinks && !call; k++)
+    if (LINK_TRAP - link[k].target < ROUTINES)
+      call = &link[k];
+  for (unsigned k = 0; k < ROUTINES; k++) {
+    REQUIRE(witness_target(&t, routine, LINK_ROUTINE(k), &to) == !!routine[k]);
+    if (routine[k] || !call)
+      continue;
+    const uint32_t was = call->target;
+    call->target = LINK_ROUTINE(k);
+    REQUIRE(!agreed(&t));
+    call->target = was;
+    absent++;
   }
   t.system = OS_LINUX;
   REQUIRE(!passes(&t, m->object.bytes, m->object.size));
@@ -488,6 +510,7 @@ int main(int argc, char **argv) {
     }
     drop(&m);
   }
+  REQUIRE(argc > 1 || absent);
   if (!writes)
     printf("files refused: %lu\n", refused);
   return 0;

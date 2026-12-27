@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.11.0 LANGUAGES C)
+project(erydan VERSION 0.12.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -49,7 +49,8 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/check/together.c compiler/backend/check/facts.c
   compiler/backend/check/parts.c compiler/backend/check/digest.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
-  compiler/backend/check/library.c
+  compiler/backend/check/library.c compiler/backend/check/runtimes.c
+  compiler/backend/check/macho.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
   compiler/backend/native/reciprocal.c
   compiler/backend/native/parts.c compiler/backend/native/orders.c
@@ -62,7 +63,8 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
   compiler/backend/native/x64/library.c compiler/backend/native/library.c
-  compiler/backend/native/elf.c compiler/backend/native/image.c
+  compiler/backend/native/elf.c compiler/backend/native/macho.c
+  compiler/backend/native/image.c compiler/backend/native/x64/darwin.c
   compiler/backend/native/x64/bulk.c
   compiler/backend/check/bulk.c
   compiler/backend/native/native.c)
@@ -91,9 +93,32 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
      CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(direct ON)
-    target_compile_definitions(erydan PRIVATE HOST_LD="${CMAKE_LINKER}")
+    target_compile_definitions(erydan PRIVATE HOST_LD="${CMAKE_LINKER}"
+      HOST_TARGET="x86_64-linux")
+  endif()
+  # On macOS the linker of the developer tools, and the description of libSystem
+  # that comes with them. Both are found here and are fixed from then on. Without
+  # them the driver refuses to link.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND
+     CMAKE_OSX_ARCHITECTURES MATCHES "^(x86_64)?$")
+    execute_process(COMMAND xcrun --sdk macosx --find ld OUTPUT_VARIABLE MACOS_LD
+      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE no_ld)
+    execute_process(COMMAND xcrun --sdk macosx --show-sdk-path OUTPUT_VARIABLE MACOS_SDK
+      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE no_sdk)
+    if(no_ld STREQUAL "0" AND no_sdk STREQUAL "0")
+      set(macos ON)
+      target_compile_definitions(erydan PRIVATE HOST_LD="${MACOS_LD}" HOST_SDK="${MACOS_SDK}"
+        HOST_TARGET="x86_64-macos")
+    endif()
   endif()
   set(native ON)
+endif()
+# Whether the driver links native code for this host, and what that target is.
+set(links ${direct})
+set(host_target x86_64-linux)
+if(macos)
+  set(links ON)
+  set(host_target x86_64-macos)
 endif()
 include(CTest)
 if(BUILD_TESTING)
@@ -165,6 +190,19 @@ if(BUILD_TESTING)
   target_link_libraries(image_test PRIVATE ery)
   target_include_directories(image_test PRIVATE compiler)
   add_test(NAME image COMMAND image_test)
+  add_executable(macho_test tests/conformance/macho.c)
+  target_link_libraries(macho_test PRIVATE ery)
+  target_include_directories(macho_test PRIVATE compiler)
+  add_test(NAME macho COMMAND macho_test)
+  add_executable(darwin_test tests/conformance/darwin.c)
+  target_link_libraries(darwin_test PRIVATE ery)
+  target_include_directories(darwin_test PRIVATE compiler)
+  add_test(NAME darwin COMMAND darwin_test)
+  if(macos)
+    add_test(NAME macho_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Dtool=$<TARGET_FILE:macho_test>
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/macho.cmake)
+  endif()
   add_executable(spared_test tests/conformance/spared.c)
   target_link_libraries(spared_test PRIVATE once ery)
   target_include_directories(spared_test PRIVATE compiler)
@@ -358,7 +396,7 @@ if(BUILD_TESTING)
   set_tests_properties(native PROPERTIES TIMEOUT 170)
   add_test(NAME modules_native COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Demitter=$<TARGET_FILE:modules_test> -Dnative=${native}
-    -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${direct}
+    -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${links} -Dtarget=${host_target}
     -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} "-Dsanitize=${generated_sanitize}"
     -P ${PROJECT_SOURCE_DIR}/tests/differential/modules.cmake)
   set_tests_properties(modules_native PROPERTIES TIMEOUT 170)
@@ -402,7 +440,7 @@ if(BUILD_TESTING)
   add_test(NAME typed_programs COMMAND typed_generated . 10000 0 10000 0)
   set_tests_properties(typed_native typed_programs PROPERTIES TIMEOUT 170)
   add_test(NAME direct COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
-    -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${direct}
+    -Droot=${PROJECT_SOURCE_DIR} -Ddirect=${links} -Dtarget=${host_target}
     -P ${PROJECT_SOURCE_DIR}/tests/differential/direct.cmake)
   set_tests_properties(direct PROPERTIES TIMEOUT 120)
   # Programs that use the standard streams: many inside the test, and the examples
@@ -424,7 +462,7 @@ if(BUILD_TESTING)
       add_test(NAME streams_${part} COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
         -Dgenerator=$<TARGET_FILE:streams_generated> -Dclosed=$<TARGET_FILE:closed_probe>
         -Droot=${PROJECT_SOURCE_DIR}
-        -Dnative=${native} -Ddirect=${direct} -Dpart=${part} -Dsanitized=${SANITIZE}
+        -Dnative=${native} -Ddirect=${links} -Dtarget=${host_target} -Dpart=${part} -Dsanitized=${SANITIZE}
         -P ${PROJECT_SOURCE_DIR}/tests/differential/streams.cmake)
       list(APPEND stream_suites streams_${part})
     endforeach()
@@ -458,7 +496,7 @@ if(BUILD_TESTING)
       set(faults $<TARGET_FILE:access_faults>)
     endif()
     add_test(NAME access_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
-      -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Ddirect=${direct} -Dfaults=${faults}
+      -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Ddirect=${links} -Dtarget=${host_target} -Dfaults=${faults}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/access.cmake)
     set_tests_properties(access_programs PROPERTIES TIMEOUT 120)
   endif()
@@ -484,7 +522,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME network_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dclient=$<TARGET_FILE:network_client> -Dstarved=${starved} -Droot=${PROJECT_SOURCE_DIR}
-      -Dnative=${native} -Ddirect=${direct}
+      -Dnative=${native} -Ddirect=${links} -Dtarget=${host_target}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/network.cmake)
     set_tests_properties(network_programs PROPERTIES TIMEOUT 170)
     if(native)
@@ -497,7 +535,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME library_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dcc=${CMAKE_C_COMPILER} -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
-      -Ddirect=${direct} -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)
+      -Ddirect=${links} -Dtarget=${host_target} -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)
     set_tests_properties(library_programs PROPERTIES TIMEOUT 170)
   endif()
   if(UNIX)
@@ -519,7 +557,7 @@ if(BUILD_TESTING)
   foreach(shard RANGE 3)
     add_test(NAME scalar_native_${shard} COMMAND ${CMAKE_COMMAND}
       -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:scalar_generated>
-      -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} -Ddirect=${direct}
+      -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict} -Ddirect=${links} -Dtarget=${host_target}
       -Dshard=${shard} -Dshards=4 -Dcount=${scalar_programs} -Dunits=8
       -Dhosted=${scalar_hosted} -Dlanes=${ERYDAN_LANES}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/scalar.cmake)
@@ -554,7 +592,7 @@ if(BUILD_TESTING)
     add_test(NAME campaign_${name} COMMAND ${CMAKE_COMMAND}
       -Dcli=$<TARGET_FILE:erydan> -Dtool=$<TARGET_FILE:${name}_generated>
       -Dname=${name} -Dcc=${CMAKE_C_COMPILER} -Dstrict=${strict}
-      -Ddirect=${direct} -Dfirst=100000 -Dcount=${programs} -Dcompiled=${compiled}
+      -Ddirect=${links} -Dtarget=${host_target} -Dfirst=100000 -Dcount=${programs} -Dcompiled=${compiled}
       -Dunits=${units} -Dhosted=40 -Dleast=${least} -Dlanes=${ERYDAN_LANES}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/campaign.cmake)
     set_tests_properties(campaign_${name} PROPERTIES TIMEOUT ${limit})
@@ -573,9 +611,11 @@ if(BUILD_TESTING)
         "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free")
       target_include_directories(core_bench PRIVATE compiler)
     endif()
-    if(direct)
+    if(links)
       add_executable(bench_native benchmarks/native.c)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
+    endif()
+    if(direct)
       add_executable(bench_streams benchmarks/streams.c benchmarks/watch.c)
       add_executable(bench_files benchmarks/files.c benchmarks/watch.c)
       find_package(Threads REQUIRED)

@@ -2,7 +2,8 @@
    without access under it, and under that a page that must never change. Every
    function is entered at every distance from the guard. Either there is room,
    and it returns or traps, or the first access outside the stack is one to the
-   guard. For Linux on x86-64, and elsewhere there is nothing to run. */
+   guard. For Linux and macOS on x86-64, and elsewhere there is nothing to run.
+ */
 /* For the registers in a signal context. */
 #define _GNU_SOURCE
 #include "../differential/run.h"
@@ -19,7 +20,9 @@ int main(void) {
 #include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#ifndef __APPLE__ /* where signal.h has it */
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 enum { PAGE = 4096, PAGES = 112, LARGEST = PAGE - 8, FILL = 0xa5 };
 static char text[BYTES + 1];
@@ -43,27 +46,29 @@ static void say(const char *format, ...) {
    its first instruction. guard_left is where a trap goes, on that stack too,
    and gives up the call. */
 uint64_t guard_enter(const void *function, const uint64_t *arguments,
-                     unsigned char *top);
-void guard_left(void);
+                     unsigned char *top) ASM_NAME(guard_enter);
+void guard_left(void) ASM_NAME(guard_left);
+extern unsigned char *guard_home ASM_NAME(guard_home);
+extern unsigned guard_trapped ASM_NAME(guard_trapped);
 unsigned char *guard_home;
 unsigned guard_trapped;
 static uint64_t guard_value; /* what the last call returned */
-__asm__(".pushsection .text\n.globl guard_enter\n.type "
-        "guard_enter,@function\nguard_enter:\n"
-        "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush %r15\n"
-        "mov %rsp,guard_home(%rip)\n"
-        "mov %rdi,%r11\nmov %rsi,%r10\nlea 8(%rdx),%rsp\n"
-        "mov 48(%r10),%rax\nmov %rax,(%rsp)\n"
-        "mov 56(%r10),%rax\nmov %rax,8(%rsp)\n"
-        "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
-        "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
-        "mov run_r15(%rip),%r15\n"
-        "call *%r11\n"
-        "1: mov guard_home(%rip),%rsp\n"
-        "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop %rbx\nret\n"
-        ".globl guard_left\n.type guard_left,@function\nguard_left:\n"
-        "movl $1,guard_trapped(%rip)\njmp 1b\n"
-        ".size guard_enter,.-guard_enter\n.popsection\n");
+__asm__(ASM_FUNCTION(
+    guard_enter) "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush "
+                 "%r15\n"
+                 "mov %rsp,guard_home(%rip)\n"
+                 "mov %rdi,%r11\nmov %rsi,%r10\nlea 8(%rdx),%rsp\n"
+                 "mov 48(%r10),%rax\nmov %rax,(%rsp)\n"
+                 "mov 56(%r10),%rax\nmov %rax,8(%rsp)\n"
+                 "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
+                 "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
+                 "mov run_r15(%rip),%r15\n"
+                 "call *%r11\n"
+                 "1: mov guard_home(%rip),%rsp\n"
+                 "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop "
+                 "%rbx\nret\n" ASM_FUNCTION(
+                     guard_left) "movl $1,guard_trapped(%rip)\njmp "
+                                 "1b\n" ASM_END(guard_enter));
 
 /* Where a function in native code faulted. It is given up like one that traps:
    the handler returns to guard_left. A jump out of the handler would do too,
@@ -81,7 +86,11 @@ static void on_fault(int number, siginfo_t *info, void *context) {
   fault = info->si_addr;
   void (*left)(void) = guard_left;
   ucontext_t *state = context;
+#ifdef __APPLE__
+  memcpy(&state->uc_mcontext->__ss.__rip, &left, sizeof left);
+#else
   memcpy(&state->uc_mcontext.gregs[REG_RIP], &left, sizeof left);
+#endif
 }
 static unsigned char *below, *guard, *stack;
 static Loaded loaded;
@@ -472,7 +481,9 @@ int main(void) {
   stack_t other = {.ss_sp = alternate, .ss_size = sizeof alternate};
   struct sigaction action = {.sa_sigaction = on_fault,
                              .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER};
-  REQUIRE(!sigaltstack(&other, NULL) && !sigaction(SIGSEGV, &action, NULL));
+  /* macOS says of a page without access that it is a fault of the bus. */
+  REQUIRE(!sigaltstack(&other, NULL) && !sigaction(SIGSEGV, &action, NULL) &&
+          !sigaction(SIGBUS, &action, NULL));
   for (unsigned names = 0; names < 12; names++) {
     frames(names, 0, 3, false);
     frames(names, 2, 1, true);

@@ -643,6 +643,7 @@ static void object_file(const Program *p, Mode mode) {
       .start = start,
       .end = end,
       .nf = nf,
+      .system = OS_LINUX,
       .main_id = p->ir.main_id,
       .mode = mode,
       .entry = (uint32_t)get(o.bytes + symbols + 24 * (nsymbols - 1) + 8, 8),

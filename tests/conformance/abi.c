@@ -5,8 +5,8 @@
    stand-in of the test takes the place of f, looks at what g passes on and
    hands results back, with every register that a call may change set to
    something else. What each type has for words is written here as a string and
-   not asked of the compiler. For Linux on x86-64, and elsewhere there is
-   nothing to run. */
+   not asked of the compiler. For Linux and macOS on x86-64, and elsewhere there
+   is nothing to run. */
 #include "../differential/run.h"
 #include "once.h"
 #include <inttypes.h>
@@ -105,57 +105,73 @@ static uint64_t word(char kind, unsigned parameter, bool real) {
 
 /* Calls a function with `n` words, and takes `m` back. Words on the stack are
    followed by two that nobody may change. */
+extern uint64_t abi_words[WORDS] ASM_NAME(abi_words);
+extern uint64_t abi_results[WORDS] ASM_NAME(abi_results);
 uint64_t abi_words[WORDS], abi_results[WORDS];
-uint64_t abi_enter(const void *function, uint64_t stack, uint64_t r15);
+uint64_t abi_enter(const void *function, uint64_t stack, uint64_t r15)
+    ASM_NAME(abi_enter);
 /* The stand-in: what it saw, what it gives and how many of each. */
+extern uint64_t abi_seen[WORDS] ASM_NAME(abi_seen);
+extern uint64_t abi_given[WORDS] ASM_NAME(abi_given);
+extern uint64_t abi_stacked ASM_NAME(abi_stacked);
+extern uint64_t abi_returned ASM_NAME(abi_returned);
 uint64_t abi_seen[WORDS], abi_given[WORDS], abi_stacked, abi_returned;
-void abi_stub(void);
-__asm__(
-    ".pushsection .text\n.globl abi_enter\n.type abi_enter,@function\n"
-    "abi_enter:\n"
-    "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush %r15\n"
-    "mov %rsp,%rbp\npush %rdx\npush %rsi\n"
-    /* the stack: `stack` words, an even number */
-    "lea 0(,%rsi,8),%rax\nsub %rax,%rsp\n"
-    "mov %rdi,%r11\nmov %rdx,%r15\nmov %rsi,%r10\n"
-    "xor %ecx,%ecx\n"
-    "1: cmp %r10,%rcx\nje 2f\n"
-    "lea abi_words(%rip),%rax\nmov 48(%rax,%rcx,8),%rax\n"
-    "mov %rax,(%rsp,%rcx,8)\ninc %rcx\njmp 1b\n"
-    "2: mov abi_words(%rip),%rdi\nmov abi_words+8(%rip),%rsi\n"
-    "mov abi_words+16(%rip),%rdx\nmov abi_words+24(%rip),%rcx\n"
-    "mov abi_words+32(%rip),%r8\nmov abi_words+40(%rip),%r9\n"
-    "mov $0x1111,%ebx\nmov $0x2222,%r12d\nmov $0x3333,%r13d\n"
-    "mov $0x4444,%r14d\n"
-    "call *%r11\n"
-    "mov %rax,abi_results(%rip)\nmov %rdx,abi_results+8(%rip)\n"
-    "mov %rcx,abi_results+16(%rip)\n"
-    "mov -16(%rbp),%r10\nxor %ecx,%ecx\n"
-    "3: cmp %r10,%rcx\nje 4f\n"
-    "mov (%rsp,%rcx,8),%rax\nlea abi_results(%rip),%rdx\n"
-    "mov %rax,24(%rdx,%rcx,8)\ninc %rcx\njmp 3b\n"
-    "4: xor $0x1111,%rbx\nxor $0x2222,%r12\nxor $0x3333,%r13\n"
-    "xor $0x4444,%r14\nxor -8(%rbp),%r15\n"
-    "mov %rbx,%rax\nor %r12,%rax\nor %r13,%rax\nor %r14,%rax\nor %r15,%rax\n"
-    "mov %rbp,%rsp\n"
-    "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop %rbx\nret\n"
-    ".size abi_enter,.-abi_enter\n"
-    ".globl abi_stub\n.type abi_stub,@function\nabi_stub:\n"
-    "mov %rdi,abi_seen(%rip)\nmov %rsi,abi_seen+8(%rip)\n"
-    "mov %rdx,abi_seen+16(%rip)\nmov %rcx,abi_seen+24(%rip)\n"
-    "mov %r8,abi_seen+32(%rip)\nmov %r9,abi_seen+40(%rip)\n"
-    "lea abi_seen(%rip),%r8\nlea abi_given(%rip),%r9\nxor %ecx,%ecx\n"
-    "1: cmp abi_stacked(%rip),%rcx\nje 2f\n"
-    "mov 8(%rsp,%rcx,8),%rax\nmov %rax,48(%r8,%rcx,8)\n"
-    "movq $-1,8(%rsp,%rcx,8)\n" /* they are the callee's to change */
-    "inc %rcx\njmp 1b\n"
-    "2: xor %ecx,%ecx\n"
-    "3: cmp abi_returned(%rip),%rcx\nje 4f\n"
-    "mov 24(%r9,%rcx,8),%rax\nmov %rax,8(%rsp,%rcx,8)\ninc %rcx\njmp 3b\n"
-    "4: mov (%r9),%rax\nmov 8(%r9),%rdx\nmov 16(%r9),%rcx\n"
-    "mov $-1,%rsi\nmov %rsi,%rdi\nmov %rsi,%r8\nmov %rsi,%r9\n"
-    "mov %rsi,%r10\nmov %rsi,%r11\nret\n"
-    ".size abi_stub,.-abi_stub\n.popsection\n");
+void abi_stub(void) ASM_NAME(abi_stub);
+__asm__(ASM_FUNCTION(
+    abi_enter) "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush "
+               "%r15\n"
+               "mov %rsp,%rbp\npush %rdx\npush %rsi\n"
+               /* the stack: `stack` words, an even number */
+               "lea 0(,%rsi,8),%rax\nsub %rax,%rsp\n"
+               "mov %rdi,%r11\nmov %rdx,%r15\nmov %rsi,%r10\n"
+               "xor %ecx,%ecx\n"
+               "1: cmp %r10,%rcx\nje 2f\n"
+               "lea abi_words(%rip),%rax\nmov 48(%rax,%rcx,8),%rax\n"
+               "mov %rax,(%rsp,%rcx,8)\ninc %rcx\njmp 1b\n"
+               "2: mov abi_words(%rip),%rdi\nmov abi_words+8(%rip),%rsi\n"
+               "mov abi_words+16(%rip),%rdx\nmov abi_words+24(%rip),%rcx\n"
+               "mov abi_words+32(%rip),%r8\nmov abi_words+40(%rip),%r9\n"
+               "mov $0x1111,%ebx\nmov $0x2222,%r12d\nmov $0x3333,%r13d\n"
+               "mov $0x4444,%r14d\n"
+               "call *%r11\n"
+               "mov %rax,abi_results(%rip)\nmov %rdx,abi_results+8(%rip)\n"
+               "mov %rcx,abi_results+16(%rip)\n"
+               "mov -16(%rbp),%r10\nxor %ecx,%ecx\n"
+               "3: cmp %r10,%rcx\nje 4f\n"
+               "mov (%rsp,%rcx,8),%rax\nlea abi_results(%rip),%rdx\n"
+               "mov %rax,24(%rdx,%rcx,8)\ninc %rcx\njmp 3b\n"
+               "4: xor $0x1111,%rbx\nxor $0x2222,%r12\nxor $0x3333,%r13\n"
+               "xor $0x4444,%r14\nxor -8(%rbp),%r15\n"
+               "mov %rbx,%rax\nor %r12,%rax\nor %r13,%rax\nor %r14,%rax\nor "
+               "%r15,%rax\n"
+               "mov %rbp,%rsp\n"
+               "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop "
+               "%rbx\nret\n" ASM_END(abi_enter) ASM_FUNCTION(
+                   abi_stub) "mov %rdi,abi_seen(%rip)\nmov "
+                             "%rsi,abi_seen+8(%rip)\n"
+                             "mov %rdx,abi_seen+16(%rip)\nmov "
+                             "%rcx,abi_seen+24(%rip)\n"
+                             "mov %r8,abi_seen+32(%rip)\nmov "
+                             "%r9,abi_seen+40(%rip)\n"
+                             "lea abi_seen(%rip),%r8\nlea "
+                             "abi_given(%rip),%r9\nxor %ecx,%ecx\n"
+                             "1: cmp abi_stacked(%rip),%rcx\nje 2f\n"
+                             "mov 8(%rsp,%rcx,8),%rax\nmov "
+                             "%rax,48(%r8,%rcx,8)\n"
+                             "movq $-1,8(%rsp,%rcx,8)\n" /* they are the
+                                                            callee's to change
+                                                          */
+                             "inc %rcx\njmp 1b\n"
+                             "2: xor %ecx,%ecx\n"
+                             "3: cmp abi_returned(%rip),%rcx\nje 4f\n"
+                             "mov 24(%r9,%rcx,8),%rax\nmov "
+                             "%rax,8(%rsp,%rcx,8)\ninc %rcx\njmp 3b\n"
+                             "4: mov (%r9),%rax\nmov 8(%r9),%rdx\nmov "
+                             "16(%r9),%rcx\n"
+                             "mov $-1,%rsi\nmov %rsi,%rdi\nmov %rsi,%r8\nmov "
+                             "%rsi,%r9\n"
+                             "mov %rsi,%r10\nmov %rsi,%r11\nret\n" ASM_END(
+                                 abi_stub));
 
 typedef struct {
   unsigned type[PARAMETERS], n, first[PARAMETERS], words;

@@ -66,7 +66,7 @@ if(hosted GREATER 0)
     file(READ "${work}/${k}/expected" result)
     set(exe "${work}/${k}/program")
     expect(0 "^$" build "${work}/${k}/main.ery" --backend native
-      --target x86_64-linux --out "${exe}")
+      --target ${target} --out "${exe}")
     set(status 0)
     if(result MATCHES "^E")
       set(status 1)

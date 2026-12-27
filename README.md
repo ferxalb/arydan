@@ -1,6 +1,6 @@
 # Erydan · Native Interop & Network Core
 
-Experimental systems language with a C17 compiler, validated EryIR 11, reference interpreter, a complete C backend and, for Linux on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
+Experimental systems language with a C17 compiler, validated EryIR 11, reference interpreter, a complete C backend and, for Linux and macOS on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -44,7 +44,7 @@ build/erydan build examples/system/count.ery --native --app --out count
 ./copy < README.md | ./count
 ```
 
-With `--app` the streams belong to the program and its result is the [exit status](docs/language/streams.md#applications). `--native` writes machine code for Linux on x86_64 without a C compiler. Elsewhere use `--backend c --app`. `erydan run FILE --app` runs the same program in the interpreter, up to its budget.
+With `--app` the streams belong to the program and its result is the [exit status](docs/language/streams.md#applications). `--native` writes machine code for Linux on x86_64 without a C compiler. For [macOS on x86_64](docs/internals/native.md#macos) write `--backend native --target x86_64-macos` in its place, here and below. Elsewhere use `--backend c --app`. `erydan run FILE --app` runs the same program in the interpreter, up to its budget.
 
 [`std::args` and `std::fs`](docs/language/files.md) give it its arguments and whole files of its working directory, and [`std::text`](docs/language/text.md) compares bytes and reads and writes decimal numbers. Files take a permission, in a run and in a build:
 
@@ -66,7 +66,7 @@ build/erydan build examples/system/server.ery --native --app --allow-net --out s
 curl 127.0.0.1:8080/health
 ```
 
-[This server](examples/system/server.ery) is one static executable without a C library. It takes its buffers at the start and asks for no memory while it serves. It has one thread and at most 63 connections, listens on 127.0.0.1 and has no TLS.
+[This server](examples/system/server.ery) is one static executable without a C library, and on macOS one that needs only the library of the system. It takes its buffers at the start and asks for no memory while it serves. It has one thread and at most 63 connections, listens on 127.0.0.1 and has no TLS.
 
 The other way round, C can call Erydan. A program that uses nothing of its host becomes a [static library or an object](docs/language/library.md) with a header, in which a trap is a value and ends no process:
 
@@ -184,13 +184,13 @@ Builds with the C backend use `-O2`. Add `--opt 0` for a debugging build, and `-
 build/erydan build examples/primes.ery --backend native --target x86_64-linux --out program
 ```
 
-builds without a C compiler or assembler. Backend and target are always stated. It takes [every operation and type](docs/internals/native.md#coverage) of the language, arrays, buffers, slices, loans, structs and owners included. A target that is not implemented is refused with `E503` ([targets](docs/internals/targets.md#native-backend)). Before anything is published, an independent [check](docs/internals/native.md#witness) reads the final bytes back and compares them with the validated program. It is a structural check and not a proof. `--json` prints the [second form of the record](schemas/build.v2.json), the [third](schemas/build.v3.json) for a build with `--app` the [fourth](schemas/build.v4.json) with `--allow-files`, the [fifth](schemas/build.v5.json) with `--allow-net` and the [sixth](schemas/build.v6.json) for a library. `--native` is short for that backend and target.
+builds without a C compiler or assembler. Backend and target are always stated. It takes [every operation and type](docs/internals/native.md#coverage) of the language, arrays, buffers, slices, loans, structs and owners included. A target that is not implemented is refused with `E503` ([targets](docs/internals/targets.md#native-backend)). Before anything is published, an independent [check](docs/internals/native.md#witness) reads the final bytes back and compares them with the validated program. It is a structural check and not a proof. `--json` prints the [second form of the record](schemas/build.v2.json), the [third](schemas/build.v3.json) for a build with `--app` the [fourth](schemas/build.v4.json) with `--allow-files`, the [fifth](schemas/build.v5.json) with `--allow-net` and the [sixth](schemas/build.v6.json) for a library. `--native` is short for that backend and target, on every host. A build for `x86_64-macos` has the [eighth](schemas/build.v8.json) in each case, needs the linker and the SDK of the developer tools, which configuring finds, and has no form without a linker.
 
 ```sh
 build/erydan build examples/primes.ery --native --out program --no-linker
 ```
 
-writes the static ELF64 executable [itself](docs/internals/native.md#without-a-linker) and starts no tool, so any POSIX host can make it. Its record is the [seventh](schemas/build.v7.json). Without the option the configured linker is used as before.
+writes the static ELF64 executable for Linux [itself](docs/internals/native.md#without-a-linker) and starts no tool, so any POSIX host can make it. Its record is the [seventh](schemas/build.v7.json). Without the option the configured linker is used as before.
 
 Use a fresh output path. The example prints 42. What follows holds without `--app`. Run returns a decimal string in [JSON v1](schemas/run.v1.json). Check and inspect never execute. Native stdout is one decimal line on success, `E401 start end` on an unrepresentable arithmetic result, `E402` on a zero divisor, `E403` and `E404` on a bad index or slice, `E405` when the budget for buffers is exhausted, `E406` when the host has no memory, `E407` on an unrepresentable conversion, `E408` on a shift count out of range and `E409` on an invalid enum discriminant. The interpreter stops after a fixed budget with `E003`. Native programs have no budget. Status 0 means success, 1 rejection, tool failure or trap, 2 CLI usage, input I/O failure, a signature that the requested inspection version cannot state (`E013`), a program with streams that is run without `--app` (`E015`), one with arguments or files that lacks permission for them (`E016`), or one with sockets that does (`E017`). The result is independent of exit-code width.
 

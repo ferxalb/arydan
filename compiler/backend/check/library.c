@@ -248,6 +248,7 @@ bool witness_exports(const Text *t) {
       return false;
     have++;
   }
-  /* The runtime of a library calls nothing outside of it. */
-  return have == t->nexported && link == t->nlinks;
+  /* Nothing is left but what the runtime calls, which witness_runtime knows. */
+  return have == t->nexported &&
+         (link == t->nlinks || t->links[link].at >= t->entry);
 }

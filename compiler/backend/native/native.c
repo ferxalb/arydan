@@ -188,13 +188,15 @@ typedef struct {
   const Source *root;
   uint32_t list[FUNCS], count;
 } Exports;
-static bool finish(const Work *w, Code *c, Needs needs, const Exports *x,
-                   Object *out, Object *image, Observer *o, Error *e) {
+static bool finish(const Work *w, Code *c, Needs needs, System system,
+                   const Exports *x, Object *out, Object *image, Observer *o,
+                   Error *e) {
   const IR *p = w->p;
   Text t = {.start = c->start,
             .end = c->end,
             .nf = p->nf,
             .main_id = p->main_id,
+            .system = system,
             .mode = needs.mode,
             .p = p};
   begin(o, STAGE_OBJECT);
@@ -211,25 +213,38 @@ static bool finish(const Work *w, Code *c, Needs needs, const Exports *x,
       while (c->size % ALIGN)
         c->text[c->size++] = FILL;
     }
-    if (!x64_library_runtime(c, &t.entry, t.routine))
+    if (!x64_library_runtime(c, system, &t.entry, t.routine))
       return false;
-  } else if (!x64_runtime(c, needs, p->main_id, &t.entry, t.routine))
+  } else if (!x64_runtime(c, needs, system, p->main_id, &t.entry, t.routine))
     return false;
   t.text = c->text;
   t.size = c->size;
   t.links = c->links;
   t.nlinks = c->nlinks;
-  if (!write_elf(&t, &out->bytes, &out->size) ||
+  const bool macos = system == OS_MACOS;
+  if (!(macos ? write_macho : write_elf)(&t, &out->bytes, &out->size) ||
       (image && !write_image(&t, &image->bytes, &image->size)))
     return false;
   begin(o, STAGE_CHECK);
-  if (!witness_object(&t, out->bytes, out->size) ||
+  if (!(macos ? witness_macho : witness_object)(&t, out->bytes, out->size) ||
       (image &&
        !witness_direct(out->bytes, out->size, image->bytes, image->size))) {
     e->code = 505;
     return false;
   }
   return true;
+}
+/* The two systems that x86-64 code is made for, each with its own object and
+   its own runtime. Every part of a target has to be the one that is meant. */
+static bool taken(const Target *t) {
+  if (!t || !t->supported || t->isa != ISA_X86_64 || t->abi != ABI_SYSV_AMD64 ||
+      t->features != FEATURE_X86_64_BASELINE)
+    return false;
+  return t->system == OS_LINUX
+             ? t->object == OBJECT_ELF64 && t->runtime == RUNTIME_LINUX_PROCESS
+         : t->system == OS_MACOS ? t->object == OBJECT_MACHO64 &&
+                                       t->runtime == RUNTIME_MACOS_PROCESS
+                                 : false;
 }
 /* `root` is the source of the root module for a library, and NULL for a program
    that is a process. `image` is NULL if no executable is wanted. */
@@ -241,12 +256,12 @@ static bool emit(const Program *program, const Target *target, Mode mode,
   if (image)
     *image = (Object){0};
   *e = (Error){0};
-  if (!target || !target->supported || target->isa != ISA_X86_64 ||
-      target->abi != ABI_SYSV_AMD64 || target->system != OS_LINUX ||
-      target->object != OBJECT_ELF64 ||
-      target->features != FEATURE_X86_64_BASELINE ||
-      target->runtime != RUNTIME_LINUX_PROCESS) {
+  if (!taken(target)) {
     *e = (Error){503, {0, 0}, "native target is not supported", 0};
+    return false;
+  }
+  if (image && target->system != OS_LINUX) {
+    *e = (Error){503, {0, 0}, "native target needs a linker", 0};
     return false;
   }
   if (!in_profile(program, e))
@@ -280,7 +295,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                             .files = uses_effect(program, EFFECT_READ_FILE) ||
                                      uses_effect(program, EFFECT_CREATE_FILE),
                             .network = uses_network(program)},
-                    &x, out, image, o, e);
+                    target->system, &x, out, image, o, e);
   begin(o, STAGES);
   if (!ok) {
     free_object(out);
@@ -328,7 +343,10 @@ bool emit_native(const Program *program, const Target *target, Object *out,
 }
 bool matches_object(const Object *object, const unsigned char *image,
                     size_t size) {
-  return witness_image(object->bytes, object->size, image, size);
+  /* The first byte tells the two forms apart, and each reader looks again. */
+  const bool macos = object->size && object->bytes[0] == 0xcf;
+  return (macos ? witness_macho_image
+                : witness_image)(object->bytes, object->size, image, size);
 }
 void free_object(Object *object) {
   free(object->bytes);

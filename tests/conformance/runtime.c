@@ -440,8 +440,8 @@ static uint32_t call_of_main;
 static size_t runtime_for(Needs needs, unsigned char to[CODE]) {
   Code c = {0};
   uint32_t entry = 0;
-  if (!x64_runtime(&c, needs, 0, &entry, routine) || entry || c.size > CODE ||
-      c.nlinks != 1) {
+  if (!x64_runtime(&c, needs, OS_LINUX, 0, &entry, routine) || entry ||
+      c.size > CODE || c.nlinks != 1) {
     fprintf(stderr, "the runtime has another form\n");
     exit(1);
   }

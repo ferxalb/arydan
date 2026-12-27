@@ -216,7 +216,8 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
   *n = size;
   return bytes;
 }
-/* Links an object into a static program. The linker is not believed: its output
+/* Links an object into a program for this host, which is static on Linux and
+   has libSystem alone on macOS. The linker is not believed: its output
    is read back and compared with the object, and what is published is a copy of
    the bytes that passed. */
 Linked link_native(const Object *o, const char *out) {
@@ -225,11 +226,34 @@ Linked link_native(const Object *o, const char *out) {
   if (!scratch_open(&s, out, "unit.o"))
     return LINK_FAILED;
   Linked result = LINK_FAILED;
+#ifdef HOST_SDK
+  char *args[] = {HOST_LD,
+                  "-arch",
+                  "x86_64",
+                  "-platform_version",
+                  "macos",
+                  "13.0",
+                  "13.0",
+                  "-syslibroot",
+                  HOST_SDK,
+                  "-lSystem",
+                  "-e",
+                  "_main",
+                  "-fixup_chains",
+                  "-no_exported_symbols",
+                  "-no_function_starts",
+                  "-no_data_in_code_info",
+                  "-o",
+                  "program",
+                  "unit.o",
+                  NULL};
+#else
   char *args[] = {
       HOST_LD, "-m",          "elf_x86_64", "-static",       "-nostdlib",
       "-z",    "noexecstack", "-z",         "separate-code", "--build-id=none",
       "-e",    "_start",      "-o",         "program",       "unit.o",
       NULL};
+#endif
   size_t n;
   unsigned char *image = NULL;
   if (save(s.unit, 0600, o->bytes, o->size) && tool(s.dir, args) &&

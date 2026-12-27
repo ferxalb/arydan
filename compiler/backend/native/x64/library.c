@@ -83,7 +83,8 @@ static void distance(unsigned char *at, uint32_t field, uint32_t to) {
   for (unsigned k = 0; k < 4; k++)
     at[field + k] = (unsigned char)(d >> (8 * k));
 }
-bool x64_library_runtime(Code *c, uint32_t *entry, uint32_t routine[ROUTINES]) {
+bool x64_library_runtime(Code *c, System system, uint32_t *entry,
+                         uint32_t routine[ROUTINES]) {
   enum { SIZE = RETURN_AT + sizeof returns, CLEANUP_AT = 0x33c - SHIFT };
   _Static_assert(TRAP_AT + sizeof trap <= BROKEN_AT, "room before broken");
   if (!code_reserve(c, SIZE, 0))
@@ -106,7 +107,7 @@ bool x64_library_runtime(Code *c, uint32_t *entry, uint32_t routine[ROUTINES]) {
     routine[k] = memory->routine[k] ? c->size + memory->routine[k] - SHIFT : 0;
   routine[ROUTINE_RETURN] = c->size + RETURN_AT;
   c->size += SIZE;
-  return true;
+  return system != OS_MACOS || x64_darwin(c, *entry);
 }
 
 typedef struct {

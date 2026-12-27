@@ -2,7 +2,6 @@
    linker or the generator made of it. All are read as hostile bytes, with every
    offset checked, by a reader that shares nothing with the writers. */
 #include "backend/check/check.h"
-#include "backend/check/digest.h"
 #include <string.h>
 enum {
   EHDR = 64,
@@ -175,176 +174,6 @@ static bool relocation(const Relocatable *o, uint64_t k, uint64_t *at,
          symbol(o, get(&o->f, r + 12, 4), target) && *at < o->text.size &&
          o->text.size - *at >= 4;
 }
-/* The runtimes that were reviewed, by all their bytes, with the distance of the
-   call of main still 0. What each routine does is trusted: the contracts are in
-   docs/internals/native.md. An address of a routine is known here only as a
-   part of a runtime that is known, so no link can lead into the middle of one.
- */
-typedef struct {
-  uint32_t size, main;
-  Mode mode;
-  uint32_t routine[ROUTINES], digest[8];
-} Known;
-#define STREAMS_ALONE                                                          \
-  [ROUTINE_TRAP] = 0x62, [ROUTINE_READ] = 0x11e, [ROUTINE_WRITE] = 0x144,      \
-  [ROUTINE_ERROR] = 0x14c
-#define STREAMS_AND_MEMORY                                                     \
-  [ROUTINE_TRAP] = 0x92, [ROUTINE_ENTER] = 0x17e, [ROUTINE_LEAVE] = 0x197,     \
-  [ROUTINE_ALLOC] = 0x1c8, [ROUTINE_NEW] = 0x1e7, [ROUTINE_DROP] = 0x2f3,      \
-  [ROUTINE_READ] = 0x3d3, [ROUTINE_WRITE] = 0x3f9, [ROUTINE_ERROR] = 0x401
-#define ARGUMENTS                                                              \
-  [ROUTINE_TRAP] = 0xa6, [ROUTINE_ENTER] = 0x192, [ROUTINE_LEAVE] = 0x1ab,     \
-  [ROUTINE_ALLOC] = 0x1dc, [ROUTINE_NEW] = 0x1fb, [ROUTINE_DROP] = 0x307,      \
-  [ROUTINE_READ] = 0x3e7, [ROUTINE_WRITE] = 0x40d, [ROUTINE_ERROR] = 0x415,    \
-  [ROUTINE_COUNT] = 0x44e, [ROUTINE_ARGUMENT] = 0x45e
-#define SOCKETS_TOO                                                            \
-  [ROUTINE_TRAP] = 0xa6, [ROUTINE_ENTER] = 0x192, [ROUTINE_LEAVE] = 0x44e,     \
-  [ROUTINE_ALLOC] = 0x1dc, [ROUTINE_NEW] = 0x1fb, [ROUTINE_DROP] = 0x481,      \
-  [ROUTINE_READ] = 0x3e7, [ROUTINE_WRITE] = 0x40d, [ROUTINE_ERROR] = 0x415,    \
-  [ROUTINE_CLOCK] = 0x4c3, [ROUTINE_LISTEN] = 0x63b,                           \
-  [ROUTINE_CONNECT] = 0x6fb, [ROUTINE_WAIT] = 0x8c4,                           \
-  [ROUTINE_READABLE] = 0x82d, [ROUTINE_WRITABLE] = 0x831,                      \
-  [ROUTINE_ACCEPT] = 0x7a0, [ROUTINE_RECEIVE] = 0x7ec, [ROUTINE_SEND] = 0x7f1, \
-  [ROUTINE_CLOSE] = 0x5e2
-static const Known known_runtime[] = {
-    /* Version 1, for programs that do not allocate. */
-    {223,
-     7,
-     MODE_RESULT,
-     {[ROUTINE_TRAP] = 0x23},
-     {0x50306bb3, 0x01b4fa04, 0x4989b1fc, 0x08944bc2, 0x0e127e73, 0xa60e9a34,
-      0xb09dea78, 0x83afc1de}},
-    /* Version 2, with the memory of regions and owners. */
-    {916,
-     30,
-     MODE_RESULT,
-     {[ROUTINE_TRAP] = 0x53,
-      [ROUTINE_ENTER] = 0x13f,
-      [ROUTINE_LEAVE] = 0x158,
-      [ROUTINE_ALLOC] = 0x189,
-      [ROUTINE_NEW] = 0x1a8,
-      [ROUTINE_DROP] = 0x2b4},
-     {0xed7a076f, 0xb0fe525d, 0x734548be, 0xdbdd07ed, 0x029847bf, 0x5497dd80,
-      0x0d40b5ae, 0xe644ce32}},
-    /* Version 3, version 1 with the standard streams, as each mode has it. */
-    {389,
-     42,
-     MODE_RESULT,
-     {STREAMS_ALONE},
-     {0x8008e038, 0xc9910cd3, 0xad927498, 0x79011d04, 0x5a9e480f, 0x079f8471,
-      0x5f0b7db1, 0x62de8674}},
-    {389,
-     42,
-     MODE_APPLICATION,
-     {STREAMS_ALONE},
-     {0xaaea5100, 0x9d04d62e, 0x54f65b81, 0xa499cc88, 0x5370f27b, 0x6fd24c66,
-      0x287b3c5d, 0x143461d4}},
-    /* Version 4, version 2 with them. */
-    {1082,
-     65,
-     MODE_RESULT,
-     {STREAMS_AND_MEMORY},
-     {0xdfe2e97d, 0x92156c4f, 0x5148e6de, 0x5436c073, 0xc3a11b3e, 0x2950b6c5,
-      0x91a77c89, 0x4c46cef7}},
-    {1082,
-     65,
-     MODE_APPLICATION,
-     {STREAMS_AND_MEMORY},
-     {0x19322461, 0xb5ec885d, 0x6634fd29, 0x253c219e, 0xa6d72cde, 0x518061af,
-      0xc50d5903, 0x08b83a88}},
-    /* Version 5, version 4 behind another entry and with the arguments. */
-    {1215,
-     85,
-     MODE_RESULT,
-     {ARGUMENTS},
-     {0x8b0a0fc6, 0xcfa23c02, 0xa02ca2e0, 0x3608ef88, 0x599cc259, 0xd1f446c1,
-      0xfa53c353, 0x7d531828}},
-    {1215,
-     85,
-     MODE_APPLICATION,
-     {ARGUMENTS},
-     {0x956c78be, 0x68f3642e, 0x6be3a483, 0xaa65f9c1, 0x729d63a4, 0x9aca7dfe,
-      0xc5048adf, 0x247aeb08}},
-    /* Version 6, version 5 with files. */
-    {1603,
-     85,
-     MODE_RESULT,
-     {ARGUMENTS, [ROUTINE_READ_FILE] = 0x4bf, [ROUTINE_CREATE_FILE] = 0x4c7},
-     {0x901e12be, 0x2f9cc265, 0xf7e856ff, 0x8f878e4a, 0xed527e1b, 0xe3068d50,
-      0x10deb4b6, 0x02b241bb}},
-    {1603,
-     85,
-     MODE_APPLICATION,
-     {ARGUMENTS, [ROUTINE_READ_FILE] = 0x4bf, [ROUTINE_CREATE_FILE] = 0x4c7},
-     {0xccafce14, 0xbdaf0aa0, 0xa3939035, 0xc218643e, 0xe04abf58, 0x24181d51,
-      0x658e2104, 0xb8fb8cc3}},
-    /* Version 7, version 5 with sockets and the clock, and a longer state. */
-    {2588,
-     85,
-     MODE_RESULT,
-     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb},
-     {0x2e7fe22b, 0x97d4debb, 0x16e37e57, 0xec8a896c, 0x2a0c3001, 0x74155406,
-      0x31f0c546, 0xa8d958ec}},
-    {2588,
-     85,
-     MODE_APPLICATION,
-     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb},
-     {0x763b2a13, 0xe255840f, 0x8e497d45, 0x1322584b, 0x027fe642, 0x27d85e4e,
-      0x28dbc61c, 0x134455a9}},
-    /* Version 8, version 6 with them. */
-    {2976,
-     85,
-     MODE_RESULT,
-     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb,
-      [ROUTINE_READ_FILE] = 0xa1c, [ROUTINE_CREATE_FILE] = 0xa24},
-     {0x2b213b53, 0x7580808c, 0x42f24b41, 0x533aae79, 0xf0eba2dd, 0xb70c1e55,
-      0x6d5b5ba9, 0xc0b76ffc}},
-    {2976,
-     85,
-     MODE_APPLICATION,
-     {SOCKETS_TOO, [ROUTINE_COUNT] = 0x9ab, [ROUTINE_ARGUMENT] = 0x9bb,
-      [ROUTINE_READ_FILE] = 0xa1c, [ROUTINE_CREATE_FILE] = 0xa24},
-     {0x716cb0c8, 0xc404306d, 0x328911f9, 0xddcad567, 0x23d4a7c1, 0x8ee0a768,
-      0x1dc07b50, 0xdfaea640}},
-    /* Version 9, the memory of version 2 for the calls of a library. */
-    {877,
-     0,
-     MODE_RESULT,
-     {[ROUTINE_TRAP] = 0x10,
-      [ROUTINE_ENTER] = 0xfc,
-      [ROUTINE_LEAVE] = 0x115,
-      [ROUTINE_ALLOC] = 0x146,
-      [ROUTINE_NEW] = 0x165,
-      [ROUTINE_DROP] = 0x271,
-      [ROUTINE_RETURN] = 0x351},
-     {0xd9005643, 0x074eb3f9, 0x0fa7cc36, 0x31b987e3, 0xd312add5, 0x09a53b63,
-      0x35b91767, 0xffdd2c8a}}};
-#undef SOCKETS_TOO
-#undef STREAMS_ALONE
-#undef STREAMS_AND_MEMORY
-#undef ARGUMENTS
-/* What the operations of a program reach. A runtime that has more would make
-   the object say more than the program does. */
-static bool permitted(const IR *p, const Known *runtime) {
-  bool arguments = false, files = false, network = false;
-  for (unsigned j = 0; p && j < p->count; j++) {
-    arguments |= is_access(p->ins[j].op) || is_net(p->ins[j].op);
-    network |= is_net(p->ins[j].op);
-    files |= p->ins[j].op == READ_FILE || p->ins[j].op == CREATE_FILE;
-  }
-  return !runtime->routine[ROUTINE_COUNT] == !arguments &&
-         !runtime->routine[ROUTINE_READ_FILE] == !files &&
-         !runtime->routine[ROUTINE_LISTEN] == !network;
-}
-static const Known *recognized(const Text *t) {
-  uint32_t is[8];
-  digest(t->text + t->entry, t->size - t->entry, is);
-  for (unsigned k = 0; k < sizeof known_runtime / sizeof *known_runtime; k++)
-    if (t->size - t->entry == known_runtime[k].size &&
-        !memcmp(is, known_runtime[k].digest, sizeof is))
-      return &known_runtime[k];
-  return NULL;
-}
 bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
   Relocatable o;
   uint64_t entry, at, target;
@@ -356,42 +185,13 @@ bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
   if (library ? !witness_exports(t) || !exports(&o, t)
               : !start(&o, &entry) || entry != t->entry)
     return false;
-  /* Functions follow one another with only int3 between them, then the entries
-     of a library do, and the runtime follows them. */
-  const uint32_t pieces = t->nf + t->nexported;
-  uint32_t past = 0;
-  for (uint32_t k = 0; k <= pieces; k++) {
-    uint32_t next = k < pieces ? t->start[k] : t->entry;
-    if (next < past || next - past >= 16 || next % 16 || next > t->size)
-      return false;
-    for (; past < next; past++)
-      if (t->text[past] != 0xcc)
-        return false;
-    if (k < pieces)
-      past = t->end[k];
-  }
-  const Known *runtime = recognized(t);
-  /* One that ends the process in the other way is not what was asked for. */
-  if (!runtime || runtime->mode != t->mode ||
-      !runtime->routine[ROUTINE_RETURN] == library)
-    return false;
-  if (!permitted(t->p, runtime))
-    return false;
-  /* The runtime calls main and nothing else, and that of a library nothing. */
-  if (!library && (!t->nlinks || t->links[t->nlinks - 1].target != t->main_id ||
-                   t->links[t->nlinks - 1].at != t->entry + runtime->main ||
-                   (t->nlinks > 1 && t->links[t->nlinks - 2].at >= t->entry)))
+  uint32_t routine[ROUTINES], to;
+  if (t->system != OS_LINUX || !witness_runtime(t, routine))
     return false;
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const Link *l = &t->links[k];
-    uint32_t routine = LINK_TRAP - l->target, to;
-    if (l->target < t->nf)
-      to = t->start[l->target];
-    else if (routine < ROUTINES && runtime->routine[routine])
-      to = t->entry + runtime->routine[routine];
-    else
-      return false;
-    if (!relocation(&o, k, &at, &target) || at != l->at || target != to)
+    if (!witness_target(t, routine, l->target, &to) ||
+        !relocation(&o, k, &at, &target) || at != l->at || target != to)
       return false;
   }
   return true;

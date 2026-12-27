@@ -55,8 +55,37 @@ enum {
   ROUTINE_RETURN,      /* of a library: the end of a call from outside */
   ROUTINES
 };
+/* What the runtime calls of the system where that is a library, as macOS has
+   it. Each is one function there, and only an adapter of the runtime has a link
+   to it. */
+enum {
+  EXTERNAL_READ,
+  EXTERNAL_WRITE,
+  EXTERNAL_CLOSE,
+  EXTERNAL_EXIT,
+  EXTERNAL_ERRNO,
+  EXTERNAL_SIGACTION,
+  EXTERNAL_MMAP,
+  EXTERNAL_MUNMAP,
+  EXTERNAL_OPENAT,
+  EXTERNAL_FSTAT,
+  EXTERNAL_CLOCK,
+  EXTERNAL_FCNTL,
+  EXTERNAL_SOCKET,
+  EXTERNAL_ACCEPT,
+  EXTERNAL_SETSOCKOPT,
+  EXTERNAL_BIND,
+  EXTERNAL_LISTEN,
+  EXTERNAL_GETSOCKNAME,
+  EXTERNAL_CONNECT,
+  EXTERNAL_POLL,
+  EXTERNAL_GETSOCKOPT,
+  EXTERNAL_KQUEUE,
+  EXTERNALS
+};
 #define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
 #define LINK_TRAP LINK_ROUTINE(ROUTINE_TRAP)
+#define LINK_EXTERNAL(k) (UINT32_MAX - ROUTINES - (uint32_t)(k))
 /* What is missing in the code of an instruction, since it is known. */
 enum {
   OMIT_FIRST = 1,  /* its first check */
@@ -134,6 +163,7 @@ typedef struct {
   uint32_t nlinks;
   const uint32_t *start, *end; /* by function, then by entry of a library */
   uint32_t nf, main_id;
+  System system;              /* whose object it goes into */
   Mode mode;                  /* how the process has to end */
   uint32_t entry;             /* where the runtime begins */
   uint32_t routine[ROUTINES]; /* and its routines, 0 for those it lacks */
@@ -151,6 +181,23 @@ enum {
 /* Whether these bytes are an ELF64 relocatable file for x86-64 with exactly
    this text, these relocations and nothing that executes or writes besides. */
 bool witness_object(const Text *, const unsigned char *, size_t);
+/* runtimes.c. Whether functions and entries follow one another with only int3
+   between them, and what ends the text is a runtime for its system that was
+   reviewed, that ends the process as it should or is one of a library, that has
+   what the operations of the program need and no more, and that calls main and,
+   on macOS, the system where it was reviewed to. `routine` is where in the text
+   each routine is, 0 for one that is not there. */
+bool witness_runtime(const Text *, uint32_t routine[ROUTINES]);
+/* Where a link into the text has to lead. False for any other. */
+bool witness_target(const Text *, const uint32_t routine[ROUTINES],
+                    uint32_t target, uint32_t *to);
+/* macho.c. The same for macOS: whether these bytes are a Mach-O relocatable
+   file with exactly this text and its calls of the system, and whether an
+   executable that a linker made of it has that text, reaches those functions in
+   libSystem and has no other code, writable memory that runs or library. */
+bool witness_macho(const Text *, const unsigned char *, size_t);
+bool witness_macho_image(const unsigned char *object, size_t,
+                         const unsigned char *, size_t);
 /* library.c. Whether a library exports what it has to, and each entry has the
    bytes that lead from the convention of C to its function and back. */
 bool witness_exports(const Text *);

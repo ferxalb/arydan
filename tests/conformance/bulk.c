@@ -4,15 +4,11 @@
    each byte that is read or written. Then the witness gets code and operations
    that are wrong in one thing, and the validator operations that no program can
    have. What the operation means in all engines is shown by
-   tests/fixtures/bulk.ery. On Linux x86-64 the
-   processor makes the same copies between pages without access. */
-#if defined(__linux__) && defined(__x86_64__)
+   tests/fixtures/bulk.ery. On x86-64 with Linux or macOS the processor makes
+   the same copies between pages without access. */
 #define _GNU_SOURCE
-#define RUNS_NATIVE 1
-#else
-#define RUNS_NATIVE 0
-#endif
 #include "../ir_tables.h"
+#include "../native_host.h"
 #include "backend/check/decode.h"
 #include "backend/check/witness.h"
 #include "backend/native/native.h"

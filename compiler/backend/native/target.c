@@ -10,8 +10,8 @@ static const Target targets[] = {
      FEATURE_X86_64_BASELINE, RUNTIME_LINUX_PROCESS, true},
     {"aarch64-linux", ISA_AARCH64, ABI_AAPCS64, OS_LINUX, OBJECT_ELF64, 0,
      RUNTIME_NONE, false},
-    {"x86_64-macos", ISA_X86_64, ABI_SYSV_AMD64, OS_MACOS, OBJECT_MACHO64, 0,
-     RUNTIME_NONE, false},
+    {"x86_64-macos", ISA_X86_64, ABI_SYSV_AMD64, OS_MACOS, OBJECT_MACHO64,
+     FEATURE_X86_64_BASELINE, RUNTIME_MACOS_PROCESS, true},
     {"aarch64-macos", ISA_AARCH64, ABI_AAPCS64_DARWIN, OS_MACOS, OBJECT_MACHO64,
      0, RUNTIME_NONE, false}};
 const Target *find_target(const char *name) {

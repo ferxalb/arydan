@@ -58,7 +58,7 @@ compare("${dir}/main.ery" "${expected}")
 function(directly status result)
   if(direct)
     file(REMOVE "${dir}/program")
-    expect(0 "^$" build "${dir}/main.ery" --backend native --target x86_64-linux
+    expect(0 "^$" build "${dir}/main.ery" ${direct_to}
       --out "${dir}/program")
     run_native("${dir}/program" ${status} "${result}")
     file(REMOVE "${dir}/program")

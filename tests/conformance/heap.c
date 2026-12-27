@@ -3,8 +3,8 @@
    may be one whose mapping the system refuses, and after each the counts, the
    mappings and the elements have to be those of the model. Then the budgets, to
    the element and to the buffer, for every type, through whole programs that
-   the interpreter runs as well. For Linux on x86-64, and elsewhere only the
-   interpreter runs. */
+   the interpreter runs as well. For Linux and macOS on x86-64, and elsewhere
+   only the interpreter runs. */
 #include "../differential/run.h"
 #include "ir/internal.h"
 #include "once.h"

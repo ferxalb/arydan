@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:8",
+  "$comment": "every native build for macOS: a program that the system linker made, or a library or an object for C",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 8
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "mode": {
+      "$comment": "present for an application",
+      "const": "application"
+    },
+    "permissions": {
+      "$comment": "what the command was given, if anything",
+      "enum": [["files"], ["network"], ["files", "network"]]
+    },
+    "backend": {
+      "const": "native"
+    },
+    "output": {
+      "$comment": "what the file is: a program, a static library with one member, or that member alone",
+      "enum": ["program", "archive", "object"]
+    },
+    "exports": {
+      "$comment": "the names in C, in the order of their functions. The symbols of the object have one more underscore before them",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^ery_[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "target": {
+      "enum": ["x86_64-macos"]
+    },
+    "object": {
+      "$comment": "the relocatable object: what the program was linked from, the member of an archive, or the file itself",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "backend", "output", "target", "object"],
+  "dependentRequired": {
+    "permissions": ["mode"]
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "output": {
+          "const": "program"
+        },
+        "exports": false
+      }
+    },
+    {
+      "properties": {
+        "output": {
+          "enum": ["archive", "object"]
+        },
+        "mode": false
+      },
+      "required": ["exports"]
+    }
+  ],
+  "additionalProperties": false
+}

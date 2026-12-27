@@ -4,7 +4,7 @@
    is made from the code of a program like it, where the same check may be left
    out: no change of one byte makes it right, and the witness says why. At the
    end, what happens to a function whose claim is refused. Code runs only on
-   Linux on x86-64. */
+   Linux and macOS on x86-64. */
 #include "../differential/run.h"
 #include "backend/native/native.h"
 #include <inttypes.h>

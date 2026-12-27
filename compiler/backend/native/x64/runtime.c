@@ -1,7 +1,8 @@
 /* The runtime of a native program that does not allocate: the entry of the
    process and the routine that a trap calls. It is written once, as bytes, and
-   is the same in every such program but for the call of `main`. The kernel is
-   all it needs. A program that allocates has the runtime in memory.c instead,
+   is the same in every such program but for the call of `main`. The kernel of
+   Linux is all it needs, and for macOS darwin.c puts calls of the system in its
+   place. A program that allocates has the runtime in memory.c instead,
    one that uses the standard streams or is an application one of those in
    host.c, and one that uses arguments, files or sockets one of those in
    access.c.
@@ -94,8 +95,8 @@ static const Runtime64 plain_runtime = {.bytes = runtime,
                                         .size = sizeof runtime,
                                         .main = 0x07,
                                         .routine = {[ROUTINE_TRAP] = 0x23}};
-bool x64_runtime(Code *c, Needs needs, uint32_t main_id, uint32_t *entry,
-                 uint32_t routine[ROUTINES]) {
+bool x64_runtime(Code *c, Needs needs, System system, uint32_t main_id,
+                 uint32_t *entry, uint32_t routine[ROUTINES]) {
   const bool application = needs.mode == MODE_APPLICATION;
   const Runtime64 *r =
       needs.streams || application
@@ -108,6 +109,9 @@ bool x64_runtime(Code *c, Needs needs, uint32_t main_id, uint32_t *entry,
     x64_access_runtime(needs.files, needs.network, &composed, bytes);
     r = &composed;
   }
+  *entry = c->size;
+  if (system == OS_MACOS && !x64_darwin_entry(c))
+    return false;
   if (!code_reserve(c, r->size, 1))
     return false;
   memcpy(c->text + c->size, r->bytes, r->size);
@@ -117,9 +121,8 @@ bool x64_runtime(Code *c, Needs needs, uint32_t main_id, uint32_t *entry,
     c->text[c->size + r->stream] = 2;
   }
   c->links[c->nlinks++] = (Link){c->size + r->main, main_id};
-  *entry = c->size;
   for (unsigned k = 0; k < ROUTINES; k++)
     routine[k] = r->routine[k] ? c->size + r->routine[k] : 0;
   c->size += r->size;
-  return true;
+  return system != OS_MACOS || x64_darwin(c, *entry);
 }

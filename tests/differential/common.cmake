@@ -1,4 +1,24 @@
 cmake_minimum_required(VERSION 4.5)
+# With `direct` the driver links native code, for `target`, which is the system
+# that this runs on. Linux has a short form, and other records than macOS.
+if(NOT target)
+  set(target x86_64-linux)
+endif()
+set(direct_to --backend native --target ${target})
+set(made_program)
+if(target STREQUAL "x86_64-linux")
+  set(direct_to --native)
+else()
+  set(made_program "\"output\":\"program\",")
+endif()
+# The version of a record of native code: 8 for macOS, which has one for every
+# build, and otherwise what it is for Linux.
+function(record_of kind linux out)
+  if(kind STREQUAL "native" AND NOT target STREQUAL "x86_64-linux")
+    set(linux 8)
+  endif()
+  set(${out} ${linux} PARENT_SCOPE)
+endfunction()
 function(expect status pattern)
   execute_process(COMMAND "${cli}" ${ARGN} TIMEOUT 35 RESULT_VARIABLE rc
     OUTPUT_VARIABLE output ERROR_VARIABLE err)

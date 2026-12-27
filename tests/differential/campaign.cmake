@@ -84,7 +84,7 @@ if(hosted GREATER 0)
       set(status 1)
     endif()
     expect(0 "^$" build "${work}/case${k}.ery" --backend native
-      --target x86_64-linux --out "${work}/program${k}")
+      --target ${target} --out "${work}/program${k}")
     run_native("${work}/program${k}" ${status} "${result}")
   endforeach()
   message(STATUS "complete native builds ${hosted}")

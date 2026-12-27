@@ -1,6 +1,6 @@
 # Libraries for C
 
-A program without a need for its host can be built as an object or a static library that C calls, and whatever can call C on Linux x86_64.
+A program without a need for its host can be built as an object or a static library that C calls, and whatever can call C on Linux x86_64 or macOS x86_64.
 
 ```erydan
 pub fn count(bytes: u8[], byte: u8) -> u64 {
@@ -28,11 +28,11 @@ if (trap.code)
   return complain(trap); /* n is as it was */
 ```
 
-[examples/library](../../examples/library/) has a library with a client in C and C++, one in Rust and one in Zig. No linker, C compiler or assembler takes part in the build. `--backend c` refuses both options with E012.
+[examples/library](../../examples/library/) has a library with a client in C and C++, one in Rust and one in Zig. `--native` is for Linux. For macOS write `--backend native --target x86_64-macos` in its place, on any host with files. No linker, C compiler or assembler takes part in the build. `--backend c` refuses both options with E012.
 
 ## What is exported
 
-Every function of the root module that is `pub` and not generic, but for `main`, as `ery_` and its name. Functions of other modules stay inside. There is no other global symbol than these, and none that the object needs from outside. `main` is there because a program has one. It is not part of the interface.
+Every function of the root module that is `pub` and not generic, but for `main`, as `ery_` and its name. Functions of other modules stay inside. There is no other global symbol than these, and none that the object needs from outside but, on macOS, `mmap` and `munmap`. `main` is there because a program has one. It is not part of the interface.
 
 | Erydan | C |
 | --- | --- |
@@ -68,7 +68,7 @@ typedef struct { uint32_t code, start, end, module; } EryTrap;
 ## What a call does not do
 
 * **It keeps nothing.** All state of a call lies in its stack frame. There are no global variables, no thread-local ones and nothing to initialize or shut down. Any number of threads may be in the library at once.
-* **It touches nothing of the process.** No signal handler or mask, no descriptor, no `errno`, no environment. It does not call `malloc` or anything else of the C library.
+* **It touches nothing of the process.** No signal handler or mask, no descriptor, no `errno`, no environment. It does not call `malloc` or anything else of the C library. On macOS the way to the system is its library, so there it calls `mmap` and `munmap`, and `errno` changes if one of them is refused.
 * **It gives back what it takes.** A function that makes a buffer maps memory at its first one and unmaps all of it before the call ends, after a trap too. A function that makes none asks the system for nothing, so one for a hot path should take its buffers from its caller. If the system does not let go of a mapping, the mapping stays and the call ends as usual.
 * **It hands out no address.** Neither an owned buffer nor one of the library's own can be a result.
 

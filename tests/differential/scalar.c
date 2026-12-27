@@ -5,8 +5,9 @@
 
    The expected value or trap comes from a tree evaluator whose arithmetic is
    wide.h, which shares no method with the compiler. Each program runs in the
-   interpreter and, on Linux on x86-64, as native code inside this process. Its
-   C goes into a unit with that of many others, which checks itself.
+   interpreter and, on Linux and macOS on x86-64, as native code inside this
+   process. Its C goes into a unit with that of many others, which checks
+   itself.
 
    scalar FIRST COUNT DIR UNITS HOSTED
      check programs FIRST .. FIRST+COUNT, write their C to UNITS files in DIR

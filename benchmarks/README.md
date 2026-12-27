@@ -43,7 +43,7 @@ time erydan build DIR/main.ery --backend native --target x86_64-linux --out PROG
 
 ## Speed of native code
 
-`bench_native EMITTER SOURCE_DIR WORK_DIR ROUNDS CC [CC]` (Linux x86_64) runs all kernels with smaller counts as functions in one process: the native code, the emitted C and the handwritten C, the last two from each compiler at `-O0` and `-O2` as shared objects. All sides have the same checks in the same order, take the same arguments through a pointer and must return the same value. They take turns to go first, after one round to warm up. The routines of the runtime are the ones a program carries, but their two system calls go through functions of the test. First it prints what a pair of allocation and release costs, for five sizes in a region and owned, with the loop alone for comparison. EMITTER is `generated_tool`.
+`bench_native EMITTER SOURCE_DIR WORK_DIR ROUNDS CC [CC]` (Linux and macOS on x86_64) runs all kernels with smaller counts as functions in one process: the native code, the emitted C and the handwritten C, the last two from each compiler at `-O0` and `-O2` as shared objects. All sides have the same checks in the same order, take the same arguments through a pointer and must return the same value. They take turns to go first, after one round to warm up. The routines of the runtime are the ones a program carries, but their two system calls go through functions of the test. First it prints what a pair of allocation and release costs, for five sizes in a region and owned, with the loop alone for comparison. EMITTER is `generated_tool`.
 
 ```sh
 taskset -c 2 bench_native BUILD/generated_tool benchmarks WORK_DIR 11 /usr/bin/cc

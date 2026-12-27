@@ -28,6 +28,9 @@ set(suites
   witness:pr:6:all
   bulk:fast:3:all
   image:fast:1:all
+  macho:fast:1:all
+  darwin:fast:1:all
+  macho_programs:fast:3:macos
   spared:fast:1:all
   forged:fast:1:all
   forged_memory:fast:1:all
@@ -97,6 +100,10 @@ set(need_native FALSE)
 set(need_linux FALSE)
 set(need_direct FALSE)
 set(need_x64 FALSE)
+set(need_macos FALSE)
+if(macos) # the linker and the SDK are there, which only the host can say
+  set(need_macos TRUE)
+endif()
 if(UNIX)
   set(need_posix TRUE)
   if(NOT CMAKE_CROSSCOMPILING)

@@ -3,13 +3,15 @@
    signatures through the convention of C: with noise in all that C leaves
    undefined, every register that belongs to the caller watched, and results,
    elements and traps held against values that are computed here. Calls are for
-   Linux on x86-64, and elsewhere there is nothing to run. */
-#if defined(__linux__) && defined(__x86_64__)
+   Linux and macOS on x86-64, and elsewhere there is nothing to run. */
 #define _GNU_SOURCE
-#define CALLS 1
+#include "../native_host.h"
+#define CALLS RUNS_NATIVE
+#if CALLS
 #include <sys/mman.h>
-#else
-#define CALLS 0
+#endif
+#ifdef __APPLE__
+#include <dlfcn.h>
 #endif
 #include "backend/native/native.h"
 #include <inttypes.h>
@@ -149,12 +151,13 @@ static void misplaced(void) {
     memset(c.text, 0xcc, c.size = 16);
     c.text[0] = 0xc3;
     uint32_t start = 0, end = 1;
-    Text t = {.start = &start, .end = &end, .nf = 1, .p = &p->ir};
+    Text t = {
+        .start = &start, .end = &end, .nf = 1, .system = OS_LINUX, .p = &p->ir};
     if (wrong) {
-      REQUIRE(x64_library_runtime(&c, &t.entry, t.routine));
+      REQUIRE(x64_library_runtime(&c, OS_LINUX, &t.entry, t.routine));
       c.links[c.nlinks++] = (Link){t.entry, 0};
     } else
-      REQUIRE(x64_runtime(&c, (Needs){0}, 0, &t.entry, t.routine));
+      REQUIRE(x64_runtime(&c, (Needs){0}, OS_LINUX, 0, &t.entry, t.routine));
     t.text = c.text;
     t.size = c.size;
     t.links = c.links;
@@ -198,8 +201,8 @@ static void header(void) {
 static void runtimes(void) {
   Code a = {0}, b = {0};
   uint32_t entry, from[ROUTINES], to[ROUTINES];
-  REQUIRE(x64_runtime(&a, (Needs){.memory = true}, 0, &entry, from) &&
-          x64_library_runtime(&b, &entry, to));
+  REQUIRE(x64_runtime(&a, (Needs){.memory = true}, OS_LINUX, 0, &entry, from) &&
+          x64_library_runtime(&b, OS_LINUX, &entry, to));
   enum { MAP = 0x114, UNMAP = 0x133, TEST = 7, CLEANUP_ENDS = 0x394 };
   const uint32_t shift = from[ROUTINE_NEW] - to[ROUTINE_NEW];
   unsigned different = 0;
@@ -249,6 +252,7 @@ static void read_library(Read *r, const Program *p, const Object *o) {
                 .start = r->start,
                 .end = r->end,
                 .nf = nf,
+                .system = OS_LINUX,
                 .main_id = p->ir.main_id,
                 .mode = MODE_RESULT,
                 .p = &p->ir,
@@ -443,26 +447,32 @@ typedef struct {
   uint64_t said[2], after[6], moved;
 } Outcome;
 void outside(const void *f, const uint64_t words[17], const uint64_t kept[6],
-             Outcome *);
-__asm__(".text\n.globl outside\n.type outside,@function\noutside:\n"
-        "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush %r15\n"
-        "push %rcx\n" /* the outcome */
-        "mov %rdi,%rax\nmov %rsi,%r10\n"
-        "mov (%rdx),%rbx\nmov 8(%rdx),%rbp\nmov 16(%rdx),%r12\n"
-        "mov 24(%rdx),%r13\nmov 32(%rdx),%r14\nmov 40(%rdx),%r15\n"
-        "push %rsp\n" /* where the stack has to be */
-        "mov $16,%ecx\n1: push (%r10,%rcx,8)\ndec %ecx\ncmp $6,%ecx\njge 1b\n"
-        "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
-        "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
-        "call *%rax\n"
-        "add $88,%rsp\nlea 8(%rsp),%rcx\nmov (%rsp),%r8\nsub %r8,%rcx\n"
-        "add $8,%rsp\npop %r9\n"
-        "mov %rax,(%r9)\nmov %rdx,8(%r9)\nmov %rbx,16(%r9)\nmov %rbp,24(%r9)\n"
-        "mov %r12,32(%r9)\nmov %r13,40(%r9)\nmov %r14,48(%r9)\n"
-        "mov %r15,56(%r9)\nmov %rcx,64(%r9)\n"
-        "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop %rbx\nret\n"
-        ".size outside,.-outside\n.section .note.GNU-stack,\"\",@progbits\n"
-        ".text\n");
+             Outcome *) ASM_NAME(outside);
+__asm__(ASM_FUNCTION(
+    outside) "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush "
+             "%r15\n"
+             "push %rcx\n" /* the outcome */
+             "mov %rdi,%rax\nmov %rsi,%r10\n"
+             "mov (%rdx),%rbx\nmov 8(%rdx),%rbp\nmov 16(%rdx),%r12\n"
+             "mov 24(%rdx),%r13\nmov 32(%rdx),%r14\nmov 40(%rdx),%r15\n"
+             "push %rsp\n" /* where the stack has to be */
+             "mov $16,%ecx\n1: push (%r10,%rcx,8)\ndec %ecx\ncmp $6,%ecx\njge "
+             "1b\n"
+             "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
+             "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
+             "call *%rax\n"
+             "add $88,%rsp\nlea 8(%rsp),%rcx\nmov (%rsp),%r8\nsub %r8,%rcx\n"
+             "add $8,%rsp\npop %r9\n"
+             "mov %rax,(%r9)\nmov %rdx,8(%r9)\nmov %rbx,16(%r9)\nmov "
+             "%rbp,24(%r9)\n"
+             "mov %r12,32(%r9)\nmov %r13,40(%r9)\nmov %r14,48(%r9)\n"
+             "mov %r15,56(%r9)\nmov %rcx,64(%r9)\n"
+             "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop "
+             "%rbx\nret\n" ASM_END(outside)
+#ifndef __APPLE__
+                 ".section .note.GNU-stack,\"\",@progbits\n.text\n"
+#endif
+);
 typedef struct {
   const char *name;
   unsigned bits;
@@ -635,11 +645,62 @@ static void call(const Form *s, unsigned id, const unsigned char *entry) {
   }
   REQUIRE(!memcmp(result, kept_result, sizeof result));
 }
-static void calls(unsigned programs) {
+enum { CODE_ROOM = 1 << 20 };
+#ifdef __APPLE__
+/* Puts the text of an object for this system into place, with a jump behind it
+   for each function of the system that it calls, and says where each exported
+   function is. This believes the object, which other tests check. */
+static void placed(const Program *p, unsigned char *code, uint32_t *entry) {
+  enum { TEXT = 320, SECTION = 104, SYMTAB = 208, THROUGH = 14 };
+  const Source source = root();
+  Object o;
+  Error e;
+  REQUIRE(emit_library(p, find_target("x86_64-macos"), &source, &o, &e));
+  const uint32_t size = (uint32_t)get(o.bytes + SECTION + 40, 8),
+                 links = (uint32_t)get(o.bytes + SECTION + 56, 4),
+                 nlinks = (uint32_t)get(o.bytes + SECTION + 60, 4),
+                 symbols = (uint32_t)get(o.bytes + SYMTAB + 8, 4),
+                 strings = (uint32_t)get(o.bytes + SYMTAB + 16, 4);
+  uint32_t jump = (size + 15) / 16 * 16;
+  REQUIRE(nlinks && jump + nlinks * THROUGH <= CODE_ROOM);
+  memcpy(code, o.bytes + TEXT, size);
+  for (uint32_t k = 0; k < nlinks; k++, jump += THROUGH) {
+    const unsigned char *link = o.bytes + links + 8 * k;
+    const uint32_t at = (uint32_t)get(link, 4),
+                   symbol = (uint32_t)get(link + 4, 3), d = jump - at - 4;
+    const char *name = (const char *)o.bytes + strings +
+                       get(o.bytes + symbols + 16 * symbol, 4);
+    const void *to = dlsym(RTLD_DEFAULT, name + 1);
+    REQUIRE(to && *name == '_');
+    memcpy(code + at, &d, sizeof d);
+    memcpy(code + jump, "\xff\x25\0\0\0\0", 6); /* jmp *(%rip) */
+    memcpy(code + jump + 6, &to, sizeof to);
+  }
+  for (unsigned k = 0; k < FUNCTIONS; k++)
+    entry[k] = (uint32_t)get(o.bytes + symbols + 16 * k + 8, 8);
+  free_object(&o);
+}
+#else
+static void placed(const Program *p, const Object *o, unsigned char *code,
+                   uint32_t *entry) {
   static Read r;
+  read_library(&r, p, o);
+  REQUIRE(r.t.nexported == FUNCTIONS && r.t.size <= CODE_ROOM);
+  memcpy(code, r.t.text, r.t.size);
+  for (uint32_t k = 0; k < r.t.nlinks; k++) {
+    const Link *l = &r.link[k];
+    const uint32_t to = l->target < r.t.nf ? r.start[l->target]
+                                           : r.t.routine[LINK_TRAP - l->target],
+                   d = to - l->at - 4;
+    memcpy(code + l->at, &d, sizeof d);
+  }
+  for (unsigned k = 0; k < FUNCTIONS; k++)
+    entry[k] = r.start[r.t.nf + k];
+}
+#endif
+static void calls(unsigned programs) {
   static Form shape[FUNCTIONS];
-  enum { ROOM = 1 << 20 };
-  unsigned char *code = mmap(NULL, ROOM, PROT_READ | PROT_WRITE,
+  unsigned char *code = mmap(NULL, CODE_ROOM, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   REQUIRE(code != MAP_FAILED);
   for (unsigned round = 0; round < programs; round++) {
@@ -649,26 +710,21 @@ static void calls(unsigned programs) {
     say("fn main()->u64{1}");
     Object o;
     Program *p = made(&o);
-    read_library(&r, p, &o);
-    REQUIRE(r.t.nexported == FUNCTIONS && r.t.size <= ROOM);
-    REQUIRE(!mprotect(code, ROOM, PROT_READ | PROT_WRITE));
-    memcpy(code, r.t.text, r.t.size);
-    for (uint32_t k = 0; k < r.t.nlinks; k++) {
-      const Link *l = &r.link[k];
-      const uint32_t to = l->target < r.t.nf
-                              ? r.start[l->target]
-                              : r.t.routine[LINK_TRAP - l->target],
-                     d = to - l->at - 4;
-      memcpy(code + l->at, &d, sizeof d);
-    }
-    REQUIRE(!mprotect(code, ROOM, PROT_READ | PROT_EXEC));
+    uint32_t entry[FUNCTIONS];
+    REQUIRE(!mprotect(code, CODE_ROOM, PROT_READ | PROT_WRITE));
+#ifdef __APPLE__
+    placed(p, code, entry);
+#else
+    placed(p, &o, code, entry);
+#endif
+    REQUIRE(!mprotect(code, CODE_ROOM, PROT_READ | PROT_EXEC));
     for (unsigned k = 0; k < FUNCTIONS; k++)
       for (unsigned turn = 0; turn < 40; turn++)
-        call(&shape[k], k, code + r.start[r.t.nf + k]);
+        call(&shape[k], k, code + entry[k]);
     free_object(&o);
     release(p);
   }
-  REQUIRE(!munmap(code, ROOM));
+  REQUIRE(!munmap(code, CODE_ROOM));
   printf("library: %lu calls returned, %lu trapped, %lu were refused\n",
          returned, stopped, turned_away);
   REQUIRE(returned > 1000 && stopped > 100 && turned_away > 100);

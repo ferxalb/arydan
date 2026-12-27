@@ -22,11 +22,11 @@ A target of `--backend native` names architecture, convention, system, object fo
 | --- | --- | --- |
 | `x86_64-linux` | [a private convention](native.md#conventions), ELF64, baseline features, `write`, `exit_group`, for buffers `mmap` and `munmap` , for streams `read` and `rt_sigaction` for files `openat`, `fstat` and `close` and for sockets [their own](native.md#runtime). Objects and libraries for C follow [System V AMD64](native.md#libraries) | supported for [all of EryIR 12](native.md#coverage). Built and executed on Linux x86_64 of its own architecture, without emulation |
 | `aarch64-linux` | AAPCS64, ELF64 | named, refused with E503 |
-| `x86_64-macos` | System V AMD64, Mach-O | named, refused with E503 |
+| `x86_64-macos` | the same private convention, Mach-O, baseline features, [documented functions of libSystem](native.md#macos) and no system call of its own. Objects and libraries for C follow System V AMD64 | supported for all of EryIR 12, from macOS 13. Built and executed on macOS 26 x86_64. No CI job |
 | `aarch64-macos` | AAPCS64 of Darwin, Mach-O | named, refused with E503 |
 | any other name | | unknown, refused with E503 |
 
-The object for a target is the same on every host, and the library emits it on all of them. Linking needs a host that is the target, so a driver built for another host refuses `x86_64-linux` too, with E503, unless [no linker](native.md#without-a-linker) is asked for. That file and a library are the same from every host with files. No emulator is part of any evidence for this backend.
+The object for a target is the same on every host, and the library emits it on all of them. Linking needs a host that is the target, so a driver refuses any other with E503. For `x86_64-linux` there is also a file [without a linker](native.md#without-a-linker), for `x86_64-macos` there is none. On macOS the linker and the SDK are those that `xcrun` names when Erydan is configured, and without them the driver refuses to link. That file and a library are the same from every host with files. No emulator is part of any evidence for this backend.
 
 ## Requirements of others
 

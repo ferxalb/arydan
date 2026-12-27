@@ -310,19 +310,20 @@ static void divisions(void) {
 #if RUNS_NATIVE
 /* A callee that notes its arguments and the alignment of the stack, and leaves
    every register that it may change changed. */
+extern uint64_t noted[9] ASM_NAME(noted);
 uint64_t noted[9];
-void note(void);
-__asm__(".text\n.globl note\n.type note,@function\nnote:\n"
-        "lea noted(%rip),%rax\n"
-        "mov %rdi,(%rax)\nmov %rsi,8(%rax)\nmov %rdx,16(%rax)\n"
-        "mov %rcx,24(%rax)\nmov %r8,32(%rax)\nmov %r9,40(%rax)\n"
-        "mov 8(%rsp),%rcx\nmov %rcx,48(%rax)\n"
-        "mov 16(%rsp),%rcx\nmov %rcx,56(%rax)\n"
-        "mov %rsp,64(%rax)\n"
-        "mov $0x5a5a5a5a5a5a5a5a,%rcx\nmov %rcx,%rdx\nmov %rcx,%rsi\n"
-        "mov %rcx,%rdi\nmov %rcx,%r8\nmov %rcx,%r9\nmov %rcx,%r10\n"
-        "mov %rcx,%r11\nmov %rcx,8(%rsp)\nmov %rcx,16(%rsp)\n"
-        "mov $77,%eax\nret\n.size note,.-note\n");
+void note(void) ASM_NAME(note);
+__asm__(ASM_FUNCTION(
+    note) "lea noted(%rip),%rax\n"
+          "mov %rdi,(%rax)\nmov %rsi,8(%rax)\nmov %rdx,16(%rax)\n"
+          "mov %rcx,24(%rax)\nmov %r8,32(%rax)\nmov %r9,40(%rax)\n"
+          "mov 8(%rsp),%rcx\nmov %rcx,48(%rax)\n"
+          "mov 16(%rsp),%rcx\nmov %rcx,56(%rax)\n"
+          "mov %rsp,64(%rax)\n"
+          "mov $0x5a5a5a5a5a5a5a5a,%rcx\nmov %rcx,%rdx\nmov %rcx,%rsi\n"
+          "mov %rcx,%rdi\nmov %rcx,%r8\nmov %rcx,%r9\nmov %rcx,%r10\n"
+          "mov %rcx,%r11\nmov %rcx,8(%rsp)\nmov %rcx,16(%rsp)\n"
+          "mov $77,%eax\nret\n" ASM_END(note));
 #endif
 /* `live` values that live across a call with eight arguments, for frames from
    nothing to all the values a function may have. */
@@ -607,31 +608,49 @@ static void targets(void) {
   Error e;
   REQUIRE(!find_target("") && !find_target("x86_64") &&
           !find_target("x86_64-linux "));
-  static const char *const known[] = {"aarch64-linux", "x86_64-macos",
-                                      "aarch64-macos"};
-  for (unsigned k = 0; k < 3; k++) {
+  static const char *const known[] = {"aarch64-linux", "aarch64-macos"};
+  for (unsigned k = 0; k < 2; k++) {
     const Target *t = find_target(known[k]);
     REQUIRE(t && !t->supported && !emit_native(p, t, &o, &e));
     REQUIRE(e.code == 503 && !o.bytes);
   }
   REQUIRE(!emit_native(p, NULL, &o, &e) && e.code == 503);
   /* Each part of a target counts, not its name. */
-  for (unsigned k = 0; k < 6; k++) {
-    Target t = *find_target("x86_64-linux");
-    if (k == 0)
+  static const char *const both[] = {"x86_64-linux", "x86_64-macos"};
+  for (unsigned k = 0; k < 16; k++) {
+    const Target *other = find_target(both[!(k & 1)]);
+    Target t = *find_target(both[k & 1]);
+    switch (k / 2) {
+    case 0:
       t.isa = ISA_AARCH64;
-    else if (k == 1)
-      t.abi = ABI_AAPCS64;
-    else if (k == 2)
-      t.system = OS_MACOS;
-    else if (k == 3)
-      t.object = OBJECT_MACHO64;
-    else if (k == 4)
+      break;
+    case 1:
+      t.abi = k & 1 ? ABI_AAPCS64_DARWIN : ABI_AAPCS64;
+      break;
+    case 2:
+      t.system = other->system;
+      break;
+    case 3:
+      t.object = other->object;
+      break;
+    case 4:
+      t.runtime = other->runtime;
+      break;
+    case 5:
       t.features |= 2;
-    else
+      break;
+    case 6:
       t.runtime = RUNTIME_NONE;
+      break;
+    default:
+      t.supported = false;
+    }
     REQUIRE(!emit_native(p, &t, &o, &e) && e.code == 503 && !o.bytes);
   }
+  /* A program for macOS has to be linked, and none is made without that. */
+  Object image;
+  REQUIRE(!emit_program(p, find_target(both[1]), MODE_RESULT, &o, &image, &e));
+  REQUIRE(e.code == 503 && !o.bytes && !image.bytes);
   release(p);
 }
 /* The text stops growing at its limit, without asking for more memory. */

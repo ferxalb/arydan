@@ -79,6 +79,23 @@ if(NOT direct)
   file(REMOVE_RECURSE "${work}")
   return()
 endif()
+# What is called is made for this host.
+if(target STREQUAL "x86_64-macos")
+  file(REMOVE "${work}/parts.a" "${work}/parts.o" "${work}/again.h" "${work}/more.h")
+  file(RENAME "${header}" "${work}/linux.h")
+  expect(0 "${record}archive\",\"target\":\"x86_64-macos\",\"version\":8}\n$"
+    build "${source}" ${direct_to} --library ${to} --json)
+  expect(0 "${record}object\",\"target\":\"x86_64-macos\",\"version\":8}\n$"
+    build "${source}" ${direct_to} --object --out "${work}/parts.o" --header "${work}/again.h" --json)
+  string(REGEX MATCH "sha256\":\"([0-9a-f]+)\"" said "${last}")
+  set(said "${CMAKE_MATCH_1}")
+  file(SHA256 "${work}/parts.o" is)
+  file(SHA256 "${header}" one)
+  file(SHA256 "${work}/linux.h" two)
+  if(NOT is STREQUAL said OR NOT one STREQUAL two)
+    message(FATAL_ERROR "another object or header than was said")
+  endif()
+endif()
 set(flags -std=c17 -Wall -Wextra -Wpedantic -Werror "-I${work}")
 foreach(made parts.a parts.o)
   does("^$" "${cc}" ${flags} "${clients}/client.c" "${work}/${made}" -o "${work}/client")
@@ -88,8 +105,13 @@ does("^$" "${cc}" ${flags} "${root}/tests/differential/library.c" "${library}"
   -pthread -o "${work}/embedding")
 does("^ok\n$" "${work}/embedding")
 # The object is independent of its place, so a shared library can hold it.
-does("^$" "${cc}" -shared -Wl,-z,text -Wl,--whole-archive "${library}"
-  -Wl,--no-whole-archive -o "${work}/libparts.so")
+if(target STREQUAL "x86_64-macos")
+  does("^$" "${cc}" -dynamiclib -Wl,-force_load,${library}
+    "-Wl,-install_name,@rpath/libparts.so" -o "${work}/libparts.so")
+else()
+  does("^$" "${cc}" -shared -Wl,-z,text -Wl,--whole-archive "${library}"
+    -Wl,--no-whole-archive -o "${work}/libparts.so")
+endif()
 does("^$" "${cc}" ${flags} "${clients}/client.c" "${work}/libparts.so"
   "-Wl,-rpath,${work}" -o "${work}/shared")
 does("^ok\n$" "${work}/shared")

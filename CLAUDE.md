@@ -30,7 +30,7 @@ build/erydan build examples/calculate.ery --backend c --out program
 * There is no filter within a suite. To isolate one program, write it to an `.ery` file and use the driver.
 * Warnings are errors, `-Wconversion` and `-Wshadow` included. There is no separate lint step. Format C with clang-format, LLVM style.
 * Source files are listed by hand in CMakeLists.txt. A new suite also gets a line in tests/profiles.cmake.
-* `--backend native` works only in a build on Linux x86_64. Elsewhere, macOS included, the driver refuses it and the native backend is tested as a library without running its code.
+* `--backend native` links only for the host: `--target x86_64-linux` on Linux x86_64, `--target x86_64-macos` on macOS x86_64. `--native` always means Linux. Any host makes objects and libraries for both, and `--no-linker` files for Linux.
 * tests/defects.cmake, larger campaigns and comparison of two builds are run by hand. See DEVELOPMENT.md.
 
 ## How the pieces fit

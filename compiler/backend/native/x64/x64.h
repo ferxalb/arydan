@@ -137,4 +137,8 @@ extern const Runtime64 x64_network_part;
 enum { ACCESS_RUNTIME = 1603 + NETWORK_PART };
 void x64_access_runtime(bool with_files, bool with_network, Runtime64 *r,
                         unsigned char to[ACCESS_RUNTIME]);
+/* darwin.c. What macOS has before a runtime, and what it does to the one that
+   begins at `from` and ends with the text. */
+bool x64_darwin_entry(Code *);
+bool x64_darwin(Code *, uint32_t from);
 #endif

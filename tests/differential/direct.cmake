@@ -1,6 +1,7 @@
 # The native backend through the shipped driver: every example against the
 # interpreter, traps, what is refused, the build record and the same bytes from
-# every build. Inputs: cli, root and direct (the driver links native code).
+# every build. Inputs: cli, root, direct (the driver links native code) and
+# target (for which system, Linux unless stated).
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/direct-cases")
@@ -8,6 +9,7 @@ file(REMOVE_RECURSE "${work}")
 file(MAKE_DIRECTORY "${work}")
 set(exe "${work}/a program")
 set(to --backend native --target x86_64-linux --out "${exe}")
+set(mac --backend native --target x86_64-macos --out "${exe}")
 # No file may be left by a build that is refused, on any host.
 function(refused status pattern)
   expect(${status} "${pattern}" ${ARGN})
@@ -26,10 +28,11 @@ function(refused_over path)
 endfunction()
 set(answer "${root}/examples/answer.ery")
 refused(1 "E503.*unknown" build "${answer}" --backend native --target sparc --out "${exe}")
-foreach(target aarch64-linux aarch64-macos x86_64-macos)
+foreach(other aarch64-linux aarch64-macos)
   refused(1 "E503.*not supported" build "${answer}" --backend native
-    --target ${target} --out "${exe}")
+    --target ${other} --out "${exe}")
 endforeach()
+refused(1 "E503.*needs a linker" build "${answer}" ${mac} --no-linker)
 # The target is always stated, and options of the other backend are not taken.
 refused(2 E012 build "${answer}" --backend native --out "${exe}")
 refused(2 E012 build "${answer}" ${to} --opt 2)
@@ -49,9 +52,18 @@ if(NOT last STREQUAL record)
 endif()
 refused_over("${exe}" build "${answer}" ${to} --no-linker)
 file(REMOVE "${exe}")
-if(NOT direct)
+# Code for another system than this is made and checked, and not linked.
+if(NOT direct OR NOT target STREQUAL "x86_64-linux")
   refused(1 "E503.*no linker" build "${answer}" ${to})
+endif()
+if(NOT direct OR NOT target STREQUAL "x86_64-macos")
+  refused(1 "E503.*no linker" build "${answer}" ${mac})
+endif()
+if(NOT direct)
   return()
+endif()
+if(target STREQUAL "x86_64-macos")
+  set(to ${mac})
 endif()
 
 # result as in compare: a decimal value or a trap.
@@ -64,9 +76,11 @@ function(built source result)
   expect(0 "^$" build "${source}" ${to})
   run_native("${exe}" ${status} "${result}")
   # And the same without a linker.
-  file(REMOVE "${exe}")
-  expect(0 "^$" build "${source}" ${to} --no-linker)
-  run_native("${exe}" ${status} "${result}")
+  if(target STREQUAL "x86_64-linux")
+    file(REMOVE "${exe}")
+    expect(0 "^$" build "${source}" ${to} --no-linker)
+    run_native("${exe}" ${status} "${result}")
+  endif()
 endfunction()
 # Every program of the repository, with scalars, storage and owners, gives what
 # the interpreter does.
@@ -108,7 +122,8 @@ file(WRITE "${work}/sample.ery" "fn main()->u64{18446744073709551615+0}")
 built("${work}/sample.ery" 18446744073709551615)
 
 # The system itself refuses memory here: for the first buffer, and for one that is
-# larger than what is left.
+# larger than what is left. macOS has no such limit for a process.
+if(target STREQUAL "x86_64-linux")
 file(WRITE "${work}/first.ery" "fn main()->u64{let a=own(1) len(a)}")
 file(WRITE "${work}/large.ery" "fn main()->u64{let a=own(1) let b=own(1000000) len(b)+len(a)}")
 foreach(case "first 3000 E406 21 24" "large 8000 E406 34 37" "large 60000 1000001")
@@ -124,12 +139,15 @@ foreach(case "first 3000 E406 21 24" "large 8000 E406 34 37" "large 60000 100000
     message(FATAL_ERROR "memory limit ${limit}: ${got}, not ${result}")
   endif()
 endforeach()
+endif()
 
 # An output that cannot be written is a failure, a trap stays one, and a write
 # that the system cuts short goes on after what was written.
-execute_process(COMMAND sh -c "\"$1\" >/dev/full" sh "${exe}" RESULT_VARIABLE rc)
-if(NOT rc STREQUAL "2")
-  message(FATAL_ERROR "a full output: ${rc}")
+if(EXISTS /dev/full)
+  execute_process(COMMAND sh -c "\"$1\" >/dev/full" sh "${exe}" RESULT_VARIABLE rc)
+  if(NOT rc STREQUAL "2")
+    message(FATAL_ERROR "a full output: ${rc}")
+  endif()
 endif()
 execute_process(COMMAND sh -c "\"$1\" >&-" sh "${exe}" RESULT_VARIABLE rc)
 if(NOT rc STREQUAL "2")
@@ -155,6 +173,9 @@ endif()
 file(REMOVE "${exe}")
 expect(0 "" build "${root}/examples/primes.ery" ${to} --json)
 set(record "{\"backend\":\"native\",\"kind\":\"build\",\"object\":{\"bytes\":1280,\"sha256\":\"f627a0f28e630f58f235038c4a431fe10dcdc51fbe6e08b564f310eaaa0cbd5b\"},\"ok\":true,\"target\":\"x86_64-linux\",\"version\":2}\n")
+if(target STREQUAL "x86_64-macos")
+  set(record "{\"backend\":\"native\",\"kind\":\"build\",\"object\":{\"bytes\":1046,\"sha256\":\"e04d04d5f4b2525358bf9a56ae5f1a266d6ec7516a39c5aca07f1ca470cdb28a\"},\"ok\":true,\"output\":\"program\",\"target\":\"x86_64-macos\",\"version\":8}\n")
+endif()
 if(NOT last STREQUAL record)
   message(FATAL_ERROR "record: ${last}")
 endif()
@@ -162,7 +183,7 @@ foreach(source examples/primes.ery examples/nested.ery examples/types/convert.er
   file(REMOVE "${exe}" "${work}/again")
   expect(0 "" build "${root}/${source}" ${to} --json)
   set(first "${last}")
-  expect(0 "" build "${root}/${source}" --backend native --target x86_64-linux
+  expect(0 "" build "${root}/${source}" --backend native --target ${target}
     --out "${work}/again" --json)
   file(SHA256 "${exe}" one)
   file(SHA256 "${work}/again" two)
@@ -173,12 +194,12 @@ endforeach()
 
 # An existing file is kept, whatever it is.
 file(WRITE "${work}/keep" "sentinel")
-expect(1 E501 build "${answer}" --backend native --target x86_64-linux --out "${work}/keep")
+expect(1 E501 build "${answer}" --backend native --target ${target} --out "${work}/keep")
 file(READ "${work}/keep" kept)
 if(NOT kept STREQUAL "sentinel")
   message(FATAL_ERROR "overwrote output")
 endif()
-expect(1 E501 build "${answer}" --backend native --target x86_64-linux
+expect(1 E501 build "${answer}" --backend native --target ${target}
   --out "${work}/no such directory/program")
 file(GLOB leftovers "${work}/.ery-*")
 if(leftovers)

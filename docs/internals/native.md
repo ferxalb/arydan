@@ -1,6 +1,6 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it, or `emit_program` makes [one without](#without-a-linker). No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md), [ADR 024](../adr/024-arguments-and-files.md), [ADR 025](../adr/025-sockets.md), [ADR 026](../adr/026-c-libraries.md), [ADR 027](../adr/027-bulk-bytes.md) and [ADR 028](../adr/028-direct-executable.md) record the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it, or `emit_program` makes [one without](#without-a-linker). No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md), [ADR 024](../adr/024-arguments-and-files.md), [ADR 025](../adr/025-sockets.md), [ADR 026](../adr/026-c-libraries.md), [ADR 027](../adr/027-bulk-bytes.md), [ADR 028](../adr/028-direct-executable.md) and [ADR 029](../adr/029-native-macos.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
 erydan build FILE --backend native --target x86_64-linux [--app] --out PROGRAM [--no-linker] [--json]
@@ -8,7 +8,7 @@ erydan build FILE --native [--app] --out PROGRAM [--no-linker] [--json]
 erydan build FILE --native (--library | --object) --out OUT --header HEADER [--json]
 ```
 
-`--native` stands for `--backend native --target x86_64-linux` and for nothing else, on every host. The C backend stays the default way to build. `--app` makes an [application](../language/streams.md#applications). The third form makes a [library](#libraries).
+`--native` stands for `--backend native --target x86_64-linux` and for nothing else, on every host. For macOS the target is `x86_64-macos` in the first form, without `--no-linker`, and in the third with `--backend native --target x86_64-macos`. What is said here of the file and the system is for Linux, and [below](#macos) for macOS. The rest is the same for both. The C backend stays the default way to build. `--app` makes an [application](../language/streams.md#applications). The third form makes a [library](#libraries).
 
 ## Coverage
 
@@ -297,6 +297,35 @@ The object is made and checked as always. The file then has to pass the check of
 
 The driver takes the option on every host with files, also where no linker for the target is there, and the bytes are the same. The [record](../../schemas/build.v7.json) has the digests of both.
 
+## macOS
+
+A program for `x86_64-macos` has the functions of the one for Linux, byte for byte, and is judged by the same witness. What differs is what is around them.
+
+**The runtime** is that of the table [above](#runtime), at the same distances. Each `syscall` with the number before it is a call of an adapter that follows the runtime, in native/x64/darwin.c. The entry has two instructions more, as the loader calls it with the count and the address of the arguments. An adapter
+
+* keeps the registers that the kernel of Linux keeps, gives its result or an error below 0 by its number in Linux, and 5 for one that has none;
+* calls one or a few documented functions of libSystem, with the stack at a multiple of 16, and uses at most 144 bytes of the stack besides what they do;
+* makes the differences between the systems good: the flags of a file, where `fstat` puts the mode, the flags of a socket after it was made, the bytes of an address, a deadline in milliseconds, which is rounded up, a connection that was refused, and `accept` without a free descriptor.
+
+| Program | Runtime with adapters, bytes | Functions of libSystem |
+| --- | --- | --- |
+| allocates nothing | 384 | `write`, `_exit`, `__error`, which has the address of `errno` |
+| with buffers | 1,148 | also `mmap`, `munmap` |
+| streams, without and with buffers | 647, 1,411 | also `read`, `sigaction` |
+| arguments | 1,554 | as with streams and buffers |
+| files | 2,089 | as arguments, and `openat`, `fstat`, `close` |
+| sockets or the clock | 3,643 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `close` |
+| both | 4,146 | all of these |
+| a library | 963 | `mmap`, `munmap` |
+
+**The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls, and no names for functions.
+
+**The executable** is made by the linker that the configure found, with its SDK. The driver gives it no path of the user and nothing from the environment.
+
+**The witness** has the bytes of each runtime with its adapters by a digest of their own, which also covers where each function of libSystem is called and which one it is. So no call can go to another function than the one that was reviewed. The object has one form, and any other bit is refused. In the executable these are required: the segments `__PAGEZERO`, `__TEXT`, `__DATA_CONST` and `__LINKEDIT` in this order without a gap, of which one can be run and it cannot be written; in the one that runs, the text of the object with its distances, one jump for each function and zeros elsewhere; a pointer for each jump, bound by name to `/usr/lib/libSystem.B.dylib` and to nothing else; the entry at `_main`; and no load command besides those listed in check/macho.c, so no second library, no search path, no initializer and no variables for the loader. Not compared, as nothing follows them to code, are symbols, the export table, the identity, the versions of the SDK, the tools and the library, and the indirect symbol numbers.
+
+**Not there:** a file without a linker, names for a debugger or profiler, and a signature, which this processor does not ask for.
+
 ## Libraries
 
 What C sees is stated for [users](../language/library.md). The functions are made and judged as those of a program that allocates, whether they do or not, so `r15` is the state's in all of them. The text then has an entry for each exported function and the runtime, version 9 with 877 bytes. `main` has code and no entry.
@@ -308,6 +337,8 @@ What C sees is stated for [users](../language/library.md). The functions are mad
 3. keeps the address of the result, which is the last argument;
 4. puts the arguments where the private convention has them, which are the same registers and then the stack, each narrow one extended from its own width and a `bool` from its lowest bit, with 8 bytes more where the stack would not be aligned;
 5. calls the function, puts `rsp` back at the state, stores the result with its own width and jumps to return.
+
+For macOS the global symbols have one more underscore, as every name of C has there, the object is [Mach-O](#macos), and its only undefined symbols are `_mmap` and `_munmap`. These set `errno` where the system refuses, which the calls of the kernel on Linux do not.
 
 **The runtime** has the routines for buffers of version 2 at other distances, with one change: a mapping that the system does not take back is left. return checks that no buffer or region is left, unmaps everything and gives 0 in `rax` and `rdx`. trap unmaps everything from wherever it is called, drops all frames below the entry and gives the code and start in `rax` and the end and module in `rdx`, as C returns a struct of four 32-bit integers. Both restore the registers of the caller. There is no `syscall` but for `mmap` and `munmap`.
 
@@ -340,6 +371,7 @@ A fixed array is written after the prologue, inside the frame and so at most 4,0
 | frame of one function | the values and arrays that EryIR allows and the words for calls, at most 418,048 bytes, of which 418,040 are the most that are aligned, then E505 |
 | terms of one block | 48 for each instruction, 3 for each value that a call hands over, 12 for each run of discriminants, and those of its values, then E505 |
 | linked file | the object and 1 MiB |
+| linked file for macOS | the object and 1 MiB |
 | file without a linker | 4,096 bytes and the text, rounded up to 4,096 |
 | linker | the 30 second deadline of the driver |
 | mapped by a running program | the arena of 4,259,840 bytes, of which a page is used once it is touched, and each larger buffer rounded up to pages |

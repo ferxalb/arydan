@@ -291,7 +291,9 @@ typedef enum { OBJECT_ELF64 = 1, OBJECT_MACHO64 } ObjectFormat;
 enum { FEATURE_X86_64_BASELINE = 1 };
 typedef enum {
   RUNTIME_NONE,
-  RUNTIME_LINUX_PROCESS /* a static process that uses the kernel alone */
+  RUNTIME_LINUX_PROCESS, /* a static process that uses the kernel alone */
+  RUNTIME_MACOS_PROCESS  /* a process that uses libSystem, which is loaded as it
+                            starts, and nothing else */
 } Runtime;
 typedef struct {
   const char *name;

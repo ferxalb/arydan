@@ -167,6 +167,25 @@ static const char *permissions(const Build *b) {
          : b->files         ? "\"permissions\":[\"files\"],"
                             : "";
 }
+#ifdef HOST_CC
+/* Version 8 is for every build for macOS, and says what was made. */
+static void record_macos(const Build *b, const Object *o, const char *made,
+                         const Target *t) {
+  char digest[65];
+  sha256_hex(o->bytes, o->size, digest);
+  printf("{\"backend\":\"native\",");
+  if (b->header) {
+    const char *name;
+    printf("\"exports\":[");
+    for (size_t k = 0; (name = global_symbol(o, k)); k++)
+      printf("%s\"%s\"", k ? "," : "", name);
+    printf("],");
+  }
+  printf("\"kind\":\"build\",%s\"object\":{\"bytes\":%zu,\"sha256\":\"%s\"},"
+         "\"ok\":true,\"output\":\"%s\",%s\"target\":\"%s\",\"version\":8}\n",
+         application(b), o->size, digest, made, permissions(b), t->name);
+}
+#endif
 static unsigned record_version(const Build *b, unsigned otherwise) {
   return b->net                        ? 5
          : b->files                    ? 4
@@ -215,8 +234,16 @@ static int build_direct(const Program *p, const Build *b,
   if (!t || !emit_native_mode(p, t, b->mode, &o, &e))
     return report(e, sources);
 #ifdef HOST_LD
+  if (strcmp(t->name, HOST_TARGET)) {
+    free_object(&o);
+    e = (Error){
+        503, {0, 0}, "no linker for this native target on this host", 0};
+    return report(e, sources);
+  }
   Linked linked = link_native(&o, b->out);
-  if (linked == LINK_DONE && b->record) {
+  if (linked == LINK_DONE && b->record && t->system == OS_MACOS)
+    record_macos(b, &o, "program", t);
+  else if (linked == LINK_DONE && b->record) {
     char digest[65];
     sha256_hex(o.bytes, o.size, digest);
     printf("{\"backend\":\"native\",\"kind\":\"build\",%s\"object\":{"
@@ -253,7 +280,9 @@ static int build_library(const Program *p, const Build *b,
       made && publish_library(p, sources, made, n, b->out, b->header);
   if (made != o.bytes)
     free(made);
-  if (done && b->record) {
+  if (done && b->record && t->system == OS_MACOS)
+    record_macos(b, &o, b->object ? "object" : "archive", t);
+  else if (done && b->record) {
     char digest[65];
     sha256_hex(o.bytes, o.size, digest);
     printf("{\"backend\":\"native\",\"exports\":[");
@@ -346,7 +375,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.11.0");
+    puts("erydan 0.12.0");
     return 0;
   }
   Request how;

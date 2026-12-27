@@ -27,7 +27,7 @@ A target is stated, never guessed from the host: architecture, operating system,
 | Linux x86_64 | System V | 128 byte red zone, `al` holds the vector count of a variadic call |
 | Linux arm64 | AAPCS64 | indirect result in `x8`, homogeneous float aggregates |
 | macOS arm64 | AAPCS64 with platform changes | `x18` reserved, frame pointer required, variadic arguments on the stack, stack arguments packed by size, caller extends narrow arguments |
-| macOS x86_64 | System V | Mach-O relocations |
+| macOS x86_64 | System V | Mach-O relocations, names with an underscore, the system only through libSystem |
 
 An Objective-C message is a call of the runtime's dispatch function **with the convention of the method**, so the classifier places its arguments from the description and never treats it as variadic.
 
@@ -57,4 +57,4 @@ Output keeps the existing publication rule: a private scratch directory and a ha
 
 ## What exists
 
-The [native backend](../../internals/native.md) for all of EryIR 8 on Linux x86_64. It departs from this proposal in four points, for reasons that [ADR 019](../../adr/019-native-backend.md) and [ADR 021](../../adr/021-native-memory.md) give: there is no machine form shared between architectures and so no separate legalization, the verifier reads the final bytes instead of that form, the object is written beside the other native files, and functions call each other by a private convention instead of a classifier. Foreign conventions, libraries, arm64, Mach-O and an image writer of its own remain proposals.
+The [native backend](../../internals/native.md) for all of EryIR 12 on Linux x86_64 and macOS x86_64. It departs from this proposal in four points, for reasons that [ADR 019](../../adr/019-native-backend.md) and [ADR 021](../../adr/021-native-memory.md) give: there is no machine form shared between architectures and so no separate legalization, the verifier reads the final bytes instead of that form, the object is written beside the other native files, and functions call each other by a private convention instead of a classifier. Since then came libraries that C can call, an [image writer](../../adr/028-direct-executable.md) for Linux, and [Mach-O and the runtime for macOS](../../adr/029-native-macos.md) on x86_64, where the system linker makes the executable. What those share with a later target is `Target`, the check of what a text may call by the name of a function of the system, and the reader and writer of the format. Calls of foreign functions, arm64, signed files and an image writer for macOS remain proposals.

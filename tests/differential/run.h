@@ -1,13 +1,13 @@
 /* Runs the native code of a program inside the test, without a linker: maps the
    text of an object, resolves its calls and gives each trap to the test. It
-   believes the object file, which other tests check. For Linux on x86-64, and
-   elsewhere nothing here can run. */
+   believes the object file, which other tests check. For Linux and macOS on
+   x86-64, and elsewhere nothing here can run. */
 #ifndef RUN_H
 #define RUN_H
+#include "../native_host.h"
 #include "erydan/ery.h"
 #include <string.h>
-#if defined(__linux__) && defined(__x86_64__)
-#define RUNS_NATIVE 1
+#if RUNS_NATIVE
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +46,7 @@ RUN_ALIGNED static void run_trap(uint32_t a, uint32_t b) {
    runs. In others r15 holds a pattern like the rest. */
 enum { RUN_STATE = 304 + 8 * SOCKETS };
 static uint64_t run_state[RUN_STATE / 8];
+extern uint64_t run_r15 ASM_NAME(run_r15);
 uint64_t run_r15;
 /* The first and last steps of the runtime are not a part of a run here, so what
    it does between them is found by where version 2 has it. */
@@ -360,11 +361,12 @@ RUN_ALIGNED static uint64_t run_close(const unsigned char *cell, uint64_t n) {
   return run_shut_place(run_place(k)) ? run_net((NetAnswer){NET_FAILED, 0}) : 0;
 }
 /* What drop calls, with the place in r8, which it needs again. */
-void run_shut(void);
+void run_shut(void) ASM_NAME(run_shut);
+extern uint64_t (*run_shut_to)(uint32_t *) ASM_NAME(run_shut_to);
 uint64_t (*run_shut_to)(uint32_t *) = run_shut_place;
-__asm__(".text\n.globl run_shut\n.type run_shut,@function\nrun_shut:\n"
-        "push %r8\nmov %r8,%rdi\ncall *run_shut_to(%rip)\npop %r8\nret\n.size "
-        "run_shut,.-run_shut\n");
+__asm__(ASM_FUNCTION(run_shut) "push %r8\nmov %r8,%rdi\ncall "
+                               "*run_shut_to(%rip)\npop %r8\nret\n" ASM_END(
+                                   run_shut));
 /* A trap or the end of a process closes what is open, which the system does for
    the real one. */
 static void run_close_all(void) {
@@ -375,35 +377,36 @@ static void run_close_all(void) {
 /* Calls a function with eight arguments and everything else in registers set to
    patterns, and counts the kept registers that came back changed. */
 uint64_t run_probe(const void *function, const uint64_t *arguments,
-                   unsigned *broken);
-__asm__(".text\n.globl run_probe\n.type run_probe,@function\nrun_probe:\n"
-        "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush %r15\n"
-        "push %rdx\n"
-        "mov %rdi,%r11\nmov %rsi,%r10\n"
-        "pushq 56(%r10)\npushq 48(%r10)\n"
-        "mov $0x1111111111111111,%rbx\nmov $0x2222222222222222,%rbp\n"
-        "mov $0x3333333333333333,%r12\nmov $0x4444444444444444,%r13\n"
-        "mov $0x5555555555555555,%r14\nmov run_r15(%rip),%r15\n"
-        "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
-        "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
-        "mov $0x7777777777777777,%rax\nmov %rax,%r10\n"
-        "call *%r11\n"
-        "add $16,%rsp\n"
-        "xor %ecx,%ecx\n"
-        "mov $0x1111111111111111,%rdx\ncmp %rdx,%rbx\nsetne %cl\n"
-        "xor %esi,%esi\nmov $0x2222222222222222,%rdx\ncmp %rdx,%rbp\n"
-        "setne %sil\nadd %esi,%ecx\n"
-        "xor %esi,%esi\nmov $0x3333333333333333,%rdx\ncmp %rdx,%r12\n"
-        "setne %sil\nadd %esi,%ecx\n"
-        "xor %esi,%esi\nmov $0x4444444444444444,%rdx\ncmp %rdx,%r13\n"
-        "setne %sil\nadd %esi,%ecx\n"
-        "xor %esi,%esi\nmov $0x5555555555555555,%rdx\ncmp %rdx,%r14\n"
-        "setne %sil\nadd %esi,%ecx\n"
-        "xor %esi,%esi\nmov run_r15(%rip),%rdx\ncmp %rdx,%r15\n"
-        "setne %sil\nadd %esi,%ecx\n"
-        "pop %rdx\nmov %ecx,(%rdx)\n"
-        "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop %rbx\nret\n"
-        ".size run_probe,.-run_probe\n");
+                   unsigned *broken) ASM_NAME(run_probe);
+__asm__(ASM_FUNCTION(
+    run_probe) "push %rbx\npush %rbp\npush %r12\npush %r13\npush %r14\npush "
+               "%r15\n"
+               "push %rdx\n"
+               "mov %rdi,%r11\nmov %rsi,%r10\n"
+               "pushq 56(%r10)\npushq 48(%r10)\n"
+               "mov $0x1111111111111111,%rbx\nmov $0x2222222222222222,%rbp\n"
+               "mov $0x3333333333333333,%r12\nmov $0x4444444444444444,%r13\n"
+               "mov $0x5555555555555555,%r14\nmov run_r15(%rip),%r15\n"
+               "mov (%r10),%rdi\nmov 8(%r10),%rsi\nmov 16(%r10),%rdx\n"
+               "mov 24(%r10),%rcx\nmov 32(%r10),%r8\nmov 40(%r10),%r9\n"
+               "mov $0x7777777777777777,%rax\nmov %rax,%r10\n"
+               "call *%r11\n"
+               "add $16,%rsp\n"
+               "xor %ecx,%ecx\n"
+               "mov $0x1111111111111111,%rdx\ncmp %rdx,%rbx\nsetne %cl\n"
+               "xor %esi,%esi\nmov $0x2222222222222222,%rdx\ncmp %rdx,%rbp\n"
+               "setne %sil\nadd %esi,%ecx\n"
+               "xor %esi,%esi\nmov $0x3333333333333333,%rdx\ncmp %rdx,%r12\n"
+               "setne %sil\nadd %esi,%ecx\n"
+               "xor %esi,%esi\nmov $0x4444444444444444,%rdx\ncmp %rdx,%r13\n"
+               "setne %sil\nadd %esi,%ecx\n"
+               "xor %esi,%esi\nmov $0x5555555555555555,%rdx\ncmp %rdx,%r14\n"
+               "setne %sil\nadd %esi,%ecx\n"
+               "xor %esi,%esi\nmov run_r15(%rip),%rdx\ncmp %rdx,%r15\n"
+               "setne %sil\nadd %esi,%ecx\n"
+               "pop %rdx\nmov %ecx,(%rdx)\n"
+               "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop "
+               "%rbx\nret\n" ASM_END(run_probe));
 
 static uint64_t run_get(const unsigned char *at, unsigned bytes) {
   uint64_t v = 0;
@@ -568,7 +571,5 @@ static Outcome run_call(const Loaded *l, uint32_t entry,
   run_outcome.kept = run_held;
   return run_outcome;
 }
-#else
-#define RUNS_NATIVE 0
 #endif
 #endif

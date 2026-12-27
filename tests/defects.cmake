@@ -5,7 +5,8 @@
 # code, its memory and its witness, libraries, copies of bytes, calls that need no
 # code, files that no linker made, and the library for HTTP with its server.
 # A defect whose text is no longer in the sources is an error too, so the list follows the
-# code. Run from the root of a clone on Linux x86_64, by hand:
+# code. Run from the root of a clone on Linux x86_64, or on macOS x86_64 for the
+# defects of that system, by hand:
 #
 #   cmake -Dwork=DIR [-Dpart=N -Dparts=M] [-Donly=NUMBER;...] [-Dattribute=ON]
 #     [-Dhistory=FILE]
@@ -47,8 +48,14 @@ set(targets context_test whole_test guard_test compose_test hostile_test separat
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
   library_test bulk_test spared_test image_test http_test network_client)
+list(PREPEND code macho darwin) # they take a second or two
+list(APPEND targets macho_test darwin_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND targets access_faults starved)
+else() # these need that system, and a defect that only they notice survives here
+  list(REMOVE_ITEM code oom mutants_files mutants_types mutants_owners)
+  list(REMOVE_ITEM targets oom_test mutant_test)
+  list(PREPEND code macho_programs)
 endif()
 prepare()
 
@@ -546,8 +553,10 @@ plant(${f} "get(&o->f, r + 8, 4) == PLT32" "true")
 plant(${f} "get(&o->f, r + 16, 8) == UINT64_MAX - 3" "true")
 plant(${f} "memcmp(bytes + o.text.offset, t->text, t->size)" "false")
 plant(${f} "entry != t->entry" "false")
+set(f compiler/backend/check/runtimes.c)
 plant(${f} "if (t->text[past] != 0xcc)" "if (false)")
-plant(${f} "t->links[t->nlinks - 1].target != t->main_id" "false")
+plant(${f} "l->target != t->main_id ||" "")
+set(f compiler/backend/check/object.c)
 plant(${f} "at != l->at" "false")
 plant(${f} "at != l->at || target != to" "at != l->at || (target != to && false)")
 plant(${f} "if (get(f, at++, 1) != 0xcc)" "if (!f || !at)")
@@ -615,11 +624,11 @@ plant(${f} "k < GIVEN ? reg(given[k]) : stack(8 * (k - GIVEN))" "k < GIVEN ? reg
 set(f compiler/backend/native/x64/storage.c)
 plant(${f} "for (unsigned k = first + count; k-- > first;)" "for (unsigned k = first; k < first + count; k++)")
 # What the runtime does with memory, where only the digest speaks against it.
-set(f compiler/backend/check/object.c)
+set(f compiler/backend/check/runtimes.c)
 plant(${f} "!memcmp(is, known_runtime[k].digest, sizeof is)" "is[0]")
-plant(${f} "routine < ROUTINES && runtime->routine[routine]" "routine < ROUTINES")
+plant(${f} "which < ROUTINES && routine[which]" "which < ROUTINES")
 plant(${f} "[ROUTINE_NEW] = 0x1a8" "[ROUTINE_NEW] = 0x1ab")
-plant(${f} "t->links[t->nlinks - 1].at != t->entry + runtime->main" "false")
+plant(${f} "l->at != t->entry + runtime->main" "false")
 set(f compiler/backend/native/x64/encode.c)
 plant(${f} "&& round < ROUNDS" "&& round > 0")
 plant(${f} "near ? 1 : 4);
@@ -670,7 +679,7 @@ plant(${f} "w->reg[R_DI] != where || w->reg[R_SI] != length" "w->reg[R_SI] != le
 plant(${f} "i->op == READ_IN ? ROUTINE_READ" "i->op == READ_IN ? ROUTINE_WRITE")
 plant(${f} "if (i->op == READ_IN)
     changed(w, reg, 0);" "")
-set(f compiler/backend/check/object.c)
+set(f compiler/backend/check/runtimes.c)
 plant(${f} "!runtime || runtime->mode != t->mode" "!runtime")
 set(f compiler/backend/native/x64/storage.c)
 plant(${f} "i->op == WRITE_OUT ? ROUTINE_WRITE" "i->op != READ_IN ? ROUTINE_WRITE")
@@ -800,8 +809,8 @@ plant(${f} "k < n; k++)
     if (w->reg[into[k]] != asked[k])")
 plant(${f} "if (writes)
     changed(w, i->arg[1], 0);" "")
-set(f compiler/backend/check/object.c)
-plant(${f} "if (!permitted(t->p, runtime))" "if (!permitted(t->p, runtime) && false)")
+set(f compiler/backend/check/runtimes.c)
+plant(${f} "!permitted(t->p, runtime))" "(!permitted(t->p, runtime) && false))")
 plant(${f} "!runtime->routine[ROUTINE_COUNT] == !arguments &&" "(arguments || true) &&")
 plant(${f} "!runtime->routine[ROUTINE_READ_FILE] == !files" "(files || true)")
 plant(${f} "[ROUTINE_ARGUMENT] = 0x45e" "[ROUTINE_ARGUMENT] = 0x461")
@@ -847,19 +856,23 @@ plant(${f} "for (unsigned j = 0; j < n; j++)
     if (w->reg[into[j]] != asked[j])")
 plant(${f} "if (lent >= 0)
     changed(w, i->arg[lent], 0);" "")
-set(f compiler/backend/check/object.c)
+set(f compiler/backend/check/runtimes.c)
 plant(${f} "!runtime->routine[ROUTINE_LISTEN] == !network" "(network || true)")
 # Libraries.
+set(f compiler/backend/check/object.c)
 plant(${f} "library ? !witness_exports(t) || !exports(&o, t)" "library ? (!witness_exports(t) && false) || !exports(&o, t)")
 plant(${f} "library ? !witness_exports(t) || !exports(&o, t)" "library ? !witness_exports(t) || (!exports(&o, t) && false)")
+set(f compiler/backend/check/runtimes.c)
 plant(${f} "!runtime->routine[ROUTINE_RETURN] == library" "false")
+set(f compiler/backend/check/object.c)
 plant(${f} "memcmp(name, \"ery_\", EXPORT_PREFIX) ||" "")
 plant(${f} "value != t->start[t->nf + k] ||" "")
 set(f compiler/backend/check/library.c)
 plant(${f} "is32(&r, 1048576);" "is32(&r, 1048577);")
 plant(${f} "if (word[x] == BOOL && x >= 4)" "if (word[x] == BOOL && x > 4)")
 plant(${f} "f->specialized ||" "")
-plant(${f} "return have == t->nexported && link == t->nlinks;" "return true;")
+plant(${f} "return have == t->nexported &&
+         (link == t->nlinks || t->links[link].at >= t->entry);" "return true;")
 plant(${f} "l->target != target ||" "(l->target != target && false) ||")
 plant(${f} "is32(&jump, (uint32_t)(refusal - check[x] - 4));" "jump.ok = refusal != check[x];")
 set(f compiler/backend/native/x64/library.c)
@@ -966,5 +979,36 @@ plant(${f} "if bulk_put(buffer, at, bytes) { return at + len(bytes) }
 set(f examples/system/server.ery)
 plant(${f} "let blind = w.status == net::Status::Exhausted" "if w.status == net::Status::Exhausted { return 4 }
         let blind = false")
+# macOS: the adapters, the object and what each of its calls may lead to.
+set(f compiler/backend/native/x64/darwin.c)
+plant(${f} "PART_WRITE, 28, PART_RESULT" "PART_WRITE, 28, PART_OUT")
+plant(${f} "{PART_ACCEPT, 38, SYSTEM + EXTERNAL_CLOSE}" "{PART_ACCEPT, 38, SYSTEM + EXTERNAL_LISTEN}")
+set(f compiler/backend/check/runtimes.c)
+plant(${f} "found->main += SHIFTED;" "")
+plant(${f} "return mains == !library;" "return mains < 2;")
+plant(${f} "    all[n++] = (unsigned char)external;
+" "    n++;
+")
+set(f compiler/backend/check/macho.c)
+plant(${f} "what >> 24 != 0x2d ||" "")
+plant(${f} "l->target != LINK_EXTERNAL(external)" "false")
+plant(${f} "return taken == o.nlinks &&" "return")
+plant(${f} "  if (name != size)
+    return false;
+" "")
+set(f compiler/backend/native/macho.c)
+plant(${f} "13 << 16" "14 << 16")
+# The file that the linker of macOS makes, which only that host has.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+  set(f compiler/backend/check/macho.c)
+  plant(${f} "(is & 0x1ff) != 1 ||" "")
+  plant(${f} "get(f, at, 2) != 0x25ff ||" "")
+  plant(${f} "{60, 4, want[k].may}," "")
+  plant(${f} "{24, 4, 0x200085}," "")
+  plant(${f} "!empty(f, x.end, text.at) ||" "")
+  plant(${f} "if (j == COMMANDS || x->command[j])" "if (j == COMMANDS)")
+  plant(${f} "strcmp((const char *)bytes + import[pointer[(to - stubs.at) / STUB]],
+               function_name(external))" "false")
+endif()
 
 finish()

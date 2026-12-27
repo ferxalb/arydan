@@ -227,7 +227,7 @@ typedef struct {
   /* Any of these comes with the first two, and the others with the first. */
   bool arguments, files, network;
 } Needs;
-bool x64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
+bool x64_runtime(Code *, Needs, System, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]);
 /* library.c. The functions of the root module that a library exports, in order
    or a diagnostic. */
@@ -236,10 +236,12 @@ bool exports_of(const Program *, const Source *root, uint32_t list[FUNCS],
 /* x64/library.c. The entry of a function for C, and the runtime of a library
    behind all of them. */
 bool x64_export(Code *, const IR *, uint32_t function);
-bool x64_library_runtime(Code *, uint32_t *entry, uint32_t routine[ROUTINES]);
-/* elf.c */
+bool x64_library_runtime(Code *, System, uint32_t *entry,
+                         uint32_t routine[ROUTINES]);
+/* elf.c and macho.c. The object of each system. */
 bool write_elf(const Text *, unsigned char **out, size_t *size);
-/* image.c. Only for a process. */
+bool write_macho(const Text *, unsigned char **out, size_t *size);
+/* image.c. Only for a process of Linux. */
 bool write_image(const Text *, unsigned char **out, size_t *size);
 
 /* The stages of emit_native, for measurements. `begin` is called as each one

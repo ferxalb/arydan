@@ -383,8 +383,8 @@ static unsigned char *function_of(const Object *o, unsigned function) {
     if (!strcmp((const char *)o->bytes + get(symbols + 16) + get(s), name))
       return o->bytes + get(o->bytes + 32 + 72 + 48) + get(s + 8);
   }
-  REQUIRE(!"a function has a name");
-  return NULL;
+  fprintf(stderr, "a function has no name in its object\n");
+  exit(1);
 }
 static void says(const char *want) {
   if (strcmp(run.output[0], want) || run.written[1])
@@ -437,7 +437,7 @@ static void program(const char *text) {
               attack.spared[k].function, attack.spared[k].at,
               attack.spared[k].word, was, run.output[0],
               run.wrong ? run.wrong : "");
-      REQUIRE(!"an accepted change changes what the program does");
+      exit(1); /* an accepted change changes what the program does */
     }
     same++;
     set(at, was);
@@ -474,12 +474,12 @@ static void streams(void) {
   release(p);
 }
 /* What there is no code for yet says so, and leaves nothing. */
+#define READS                                                                  \
+  "import std::fs fn main(){let mut a=[0u8] fs::read_file(b\"a\",a).count}"
 static void absent(void) {
   static const char *const with[] = {
       "import std::args fn main(){args::count()}",
-      "import std::net fn main(){if net::now()>0{return 0} 1}",
-      "import std::fs fn main(){let mut a=array(u8,9) "
-      "fs::read_file(b\"a\",a).count}"};
+      "import std::net fn main(){if net::now()>0{return 0} 1}", READS};
   Error e;
   Object o;
   for (unsigned k = 0; k < sizeof with / sizeof *with; k++) {

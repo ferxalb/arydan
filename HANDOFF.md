@@ -37,22 +37,19 @@ Version 0.16.1, on top of `8cc620a` (0.16.0). macOS on ARM64 has the whole nativ
 
 ## Evidence
 
-**This version is not qualified yet.** The complete matrix of CI has not passed on one commit. The jobs of the last commit are the record. Below is what had run at `5a492d2`, or before it where that is said.
+CI passed on `129231a`, every registered suite, Release and with sanitizers: 99 on Ubuntu 24 x86_64, 97 on macOS 15 x86_64 and 96 on macOS 15 arm64. Only documents changed since. **exhaustive.yml has not run, so the release is not qualified.**
 
-| Host | What ran | Result |
+| ARM Lab | What ran | Result |
 | --- | --- | --- |
-| Ubuntu 24 x86_64, CI | the full gates, Release and with sanitizers | passed |
-| macOS 15 x86_64, CI | the full gates, Release | passed |
-| macOS 15 x86_64, CI | the full gates with sanitizers | 96 of 97. `macho_netx` could not link its program |
-| macOS 15 arm64, CI | the full gates with sanitizers | 95 of 96, the same |
-| macOS 15 arm64, CI | the full gates, Release | no runner was free. On the commits before: 95 of 96, where `macho_netx` had a mistake of its own that is repaired |
-| macOS 15 arm64, ARM Lab `native` | 14 suites with `macho_netx`, and the probes | passed |
-| macOS 15 arm64, ARM Lab `simd`, `network`, `interop`, `memory`, `smoke`, `benchmark`, on earlier commits | their suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed. Nearly every kernel was unstable |
-| Ubuntu 24 arm64, ARM Lab `smoke`, on an earlier commit | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
+| macOS 15 arm64, `native`, `simd`, `network`, `interop`, `memory`, on earlier commits | their suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed |
+| macOS 15 arm64, `benchmark`, on an earlier commit | the kernels and the operations on bytes beside `clang++ -O3` | passed. Nearly every kernel was unstable |
+| macOS 26 arm64, `smoke`, on `f9d85ae` | 8 suites, the same probes, and `api.ery` made by an installed compiler | passed |
+| Ubuntu 24 arm64, `smoke`, on an earlier commit | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
 
-With sanitizers `libery_netx.a` was instrumented, so no native program could be linked with it. Such a build now has a second archive without them for programs, and the driver keeps the other. That was built on Ubuntu 24 x86_64 and has not run on macOS.
+The Release job on macOS 15 x86_64 takes 15 to 18 minutes of a limit of 20. On its first try here it was ended by that limit, and it passed on the second.
 
-Not run: macOS 26 on arm64, for which no runner was free on two tries, `qualification` of the ARM Lab, and tests/defects.cmake as a whole. The eight defects of tests/defects_arm64.cmake that Linux can show were planted by hand against `macho` and `arm64`. Six were not noticed at first, which led to new cases, and all eight are now. The eight that need macOS were compiled and not run.
+Not run: `qualification` of the ARM Lab and tests/defects.cmake as a whole. The eight defects of tests/defects_arm64.cmake that Linux can show were planted by hand against `macho` and `arm64`. Six were not noticed at first, which led to new cases, and all eight are now. The eight that need macOS were compiled and not run.
+
 
 
 ## Limits and what remains

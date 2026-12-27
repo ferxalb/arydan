@@ -183,18 +183,6 @@ Incremental Release build (`--parallel 2`, `-Wall -Wextra -Wpedantic -Werror -Wc
 * **`benchmarks/api_cpp.cpp`**: pre-existing file fails `bench_api verify` on duplicate-email `409 Conflict` (returned `201 Created`). Not modified in 0.15.1.
 * **Not re-run after final SIMD v2/`facts.c` edits**: `native_test`, `arm64_test`, `access_test`, `spared_test`, `inline_test`, `darwin_test`, `library_test`, `macho_test`.
 
-## Reproduction commands
-
-```sh
-cmake --build build --target erydan generated_tool bulk_test facts_test bench_native bench_bytes driver_test revision_test archive_test --parallel 2
-./build/bulk_test && ./build/facts_test && ./build/backend_core_test && ./build/http_test 20000
-./build/driver_test && ./build/revision_test && ./build/archive_test
-ctest --test-dir build -j 1 --output-on-failure -R '^(protocol|macho_programs)$'
-clang++ -std=c++20 -O3 -shared -fPIC benchmarks/bytes_cpp.cpp -o build/bytes_cpp.dylib && ./build/bench_bytes build/bytes_cpp.dylib 7
-./build/bench_native ./build/generated_tool "$PWD/benchmarks" build/ery_native_work 5 /usr/bin/cc /usr/bin/clang++
-cmake -P tooling/public.cmake
-```
-
 # Native Self-Hosting and Interoperability · 2026-12-27
 
 Version 0.15.0, on top of `1e56ac0`. Host and target: `macOS 26 x86_64`.

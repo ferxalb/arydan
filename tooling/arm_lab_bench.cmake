@@ -99,7 +99,14 @@ int main() {
         list(APPEND sides "erydan native=${dir}/native")
         list(APPEND labels "erydan native")
         execute_process(COMMAND "${release}/arm_bench" witness "${dir}/main.ery" ${native_target}
-          TIMEOUT 60 OUTPUT_VARIABLE witness)
+          TIMEOUT 60 RESULT_VARIABLE rc OUTPUT_VARIABLE witness ERROR_VARIABLE err)
+        file(APPEND "${out}/logs/benchmark.log" "witness ${name}: ${witness}${err}status: ${rc}\n")
+        # The runs are still measured, but a missing cost of checking is a failure.
+        string(JSON checked ERROR_VARIABLE unreadable GET "${witness}" witness_ns)
+        if(NOT rc STREQUAL "0" OR unreadable)
+          failed("benchmark ${name}: no witness measurement")
+          set(witness "")
+        endif()
       else()
         failed("benchmark ${name}: no native program")
       endif()

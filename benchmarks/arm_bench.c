@@ -14,6 +14,7 @@
    process, which needs no host of that target. Each prints one line of JSON. */
 #define _DEFAULT_SOURCE
 #include "backend/native/native.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <signal.h>
@@ -113,14 +114,20 @@ static size_t contents(const char *path, unsigned char *out) {
     die("cannot read the expectation");
   return n;
 }
+/* A whole number from 1 to MOST_ROUNDS, with nothing before or behind it. */
+static unsigned count_of(const char *text) {
+  char *end;
+  errno = 0;
+  const unsigned long n = strtoul(text, &end, 10);
+  if (*text < '0' || *text > '9' || *end || errno || !n || n > MOST_ROUNDS)
+    die("counts of rounds and warmups are from 1 to 101");
+  return (unsigned)n;
+}
 static void run(int argc, char **argv) {
   if (argc < 7 || argc > 6 + MOST_SIDES)
     die("usage: run ROUNDS WARMUPS EXPECTED INPUT LABEL=PROGRAM...");
-  const unsigned rounds = (unsigned)strtoul(argv[2], NULL, 10),
-                 warmups = (unsigned)strtoul(argv[3], NULL, 10),
+  const unsigned rounds = count_of(argv[2]), warmups = count_of(argv[3]),
                  sides = (unsigned)(argc - 6);
-  if (!rounds || rounds > MOST_ROUNDS || !warmups || warmups > MOST_ROUNDS)
-    die("counts of rounds and warmups are from 1 to 101");
   unsigned char want[MOST_OUTPUT], got[MOST_OUTPUT];
   const size_t wanted = contents(argv[4], want);
   char *program[MOST_SIDES];

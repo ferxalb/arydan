@@ -37,34 +37,33 @@ Version 0.16.1, on top of `8cc620a` (0.16.0). macOS on ARM64 has the whole nativ
 
 ## Evidence
 
-CI passed on `129231a`, every registered suite, Release and with sanitizers: 99 on Ubuntu 24 x86_64, 97 on macOS 15 x86_64 and 96 on macOS 15 arm64. Only documents changed since. **exhaustive.yml has not run, so the release is not qualified.**
+**A release is qualified by the runs on its own commit, not by this table.** `gh run list --commit SHA` shows them, and [DEVELOPMENT.md](DEVELOPMENT.md#qualifying-a-release) says which have to pass. What had run before the last commit:
 
-| ARM Lab | What ran | Result |
+| Where | What ran | Result |
 | --- | --- | --- |
-| macOS 15 arm64, `native`, `simd`, `network`, `interop`, `memory`, on earlier commits | their suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed |
-| macOS 15 arm64, `benchmark`, on an earlier commit | the kernels and the operations on bytes beside `clang++ -O3` | passed. Nearly every kernel was unstable |
-| macOS 26 arm64, `smoke`, on `f9d85ae` | 8 suites, the same probes, and `api.ery` made by an installed compiler | passed |
-| Ubuntu 24 arm64, `smoke`, on an earlier commit | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
+| CI, on `129231a` | every registered suite, Release and with sanitizers: 99 on Ubuntu 24 x86_64, 97 on macOS 15 x86_64, 96 on macOS 15 arm64 | passed |
+| ARM Lab, macOS 15 arm64, `native`, `simd`, `network`, `interop`, `memory` | their suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed |
+| ARM Lab, macOS 15 arm64, `benchmark` | the kernels and the operations on bytes beside `clang++ -O3` | passed. Nearly every kernel was unstable |
+| ARM Lab, macOS 26 arm64, `smoke`, on `f9d85ae` | 8 suites, the same probes, and `api.ery` made by an installed compiler | passed |
+| ARM Lab, Ubuntu 24 arm64, `smoke` | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
 
-The Release job on macOS 15 x86_64 takes 15 to 18 minutes of a limit of 20. On its first try here it was ended by that limit, and it passed on the second.
+The Release job on macOS 15 x86_64 reached its limit of 20 minutes twice, so both jobs of that system have 30. The limits of the suites are unchanged.
 
-Not run: `qualification` of the ARM Lab and tests/defects.cmake as a whole. The eight defects of tests/defects_arm64.cmake that Linux can show were planted by hand against `macho` and `arm64`. Six were not noticed at first, which led to new cases, and all eight are now. The eight that need macOS were compiled and not run.
-
-
+**The planted defects** had not run as a whole since 0.9.1. Seven entries were stale and nine did not compile, each of which ended its part of the list. They are repaired under their old numbers. The 19 that need macOS had no job and have two now, on arm64 and x86_64.
 
 ## Limits and what remains
 
 * **Linux on ARM64 has no native backend.** It needs a runtime of system calls and an ELF object of its own. For macOS, no suite makes the words of the runtime from host_source.c again.
 * **Short calls of a library** on bytes take 11 to 15 ns against 2 to 7 for a C++ function, most of it the entry. A large PUT_BYTES takes 1.2 to 2 times as long as `memcpy`, since it moves 16 bytes at a time.
 * **Kernels** ran 0.39 to 1.39 times as long as `clang++ -O3` on macOS 15 arm64, but nearly every row was unstable and claims nothing. `scan` was stable and 8% slower. `lend` was the slowest: some of its functions are made again with every check. The throughput and the latency of the server were not measured.
-* **`tests/defects.cmake`** has seven entries whose text is not in the sources exactly once, in std/text.ery, driver/main.c, check/storage.c and check/bulk.c. They were stale at `8cc620a` too, and the whole list stops at the first.
 * **No more helpers were moved to Erydan.** Paths, diagnostics and the wording of records are still C.
+
 ## File size review (>700 lines)
 
 * native/arm64/network.c (952) is the words of one runtime part, a table. It cannot be split without splitting the digest's subject.
 * check/macho.c (824) reads objects, executables and dynamic libraries, which share their sections and pointers. The object reader is the part to move out next.
 * tests/conformance/arm64.c (768) and arm64_machine.c (743): the programs and the processor. The vector instructions are in a file of their own already.
-* `CMakeLists.txt` and tests/defects.cmake (1,135): as below. The new defects are in tests/defects_arm64.cmake.
+* `CMakeLists.txt` and tests/defects.cmake (1,142): as below. The new defects are in tests/defects_arm64.cmake.
 
 # ARM Lab and CI Corrections · 2026-12-27
 

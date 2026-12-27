@@ -11,17 +11,17 @@ What there is:
 
 Measured on macOS 26 x86_64, see benchmarks/results.md: the driver builds the server in 0.42 s against 1.21 s by the C backend, with a peak of 32 MiB against 61. Programs run with 1.7 to 2.0 MiB. Beside emitted C at `-O2` a stream is copied equally fast, count.ery takes about 1.6 times as long without the start of the process, the kernels take from 0.2 to 1.6 times as long, and the server answers 4% fewer requests with 63 connections and as many with fewer.
 
-Compatibility: for Linux, 140 builds of this compiler and of the one before it, without a linker, as objects and as libraries, were compared on the final sources: 86 have equal files and records, 54 are refused equally and none differs. They cover the first 28 programs of examples/. The comparison was stopped there. An earlier one with 165 builds, before the last changes to the check, had no difference either.
+Compatibility: for Linux, 335 builds of this compiler and of the one before it, of every example, kernel and fixture, without a linker, as objects and as libraries, were compared: 186 have equal files and records, 149 are refused equally and none differs.
 
 Qualification:
 
-**Not qualified.** The full gates were not run, in Release or with ASan and UBSan. Nothing of this version was run under a sanitizer. The larger suites were stopped to keep the work short.
+**Not qualified.** The full gates were started once on the final tree and stopped by hand during the Release suites. The publication check and the Release build passed, and four suites of 74. `runtime_2` and `runtime_3` ended with "Subprocess killed" after 84 and 34 seconds, before the stop. Why is not known, and they were not run again. The sanitizer build was never made, so nothing of this version was run under ASan or UBSan.
 
 On macOS 26 x86_64, Release, two at a time:
 
 * After the last change to the compiler, which was that for `errno`: `darwin`, `library`, `library_programs`, `macho`, `macho_programs`, `direct` and `network_programs` pass, and `image` and `witness` in a copy of the sources. The checks for `errno` fail without the repair.
 * Before it: `native_code`, `guard`, `abi`, `modules_native`, `streams_programs`, `streams_random`, `access_programs`, `scalar_native_0`, `campaign_memory`, `sockets`, `protocol`, `driver` and others pass. The other parts of the scalar suite and the other campaigns were not run.
-* Planted defects: 7 of the 31 that are new or moved were tried, against six short suites. Six are noticed. **Number 384 is not**: without the test that a runtime has a routine, `witness_target` accepts a link to one that is missing. The suites that noticed it before were not among the six, so it is open whether one does. The 24 others were not tried: 492 to 495, 517, 520, 526 and 585 to 601.
+* Planted defects: of the 31 that are new or moved, 30 are noticed by short suites. 384 and 593 were not at first, and `macho` now has a test for each: a link to a routine that the runtime lacks, and bytes behind the last name. 592 was taken out, as no runtime has a place where it could matter. The other defects of the list were not run.
 
 Limits:
 
@@ -281,7 +281,6 @@ Evidence for this version, Ubuntu 24 x86_64, the target's own architecture witho
 * Programs without streams: 48 examples and kernels give the same native executable byte for byte as version 0.8.1 and the same result, and 47 the same C. 1,000,000 mutated sources give the same diagnostics, results, budgets, EryIR and C.
 * Speed, sizes and memory are in benchmarks/results.md. `copy` is as fast as C. `count` takes 11% longer than C from GCC and 3% less than from Clang.
 
-
 Limits:
 
 * Standard streams only. No files, arguments, environment, time or network, no closing or waiting for one of several streams, and no text type or formatting.
@@ -301,7 +300,6 @@ Not run: arm64 Linux, and the campaigns of millions of programs of 0.8.1, which 
 Status: GO within the limits above, for programs with standard streams on x86_64 Linux. Hosted CI has to pass on the exact commit first. Merging, a tag and a release are for a maintainer to decide.
 
 Next: see the backlog below.
-
 
 ## Earlier change: Native Performance & Assurance Core, version 0.8.1
 
@@ -390,7 +388,6 @@ Open proof obligations. Nothing here is formally verified:
 Not run before this commit: hosted CI, and with it macOS. The jobs of the commit are the record of what ran there. Not run at all: arm64 Linux. Hardware counters are not available on the host of the measurements.
 
 Status: GO within the limits above, for native programs on x86_64 Linux. Hosted CI has to pass on the exact commit first. Merging, a tag and a release are for a maintainer to decide.
-
 
 ## Earlier change: Native Memory & Ownership Core, version 0.8.0
 

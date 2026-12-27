@@ -361,6 +361,15 @@ void infer_instruction(Inference *s, unsigned at) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
+  case NETX_BIND:
+  case NETX_CONNECT:
+  case NETX_ACCEPT:
+  case NETX_RECV:
+  case NETX_SEND:
+  case NETX_WAIT:
+  case NETX_CTL:
+  case NETX_TLS_CONFIG:
+  case NETX_RESOLVE:
   case PUT_BYTES:
     /* Whatever may write, release, or give up storage. */
     s->helds = 0;

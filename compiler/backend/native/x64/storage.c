@@ -267,6 +267,26 @@ static void access(Selection *s, const Inst *i, unsigned at) {
   if (located(w, value_of(w, at)))
     move(s, target(s, value_of(w, at)), reg(RAX));
 }
+/* EryIR 13 scalable networking: calls the precompiled runtime entry points
+   directly through System V AMD64 registers (at most 5 words: rdi..r8). */
+static void netx_op(Selection *s, const Inst *i, unsigned at) {
+  static const unsigned char ext[] = {
+      [NETX_BIND - NETX_BIND] = EXTERNAL_NETX_BIND,
+      [NETX_CONNECT - NETX_BIND] = EXTERNAL_NETX_CONNECT,
+      [NETX_ACCEPT - NETX_BIND] = EXTERNAL_NETX_ACCEPT,
+      [NETX_RECV - NETX_BIND] = EXTERNAL_NETX_RECV,
+      [NETX_SEND - NETX_BIND] = EXTERNAL_NETX_SEND,
+      [NETX_WAIT - NETX_BIND] = EXTERNAL_NETX_WAIT,
+      [NETX_CTL - NETX_BIND] = EXTERNAL_NETX_CTL,
+      [NETX_TLS_CONFIG - NETX_BIND] = EXTERNAL_NETX_TLS_CONFIG,
+      [NETX_RESOLVE - NETX_BIND] = EXTERNAL_NETX_RESOLVE};
+  const Work *w = s->w;
+  hand_over(s, i);
+  put(s, (Machine){.op = M_CALL,
+                   .label = LINK_EXTERNAL(ext[i->op - NETX_BIND])});
+  if (located(w, value_of(w, at)))
+    move(s, target(s, value_of(w, at)), reg(RAX));
+}
 /* A copy of bytes, which is one fixed piece of code: see bulk.c. */
 static void copy_bytes(Selection *s, const Inst *i, unsigned at) {
   hand_over(s, i);
@@ -338,6 +358,17 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
   case NET_SEND:
   case NET_CLOSE:
     access(s, i, at);
+    return true;
+  case NETX_BIND:
+  case NETX_CONNECT:
+  case NETX_ACCEPT:
+  case NETX_RECV:
+  case NETX_SEND:
+  case NETX_WAIT:
+  case NETX_CTL:
+  case NETX_TLS_CONFIG:
+  case NETX_RESOLVE:
+    netx_op(s, i, at);
     return true;
   case PUT_BYTES:
     copy_bytes(s, i, at);

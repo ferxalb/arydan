@@ -12,7 +12,7 @@ typedef enum {
   LINK_REFUSED /* the linked program is not the object */
 } Linked;
 /* Through the host linker. Only where one was configured. */
-Linked link_native(const Object *, const char *out);
+Linked link_native(const Object *, const char *out, bool with_netx);
 /* A program that is complete, as a new file that can run. No tool is needed. */
 bool publish_program(const Object *image, const char *out);
 /* The bytes of a library and its header, both or neither. No tool is needed.

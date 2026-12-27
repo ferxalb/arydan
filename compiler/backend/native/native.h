@@ -189,7 +189,7 @@ Inference *inference_at(void *, size_t values, size_t blocks);
 void infer_facts(Work *);
 /* profile.c. The first thing in the program that the backend does not take, as
    a diagnostic, or true. */
-bool in_profile(const Program *, bool arm64, Error *);
+bool in_profile(const Program *, bool arm64, bool with_netx, Error *);
 /* Whether the program needs the state of the runtime. */
 bool allocates(const IR *);
 /* live.c */

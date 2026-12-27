@@ -299,6 +299,60 @@ static bool networked(Witness *w, const Inst *i, unsigned at) {
   set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
   return true;
 }
+/* Scalable networking, DNS, readiness and TLS (EryIR 13): independently
+   verifies operand count, parameter/loan/view/u64 kinds, external runtime
+   target, exact register assignment (rdi..r8), and memory invalidation. */
+static bool netx_checked(Witness *w, const Inst *i, unsigned at) {
+  static const unsigned char into[] = {R_DI, R_SI, R_DX, R_CX, R_8};
+  static const struct {
+    unsigned char op, ext, operands;
+    signed char kind[3]; /* 0 = u64, 1 = VIEW u8[], 2 = LOAN mut u8[] */
+    signed char lent;
+  } spec[] = {
+      {NETX_BIND, EXTERNAL_NETX_BIND, 3, {1, 0, 0}, -1},
+      {NETX_CONNECT, EXTERNAL_NETX_CONNECT, 3, {1, 0, 0}, -1},
+      {NETX_ACCEPT, EXTERNAL_NETX_ACCEPT, 2, {0, 0, -1}, -1},
+      {NETX_RECV, EXTERNAL_NETX_RECV, 2, {0, 2, -1}, 1},
+      {NETX_SEND, EXTERNAL_NETX_SEND, 2, {0, 1, -1}, -1},
+      {NETX_WAIT, EXTERNAL_NETX_WAIT, 2, {0, 2, -1}, 1},
+      {NETX_CTL, EXTERNAL_NETX_CTL, 3, {0, 0, 0}, -1},
+      {NETX_TLS_CONFIG, EXTERNAL_NETX_TLS_CONFIG, 3, {0, 1, 1}, -1},
+      {NETX_RESOLVE, EXTERNAL_NETX_RESOLVE, 2, {1, 2, -1}, 1}};
+  unsigned k = 0, n = 0;
+  while (spec[k].op != i->op)
+    if (++k == sizeof spec / sizeof *spec)
+      return refuse(w, "an operation is outside what the witness knows");
+  if (i->type != U64 || i->elem || i->target || i->n != spec[k].operands)
+    return refuse(w, "a netx operation has other operands");
+  if (i->op == NETX_RESOLVE && i->arg[0] == i->arg[1])
+    return refuse(w, "a resolution writes over its host name");
+  Term asked[5] = {0};
+  for (unsigned j = 0; j < i->n; j++) {
+    const unsigned reg = i->arg[j];
+    if (spec[k].kind[j] == 0) {
+      if (reg < w->f->first || reg >= at || w->p->ins[reg].type != U64)
+        return refuse(w, "a netx operand has no number");
+      if (!(asked[n++] = known(w, reg)))
+        return false;
+    } else {
+      if (!offered(w, reg, at, spec[k].kind[j] == 2, asked + n))
+        return false;
+      n += 2;
+    }
+  }
+  Event e = next_event(w);
+  if (e.kind != E_CALL || e.to != LINK_EXTERNAL(spec[k].ext))
+    return refuse(w, "a netx runtime call is not as it must be");
+  for (unsigned j = 0; j < n; j++)
+    if (w->reg[into[j]] != asked[j])
+      return refuse(w, "a netx call is asked for something else");
+  returned(w, 0);
+  if (spec[k].lent >= 0)
+    changed(w, i->arg[spec[k].lent], 0);
+  const uint32_t v = value_at(w, at);
+  set_value(w, v, w->reg[R_AX] = t_name(&w->terms, NAME_RESULT, v));
+  return true;
+}
 /* The last declared buffer goes first. */
 static bool released(Witness *w, unsigned reg, unsigned first, unsigned n) {
   for (unsigned k = first + n; k-- > first;) {
@@ -461,6 +515,16 @@ bool follow_storage(Witness *w, unsigned at) {
   case NET_SEND:
   case NET_CLOSE:
     return networked(w, i, at);
+  case NETX_BIND:
+  case NETX_CONNECT:
+  case NETX_ACCEPT:
+  case NETX_RECV:
+  case NETX_SEND:
+  case NETX_WAIT:
+  case NETX_CTL:
+  case NETX_TLS_CONFIG:
+  case NETX_RESOLVE:
+    return netx_checked(w, i, at);
   case PUT_BYTES:
     return put_bytes(w, i, at);
   default:

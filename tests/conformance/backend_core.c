@@ -216,14 +216,46 @@ static void test_web_and_netx_contracts(void) {
       "if !text::contains(out[..r.count],b\"X-Request-Id: 99\"){return 5} "
       "if !text::contains(out[..r.count],b\"{\\\"error\\\":\\\"bad\\\",\\\"status\\\":422}\"){return 6} "
       "0}") == 0);
-  /* std::netx requires net permission (E017) and is rejected by native (E504). */
+  /* std::netx requires net permission (E017); supported natively on
+     x86_64-macos, rejected on unsupported native targets (E504/E503). */
   Error e;
   Program *p = build("import std::netx fn main(){netx::capacity()}", &e);
   REQUIRE(p && uses_network(p) && uses_netx(p));
   uint64_t v = 0;
   REQUIRE(!evaluate(p, &v, &e) && e.code == 17);
   Object o = {0};
-  REQUIRE(!emit_native(p, find_target("x86_64-macos"), &o, &e) && e.code == 504);
+  REQUIRE(emit_native(p, find_target("x86_64-macos"), &o, &e) && o.bytes &&
+          o.size > 0);
+  free_object(&o);
+  REQUIRE(!emit_native(p, find_target("x86_64-linux"), &o, &e) && e.code == 504);
+  REQUIRE(!emit_native(p, find_target("aarch64-macos"), &o, &e) && e.code == 504);
+  REQUIRE(!emit_native(p, find_target("aarch64-linux"), &o, &e) && e.code == 503);
+  release(p);
+  /* Native x86_64-macos lowers all 9 EryIR 13 NETX operations and passes the
+     independent witness. */
+  p = build(
+      "import std::netx fn main(){"
+      "let mut buf=array(u8,64) let mut out=array(u8,64) let mut ev=array(u8,64) "
+      "let c0=netx::capacity() let c1=netx::live_count() "
+      "let r0=netx::resolve(b\"127.0.0.1\",out) "
+      "let l0=netx::listen(b\"127.0.0.1\",0u16,netx::flag_ipv4()) "
+      "let h=l0.count "
+      "let p0=netx::port(h) "
+      "let cn=netx::connect_until(b\"127.0.0.1\",cast(u16,p0.count),netx::flag_ipv4(),netx::deadline(100)) "
+      "let a0=netx::accept(h,0) "
+      "let hw=netx::set_high_water(a0.count,4096) "
+      "let s0=netx::send(a0.count,b\"x\") "
+      "let rv=netx::recv(cn.count,buf) "
+      "let wt=netx::wait(netx::deadline(1),ev) "
+      "let tc=netx::tls_reset_ca() "
+      "let ig1=netx::close(cn.count) let ig2=netx::close(a0.count) let ig3=netx::close(h) "
+      "c0+c1+r0.count+p0.count+hw.count+s0.count+rv.count+wt.count+tc.count}",
+      &e);
+  REQUIRE(p && uses_netx(p));
+  REQUIRE(emit_native_mode(p, find_target("x86_64-macos"), MODE_APPLICATION, &o,
+                           &e) &&
+          o.bytes && o.size > 0);
+  free_object(&o);
   release(p);
 }
 int main(void) {

@@ -260,7 +260,7 @@ static int build_direct(const Program *p, const Build *b,
         503, {0, 0}, "no linker for this native target on this host", 0};
     return report(e, sources);
   }
-  Linked linked = link_native(&o, b->out);
+  Linked linked = link_native(&o, b->out, uses_netx(p));
   if (linked == LINK_DONE && b->record && t->system == OS_MACOS)
     record_macos(b, &o, "program", t);
   else if (linked == LINK_DONE && b->record) {
@@ -396,7 +396,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.14.0");
+    puts("erydan 0.14.1");
     return 0;
   }
   Request how;

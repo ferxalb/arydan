@@ -42,7 +42,16 @@ static const char *const system_name[EXTERNALS] = {
     [EXTERNAL_POLL] = "_poll",
     [EXTERNAL_GETSOCKOPT] = "_getsockopt",
     [EXTERNAL_KQUEUE] = "_kqueue",
-    [EXTERNAL_KEVENT] = "_kevent"};
+    [EXTERNAL_KEVENT] = "_kevent",
+    [EXTERNAL_NETX_BIND] = "_ery_netx_bind",
+    [EXTERNAL_NETX_CONNECT] = "_ery_netx_connect",
+    [EXTERNAL_NETX_ACCEPT] = "_ery_netx_accept",
+    [EXTERNAL_NETX_RECV] = "_ery_netx_recv",
+    [EXTERNAL_NETX_SEND] = "_ery_netx_send",
+    [EXTERNAL_NETX_WAIT] = "_ery_netx_wait",
+    [EXTERNAL_NETX_CTL] = "_ery_netx_ctl",
+    [EXTERNAL_NETX_TLS_CONFIG] = "_ery_netx_tls_config",
+    [EXTERNAL_NETX_RESOLVE] = "_ery_netx_resolve"};
 static const char process[] = "_main", stem[] = "_ery_", local[] = "_ery_f";
 enum { STEM = sizeof stem - 1, LOCAL = sizeof local - 1 };
 _Static_assert(STEM == EXPORT_PREFIX + 1, "ery_ as C has it on macOS");

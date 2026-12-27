@@ -244,34 +244,66 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
    has libSystem alone on macOS. The linker is not believed: its output
    is read back and compared with the object, and what is published is a copy of
    the bytes that passed. */
-Linked link_native(const Object *o, const char *out) {
+Linked link_native(const Object *o, const char *out, bool with_netx) {
   enum { HEADERS = 1 << 20 }; /* what a linker may add: headers and symbols */
   Scratch s;
   if (!scratch_open(&s, out, "unit.o"))
     return LINK_FAILED;
   Linked result = LINK_FAILED;
 #ifdef HOST_SDK
-  char *args[] = {HOST_LD,
-                  "-arch",
-                  HOST_ARCH,
-                  "-platform_version",
-                  "macos",
-                  "13.0",
-                  "13.0",
-                  "-syslibroot",
-                  HOST_SDK,
-                  "-lSystem",
-                  "-e",
-                  "_main",
-                  "-fixup_chains",
-                  "-no_exported_symbols",
-                  "-no_function_starts",
-                  "-no_data_in_code_info",
-                  "-o",
-                  "program",
-                  "unit.o",
-                  NULL};
+  char *args_plain[] = {HOST_LD,
+                        "-arch",
+                        HOST_ARCH,
+                        "-platform_version",
+                        "macos",
+                        "13.0",
+                        "13.0",
+                        "-syslibroot",
+                        HOST_SDK,
+                        "-lSystem",
+                        "-e",
+                        "_main",
+                        "-fixup_chains",
+                        "-no_exported_symbols",
+                        "-no_function_starts",
+                        "-no_data_in_code_info",
+                        "-o",
+                        "program",
+                        "unit.o",
+                        NULL};
+#ifdef HOST_NETX_LIB
+  char *args_netx[] = {HOST_LD,
+                       "-arch",
+                       HOST_ARCH,
+                       "-platform_version",
+                       "macos",
+                       "13.0",
+                       "13.0",
+                       "-syslibroot",
+                       HOST_SDK,
+                       "-lSystem",
+                       "-framework",
+                       "Security",
+                       "-framework",
+                       "CoreFoundation",
+                       "-e",
+                       "_main",
+                       "-fixup_chains",
+                       "-no_exported_symbols",
+                       "-no_function_starts",
+                       "-no_data_in_code_info",
+                       "-o",
+                       "program",
+                       "unit.o",
+                       HOST_NETX_LIB,
+                       NULL};
+  char **args = with_netx ? args_netx : args_plain;
 #else
+  (void)with_netx;
+  char **args = args_plain;
+#endif
+#else
+  (void)with_netx;
   char *args[] = {
       HOST_LD, "-m",          "elf_x86_64", "-static",       "-nostdlib",
       "-z",    "noexecstack", "-z",         "separate-code", "--build-id=none",

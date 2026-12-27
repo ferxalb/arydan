@@ -261,7 +261,7 @@ static bool with_calls(const Text *t, uint32_t is[8]) {
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const uint32_t at = t->links[k].at,
                    external = LINK_EXTERNAL(0) - t->links[k].target;
-    if (external >= EXTERNALS)
+    if (external >= EXTERNALS || is_external_netx(external))
       continue;
     if (at < t->entry || size < 4 || at - t->entry > size - 4 ||
         calls++ == CALLS)
@@ -390,7 +390,13 @@ bool witness_runtime(const Text *t, uint32_t routine[ROUTINES]) {
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const Link *l = &t->links[k];
     if (LINK_EXTERNAL(0) - l->target < EXTERNALS) {
-      if (t->system != OS_MACOS || l->at < t->entry)
+      const uint32_t ext = LINK_EXTERNAL(0) - l->target;
+      if (t->system != OS_MACOS)
+        return false;
+      if (is_external_netx(ext)) {
+        if (l->at >= t->entry)
+          return false;
+      } else if (l->at < t->entry)
         return false;
     } else if (l->at >= t->entry) {
       if (library || l->target != t->main_id ||

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.14.0 LANGUAGES C)
+project(erydan VERSION 0.14.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -55,6 +55,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/check/library.c compiler/backend/check/runtimes.c
   compiler/backend/check/inline.c
   compiler/backend/check/macho.c
+  compiler/backend/check/macho_netx.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
   compiler/backend/native/reciprocal.c
   compiler/backend/native/parts.c compiler/backend/native/orders.c
@@ -89,13 +90,21 @@ target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
 target_link_libraries(erydan PRIVATE ery)
 if(UNIX)
+  add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
+    runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
+  target_include_directories(ery_netx PUBLIC include PRIVATE runtime/netx)
   target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c
-    driver/network.c driver/netx.c driver/netx_tls.c)
+    driver/network.c driver/netx.c)
+  target_link_libraries(erydan PRIVATE ery_netx)
   if(APPLE)
+    target_compile_options(ery_netx PRIVATE "-mmacosx-version-min=13.0")
+    target_link_libraries(ery_netx PUBLIC "-framework Security" "-framework CoreFoundation")
     target_link_libraries(erydan PRIVATE "-framework Security" "-framework CoreFoundation")
   elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(OpenSSL QUIET)
     if(OpenSSL_FOUND)
+      target_link_libraries(ery_netx PUBLIC OpenSSL::SSL OpenSSL::Crypto)
+      target_compile_definitions(ery_netx PRIVATE ERY_USE_OPENSSL=1)
       target_link_libraries(erydan PRIVATE OpenSSL::SSL OpenSSL::Crypto)
       target_compile_definitions(erydan PRIVATE ERY_USE_OPENSSL=1)
       target_compile_definitions(erydan PRIVATE HOST_TLS_OPENSSL=1)
@@ -131,6 +140,9 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
       endif()
       target_compile_definitions(erydan PRIVATE HOST_LD="${MACOS_LD}" HOST_SDK="${MACOS_SDK}"
         HOST_ARCH="${CMAKE_SYSTEM_PROCESSOR}" HOST_TARGET="${macos_target}")
+      if(macos_target STREQUAL "x86_64-macos")
+        target_compile_definitions(erydan PRIVATE HOST_NETX_LIB="$<TARGET_FILE:ery_netx>")
+      endif()
     endif()
   endif()
   set(native ON)

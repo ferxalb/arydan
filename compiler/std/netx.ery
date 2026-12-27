@@ -101,6 +101,7 @@ pub fn tls_want_dir(handle: u64) { netx_ctl(13, handle, 0) & 3 }
 pub fn live_count() { netx_ctl(14, 0, 0) & 0xffffffff }
 pub fn capacity() { netx_ctl(15, 0, 0) & 0xffffffff }
 pub fn pending_bytes(handle: u64) { netx_ctl(16, handle, 0) & 0xffffffff }
+pub fn set_connect_deadline(until: u64) { outcome(netx_ctl(17, 0, until)) }
 
 fn raw_tls_cfg(mode: u64, data: u8[], pass: u8[]) {
     outcome(netx_tls_config(mode, data, pass))
@@ -154,7 +155,10 @@ pub fn handshake_until(handle: u64, until: u64) {
 }
 
 pub fn connect_until(host: u8[], port_num: u16, flags: u64, until: u64) {
+    if now() >= until { return Result { count: 0, status: Status::Expired } }
+    let ig0 = set_connect_deadline(until)
     let c = connect(host, port_num, flags)
+    let ig1 = set_connect_deadline(0)
     if c.status != Status::Ok { return c }
     let h = c.count
     let mut st = connect_status(h)

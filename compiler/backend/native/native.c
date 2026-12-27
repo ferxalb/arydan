@@ -293,11 +293,12 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     return false;
   }
   const bool arm64 = target->isa == ISA_AARCH64;
+  const bool with_netx = !arm64 && target->system == OS_MACOS;
   if (arm64 && root) {
     *e = (Error){503, {0, 0}, "native target has no libraries", 0};
     return false;
   }
-  if (!in_profile(program, arm64, e))
+  if (!in_profile(program, arm64, with_netx, e))
     return false;
   Exports x = {.root = root};
   if (root && !exports_of(program, root, x.list, &x.count, e))
@@ -328,6 +329,9 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     c.end = c.start + starts;
   for (unsigned k = 0; ok && k < p->nf; k++)
     ok = function(&w, s, witness, &c, k, arm64, o, e);
+  bool legacy_net = false;
+  for (unsigned j = 0; j < p->count; j++)
+    legacy_net |= is_net(p->ins[j].op);
   ok = ok && finish(&w, &c,
                     (Needs){.memory = w.stateful,
                             .streams = uses_streams(program),
@@ -335,7 +339,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                             .arguments = uses_effect(program, EFFECT_ARGUMENTS),
                             .files = uses_effect(program, EFFECT_READ_FILE) ||
                                      uses_effect(program, EFFECT_CREATE_FILE),
-                            .network = uses_network(program)},
+                            .network = legacy_net},
                     target, &x, out, image, o, e);
   begin(o, STAGES);
   if (!ok) {

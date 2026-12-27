@@ -98,6 +98,24 @@ static const char *function_name(uint32_t external) {
     return "_kqueue";
   case EXTERNAL_KEVENT:
     return "_kevent";
+  case EXTERNAL_NETX_BIND:
+    return "_ery_netx_bind";
+  case EXTERNAL_NETX_CONNECT:
+    return "_ery_netx_connect";
+  case EXTERNAL_NETX_ACCEPT:
+    return "_ery_netx_accept";
+  case EXTERNAL_NETX_RECV:
+    return "_ery_netx_recv";
+  case EXTERNAL_NETX_SEND:
+    return "_ery_netx_send";
+  case EXTERNAL_NETX_WAIT:
+    return "_ery_netx_wait";
+  case EXTERNAL_NETX_CTL:
+    return "_ery_netx_ctl";
+  case EXTERNAL_NETX_TLS_CONFIG:
+    return "_ery_netx_tls_config";
+  case EXTERNAL_NETX_RESOLVE:
+    return "_ery_netx_resolve";
   default:
     return NULL;
   }
@@ -547,6 +565,8 @@ static bool far_jump(const File *f, uint64_t at, uint64_t *to) {
   return (page & 0x9f80001f) == 0x90000010 &&
          (load & 0xffc003ff) == 0xf9400210 && get(f, at + 8, 4) == 0xd61f0200;
 }
+bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
+                              const unsigned char *bytes, size_t size);
 bool witness_macho_image(const unsigned char *object, size_t object_size,
                          const unsigned char *bytes, size_t size) {
   Relocatable o;
@@ -556,6 +576,9 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
   uint32_t count, done = 0;
   if (!open_object(&o, object, object_size) || o.defined != 1)
     return false;
+  for (uint32_t k = 0; k < o.undefined; k++)
+    if (is_external_netx(o.external[k]))
+      return witness_macho_netx_image(object, object_size, bytes, size);
   /* The one symbol for all is the entry, and stands behind the local ones. */
   const uint64_t entry =
       get(&o.f, o.symbols + (uint64_t)o.local * SYMBOL + 8, 8);

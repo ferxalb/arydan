@@ -211,6 +211,11 @@ endif()
 # Whether the driver links native code for this host, and what that target is.
 set(links ${direct})
 set(host_target x86_64-linux)
+# Linux on ARM64 has a name of its own, for which nothing is linked: the backend
+# refuses that target.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  set(host_target aarch64-linux)
+endif()
 if(macos_target)
   set(links ON)
   set(host_target ${macos_target})
@@ -827,6 +832,10 @@ if(BUILD_TESTING)
       target_link_libraries(bench_http PRIVATE Threads::Threads)
       add_executable(http_c benchmarks/http_c.c)
     endif()
+    # Whole processes, for the ARM Lab (tooling/arm_lab.cmake).
+    add_executable(arm_bench benchmarks/arm_bench.c)
+    target_link_libraries(arm_bench PRIVATE ery)
+    target_include_directories(arm_bench PRIVATE compiler)
     add_executable(bench_compare benchmarks/compare.c)
     add_executable(bench_scale benchmarks/scale.c)
     target_link_libraries(bench_scale PRIVATE ery)

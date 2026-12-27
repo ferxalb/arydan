@@ -1,0 +1,89 @@
+# ARM64 development and measurements on hosted runners, started by hand only.
+# tooling/arm_lab.cmake does the work and DEVELOPMENT.md says how to start it.
+# The qualification of a release stays with ci.yml and exhaustive.yml.
+name: ARM Lab
+run-name: ARM Lab ${{ inputs.mode }} on ${{ inputs.platform }}
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Runner
+        type: choice
+        options: [macos-15, macos-26, ubuntu-24.04-arm, all]
+        default: macos-15
+      mode:
+        description: What to run
+        type: choice
+        options: [smoke, native, simd, memory, network, interop, wasm, benchmark, qualification]
+        default: smoke
+# actions: read is for the results of an earlier benchmark, to compare with.
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: arm-lab-${{ github.ref }}-${{ inputs.mode }}
+  cancel-in-progress: true
+jobs:
+  lab:
+    name: ${{ inputs.mode }} (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'all' && '["macos-15","macos-26","ubuntu-24.04-arm"]' || format('["{0}"]', inputs.platform)) }}
+    # Standard hosted ARM64 runners only.
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ inputs.mode == 'qualification' && 120 || inputs.mode == 'benchmark' && 45 || 40 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cmake
+      # results.json of the last benchmark of this platform on the default
+      # branch of this repository. Only numbers are read from it.
+      - name: Fetch the earlier benchmark
+        if: inputs.mode == 'benchmark' || inputs.mode == 'qualification'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          NAME: arm-lab-${{ matrix.platform }}-benchmark
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" --jq '
+            [.artifacts[] | select((.expired | not)
+              and .workflow_run.head_branch == env.BASE_BRANCH
+              and .workflow_run.head_repository_id == .workflow_run.repository_id
+              and (.workflow_run.id | tostring) != env.GITHUB_RUN_ID)][0].id // empty')
+          if [ -z "$id" ]; then echo "No earlier benchmark."; exit 0; fi
+          mkdir "$RUNNER_TEMP/baseline"
+          cd "$RUNNER_TEMP/baseline"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > artifact.zip
+          cmake -E tar xf artifact.zip results.json
+      - name: Run the lab
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          cmake "-Dmode=$MODE" "-Dplatform=$PLATFORM" "-Dwork=$RUNNER_TEMP/lab" \
+            -Dout=lab-report "-Dbaseline=$RUNNER_TEMP/baseline/results.json" \
+            -P tooling/arm_lab.cmake
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f lab-report/summary.md ]; then
+            cat lab-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The lab wrote no report. See the log of the job." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: arm-lab-${{ matrix.platform }}-${{ inputs.mode }}
+          path: lab-report
+          if-no-files-found: warn
+          retention-days: 30

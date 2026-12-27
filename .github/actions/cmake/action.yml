@@ -11,14 +11,17 @@ runs:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
-        case "$RUNNER_OS" in
-          Linux)
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
             name=cmake-4.5.2-linux-x86_64 bin=bin
             sum=0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a ;;
-          macOS)
+          Linux-ARM64)
+            name=cmake-4.5.2-linux-aarch64 bin=bin
+            sum=293b43e1be5c99147cdbe5eac3b217991df9da70657f45f04bf017d809faf553 ;;
+          macOS-X64 | macOS-ARM64)
             name=cmake-4.5.2-macos-universal bin=CMake.app/Contents/bin
             sum=55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778 ;;
-          *) exit 1 ;;
+          *) echo "no CMake for $RUNNER_OS $RUNNER_ARCH" >&2; exit 1 ;;
         esac
         cd "$RUNNER_TEMP"
         gh release download v4.5.2 --repo Kitware/CMake --pattern "$name.tar.gz"

@@ -313,10 +313,10 @@ static void entry_point(const Unit *u, Reach reach) {
             "?2:0;\n}\n",
             u->p->main_id);
 }
-bool emit_c(const Program *program, FILE *out) {
-  return emit_c_mode(program, MODE_RESULT, out);
-}
-bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
+/* Without `part` a whole program. With it, which is the source of the root
+   module, the functions that it makes public. */
+static bool emit(const Program *program, Mode mode, const Source *part,
+                 FILE *out) {
   const IR *p = &program->ir;
   Layout layout;
   if (p->nt)
@@ -422,15 +422,21 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
   if (u.netx)
     netx_functions(out);
   declared_types(&u);
-  bool written = true;
+  bool written = true, used[PROGRAM_FUNCS];
+  if (part)
+    part_reach(program, used);
   for (unsigned k = 0; written && k < p->nf; k++) {
+    if (part && !used[k])
+      continue;
     u.module = p->f[k].module;
     written = function(&u, k);
   }
   free(root);
   if (!written)
     return false;
-  if (host || access || mode == MODE_APPLICATION)
+  if (part)
+    part_functions(&u, part);
+  else if (host || access || mode == MODE_APPLICATION)
     entry_point(&u, reach);
   else
     fprintf(
@@ -438,4 +444,13 @@ bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
         "int main(void){return printf(\"%%\" PRIu64 \"\\n\",f%u())<0?2:0;}\n",
         p->main_id);
   return !ferror(out);
+}
+bool emit_c_mode(const Program *program, Mode mode, FILE *out) {
+  return emit(program, mode, NULL, out);
+}
+bool emit_c_part(const Program *program, const Source *root, FILE *out) {
+  return part_allowed(program) && emit(program, MODE_APPLICATION, root, out);
+}
+bool emit_c(const Program *program, FILE *out) {
+  return emit_c_mode(program, MODE_RESULT, out);
 }

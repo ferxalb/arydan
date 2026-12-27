@@ -112,7 +112,7 @@ tests/conformance/arm64.c runs code for ARM64 on every host, in a processor for 
 
 tests/conformance/inline.c states which calls go and which stay, at each limit and one beyond it, and what each program gives, and compares the expansions of the generator and the witness. The helper of the other native suites does the last for every program they make.
 
-tests/differential/tools.cmake compares the tools in tooling/erydan, which are written in Erydan, with those of others, with the interpreter, the C backend and native code.
+tests/differential/tools.cmake compares the tools in tooling/erydan, which are written in Erydan, with those of others, with the interpreter, the C backend and native code. tests/conformance/revision.c holds the digest that the driver has from them against values of the standard and of another tool, past 1,048,576 bytes too, and tests/conformance/library.c the form of `emit_c_part` and what it refuses.
 
 tests/conformance/darwin.c calls each adapter with a system made up in the test, which looks at every argument and at the stack and gives each result and each error number up to 109. It finds the adapters by comparing the runtimes of both systems, which may differ nowhere else. It runs on Linux too.
 

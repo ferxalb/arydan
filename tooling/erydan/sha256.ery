@@ -114,3 +114,14 @@ pub fn hex(word: u32, out: mut u8[]) {
         i = i + 1
     }
 }
+
+pub fn text(s: State, out: mut u8[]) {
+    hex(s.a, out[0..8])
+    hex(s.b, out[8..16])
+    hex(s.c, out[16..24])
+    hex(s.d, out[24..32])
+    hex(s.e, out[32..40])
+    hex(s.f, out[40..48])
+    hex(s.g, out[48..56])
+    hex(s.h, out[56..64])
+}

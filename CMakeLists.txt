@@ -38,7 +38,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
   interpreter/eval.c interpreter/owning.c interpreter/host.c interpreter/access.c
   interpreter/network.c interpreter/netx.c
-  compiler/backend/c/emit.c
+  compiler/backend/c/emit.c compiler/backend/c/part.c
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/c/access.c
   compiler/backend/c/network.c compiler/backend/c/ready.c
@@ -87,7 +87,22 @@ foreach(name io args fs text net http json netx web)
 endforeach()
 configure_file(compiler/std/library.c.in ${CMAKE_CURRENT_BINARY_DIR}/library.c @ONLY)
 target_sources(ery PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/library.c)
+# What of the driver is written in Erydan. The compiler, which is a library here,
+# makes C of it, so a build starts from a C compiler alone. A cross build runs
+# `stage` by CMAKE_CROSSCOMPILING_EMULATOR.
+add_executable(stage tooling/stage.c)
+target_link_libraries(stage PRIVATE ery)
+set(revision ${CMAKE_CURRENT_BINARY_DIR}/made/revision.c)
+set(revision_sources ${PROJECT_SOURCE_DIR}/tooling/erydan/revision.ery
+  ${PROJECT_SOURCE_DIR}/tooling/erydan/sha256.ery)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/made)
+add_custom_command(OUTPUT ${revision} COMMAND stage ${revision} ${revision_sources}
+  DEPENDS stage ${revision_sources} VERBATIM)
+add_custom_target(made DEPENDS ${revision})
 add_executable(erydan driver/main.c driver/inspect.c driver/sha256.c)
+set_source_files_properties(driver/sha256.c PROPERTIES OBJECT_DEPENDS ${revision}
+  INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR}/made)
+add_dependencies(erydan made)
 target_link_libraries(erydan PRIVATE ery)
 if(UNIX)
   add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
@@ -343,6 +358,10 @@ if(BUILD_TESTING)
   add_test(NAME sockets COMMAND sockets_test 0 2)
   add_test(NAME sockets_1 COMMAND sockets_test 1 2)
   set_tests_properties(sockets sockets_1 PROPERTIES TIMEOUT 170)
+  add_executable(revision_test tests/conformance/revision.c driver/sha256.c)
+  add_dependencies(revision_test made)
+  add_test(NAME revision COMMAND revision_test)
+  set_tests_properties(revision PROPERTIES TIMEOUT 120)
   add_executable(library_test tests/conformance/library.c)
   target_link_libraries(library_test PRIVATE ery)
   target_include_directories(library_test PRIVATE compiler)

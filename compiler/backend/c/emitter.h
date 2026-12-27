@@ -4,8 +4,9 @@
    types, the functions and their control flow, scalar.c arithmetic and
    conversions, storage.c whatever reaches or hands on storage, runtime.c the
    functions that the generated code calls, access.c those for arguments and
-   files, network.c those for sockets and ready.c how they are waited for. All
-   of them read validated EryIR and append to one stream. */
+   files, network.c those for sockets and ready.c how they are waited for, and
+   part.c what other C calls where there is no main. All of them read validated
+   EryIR and append to one stream. */
 #include "ir/internal.h"
 #include <inttypes.h>
 typedef struct {
@@ -79,4 +80,9 @@ void netx_headers(FILE *);
 void netx_tls_runtime(FILE *);
 void netx_functions(FILE *);
 void netx_operation(const Unit *, const Inst *, unsigned j);
+/* part.c. Whether C can call all that the root module makes public, which is at
+   least one function, then which functions that needs, and those for C. */
+bool part_allowed(const Program *);
+void part_reach(const Program *, bool used[PROGRAM_FUNCS]);
+void part_functions(const Unit *, const Source *root);
 #endif

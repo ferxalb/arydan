@@ -1,0 +1,23 @@
+import sha256
+
+pub fn digest(bytes: u8[], out: mut u8[]) {
+    let mut k = array(u32, 64)
+    sha256::constants(k)
+    let mut state = sha256::start()
+    let size = len(bytes)
+    let mut at = 0
+    while size - at >= 64 {
+        state = sha256::block(state, bytes[at..at + 64], k)
+        at = at + 64
+    }
+    let mut last = array(u8, 64)
+    let mut rest = 0
+    while at < size {
+        last[rest] = bytes[at]
+        rest = rest + 1
+        at = at + 1
+    }
+    sha256::text(sha256::finish(state, last, size, k), out)
+}
+
+fn main() { 0 }

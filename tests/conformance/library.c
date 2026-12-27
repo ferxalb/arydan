@@ -778,7 +778,62 @@ static void calls(unsigned programs) {
 #endif
 }
 #endif
+/* C for a part of another program: which functions it has, their exact form,
+   and what is refused with nothing written. */
+static bool part(const char *source, char *out, size_t room) {
+  length = 0;
+  say("%s", source);
+  Error e = {0};
+  Program *p = compile((const unsigned char *)text, length, &e);
+  FILE *f = tmpfile();
+  REQUIRE(p && f);
+  const Source from = root();
+  const bool ok = emit_c_part(p, &from, f);
+  const long n = ftell(f);
+  REQUIRE(n >= 0 && (size_t)n < room && (ok || !n));
+  rewind(f);
+  REQUIRE(fread(out, 1, (size_t)n, f) == (size_t)n);
+  out[n] = 0;
+  fclose(f);
+  release(p);
+  return ok;
+}
+static void parts(void) {
+  static char c[1 << 16];
+  REQUIRE(part("fn idle(){1} fn used(a:u8){a} "
+               "pub fn first(b:u8[],c:mut u16[],d:u32){c[0]=1} "
+               "pub fn last(a:u8)->u8{used(a)} fn main(){idle()}",
+               c, sizeof c));
+  /* The last two of the file, in this form, and no function that they do not
+     need: neither main nor what only main calls. */
+  static const char end[] =
+      "void erydan_first(const uint8_t *p0,size_t n0,uint16_t *p1,size_t n1,"
+      "uint32_t v2){\nf2(p0,n0,p1,n1,v2);\n}\n"
+      "uint8_t erydan_last(uint8_t v0){\nreturn (uint8_t)f3(v0);\n}\n";
+  REQUIRE(strlen(c) > strlen(end) &&
+          !strcmp(c + strlen(c) - strlen(end), end));
+  REQUIRE(strstr(c, " f1(") && !strstr(c, " f0(") && !strstr(c, " f4(") &&
+          !strstr(c, "main("));
+  REQUIRE(part("pub fn f(){7} fn main(){0}", c, sizeof c));
+  REQUIRE(strstr(c, "uint64_t erydan_f(void){\nreturn (uint64_t)f0();\n}\n"));
+  static const char *const not[] = {
+      "fn main(){0}",
+      "fn f(){1} fn main(){f()}",
+      "generic fn f(a){a} fn main(){f(1)}",
+      "pub fn f(a:i8){a} fn main(){0}",
+      "pub fn f(a:bool){1} fn main(){0}",
+      "pub fn f(a:i32[]){1} fn main(){0}",
+      "pub fn f()->i64{1} fn main(){0}",
+      "pub fn f(){own(1)} fn main(){0}",
+      "pub struct S{a:u8} pub fn f(s:S){1} fn main(){0}",
+      "import std::io pub fn f(){1} fn main(){0}",
+      "import std::args pub fn f(){1} fn main(){0}",
+      "import std::net pub fn f(){1} fn main(){0}"};
+  for (unsigned k = 0; k < sizeof not / sizeof *not; k++)
+    REQUIRE(!part(not[k], c, sizeof c));
+}
 int main(void) {
+  parts();
   diagnostics();
   header();
   runtimes();

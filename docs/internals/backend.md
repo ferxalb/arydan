@@ -52,6 +52,8 @@ On native POSIX builds the driver creates a private sibling directory, switches 
 
 A program of several files names the module in the trap line when it is not the root: `E401 start end m2`, where the number is the module's in EryIR and `inspect --schema 5`. The offsets are those of that module's source. The C carries only module numbers, never a name or a path. A program of one file is emitted as before.
 
+`emit_c_part` writes C without a main, for the [parts of Erydan that are written in Erydan](../adr/031-erydan-in-erydan.md): the public functions of the root module as `erydan_NAME`, and the functions that they reach. A trap ends the process as in an application. No command uses it.
+
 The generated hosted main invokes the entry, prints the full result with PRIu64 and a newline, then returns 0 on successful printing. No public Erydan ABI or external runtime library.
 
 A backend takes validated EryIR, an explicit target and an output. Compare candidates on matched trap cases and cold builds before adoption.

@@ -307,6 +307,14 @@ typedef enum {
 enum { STATUS_LAST = 119, STATUS_RANGE = 120, STATUS_TRAP = 121 };
 bool emit_c(const Program *, FILE *); /* MODE_RESULT */
 bool emit_c_mode(const Program *, Mode, FILE *);
+/* C without a main, to be compiled into another program: every public function
+   of the root module but main, as erydan_ and its name. A slice is an address
+   and a count. `root` is the source that the program was compiled from. A trap
+   ends the process as that of an application does, so this is for code that is
+   known to have none. False for a program that uses the host, or if a public
+   function has anything but unsigned integers and slices of them, or if there
+   is none. */
+bool emit_c_part(const Program *, const Source *root, FILE *);
 /* Experimental System V AMD64 assembly body for a validated main. */
 bool emit_x64_body(const Program *, FILE *);
 /* A machine that native code can be made for. Every part is stated, and nothing

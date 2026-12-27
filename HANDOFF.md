@@ -1,37 +1,80 @@
-# ARM Lab and CI Corrections · 2026-12-27
+# Native Platform Completion · 2026-12-27
 
-On top of `a1d54ed` (0.16.0). No change of the compiler or its version. Host of the checks: Ubuntu 24 x86_64, a container. Nothing ran on ARM64.
+Version 0.16.1, on top of `8cc620a` (0.16.0). macOS on ARM64 has the whole native backend. EryIR, the language, the traps and `ERY_ABI_VERSION` are unchanged. The work was done on Ubuntu 24 x86_64, a container, and code for ARM64 ran in hosted jobs only.
 
-## The two failures of CI at 0.16.0
+## What was added
 
-* **`forged_access`, case 31.** The test changes bytes at fixed places of the generated code. Since the allocator of 0.15.1 the parameters of that function stay in their argument registers, so the move of the index is at 0x0a and was looked for at 0x10. The code is right, and the same wrong register is planted at the new place. The witness refuses it for the same reason.
-* **`infer`, `examples/portable`.** 0.16.0 added a program of two files under the examples that the suite reads one file at a time. `exchange.ery` has no `main` (E201) and `service.ery` imports it, so neither could pass. CI named E224 because the message showed the error of the second, erased compile. The directory is now left out, as `modules` and `library` are. Without annotations `exchange.ery` would be ambiguous anyway: `Request` and `Reply` share field names.
+1. **The runtime for `aarch64-macos`**: arguments, files, the clock, `std::net` and all nine operations of `std::netx`, by the convention of Darwin ([how](docs/internals/native.md#macos-on-arm64)). `examples/backend/api.ery --host` is native there. E504 and the E503 for libraries are gone because the code is there, and `--no-linker` stays E503.
+2. **Libraries**: `--object`, `--library` and `--dynamic`, with entries by the convention of C on Darwin that the witness writes down again from the types. `stage --native` makes the parts of the compiler in Erydan as machine code on such a host. The way by C stays (`-DERYDAN_C_PARTS=ON`).
+3. **Vectors** for FIND_BYTE, COUNT_BYTE, EQUAL_BYTES and PREFIX_BYTES, beside the copy that PUT_BYTES already had, and the reuse of released buffers up to 256 KiB, five classes, at most 1,280 KiB kept.
+4. **The witness**: eleven more runtimes by digest, the entries of a library, the result of a call of `std::netx`, dynamic libraries and images with `std::netx` for this processor.
+5. **The record** [build.v12](schemas/build.v12.json) for what version 9 has no word for.
 
-## ARM Lab
+## Defects found on the way
 
-`.github/workflows/arm-lab.yml` with tooling/arm_lab.cmake, its two parts, arm_lab_wasm.mjs and benchmarks/arm_bench.c. How to use it is in DEVELOPMENT.md. The pinned CMake now exists for Linux arm64: the digest of the archive as downloaded equals the one in Kitware's list from two of its servers; the signature of that list was not verified. CMake on Linux arm64 no longer calls its host `x86_64-linux`. New dependency of the workflow: `actions/upload-artifact` (MIT), pinned.
+* **The generator wrote past a table on ARM64.** `Moves` had 16 places and a call or a structure can move 31 registers there. A parser of `std::http` was enough: the program was refused or worse. A program in the suite `arm64` fails without the repair. 0.13.0 to 0.16.0 have this defect for `aarch64-macos`.
+* **The ARM Lab refused every ARM64 host.** The version was compared before the match that sets it. No run of it had got past that.
+* **The check of images with `std::netx` had two gaps, on x86-64 too.** It did not look at what the loader adds to a bound pointer, so a call could go behind the start of the right function, and it believed the addresses that sections state without comparing them with their segments. It had no suite: the change of bits named under 0.15.0 was done by hand. The suite `macho_netx` does it now on both processors.
+* **tests/defects.cmake could not start.** It did not build `dylib_test`, without which `library_programs` does not run. Two of its entries for ARM64 also named code that was gone. Both are repaired, and seven others are still stale, as below.
 
-The request asked for CPU information and compiler versions. The reports give architecture, processor features and major versions only, as AGENTS.md demands. A maintainer decides whether more may be published.
+## Capabilities
+
+`run` is executed on that system and architecture by the job named under Evidence, `refused` has a diagnostic.
+
+| | Linux x86_64 | macOS x86_64 | macOS arm64 | Linux arm64 |
+| --- | --- | --- | --- | --- |
+| Interpreter, C backend, WebAssembly | yes | yes | run | run |
+| Native: numbers, storage, owners, streams | yes | yes | run | refused, E503 |
+| Native: arguments, files, clock, `std::net` | yes | yes | run | refused, E503 |
+| Native: `std::netx`, TLS | refused, E504 | yes | run | refused, E503 |
+| `--object`, `--library` | yes | yes | run | refused, E503 |
+| `--dynamic` | refused, E503 | yes | run | refused, E503 |
+| `--no-linker` | yes | refused, E503 | refused, E503 | refused, E503 |
+| Vectors for bytes | SSE2, AVX2 | SSE2, AVX2 | NEON | by the C compiler |
+| Buffers kept for reuse | no | yes | run | no |
+| Witness of functions and runtime | yes | yes | yes | nothing to judge |
+| Check of the linked file | yes | yes | yes, the signature is not read | nothing to judge |
 
 ## Evidence
 
-* `forged_access` and `infer` failed before and pass now, Release, x86_64.
-* tooling/arm_lab.cmake ran here in its check mode (`-Dexpect=x86_64`): `smoke`, 8 suites and the probes, and `benchmark` with workloads divided by 1,000, with and without an earlier result. It refused this host where ARM64 was asked for. These are checks of the script and no measurements.
-* The sources of the compiler pass a syntax check of Clang for `aarch64-linux`, and `-DERYDAN_C_PARTS=ON` builds with GCC on x86_64.
-* The workflow passes actionlint. The publication check passes.
+**This version is not qualified yet.** The complete matrix of CI has not passed on it. The jobs of the commit are the record.
+
+| Host | What ran | Result |
+| --- | --- | --- |
+| macOS 15 arm64, ARM Lab `simd` | the probes, 3 suites, libraries called from C, the vectors, `api.ery` over HTTP and HTTPS | passed |
+| macOS 15 arm64, ARM Lab `benchmark` | the kernels and the operations on bytes beside `clang++ -O3` | passed, and nearly every kernel unstable |
+| macOS 15 arm64, ARM Lab `native` | 13 suites and the same probes | 12 passed. `streams_programs` expected another version of the record, a mistake of a test helper that is repaired. Not run again yet |
+| macOS 15 arm64, ARM Lab `memory` | 13 suites, Release and with sanitizers | 25 of 26. `compose_random` passed a limit of 60 s with sanitizers beside another suite. The lab now runs two at a time. Not run again yet |
+| Ubuntu 24 arm64, ARM Lab `smoke` | 8 suites and the probes by the interpreter and C | passed. No native code, E503 |
+| Ubuntu 24 x86_64, Release | `arm64`, `macho`, `core`, `direct`, `netx`, `archive`, `library_programs` and others one by one | passed. No full gates |
+
+Pending: ARM Lab `network` and `interop`, macOS 26, `macho_netx` on any host, sanitizers on the last code, and whether the defects of tests/defects_arm64.cmake are noticed.
+
 
 ## Limits and what remains
 
-* **The workflow has never run.** It can be started only once it is on `main`. The first runs may find errors of the script or of the suites on macOS 26 and Linux arm64, where no suite has ever run.
-* **Linux arm64 has no native backend** (E503), and macOS arm64 has none for arguments, files, sockets, the clock and libraries, nor vectorized byte operations.
-* **Benchmarks** are whole processes on shared virtual machines. Results with a spread above 5% claim nothing, and that may be many of them.
-* **Peak memory of a build** is that of the direct child only. Latency of servers is not measured, and there is no server benchmark for ARM64.
-* The other jobs of CI for 0.16.0 and these changes have not been seen to pass.
+* **Linux on ARM64 has no native backend.** It needs a runtime of system calls and an ELF object of its own.
+* **Short calls of a library** on bytes take 11 to 15 ns against 2 to 7 for a C++ function, most of it the entry. A large PUT_BYTES takes 1.2 to 2 times as long as `memcpy`, since it moves 16 bytes at a time.
+* **Kernels** ran 0.39 to 1.39 times as long as `clang++ -O3` on macOS 15 arm64, but nearly every row was unstable and claims nothing. `scan` was stable and 8% slower. `lend` was the slowest: some of its functions are made again with every check.
+* **The sources of the ARM64 runtime** in host_source.c are for the reader. No suite makes the words from them again.
+* **`tests/defects.cmake`** has seven entries whose text is not in the sources exactly once, in std/text.ery, driver/main.c, check/storage.c and check/bulk.c. They were stale at `8cc620a` too, and the whole list stops at the first.
+* **No more helpers were moved to Erydan.** Paths, diagnostics and the wording of records are still C.
+* **Not measured:** the throughput and the latency of the server on ARM64.
 
 ## File size review (>700 lines)
 
-* `CMakeLists.txt` (871): the build and the list of the suites, as before. The second is still the part to move out.
-* The script of the lab would have had about 900 lines, so probes and measurements are files of their own.
+* native/arm64/network.c (952) is the words of one runtime part, a table. It cannot be split without splitting the digest's subject.
+* check/macho.c (824) reads objects, executables and dynamic libraries, which share their sections and pointers. The object reader is the part to move out next.
+* tests/conformance/arm64.c (758) and arm64_machine.c (743): the programs and the processor. The vector instructions are in a file of their own already.
+* `CMakeLists.txt` and tests/defects.cmake (1,135): as below. The new defects are in tests/defects_arm64.cmake.
+
+# ARM Lab and CI Corrections · 2026-12-27
+
+On top of `a1d54ed` (0.16.0), without a change of the compiler. `.github/workflows/arm-lab.yml` with tooling/arm_lab.cmake is described in DEVELOPMENT.md. The pinned CMake for Linux arm64 has the digest of Kitware's list, whose signature was not verified. `actions/upload-artifact` (MIT), pinned, is a dependency of that workflow alone.
+
+* `forged_access`, case 31, changed a byte at a place that the allocator of 0.15.1 had moved. `infer` read examples/portable, a program of two files, one at a time. Both suites were repaired.
+* The reports give the architecture, processor features and major versions only, as AGENTS.md demands. A maintainer decides whether more may be published.
+* **Benchmarks** are whole processes on shared virtual machines. A spread above 5% claims nothing. Peak memory of a build is that of the direct child only.
 
 # Native Independence and Portable Execution · 2026-12-27
 
@@ -304,21 +347,6 @@ Defects found and repaired on the way:
 * `runtime_2` and `runtime_3` of version 0.12.0: these suites take about 110 s on a usual hosted Mac of a limit of 170 s, and all four reached it on one that was two to four times slower, where they are killed. They are eight suites now with the same cases. That the kill of 0.12.0 was the same is likely and not proven.
 * Eleven planted defects no longer matched the code. They do again.
 
-Qualification:
-
-**This version is not qualified yet.** The complete gates have not passed on its last code in one run. A local run was stopped while it built, before any suite. Hosted jobs of the same gates were started for that code on Ubuntu 24 x86_64, macOS 15 x86_64 and macOS 15 arm64, Release and sanitizers, and had not ended when this was written. What ended before:
-
-| Host | What ran | Result |
-| --- | --- | --- |
-| Ubuntu 24 x86_64 | all suites with sanitizers, before short functions | 83 of 83 |
-| Ubuntu 24 x86_64 | all suites, Release, with short functions | 83 of 84. `oom` failed for a mistake of a test helper, was repaired and passed alone |
-| Ubuntu 24 x86_64 | `arm64` in Release with the last code, frames included | passed. Without the repair the new cases fail |
-| macOS 15 x86_64 | hosted jobs of an earlier state, both modes | failed: every program that was linked was refused, and four `runtime` suites reached their limit. Both are repaired since, and not yet seen to pass there |
-| macOS 15 arm64 | hosted job of that state, with sanitizers | 66 of 79. `native_code`, `arm64` and all of `runtime` passed on the processor. The 13 that failed link programs, for the same reason |
-
-So no program linked for macOS is known to run with this version until those jobs or a Mac say so.
-
-
 What is planted: 654 defects on Linux, 661 on macOS. The 19 for short functions and the 24 for ARM64 were each seen to be noticed. The whole list was not run for this version, nor were the eleven that were brought back.
 
 Limits, for the next release:
@@ -329,18 +357,6 @@ Limits, for the next release:
 * A register keeps one value for its whole life: there is no splitting of live ranges beyond what loops keep.
 * 64 sockets stay the most. An executable for macOS needs the system's linker, whose time was not measured again.
 * No comparison with C++ was made, only with C at `-O2`.
-
-To qualify on a Mac, from a fresh clone, with nothing else running:
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
-ctest --test-dir build --output-on-failure -R '^(macho|macho_programs|darwin|direct|library|native_code|arm64|inline|tools|streams_programs)$'
-cmake -P tooling/gates.cmake
-build/erydan build examples/calculate.ery --host --out calculate && ./calculate
-build/bench_native build/generated_tool "$PWD/benchmarks" bench-work 7 /usr/bin/cc
-```
-
-`bench_native` is for x86_64 only. If a build ends with E505 "linked program failed its independent check", the linker wrote something that the check does not list: `macho_programs` shows it alone.
 
 # Native Platform Core · 2026-12-26
 
@@ -406,15 +422,7 @@ Next: the hosted jobs of both systems.
 
 # Build and Validation Performance, unfinished · 2026-12-26
 
-Work in progress on top of `976e021`. No compiler source changed.
-
-Changed: scalar and campaign suites run `ERYDAN_LANES` C compilers at once, 2 unless stated, instead of 4, and take as many of CTest's places. gates.cmake uses Ninja where it is found and says how long each step took. The publication check reads a staged blob only where it differs from the working file. `sockets`, `watch` and `access_generated` moved from `fast` to `pr`. The machinery of tests/defects.cmake is in tests/harness.cmake: a suite that could not run no longer counts as noticing a defect, and `-Dhistory=FILE` asks the last suite that noticed first.
-
-Measured on Ubuntu 24 x86_64, pinned to two processors. Before the change the full gates took 1354 s: Release tests 560 s, sanitizer tests 761 s. After it the 49 fast suites took 30 s.
-
-Not verified: tests/defects.cmake has not completed a run since its change. Its first try stopped before planting anything, and only the repaired part, which targets each suite starts, was then checked alone. The full gates, the sanitizer build, macOS and a run without Ninja were not run.
-
-Open: the goal of a 70% shorter full run is not met and was not measured. Most of its processor time is C compilation of generated programs and the emulation of the runtimes. DEVELOPMENT.md describes the new options.
+Scalar and campaign suites run `ERYDAN_LANES` C compilers at once, 2 unless stated, and take as many of CTest's places. The goal of a 70% shorter full run was not met or measured. Most of its time is C compilation of generated programs and the emulation of the runtimes. DEVELOPMENT.md describes the options.
 
 # Native Performance Core · 2026-12-26
 

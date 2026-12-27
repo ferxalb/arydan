@@ -14,7 +14,7 @@ pub struct Response { count: u64, status: Status }
 pub struct Span { start: u64, end: u64, ok: bool }
 
 pub struct StreamParser {
-    stage: u8, method: Method, minor: u8, status: Status,
+    stage: u8, verb: Method, minor: u8, status: Status,
     close: bool, keep: bool, valid: bool, chunked: bool,
     cursor: u32, mark: u32, name_start: u32, name_end: u32,
     line_end: u32, count: u16, hosts: u16, lengths: u16,
@@ -238,7 +238,7 @@ pub fn parse(bytes: u8[]) {
 
 pub fn parser_new() {
     StreamParser {
-        stage: 0, method: Method::Other, minor: 0, status: Status::Partial,
+        stage: 0, verb: Method::Other, minor: 0, status: Status::Partial,
         close: false, keep: false, valid: true, chunked: false,
         cursor: 0, mark: 0, name_start: 0, name_end: 0,
         line_end: 0, count: 0, hosts: 0, lengths: 0,
@@ -248,7 +248,7 @@ pub fn parser_new() {
 
 pub fn parsed_request(p: StreamParser) {
     Request {
-        status: p.status, method: p.method, minor: p.minor,
+        status: p.status, method: p.verb, minor: p.minor,
         close: p.close || p.minor == 0 && !p.keep,
         target: cast(u64, p.target), target_end: cast(u64, p.target_end),
         head: cast(u64, p.head), body: p.body
@@ -313,14 +313,14 @@ fn inc_step(p0: StreamParser, bytes: u8[], allow_chunked: bool) {
         let c = bytes[k]
         if p.stage == 0 {
             if c == ' ' && k > 0 {
-                p.method = method_of(bytes[..k])
+                p.verb = method_of(bytes[..k])
                 p.target = cast(u32, k + 1)
                 p.stage = 1u8
             } else if !is_token(c) || k == 32 {
                 return inc_fail(p, Status::Invalid)
             }
         } else if p.stage == 1 {
-            if c != '/' && !(c == '*' && p.method == Method::Options) {
+            if c != '/' && !(c == '*' && p.verb == Method::Options) {
                 return inc_fail(p, Status::Invalid)
             }
             if c == '/' { p.stage = 3u8 } else { p.stage = 2u8 }

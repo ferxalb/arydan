@@ -28,7 +28,8 @@ static bool is_macho(const Object *o) { return o->bytes[0] == 0xcf; }
 static Globals globals(const Object *o) {
   if (is_macho(o)) { /* a table of 16 bytes for each, those defined first */
     const unsigned char *symtab = o->bytes + 208, *dysymtab = symtab + 24;
-    return (Globals){o->bytes + number(symtab + 8, 4),
+    return (Globals){o->bytes + number(symtab + 8, 4) +
+                         (size_t)number(dysymtab + 16, 4) * MACHO_SYMBOL,
                      (const char *)o->bytes + number(symtab + 16, 4),
                      (size_t)number(dysymtab + 20, 4)};
   }

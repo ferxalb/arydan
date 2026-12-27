@@ -40,8 +40,9 @@ fn bool_u64(b: bool) {
 }
 
 fn save_parser(s: mut u64[], p: http::StreamParser) {
+    s[f_p3()] = cast(u64, p.line_end) | (cast(u64, p.count) << 32) | (cast(u64, p.hosts) << 48)
     s[f_p0()] = cast(u64, p.stage)
-        | (cast(u64, cast(u8, p.method)) << 8)
+        | (cast(u64, cast(u8, p.verb)) << 8)
         | (cast(u64, p.minor) << 16)
         | (cast(u64, cast(u8, p.status)) << 24)
         | (bool_u64(p.close) << 32)
@@ -50,7 +51,6 @@ fn save_parser(s: mut u64[], p: http::StreamParser) {
         | (bool_u64(p.chunked) << 35)
     s[f_p1()] = cast(u64, p.cursor) | (cast(u64, p.mark) << 32)
     s[f_p2()] = cast(u64, p.name_start) | (cast(u64, p.name_end) << 32)
-    s[f_p3()] = cast(u64, p.line_end) | (cast(u64, p.count) << 32) | (cast(u64, p.hosts) << 48)
     s[f_p4()] = cast(u64, p.lengths) | (cast(u64, p.codings) << 16) | (cast(u64, p.target) << 32)
     s[f_p5()] = cast(u64, p.target_end) | (cast(u64, p.head) << 32)
     s[f_p6()] = p.body
@@ -65,7 +65,7 @@ fn load_parser(s: u64[]) {
     let w5 = s[f_p5()]
     http::StreamParser {
         stage: cast(u8, w0 & 0xff),
-        method: cast(http::Method, cast(u8, (w0 >> 8) & 0xff)),
+        verb: cast(http::Method, cast(u8, (w0 >> 8) & 0xff)),
         minor: cast(u8, (w0 >> 16) & 0xff),
         status: cast(http::Status, cast(u8, (w0 >> 24) & 0xff)),
         close: ((w0 >> 32) & 1) != 0,

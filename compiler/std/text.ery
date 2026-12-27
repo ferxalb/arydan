@@ -192,7 +192,7 @@ pub fn put(buffer: mut u8[], at: u64, bytes: u8[]) {
 }
 
 pub fn append(buffer: mut u8[], at: u64, bytes: u8[]) {
-    if at <= len(buffer) && bulk_put(buffer, at, bytes) { return at + len(bytes) }
+    if at <= len(buffer) && put(buffer, at, bytes) { return at + len(bytes) }
     len(buffer) + 1
 }
 

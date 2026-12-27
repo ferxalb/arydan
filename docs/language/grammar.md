@@ -63,7 +63,7 @@ access    = "[", expr, "]"
 number    = ( digit, { digit } | "0x", hex, { hex } | "0b", bit, { bit } ), [ integer ] ;
 bytes     = 'b"', { character | escape }, '"' ;
 character = " " .. "~", but neither '"' nor "\" ;
-escape    = "\x", hex, hex | '\"' | "\'" | "\\" | "\n" | "\r" | "\t" | "\0" ;
+escape    = "\x", hex, hex | '\"' | "\\" | "\n" | "\r" | "\t" | "\0" ;
 char      = "'", ( " " .. "~", but neither "'" nor "\" | "\x", hex, hex | "\'" | "\\" | "\n" | "\r" | "\t" | "\0" | "\"" ), "'" ;
 id        = (letter | "_"), { letter | digit | "_" } ;
 ```
@@ -89,11 +89,11 @@ A `-` written before a number is part of the literal, so `-128i8` is valid. It r
 
 ## Character literals
 
-`'A'` is the number of one byte, here 65, and takes its type as a [number without a suffix](semantics.md#numbers-without-a-suffix) does: a `u8` beside a `u8`, and a `u64` where nothing decides. It has the characters and escapes of a byte literal, but a `'` needs the `\`. A literal that is empty, has more than one byte or does not end on its line is E239, and a character outside ASCII is E101.
+`'A'` is the number of one byte, here 65, and takes its type as a [number without a suffix](semantics.md#numbers-without-a-suffix) does: a `u8` beside a `u8`, and a `u64` where nothing decides. It has the characters and escapes of a byte literal, and `\'` for a `'`, which cannot stand alone. A byte literal takes a `'` as it is and refuses `\'`. A literal that is empty, has more than one byte or does not end on its line is E239, and a character outside ASCII is E101.
 
 ## Byte literals
 
-`b"..."` spells the bytes of a fixed array of `u8`. A character from space to `~` stands for its own ASCII code, except `"` and `\`. The escapes are `\xHH` with exactly two hexadecimal digits of either case for any byte, `\"`, `\\`, `\n` (10), `\r` (13), `\t` (9), `\0` (0) and `\'`. Nothing is added, so there is no terminator, and nothing is changed: `b"\x00"` has one element and `b""` none.
+`b"..."` spells the bytes of a fixed array of `u8`. A character from space to `~` stands for its own ASCII code, except `"` and `\`. The escapes are `\xHH` with exactly two hexadecimal digits of either case for any byte, `\"`, `\\`, `\n` (10), `\r` (13), `\t` (9) and `\0` (0). Nothing is added, so there is no terminator, and nothing is changed: `b"\x00"` has one element and `b""` none.
 
 `b` and the quote stand together. A name `b` before anything else is a name. A literal ends on the line where it starts. A line end or the end of the file before the closing quote is E239 over the literal so far. Any other escape is E239 from its `\` up to and including the first character that does not belong. Any other character, such as a tab, a control character or one outside ASCII, is E101 over that character. Write it as bytes. A file that is not UTF-8 is E011 as a whole, inside a literal too.
 

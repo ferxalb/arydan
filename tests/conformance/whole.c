@@ -188,6 +188,7 @@ static void byte_literals(void) {
       /* No terminator, and a NUL is a byte like any other. */
       "let a=\001array(u8,0)\002b\"\"\003 r(a" ALL ")",
       "let a=\001[0u8,65u8,0u8]\002b\"\\x00A\\x00\"\003 r(a" ALL ")",
+      "let a=\001[0u8,49u8]\002b\"\\01\"\003 r(a" ALL ")",
       /* What a name in front of a quote would be. */
       "let b=\001[98u8]\002b\"b\"\003 let c=\001[32u8]\002b\" \"\003 both(b" ALL
       ",c" ALL ")",
@@ -236,7 +237,6 @@ static void byte_literals(void) {
       {"b\"\\x4g\" 0}", 239, 2, 6},
       {"b\"\\xg4\" 0}", 239, 2, 5},
       {"b\"\\X41\" 0}", 239, 2, 4},
-      {"b\"\\0\" 0}", 239, 2, 4},
       {"b\"\\'\" 0}", 239, 2, 4},
       {"b\"\\u{41}\" 0}", 239, 2, 4},
       {"b\"\\\xc3\xa9\" 0}", 239, 2, 5},
@@ -264,7 +264,8 @@ static void byte_literals(void) {
       {"B\"a\" 0}", 101, 1, 2},
       {"br\"a\" 0}", 101, 2, 3},
       {"b \"a\" 0}", 101, 2, 3},
-      {"b'a' 0}", 101, 1, 2},
+      /* A name and then a character literal. */
+      {"b'a' 0}", 204, 0, 1},
   };
   for (unsigned k = 0; k < sizeof bad / sizeof *bad; k++)
     escape(bad[k].body, bad[k].code, bad[k].start, bad[k].end);

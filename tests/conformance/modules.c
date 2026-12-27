@@ -355,7 +355,7 @@ static void library_limit(void) {
   many(MODULES - 1, "import std::text ", 0);
   many(MODULES, "import std::text ", 2);
   many(MODULES - STANDARD_MODULES + 1, all, 2);
-  char last[160];
+  char last[sizeof all + 16];
   snprintf(last, sizeof last, "%spub fn f(){7}", all);
   const File f[] = {ROOT("import m import std::args fn main(){m::f()}"),
                     {"m", last}};

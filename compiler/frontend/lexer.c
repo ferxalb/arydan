@@ -135,9 +135,12 @@ static bool hex(unsigned c) {
 }
 /* The byte at s[i] of a literal whose quote is still to come, and in *next
    where the one after it starts. 0, or the diagnostic for s[i..*next). A plain
-   character stands for its own ASCII code, so only those that print do. */
+   character stands for its own ASCII code, so only those that print do. `quote`
+   is the one that ends the literal: only a character literal escapes its own
+   '. */
 static unsigned scan_byte(const unsigned char *s, unsigned n, unsigned i,
-                          unsigned *next, unsigned char *value) {
+                          unsigned char quote, unsigned *next,
+                          unsigned char *value) {
   unsigned c = s[i];
   *next = i + (c == '\\' ? 1 : width(c));
   *value = (unsigned char)c;
@@ -148,8 +151,10 @@ static unsigned scan_byte(const unsigned char *s, unsigned n, unsigned i,
   c = s[*next];
   *next += width(c);
   switch (c) {
-  case '"':
   case '\'':
+    *value = (unsigned char)c;
+    return quote == '\'' ? 0 : 239;
+  case '"':
   case '\\':
     *value = (unsigned char)c;
     return 0;
@@ -185,7 +190,7 @@ static unsigned scan_byte(const unsigned char *s, unsigned n, unsigned i,
 }
 unsigned literal_byte(const Parser *p, unsigned at, unsigned char *value) {
   unsigned next;
-  scan_byte(p->src, p->length, at, &next, value);
+  scan_byte(p->src, p->length, at, '\'', &next, value);
   return next - at;
 }
 /* The end of the byte literal at s[a], whose quote is s[a + 1], or 0 with a
@@ -197,7 +202,7 @@ static unsigned scan_bytes(const unsigned char *s, unsigned n, unsigned a,
     if (s[i] == '"')
       return i + 1;
     unsigned char value;
-    unsigned code = scan_byte(s, n, i, &next, &value);
+    unsigned code = scan_byte(s, n, i, '"', &next, &value);
     if (code) {
       /* A line does not end inside the span of an escape. */
       if (code == 239 && (s[next - 1] == '\n' || s[next - 1] == '\r'))
@@ -225,7 +230,7 @@ static unsigned scan_char(const unsigned char *s, unsigned n, unsigned a,
     return 0;
   }
   unsigned next = a + 1;
-  unsigned code = scan_byte(s, n, a + 1, &next, value);
+  unsigned code = scan_byte(s, n, a + 1, '\'', &next, value);
   if (code) {
     if (code == 239 && next > a + 1 &&
         (s[next - 1] == '\n' || s[next - 1] == '\r'))

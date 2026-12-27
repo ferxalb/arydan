@@ -1,3 +1,42 @@
+# Native Platform Core · 2026-12-26
+
+Version 0.12.0, on top of `5f45c71`. Native code for macOS on x86_64, `--backend native --target x86_64-macos`. The decision is in docs/adr/029-native-macos.md, the contracts in docs/internals/native.md#macos and docs/internals/targets.md, what it trusts in docs/security-model.md, the record in schemas/build.v8.json.
+
+What there is:
+
+* The functions are those of Linux, byte for byte. Each `syscall` of a runtime is a call of an adapter behind it (native/x64/darwin.c) that asks libSystem and answers as the kernel of Linux would. No instruction enters the kernel, and an object names only what its program needs.
+* native/macho.c writes the object. The linker and the SDK that `xcrun` names at configure time make the executable. check/macho.c checks both, and check/runtimes.c, taken out of object.c, knows the runtimes of both systems and each function of the system that they call.
+* Libraries and objects for C too, from any host with files. The two adapters for memory put `errno` back to what the caller had, whether the system refuses or not, in calls that return and that trap.
+* `--native` still means Linux, and no published record changed.
+
+Measured on macOS 26 x86_64, see benchmarks/results.md: the driver builds the server in 0.42 s against 1.21 s by the C backend, with a peak of 32 MiB against 61. Programs run with 1.7 to 2.0 MiB. Beside emitted C at `-O2` a stream is copied equally fast, count.ery takes about 1.6 times as long without the start of the process, the kernels take from 0.2 to 1.6 times as long, and the server answers 4% fewer requests with 63 connections and as many with fewer.
+
+Compatibility: for Linux, 140 builds of this compiler and of the one before it, without a linker, as objects and as libraries, were compared on the final sources: 86 have equal files and records, 54 are refused equally and none differs. They cover the first 28 programs of examples/. The comparison was stopped there. An earlier one with 165 builds, before the last changes to the check, had no difference either.
+
+Qualification:
+
+**Not qualified.** The full gates were not run, in Release or with ASan and UBSan. Nothing of this version was run under a sanitizer. The larger suites were stopped to keep the work short.
+
+On macOS 26 x86_64, Release, two at a time:
+
+* After the last change to the compiler, which was that for `errno`: `darwin`, `library`, `library_programs`, `macho`, `macho_programs`, `direct` and `network_programs` pass, and `image` and `witness` in a copy of the sources. The checks for `errno` fail without the repair.
+* Before it: `native_code`, `guard`, `abi`, `modules_native`, `streams_programs`, `streams_random`, `access_programs`, `scalar_native_0`, `campaign_memory`, `sockets`, `protocol`, `driver` and others pass. The other parts of the scalar suite and the other campaigns were not run.
+* Planted defects: 7 of the 31 that are new or moved were tried, against six short suites. Six are noticed. **Number 384 is not**: without the test that a runtime has a routine, `witness_target` accepts a link to one that is missing. The suites that noticed it before were not among the six, so it is open whether one does. The 24 others were not tried: 492 to 495, 517, 520, 526 and 585 to 601.
+
+Limits:
+
+* Nothing was executed on Linux, for want of such a system. Linux results here are cross-emission only.
+* There is no hosted job for macOS x86_64. The one for macOS runs on arm64, where the driver refuses native programs and code is only made and checked.
+* No `--no-linker` for macOS, no names for a debugger or profiler, no signature, and macOS 13 or later.
+* A build needs the developer tools. A later linker may write something that the check does not list. Then a build fails with E505, and `macho_programs` shows it.
+* `net::wait` asks `poll` in native code. Emitted C has a queue on macOS, which is faster with many idle connections.
+* On macOS no limit of the system refuses memory to a program, so a whole program with E406 is shown on Linux only. The adapters and a library are tested with refused mappings.
+* arm64 is refused with E503, and nothing about it was built or run.
+
+Files above 700 lines were reviewed. native/x64/darwin.c (703) is the byte tables of the adapters and what joins them, one responsibility. tests/conformance/library.c (790) holds the diagnostics, the forged objects and the calls of a library. The calls could become a file of their own if it grows.
+
+Next: a run of the suites on Linux x86_64, and the hosted jobs.
+
 # Sockets on macOS · 2026-12-26
 
 On top of `34616f9`. The C backend and, for two repairs, the host of the interpreter. EryIR, the native backend, its runtimes and the schemas are as they were.

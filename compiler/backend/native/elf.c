@@ -48,23 +48,31 @@ static void symbol(Out *o, uint32_t name, unsigned info, uint32_t value,
   put(o, value, 8);
   put(o, size, 8);
 }
-static unsigned digits(uint32_t v) {
+/* The local names in an object of either format, for whoever reads a profile or
+   a trace: a function has its number, a routine its name. */
+const char *const routine_name[] = {
+    "ery_trap",        "ery_enter",    "ery_leave",    "ery_alloc",
+    "ery_new",         "ery_drop",     "ery_read",     "ery_write",
+    "ery_error",       "ery_count",    "ery_argument", "ery_read_file",
+    "ery_create_file", "ery_clock",    "ery_listen",   "ery_connect",
+    "ery_wait",        "ery_readable", "ery_writable", "ery_accept",
+    "ery_receive",     "ery_send",     "ery_close",    "ery_return"};
+_Static_assert(sizeof routine_name / sizeof *routine_name == ROUTINES,
+               "a name for each routine");
+unsigned digits(uint32_t v) {
   unsigned n = 1;
   while (v /= 10)
     n++;
   return n;
 }
+unsigned write_number(char *to, uint32_t v) {
+  const unsigned n = digits(v);
+  for (unsigned d = n; d-- > 0; v /= 10)
+    to[d] = (char)('0' + v % 10);
+  return n;
+}
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_elf(const Text *t, unsigned char **out, size_t *size) {
-  static const char *const routines[] = {
-      "ery_trap",        "ery_enter",    "ery_leave",    "ery_alloc",
-      "ery_new",         "ery_drop",     "ery_read",     "ery_write",
-      "ery_error",       "ery_count",    "ery_argument", "ery_read_file",
-      "ery_create_file", "ery_clock",    "ery_listen",   "ery_connect",
-      "ery_wait",        "ery_readable", "ery_writable", "ery_accept",
-      "ery_receive",     "ery_send",     "ery_close",    "ery_return"};
-  _Static_assert(sizeof routines / sizeof *routines == ROUTINES,
-                 "a name for each routine");
   static const char entry[] = "_start", stem[] = "ery_f";
   enum { STEM = sizeof stem - 1 };
   const uint32_t globals = t->nexported ? t->nexported : 1;
@@ -80,7 +88,7 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   uint32_t named = 0, have[ROUTINES], rank[ROUTINES] = {0};
   for (uint32_t k = 0; k < ROUTINES; k++)
     if (t->routine[k]) {
-      strings += strlen(routines[k]) + 1;
+      strings += strlen(routine_name[k]) + 1;
       rank[k] = named;
       have[named++] = k;
     }
@@ -133,19 +141,15 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   for (uint32_t k = 0; k < t->nf; k++) {
     symbol(&o, name, 0x02, t->start[k], t->end[k] - t->start[k]);
     memcpy(text + name, stem, STEM);
-    unsigned n = digits(k);
-    uint32_t v = k;
-    for (unsigned d = n; d-- > 0; v /= 10)
-      text[name + STEM + d] = (char)('0' + v % 10);
-    name += STEM + n + 1;
+    name += STEM + write_number(text + name + STEM, k) + 1;
   }
   /* A routine ends where the next one begins, and the last with the text. */
   for (uint32_t k = 0; k < named; k++) {
     uint32_t past = k + 1 < named ? t->routine[have[k + 1]] : t->size,
              start = t->routine[have[k]];
-    size_t n = strlen(routines[have[k]]) + 1;
+    size_t n = strlen(routine_name[have[k]]) + 1;
     symbol(&o, name, 0x02, start, past - start);
-    memcpy(text + name, routines[have[k]], n);
+    memcpy(text + name, routine_name[have[k]], n);
     name += (uint32_t)n;
   }
   for (uint32_t k = 0; k < t->nexported; k++) {

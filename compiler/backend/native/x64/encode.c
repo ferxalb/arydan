@@ -192,6 +192,8 @@ static void encode(Bytes *b, const Machine *m) {
   case M_STOP:
     byte(b, 0xcc);
     return;
+  case M_ENTER:
+  case M_LEAVE:
   case M_JUMP:
   case M_LABEL:
     return;

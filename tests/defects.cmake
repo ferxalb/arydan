@@ -3,7 +3,7 @@
 # loans, modules, generic instances, numbers without a suffix, byte literals,
 # storage lent whole, the standard streams, arguments and files, sockets, native
 # code, its memory and its witness, libraries, copies of bytes, calls that need no
-# code, files that no linker made, and the library for HTTP with its server.
+# code, files that no linker made, code for ARM64, and the library for HTTP with its server.
 # A defect whose text is no longer in the sources is an error too, so the list follows the
 # code. Run from the root of a clone on Linux x86_64, or on macOS x86_64 for the
 # defects of that system, by hand:
@@ -39,7 +39,7 @@ set(build "${work}/build")
 include("${CMAKE_CURRENT_LIST_DIR}/harness.cmake")
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
 set(direct context whole compose hostile separate flow modules streams access network forged_network bulk)
-set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
+set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness witness_1 witness_2 native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0
   forged_network network_generated library library_programs)
 set(served http network_programs)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
@@ -48,8 +48,8 @@ set(targets context_test whole_test guard_test compose_test hostile_test separat
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
   library_test bulk_test spared_test image_test http_test network_client)
-list(PREPEND code macho darwin) # they take a second or two
-list(APPEND targets macho_test darwin_test)
+list(PREPEND code macho darwin arm64) # they take a second or two
+list(APPEND targets macho_test darwin_test arm64_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND targets access_faults starved)
 else() # these need that system, and a defect that only they notice survives here
@@ -220,9 +220,20 @@ plant(${f} "*place != cell->term" "false")
 plant(${f} "terms_clear(&w->terms);
   w->stamp++;" "terms_clear(&w->terms);")
 plant(${f} "w->flags.by = F_NONE;" "(void)0;")
-plant(${f} "return w->link == c->nlinks || refuse(w, \"a link belongs to no call\")" "return true")
+plant(${f} "return w->linked == c->nlinks || refuse(w, \"a link belongs to no call\")" "return true")
+# The order of the blocks, and constants that a loop keeps.
+plant(${f} "w->position[b] != c->blocks || (!n && b)" "w->position[b] != c->blocks")
+plant(${f} "b >= c->blocks || w->position[b] != c->blocks ||" "b >= c->blocks ||")
+plant(${f} "w->reg[s->reg] != t_constant(&w->terms, s->value)))" "false))")
+plant(${f} "    if (!usable(w, s->reg) || w->reg[s->reg])" "    if (!usable(w, s->reg))")
+plant(${f} "if (!c->steady[n].first)" "if (false)")
+plant(${f} "return block >= s->first && block <= s->last;" "return block == s->first;")
 # What the machine does.
 set(f compiler/backend/check/machine.c)
+plant(${f} "!memcmp(code, shortest, sizeof shortest)" "!memcmp(code, shortest, 10)")
+plant(${f} "  w->reg[R_DX] = t_constant(&w->terms, 0);
+  return divide(w, &plain);" "  w->reg[R_DX] = t_constant(&w->terms, 1);
+  return divide(w, &plain);")
 plant(${f} "(!is_kept(r) || saves(w, r))" "(saves(w, r) || true)")
 plant(${f} "return word >= w->saved && word < w->depth &&" "return word < w->depth &&")
 plant(${f} "(word >= w->marked || !w->area[word])" "(word >= w->marked || word)")
@@ -323,6 +334,10 @@ plant(${f} "return reaches(w, there, straight ? chosen : other) && keeps(w, ther
 plant(${f} "return reaches(w, there, straight ? chosen : other) && keeps(w, there) &&" "return reaches(w, there, straight ? chosen : other) &&")
 # Which terms are equal.
 set(f compiler/backend/check/term.c)
+plant(${f} "UINT64_MAX / t->node[k].value)" "UINT64_MAX / t->node[k].value - 1)")
+plant(${f} "c == IS_BELOW ? x < y :" "c == IS_BELOW ? x <= y :")
+plant(${f} "i->kind == T_ADD ? by : 0 - by" "by")
+plant(${f} "      distance += t->node[i->a].value * scale;" "      distance += t->node[i->a].value;")
 plant(${f} "rest->kind != T_SUB || rest->b != h ||" "rest->kind != T_SUB ||")
 plant(${f} "half->kind != T_SHR || !holds(t, half->b, 1)" "half->kind != T_SHR")
 plant(${f} "reciprocal_divisor(64, m, true, (unsigned)s + 1)" "reciprocal_divisor(64, m, true, (unsigned)s)")
@@ -580,7 +595,7 @@ plant(${f} "  if (!in_profile(program, e))
 " "")
 plant(${f} "target->system != OS_LINUX" "false")
 plant(${f} "    w->every_check = true;" "    w->every_check = false;")
-plant(${f} "  if (refused && w->leaves_out) {" "  if (w->leaves_out) {")
+plant(${f} "  if (refused && (w->leaves_out || w->nsteady)) {" "  if (w->leaves_out) {")
 set(f compiler/backend/native/profile.c)
 plant(${f} "if (!operation(i))
         return" "if (!operation(i) && false)
@@ -609,6 +624,8 @@ set(f compiler/backend/native/allocate.c)
 plant(${f} "w->calls[high] != w->calls[low]" "false")
 plant(${f} "w->frame += w->frame % 2 == 0;" "(void)0;")
 set(f compiler/backend/native/x64/select.c)
+plant(${f} "in_register(s, UINT64_MAX / by.value, RCX)" "in_register(s, UINT64_MAX / by.value + 1, RCX)")
+plant(${f} "(m->op != M_AND && m->op != M_OR && m->op != M_XOR) ||" "")
 set(f compiler/backend/native/parts.c)
 plant(${f} "return s.leaves + (unsigned)s.buffers;" "return s.leaves + 2u * s.buffers;")
 plant(${f} "return l->leaf[field] + (unsigned)l->buffer[field];" "return l->leaf[field];")
@@ -981,10 +998,13 @@ plant(${f} "let blind = w.status == net::Status::Exhausted" "if w.status == net:
         let blind = false")
 # macOS: the adapters, the object and what each of its calls may lead to.
 set(f compiler/backend/native/x64/darwin.c)
-plant(${f} "PART_WRITE, 28, PART_RESULT" "PART_WRITE, 28, PART_OUT")
-plant(${f} "{PART_ACCEPT, 38, SYSTEM + EXTERNAL_CLOSE}" "{PART_ACCEPT, 38, SYSTEM + EXTERNAL_LISTEN}")
+plant(${f} "PART_WRITE, PART_RESULT, 28" "PART_WRITE, PART_OUT, 28")
+plant(${f} "{PART_ACCEPT, SYSTEM + EXTERNAL_CLOSE, 56}" "{PART_ACCEPT, SYSTEM + EXTERNAL_LISTEN, 56}")
+plant(${f} "        site[k].part = PART_SHUT;" "        site[k].part = PART_CLOSE;")
+set(f compiler/backend/native/x64/queue.c)
+plant(${f} "0x8d, 0x48, 0x18," "0x8d, 0x48, 0x17,")
 set(f compiler/backend/check/runtimes.c)
-plant(${f} "found->main += SHIFTED;" "")
+plant(${f} "found->main += shift;" "")
 plant(${f} "return mains == !library;" "return mains < 2;")
 plant(${f} "    all[n++] = (unsigned char)external;
 " "    n++;
@@ -992,6 +1012,9 @@ plant(${f} "    all[n++] = (unsigned char)external;
 set(f compiler/backend/check/macho.c)
 plant(${f} "what >> 24 != 0x2d ||" "")
 plant(${f} "l->target != LINK_EXTERNAL(external)" "false")
+plant(${f} "||
+      !locals(&o, t, routine))" ")")
+plant(${f} "get(&o->f, s + 8, 8) == value &&" "")
 # That the object has no relocation more than the text is no defect to plant: no
 # runtime has four zeros behind its last call, where one could be.
 plant(${f} "  if (name != size)
@@ -999,6 +1022,48 @@ plant(${f} "  if (name != size)
 " "")
 set(f compiler/backend/native/macho.c)
 plant(${f} "13 << 16" "14 << 16")
+# The code for ARM64: how its instructions are read, what they mean, how a
+# function begins and ends, what it is made of, and its runtime.
+set(f compiler/backend/check/decode_arm64.c)
+plant(${f} "    v = ~v;
+" "")
+plant(${f} "bits(next, 0, 5) != a->d ||" "")
+plant(${f} "a->n = or_stack(w, 5);
+  a->value = (uint64_t)bits(w, 10, 12) << (up ? 12 : 0);" "a->n = or_stack(w, 5);
+  a->value = (uint64_t)bits(w, 10, 12);")
+set(f compiler/backend/check/machine_arm64.c)
+plant(${f} "  w->upper_tested = false;
+" "")
+plant(${f} "holds_condition(w, OVER | !no)" "holds_condition(w, OVER | no)")
+plant(${f} "(by == F_ADD ? no : !no)" "no")
+plant(${f} "[IF_HI] = 7,     [IF_LS] = 6" "[IF_HI] = 6,     [IF_LS] = 7")
+plant(${f} "no ? high : t_not(t, high)" "high")
+plant(${f} "at->scale = (unsigned char)(1 << a->shift);" "at->scale = 1;")
+plant(${f} "t_extend(&w->terms, x, a->bytes, a->sign)" "x")
+plant(${f} "  if (a->bytes != 8) {
+    refuse(w, \"a part of a frame word is written\");
+    return none;
+  }
+" "")
+plant(${f} "  if (q == t_make(t, T_SDIV, from, by))
+    return set(w, a->d, t_make(t, T_SREM, from, by));" "  if (q == t_make(t, T_SDIV, from, by))
+    return set(w, a->d, t_make(t, T_UREM, from, by));")
+plant(${f} "    w->reg[SECOND_TEMP] = 0;
+" "")
+plant(${f} "    w->reg[R_SI] = w->reg[FIRST_TEMP] = 0;" "    w->reg[R_SI] = 0;")
+plant(${f} "  w->reg[R_DI] = w->reg[R_CX] = 0;" "  w->reg[R_CX] = 0;")
+plant(${f} "a.value != whole - w->first" "false")
+plant(${f} "here[r[j]] != w->kept[k + j - 1]" "false")
+plant(${f} "        gap + a.value <= PAGE) {" "        true) {")
+plant(${f} "  if (gap > PAGE - BELOW)" "  if (false)")
+plant(${f} "w->bare || w->link == w->c->nlinks ||" "w->link == w->c->nlinks ||")
+plant(${f} "    if (code[k] != want[k])" "    if (k < 4 && code[k] != want[k])")
+set(f compiler/backend/check/runtimes.c)
+plant(${f} "    if (t->size - t->entry == known_arm64[k].size &&
+        !memcmp(is, known_arm64[k].digest, sizeof is)) {" "    if (t->size - t->entry == known_arm64[k].size) {")
+plant(${f} "t->text[past] != (arm64 ? 0 : 0xcc)" "!arm64 && t->text[past] != 0xcc")
+set(f compiler/backend/check/macho.c)
+plant(${f} "*call = !o->arm64 || field >> 26 == 0x25;" "*call = true;")
 # The file that the linker of macOS makes, which only that host has.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
   set(f compiler/backend/check/macho.c)
@@ -1008,7 +1073,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
   plant(${f} "{24, 4, 0x200085}," "")
   plant(${f} "!empty(f, x.end, text.at) ||" "")
   plant(${f} "if (j == COMMANDS || x->command[j])" "if (j == COMMANDS)")
-  plant(${f} "strcmp((const char *)bytes + import[pointer[(to - stubs.at) / STUB]],
+  plant(${f} "strcmp((const char *)bytes + import[pointer[(to - stubs.at) / x.stub]],
                function_name(external))" "false")
 endif()
 

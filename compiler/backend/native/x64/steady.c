@@ -6,7 +6,7 @@
    the loop that they still hold what they did. */
 #include "backend/native/reciprocal.h"
 #include "backend/native/x64/build.h"
-enum { LOOPS_MOST = 64, WANTED = 3, MACHINE_REGISTERS = 16 };
+enum { LOOPS_MOST = 64, WANTED = 3, MACHINE_REGISTERS = 27 };
 /* The constant that select.c needs in a register for an instruction, besides
    operands that it cannot carry. */
 static bool wants(const Work *w, unsigned at, uint64_t *v) {

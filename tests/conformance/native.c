@@ -608,24 +608,23 @@ static void targets(void) {
   Error e;
   REQUIRE(!find_target("") && !find_target("x86_64") &&
           !find_target("x86_64-linux "));
-  static const char *const known[] = {"aarch64-linux", "aarch64-macos"};
-  for (unsigned k = 0; k < 2; k++) {
-    const Target *t = find_target(known[k]);
-    REQUIRE(t && !t->supported && !emit_native(p, t, &o, &e));
-    REQUIRE(e.code == 503 && !o.bytes);
-  }
+  const Target *absent = find_target("aarch64-linux");
+  REQUIRE(absent && !absent->supported && !emit_native(p, absent, &o, &e) &&
+          e.code == 503 && !o.bytes);
   REQUIRE(!emit_native(p, NULL, &o, &e) && e.code == 503);
   /* Each part of a target counts, not its name. */
-  static const char *const both[] = {"x86_64-linux", "x86_64-macos"};
-  for (unsigned k = 0; k < 16; k++) {
-    const Target *other = find_target(both[!(k & 1)]);
-    Target t = *find_target(both[k & 1]);
-    switch (k / 2) {
+  static const char *const all[] = {"x86_64-linux", "x86_64-macos",
+                                    "aarch64-macos"};
+  for (unsigned k = 0; k < 24; k++) {
+    const bool linux_ = k % 3 == 0, arm64 = k % 3 == 2;
+    const Target *other = find_target(all[linux_]);
+    Target t = *find_target(all[k % 3]);
+    switch (k / 3) {
     case 0:
-      t.isa = ISA_AARCH64;
+      t.isa = arm64 ? ISA_X86_64 : ISA_AARCH64;
       break;
     case 1:
-      t.abi = k & 1 ? ABI_AAPCS64_DARWIN : ABI_AAPCS64;
+      t.abi = linux_ ? ABI_AAPCS64 : arm64 ? ABI_SYSV_AMD64 : ABI_AAPCS64_DARWIN;
       break;
     case 2:
       t.system = other->system;
@@ -649,8 +648,10 @@ static void targets(void) {
   }
   /* A program for macOS has to be linked, and none is made without that. */
   Object image;
-  REQUIRE(!emit_program(p, find_target(both[1]), MODE_RESULT, &o, &image, &e));
-  REQUIRE(e.code == 503 && !o.bytes && !image.bytes);
+  for (unsigned k = 1; k < 3; k++) {
+    REQUIRE(!emit_program(p, find_target(all[k]), MODE_RESULT, &o, &image, &e));
+    REQUIRE(e.code == 503 && !o.bytes && !image.bytes);
+  }
   release(p);
 }
 /* The text stops growing at its limit, without asking for more memory. */

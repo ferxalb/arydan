@@ -32,6 +32,27 @@ function(both source result)
   hooked("${source}" 0 "${result}")
 endfunction()
 
+if(part STREQUAL "random")
+  # 10000 programs checked against the interpreter, the first ones natively too. The
+  # suite typed_programs checks the next 10000.
+  if(NOT DEFINED count)
+    set(count 24)
+  endif()
+  execute_process(COMMAND "${tool}" "${work}/random" 10000 ${count} TIMEOUT 120
+    COMMAND_ERROR_IS_FATAL ANY)
+  math(EXPR last_case "${count} - 1")
+  foreach(i RANGE ${last_case})
+    file(READ "${work}/random/case${i}.expected" result)
+    string(STRIP "${result}" result)
+    both("${work}/random/case${i}.ery" "${result}")
+  endforeach()
+  file(GLOB leftovers ".ery-*" "${work}/.ery-*")
+  if(leftovers)
+    message(FATAL_ERROR "scratch files left behind: ${leftovers}")
+  endif()
+  return()
+endif()
+
 # The reference prints one "name value" line for each example.
 execute_process(COMMAND "${reference}" TIMEOUT 10 OUTPUT_VARIABLE lines
   COMMAND_ERROR_IS_FATAL ANY)
@@ -114,20 +135,6 @@ legacy(7 "${main}let mut b1=1 let y=0b1=7 b1+y}")
 legacy(3 "${main}let x1g=3 let y=0x1g}")
 legacy(4 "${main}let xffu8=3 let y=0xffu8+1}")
 legacy(9 "${main}let mut b1=[1,2] if true{let y=0b1[0]=9} b1[0]}")
-
-# 10000 programs checked against the interpreter, the first ones natively too. The
-# suite typed_programs checks the next 10000.
-if(NOT DEFINED count)
-  set(count 24)
-endif()
-execute_process(COMMAND "${tool}" "${work}/random" 10000 ${count} TIMEOUT 120
-  COMMAND_ERROR_IS_FATAL ANY)
-math(EXPR last_case "${count} - 1")
-foreach(i RANGE ${last_case})
-  file(READ "${work}/random/case${i}.expected" result)
-  string(STRIP "${result}" result)
-  both("${work}/random/case${i}.ery" "${result}")
-endforeach()
 
 # A failed host allocation of each typed buffer is reported at its own call and
 # releases the others.

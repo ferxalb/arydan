@@ -76,7 +76,7 @@ typedef struct {
   bool every_check; /* whether nothing may be */
   /* The frame, once every value has its place. From the top: registers of the
      caller, arrays, values, and what is handed over on the stack. */
-  unsigned char pushed[8];
+  unsigned char pushed[12];
   unsigned saved, spills, areas, outgoing, frame; /* in words, `frame` is them
                                                      all */
 } Work;
@@ -189,7 +189,7 @@ Inference *inference_at(void *, size_t values, size_t blocks);
 void infer_facts(Work *);
 /* profile.c. The first thing in the program that the backend does not take, as
    a diagnostic, or true. */
-bool in_profile(const Program *, Error *);
+bool in_profile(const Program *, bool arm64, Error *);
 /* Whether the program needs the state of the runtime. */
 bool allocates(const IR *);
 /* live.c */
@@ -218,12 +218,13 @@ typedef struct {
   bool full;             /* over a limit rather than out of memory */
 } Code;
 enum { TEXT_MOST = 1 << 28 }; /* bytes of native code in one program */
+enum { ARM64_REACH = 1 << 27 }; /* and what a call of ARM64 reaches of it */
 bool code_reserve(Code *, uint32_t bytes, uint32_t links);
 
 /* x64/select.c. One function as machine instructions, and x64/encode.c their
    bytes, with the offset of each block left in Work. */
 typedef struct Selection Selection;
-Selection *selection_open(Work *);
+Selection *selection_open(Work *, bool arm64);
 void selection_close(Selection *);
 /* The second when the runtime keeps one for itself. */
 extern const Registers x64_registers, x64_fewer_registers;
@@ -242,6 +243,11 @@ typedef struct {
 } Needs;
 bool x64_runtime(Code *, Needs, System, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]);
+/* arm64. The same for ARM64 on macOS, from the operations that x64 selects. */
+extern const Registers arm64_registers, arm64_fewer_registers;
+bool arm64_encode(const Selection *, Work *, Code *);
+bool arm64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
+                   uint32_t routine[ROUTINES]);
 /* library.c. The functions of the root module that a library exports, in order
    or a diagnostic. */
 bool exports_of(const Program *, const Source *root, uint32_t list[FUNCS],
@@ -252,6 +258,10 @@ bool x64_export(Code *, const IR *, uint32_t function);
 bool x64_library_runtime(Code *, System, uint32_t *entry,
                          uint32_t routine[ROUTINES]);
 /* elf.c and macho.c. The object of each system. */
+/* elf.c. What the local names of an object are made of. */
+extern const char *const routine_name[];
+unsigned digits(uint32_t);
+unsigned write_number(char *to, uint32_t v); /* how many bytes it took */
 bool write_elf(const Text *, unsigned char **out, size_t *size);
 bool write_macho(const Text *, unsigned char **out, size_t *size);
 /* image.c. Only for a process of Linux. */

@@ -73,10 +73,10 @@ bool is_excused(size_t at, const char *name) {
   }
   return false;
 }
-unsigned excuses_left(void) {
+unsigned excuses_left(size_t from, size_t to) {
   unsigned left = 0;
   for (unsigned k = 0; k < EXCUSED; k++)
-    if (!used[k]) {
+    if (!used[k] && excused[k].at >= from && excused[k].at < to) {
       fprintf(stderr, "%03x: an excuse for nothing: %s\n", excused[k].at,
               excused[k].why);
       left++;

@@ -4,7 +4,7 @@
    asked and is told only what changed.
 
    The state is 528 bytes that x64_darwin_entry clears before the first stack
-   pointer, which is the last word of the state of the runtime:
+   pointer, which access.c keeps at 0x128 of the state of the runtime:
      +16  the descriptor of the queue and 1 more, 0 before its first use, and -1
           after it was given up
      +20  how many places had an answer in the last wait
@@ -29,7 +29,7 @@
    of 128 events takes 32. */
 #include "backend/native/x64/x64.h"
 static const unsigned char shut_part[] = {
-    0x49, 0x8b, 0x8f, 0x28, 0x03, 0x00, 0x00, /* movq 0x328(%r15), %rcx */
+    0x49, 0x8b, 0x8f, 0x28, 0x01, 0x00, 0x00, /* movq 0x128(%r15), %rcx */
     0xb8, 0x3f, 0x00, 0x00, 0x00,             /* movl $0x3f, %eax */
     0x39, 0x7c, 0xc1, 0x20,                   /* cmpl %edi, 0x20(%rcx,%rax,8) */
     0x75, 0x09,                               /* jne 1b */
@@ -44,7 +44,7 @@ static const unsigned char spare_part[] = {
     0x8d, 0x48, 0x18,                         /* leal 0x18(%rax), %ecx */
     0x83, 0xf9, 0x01,                         /* cmpl $0x1, %ecx */
     0x77, 0x1d,                               /* ja 2a */
-    0x49, 0x8b, 0x8f, 0x28, 0x03, 0x00, 0x00, /* movq 0x328(%r15), %rcx */
+    0x49, 0x8b, 0x8f, 0x28, 0x01, 0x00, 0x00, /* movq 0x128(%r15), %rcx */
     0x8b, 0x79, 0x10,                         /* movl 0x10(%rcx), %edi */
     0xff, 0xcf,                               /* decl %edi */
     0x78, 0x0f,                               /* js 2a */
@@ -133,7 +133,7 @@ static const unsigned char queue_part[] = {
     0x4c, 0x39, 0xe8,                         /* cmpq %r13, %rax */
     0x41, 0x0f, 0x97, 0xc6,                   /* seta %r14b */
     0x4c, 0x0f, 0x46, 0xe8,                   /* cmovbeq %rax, %r13 */
-    0x4d, 0x8b, 0xa7, 0x28, 0x03, 0x00, 0x00, /* movq 0x328(%r15), %r12 */
+    0x4d, 0x8b, 0xa7, 0x28, 0x01, 0x00, 0x00, /* movq 0x128(%r15), %r12 */
     0x49, 0x83, 0xc4, 0x10,                   /* addq $0x10, %r12 */
     0x83, 0xfe, 0x01,                         /* cmpl $0x1, %esi */
     0x0f, 0x86, 0x90, 0x01, 0x00, 0x00,       /* jbe 1f0 */

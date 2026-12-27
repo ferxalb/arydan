@@ -59,9 +59,11 @@ void x64_finish(Moves *m) {
 void x64_start(Selection *s) {
   enum { PAGE = 4096, REST = PAGE - 8 };
   const Work *w = s->w;
-  for (unsigned k = 0; k < w->saved; k++)
+  if (s->framed)
+    one(s, M_ENTER, reg(RSP));
+  for (unsigned k = 0; k < w->saved && !s->framed; k++)
     one(s, M_PUSH, reg(w->pushed[k]));
-  uint32_t bytes = 8 * (w->frame - w->saved);
+  uint32_t bytes = s->framed ? 0 : 8 * (w->frame - w->saved);
   while (bytes > REST) {
     two(s, M_SUB, reg(RSP), number(PAGE));
     two(s, M_MOV, stack(0), reg(RAX));
@@ -90,6 +92,10 @@ void x64_return(Selection *s, const Block *b) {
     move(s, stack(8 * (w->frame + 1 + k - GIVEN)), part(s, b->value, k));
   for (unsigned k = 0; k < GIVEN && k < words; k++)
     move(s, reg(given[k]), part(s, b->value, k));
+  if (s->framed) {
+    one(s, M_LEAVE, reg(RAX));
+    return;
+  }
   uint32_t bytes = 8 * (w->frame - w->saved);
   if (bytes)
     two(s, M_ADD, reg(RSP), number(bytes));

@@ -229,7 +229,7 @@ Linked link_native(const Object *o, const char *out) {
 #ifdef HOST_SDK
   char *args[] = {HOST_LD,
                   "-arch",
-                  "x86_64",
+                  HOST_ARCH,
                   "-platform_version",
                   "macos",
                   "13.0",

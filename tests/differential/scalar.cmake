@@ -28,7 +28,9 @@ message(STATUS "${summary}")
 if(NOT summary MATCHES "^checked ${each} programs, native ([0-9]+),")
   message(FATAL_ERROR "the generator did not check them all")
 endif()
-if(direct AND NOT CMAKE_MATCH_1 EQUAL each)
+set(ran ${CMAKE_MATCH_1})
+# Code for ARM64 does not run inside the generator.
+if(direct AND target MATCHES "^x86_64-" AND NOT ran EQUAL each)
   message(FATAL_ERROR "not every program ran as native code")
 endif()
 

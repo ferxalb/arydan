@@ -161,6 +161,8 @@ typedef struct Witness Witness;
 Witness *witness_open(const IR *, const Layout *);
 /* The code is for a library, where r15 is the runtime's in every program. */
 void witness_library(Witness *);
+/* The code is for ARM64. */
+void witness_arm64(Witness *);
 void witness_close(Witness *);
 /* Whether the code does what function k says. */
 bool witness_function(Witness *, unsigned k, const Claim *);
@@ -177,6 +179,7 @@ typedef struct {
   const uint32_t *start, *end; /* by function, then by entry of a library */
   uint32_t nf, main_id;
   System system;              /* whose object it goes into */
+  Isa isa;                    /* and for which machine */
   Mode mode;                  /* how the process has to end */
   uint32_t entry;             /* where the runtime begins */
   uint32_t routine[ROUTINES]; /* and its routines, 0 for those it lacks */

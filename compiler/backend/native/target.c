@@ -13,7 +13,7 @@ static const Target targets[] = {
     {"x86_64-macos", ISA_X86_64, ABI_SYSV_AMD64, OS_MACOS, OBJECT_MACHO64,
      FEATURE_X86_64_BASELINE, RUNTIME_MACOS_PROCESS, true},
     {"aarch64-macos", ISA_AARCH64, ABI_AAPCS64_DARWIN, OS_MACOS, OBJECT_MACHO64,
-     0, RUNTIME_NONE, false}};
+     0, RUNTIME_MACOS_PROCESS, true}};
 const Target *find_target(const char *name) {
   for (size_t k = 0; k < sizeof targets / sizeof *targets; k++)
     if (!strcmp(targets[k].name, name))

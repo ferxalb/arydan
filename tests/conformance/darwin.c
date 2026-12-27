@@ -320,6 +320,16 @@ static void find(void) {
     places++;
     at += n;
   }
+  /* The first stack pointer is where the runtime itself puts it, mov %rdx to
+     a word of its state, and no other word of that is an address. */
+  uint32_t at = 0;
+  while (at + 7 < l.size && memcmp(l.text + at, "\x49\x89\x97", 3))
+    at++;
+  const uint32_t kept = get(l.text + at + 3);
+  REQUIRE(at + 7 < l.size && kept % 8 == 0 && kept < STATE);
+  for (unsigned k = 0; k < STATE / 8; k++)
+    state[k] = UINT64_C(0x8000000000000000) + k;
+  state[kept / 8] = P(first);
   free(l.text), free(l.links), free(d.text), free(d.links);
 }
 
@@ -804,7 +814,6 @@ static void waits(void) {
   }
 }
 int main(void) {
-  state[STATE / 8 - 1] = P(first);
   find();
   files();
   process();

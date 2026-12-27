@@ -1,12 +1,11 @@
 # Executables for macOS, each with another runtime, that the driver links. The
 # Mach-O test then changes every bit of them against its own idea of which bytes
-# mean nothing. Inputs: cli and tool (the test).
-set(target x86_64-macos)
+# mean nothing. Inputs: cli, target and tool (the test).
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/macho-cases")
 file(REMOVE_RECURSE "${work}")
 file(MAKE_DIRECTORY "${work}")
-execute_process(COMMAND "${tool}" write "${work}" TIMEOUT 10 COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${tool}" write "${work}" ${target} TIMEOUT 10 COMMAND_ERROR_IS_FATAL ANY)
 foreach(k RANGE 13)
   if(NOT EXISTS "${work}/${k}.ery")
     continue()
@@ -26,4 +25,4 @@ foreach(k RANGE 13)
   endif()
   expect(0 "^$" build "${work}/${k}.ery" ${direct_to} ${mode} --out "${work}/${k}")
 endforeach()
-execute_process(COMMAND "${tool}" attack "${work}" TIMEOUT 100 COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${tool}" attack "${work}" ${target} TIMEOUT 100 COMMAND_ERROR_IS_FATAL ANY)

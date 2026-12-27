@@ -11,11 +11,15 @@
 #endif
 #define ASM_NAME(name) __asm__(#name) /* the same in C and in assembly */
 #ifdef __APPLE__
-#define ASM_FUNCTION(name) ".text\n.globl " #name "\n" #name ":\n"
+#define ASM_NEXT(name) ".globl " #name "\n" #name ":\n"
+#define ASM_FUNCTION(name) ".text\n" ASM_NEXT(name)
 #define ASM_END(name) ""
 #else
-#define ASM_FUNCTION(name)                                                     \
-  ".text\n.globl " #name "\n.type " #name ",@function\n" #name ":\n"
-#define ASM_END(name) ".size " #name ",.-" #name "\n"
+/* What the compiler writes next has to go where it did before: one that does
+   not name the section again would put variables among the instructions. */
+#define ASM_NEXT(name)                                                         \
+  ".globl " #name "\n.type " #name ",@function\n" #name ":\n"
+#define ASM_FUNCTION(name) ".pushsection .text\n" ASM_NEXT(name)
+#define ASM_END(name) ".size " #name ",.-" #name "\n.popsection\n"
 #endif
 #endif

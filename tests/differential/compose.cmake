@@ -1,11 +1,18 @@
 # Programs whose structs own buffers, natively at both supported levels: the
 # examples, traps with owners held in every way, loans of neighbouring ranges,
-# the order of release and generated programs. Inputs: those of resource.cmake.
+# the order of release and generated programs. Inputs: those of resource.cmake
+# and part, `random` for the generated programs and otherwise for the rest.
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/hooked.cmake")
 set(work "${CMAKE_CURRENT_BINARY_DIR}/compose-cases")
 file(REMOVE_RECURSE "${work}")
 file(MAKE_DIRECTORY "${work}")
+
+if(part STREQUAL "random")
+  generated(10000 24)
+  no_leftovers()
+  return()
+endif()
 
 # Results known without running them. For frames, c(n) is the checksum
 # s = s * 31 + k % 7 + 3 modulo 65,521 of the first n bytes: c(40) = 13,686 and
@@ -57,5 +64,4 @@ ordered("${p}${m}let mut k=${q} k.p.b=own(u8,1) 0}" "1 2 3")
 ordered("${p}${m}let mut k=${q} k=${q} let j=move(k) 0}" "2 1 4 3")
 ordered("${p}${m}let mut k=${q} k.p=P{b:own(u8,1),n:0} 0}" "1 2 3")
 
-generated(10000 24)
 no_leftovers()

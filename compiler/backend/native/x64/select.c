@@ -19,9 +19,9 @@ enum {
   TRAPS_EACH = 2,
   EACH_TRAP = 4
 };
-Selection *selection_open(Work *w) {
+Selection *selection_open(Work *w, bool arm64) {
   const IR *p = w->p;
-  Selection start = {.p = p, .w = w};
+  Selection start = {.p = p, .w = w, .framed = arm64};
   x64_runs(&start);
   size_t code = 0, traps = 0, labels = 0;
   for (unsigned k = 0; k < p->nf; k++) {
@@ -39,11 +39,12 @@ Selection *selection_open(Work *w) {
   }
   traps *= TRAPS_EACH;
   labels += traps + 2;
-  enum { LONGEST = 15 }; /* bytes of an instruction */
+  /* Bytes of an operation: one instruction, or as many as arm64 needs. */
+  const size_t longest = arm64 ? 64 : 15;
   size_t head = (sizeof(Selection) + 15) & ~(size_t)15;
   unsigned char *at =
       malloc(head + code * sizeof(Machine) + traps * sizeof(struct TrapSite) +
-             labels * sizeof(uint32_t) + code * LONGEST);
+             (labels + code) * sizeof(uint32_t) + code * longest);
   if (!at)
     return NULL;
   Selection *s = (Selection *)(void *)at;
@@ -53,7 +54,8 @@ Selection *selection_open(Work *w) {
   s->trap_room = (uint32_t)traps;
   s->trap = (struct TrapSite *)(void *)(s->code + code);
   s->label = (uint32_t *)(void *)(s->trap + traps);
-  s->draft = (unsigned char *)(s->label + labels);
+  s->length = s->label + labels;
+  s->draft = (unsigned char *)(s->length + code);
   return s;
 }
 void selection_close(Selection *s) { free(s); }
@@ -156,11 +158,9 @@ static bool by_constant(Selection *s, const Inst *i, Operand to, uint64_t d,
   if (a.kind == NUMBER || !reciprocal(64, d, &by))
     return false;
   Operand m = in_register(s, by.multiplier, RAX);
-  if (m.reg != RAX) {
+  if (m.reg != RAX)
     move(s, reg(RAX), a);
-    one(s, M_MUL, m);
-  } else
-    one(s, M_MUL, a);
+  put(s, (Machine){.op = M_MUL, .bytes = 1, .to = m.reg == RAX ? a : m});
   if (by.extra) {
     /* The upper half of a product with 2^64 more is that much more by x, and
        half of the sum always fits: h + (x - h) / 2. */
@@ -239,11 +239,13 @@ static void division(Selection *s, const Inst *i, unsigned at) {
     trap(s, CC_E, 401, i->at);
   }
   move(s, reg(RAX), value(s, i->arg[0]));
-  if (sign) {
+  if (sign)
     one(s, M_CQO, reg(RDX));
-    one(s, M_IDIV, b);
-  } else
-    one(s, M_SHORTEST, b); /* rdx:rax = the rest and the quotient */
+  put(s, (Machine){.op = sign ? M_IDIV : M_SHORTEST,
+                   .bytes = both    ? 3
+                            : first ? 1
+                                    : 2,
+                   .to = b}); /* rdx:rax = the rest and the quotient */
   if (first || both)
     move(s, to, reg(RAX));
   if (!first || both)

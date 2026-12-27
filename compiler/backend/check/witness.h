@@ -15,8 +15,9 @@ typedef struct {
 } Cell;
 /* What set the flags last. */
 typedef enum { F_NONE, F_ADD, F_SUB, F_LOGIC, F_MUL, F_IMUL } Setter;
-/* Registers that hand over arguments and results. The stack has the rest. */
-enum { GENERAL = 16, KEPT = 6, ARGUMENTS = 6, RESULTS = 3 };
+/* Registers that hand over arguments and results. The stack has the rest. There
+   are more than the 16 of x86-64 on ARM64: see machine_arm64.c. */
+enum { GENERAL = 29, KEPT = 10, ARGUMENTS = 6, RESULTS = 3 };
 enum {
   R_AX,
   R_CX,
@@ -103,9 +104,15 @@ struct Witness {
   unsigned depth; /* words from the entry stack pointer to rsp */
   unsigned saved; /* the first of them hold registers of the caller */
   unsigned char kept[KEPT];
-  uint32_t at, end; /* the next instruction and the end of the block */
-  uint32_t link;    /* the next link */
-  uint32_t linked;  /* how many of them belong to a call that was followed */
+  uint32_t at, end;       /* the next instruction and the end of the block */
+  bool arm64;             /* the code is for that and not for x86-64 */
+  bool bare;              /* and this function has no frame there */
+  uint32_t first;         /* or its first step down, in bytes */
+  Term upper, of[2];      /* the last upper half there, and of which product */
+  unsigned char upper_in; /* the register that has it */
+  bool upper_tested;      /* the flags are from its comparison */
+  uint32_t link;          /* the next link */
+  uint32_t linked; /* how many of them belong to a call that was followed */
   /* facts.c */
   bool learned, learns; /* whether the claim leaves anything out, and whether
                            this block needs to know why */
@@ -149,6 +156,26 @@ Event step_machine(Witness *);
 bool prologue(Witness *);
 /* From E_LEAVE to the end of the block. */
 bool epilogue(Witness *);
+/* What both kinds of machine need: an operand that is a register, a constant or
+   a word of the frame, what a condition of x86-64 asks of the flags, and the
+   effect of an instruction on them. Each is 0 or false after a refusal. */
+Term read_operand(Witness *, const Where *);
+bool write_operand(Witness *, const Where *, Term);
+Term holds_condition(Witness *, unsigned cc);
+/* machine_arm64.c. The same as the three functions above for ARM64, which they
+   call, and what a trap is made of: a constant in a register or a jump, whose
+   distance is from its end, and the call of the routine. */
+Event step_arm64(Witness *);
+bool prologue_arm64(Witness *);
+bool epilogue_arm64(Witness *);
+typedef struct {
+  enum { P_OTHER, P_CONSTANT, P_JUMP } kind;
+  unsigned reg;
+  uint64_t value;
+  int64_t distance;
+} Piece;
+unsigned piece_arm64(const unsigned char *code, size_t n, Piece *);
+bool stops_arm64(const unsigned char *code);
 /* The n-th argument of a call as it stands, or 0. */
 Term passed(const Witness *, unsigned n);
 /* What a call leaves: nothing in the registers it may use, nor in the first

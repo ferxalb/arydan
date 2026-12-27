@@ -232,28 +232,29 @@ static const struct {
                       0xaf253c2f, 0x5d5bd0ee, 0xc2aa59ef, 0x12cbec1c}},
                     {10,
                      4341,
-                     {0x3523f991, 0xe357c1a1, 0x6650f221, 0x63e19966,
-                      0x6903c392, 0x9b938f5b, 0x3ce925f6, 0xe4a9fdd1}},
+                     {0x66009dd0, 0x9da0ac70, 0x5a0dde9a, 0x4db87f21,
+                      0x897d955d, 0x9896c78b, 0xa5bbccf3, 0xc9981ec9}},
                     {11,
                      4341,
-                     {0xaf705f6b, 0x3fbdd44b, 0xbbbd9b0d, 0x80bacdda,
-                      0xd0b2c0d2, 0x6b21bc05, 0xcef0a01b, 0xdfc17f76}},
+                     {0xc9f6b3ba, 0x69baf1d1, 0x54421c38, 0xc1ae1a06,
+                      0xe33eb9f6, 0x0cfc449a, 0xaea3e043, 0x7949e2e8}},
                     {12,
                      4844,
-                     {0x8ff3710b, 0xac10c6d5, 0x754e971b, 0xc7d26dd9,
-                      0xdb8101ce, 0x9ad25794, 0xae61a03e, 0x2acfc99a}},
+                     {0x7df371a3, 0x093e5fc3, 0x56162be6, 0xac150d16,
+                      0xf05519ad, 0x6a8f7886, 0xc8d1d24c, 0x975c2d48}},
                     {13,
                      4844,
-                     {0xa03d6275, 0x4aaaf53f, 0x94e3c5f5, 0xf94cf031,
-                      0x1d0c8aae, 0x89ca6079, 0x2a026d44, 0x41739f27}},
+                     {0xf071b4b3, 0x0ddc159b, 0xca781bf9, 0xee25a1b4,
+                      0x1ee016dd, 0x7091f830, 0xa6826816, 0x250b5220}},
                     {14,
                      1037,
                      {0xc8364541, 0x7189c34b, 0x22a6559a, 0x172dbf29,
                       0x67987991, 0x2e9f8e66, 0xb7393339, 0x40cb284f}}};
-static bool recognized_darwin(const Text *t, Known *found) {
+/* The digest of a runtime for macOS, with its calls of the system. */
+static bool with_calls(const Text *t, uint32_t is[8]) {
   unsigned char all[LONGEST + CALLS * CALL_BYTES];
   const uint32_t size = t->size - t->entry;
-  uint32_t n = size, calls = 0, is[8];
+  uint32_t n = size, calls = 0;
   if (size > LONGEST)
     return false;
   memcpy(all, t->text + t->entry, size);
@@ -270,6 +271,74 @@ static bool recognized_darwin(const Text *t, Known *found) {
     all[n++] = (unsigned char)external;
   }
   digest(all, n, is);
+  return true;
+}
+/* Those for ARM64, with the distance of every call still 0 and their calls of
+   the system in the digest, as above. */
+#define ARM64_MEMORY                                                           \
+  [ROUTINE_TRAP] = 0x80, [ROUTINE_ENTER] = 0x190, [ROUTINE_LEAVE] = 0x1b4,     \
+  [ROUTINE_ALLOC] = 0x20c, [ROUTINE_NEW] = 0x234, [ROUTINE_DROP] = 0x370
+#define ARM64_STREAMS(at)                                                      \
+  [ROUTINE_READ] = (at) + 0x24, [ROUTINE_WRITE] = (at) + 0x2c,                 \
+  [ROUTINE_ERROR] = (at) + 0x34
+static const Known known_arm64[] = {
+    {284,
+     0xc,
+     MODE_RESULT,
+     {[ROUTINE_TRAP] = 0x48},
+     {0x2e0b586e, 0x61ffeb11, 0xbcee7509, 0xd7cde7ed, 0x77a358ab, 0xcd332949,
+      0xebf2e392, 0x6bd33cb9}},
+    {1140,
+     0x28,
+     MODE_RESULT,
+     {ARM64_MEMORY},
+     {0xa3cfa7f5, 0x99730ef6, 0xc74569f3, 0x2693daf8, 0x4c588cc4, 0x4abb0862,
+      0xaef7d1e5, 0xd9496c61}},
+    {476,
+     0xc,
+     MODE_RESULT,
+     {[ROUTINE_TRAP] = 0x48, ARM64_STREAMS(0x11c)},
+     {0x43ab697c, 0x0761969e, 0xd7b5d6a8, 0xf2c3031f, 0x633be5f3, 0x10834467,
+      0x64319af2, 0x6a8642c0}},
+    {476,
+     0xc,
+     MODE_APPLICATION,
+     {[ROUTINE_TRAP] = 0x48, ARM64_STREAMS(0x11c)},
+     {0x9eef3607, 0x784b27c1, 0x60bc4e91, 0x766faad7, 0xa9f5f09d, 0x01ec02b5,
+      0xb1c78b2f, 0x7d4e9348}},
+    {1332,
+     0x28,
+     MODE_RESULT,
+     {ARM64_MEMORY, ARM64_STREAMS(0x474)},
+     {0xb3597194, 0x13d1f7c4, 0xdeadbf28, 0xccd7f416, 0x897aae60, 0xa4a489aa,
+      0xd992f635, 0xa8df3775}},
+    {1332,
+     0x28,
+     MODE_APPLICATION,
+     {ARM64_MEMORY, ARM64_STREAMS(0x474)},
+     {0x6a0bc860, 0xd75d531d, 0x97e8d428, 0xd4ab4d5b, 0xf4113ad8, 0xbe1e4a4e,
+      0xa883dc2e, 0x07cc223f}}
+
+};
+#undef ARM64_MEMORY
+#undef ARM64_STREAMS
+static bool recognized_arm64(const Text *t, Known *found) {
+  uint32_t is[8];
+  if (!with_calls(t, is))
+    return false;
+  for (unsigned k = 0; k < sizeof known_arm64 / sizeof *known_arm64; k++)
+    if (t->size - t->entry == known_arm64[k].size &&
+        !memcmp(is, known_arm64[k].digest, sizeof is)) {
+      *found = known_arm64[k];
+      return true;
+    }
+  return false;
+}
+static bool recognized_darwin(const Text *t, Known *found) {
+  const uint32_t size = t->size - t->entry;
+  uint32_t is[8];
+  if (!with_calls(t, is))
+    return false;
   for (unsigned k = 0; k < sizeof known_darwin / sizeof *known_darwin; k++)
     if (size == known_darwin[k].size &&
         !memcmp(is, known_darwin[k].digest, sizeof is)) {
@@ -286,10 +355,11 @@ static bool recognized_darwin(const Text *t, Known *found) {
   return false;
 }
 bool witness_runtime(const Text *t, uint32_t routine[ROUTINES]) {
-  const bool library = t->nexported;
+  const bool library = t->nexported, arm64 = t->isa == ISA_AARCH64;
   if (t->entry > t->size)
     return false;
-  /* Functions follow one another with only int3 between them, then the entries
+  /* Functions follow one another with only int3 between them, or what is
+     undefined on ARM64, then the entries
      of a library do, and the runtime follows them. */
   const uint32_t pieces = t->nf + t->nexported;
   uint32_t past = 0;
@@ -298,16 +368,17 @@ bool witness_runtime(const Text *t, uint32_t routine[ROUTINES]) {
     if (next < past || next - past >= 16 || next % 16 || next > t->size)
       return false;
     for (; past < next; past++)
-      if (t->text[past] != 0xcc)
+      if (t->text[past] != (arm64 ? 0 : 0xcc))
         return false;
     if (k < pieces)
       past = t->end[k];
   }
   Known here;
   const Known *runtime = &here;
-  if (t->system == OS_LINUX)
+  if (t->system == OS_LINUX && !arm64)
     runtime = recognized(t);
-  else if (t->system != OS_MACOS || !recognized_darwin(t, &here))
+  else if (t->system != OS_MACOS ||
+           !(arm64 ? recognized_arm64 : recognized_darwin)(t, &here))
     return false;
   /* One that ends the process in the other way is not what was asked for. */
   if (!runtime || runtime->mode != t->mode ||

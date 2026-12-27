@@ -88,6 +88,7 @@ static bool allocating(const IR *p) {
   return false;
 }
 void witness_library(Witness *w) { w->stateful = true; }
+void witness_arm64(Witness *w) { w->arm64 = true; }
 Witness *witness_open(const IR *p, const Layout *layout) {
   Witness start = {.p = p, .layout = layout, .stateful = allocating(p)};
   all_runs(&start);
@@ -148,57 +149,84 @@ void reported(const Witness *w, Span at, uint64_t half[2]) {
   half[0] = at.start;
   half[1] = at.end | (uint64_t)module << 20;
 }
-/* The code at an offset puts the trap in edi and esi and goes to the one call
-   of the trap routine, which is the end of the function. */
+/* A constant in a register or a jump, of which the code of a trap is made. */
+static unsigned piece(const Witness *w, uint32_t at, uint32_t end, Piece *p) {
+  Decoded d;
+  if (w->arm64)
+    return piece_arm64(w->c->code + at, end - at, p);
+  const unsigned n = decode(w->c->code + at, end - at, &d);
+  *p = (Piece){.kind = P_OTHER};
+  if (n && d.op == D_MOV && d.a.at == AT_REG && d.b.at == AT_VALUE)
+    *p = (Piece){.kind = P_CONSTANT, .reg = d.a.reg, .value = d.b.value};
+  else if (n && d.op == D_JMP)
+    *p = (Piece){.kind = P_JUMP, .distance = d.distance};
+  return n;
+}
+/* How many bytes the call of the trap routine has at the end of a function,
+   with the instruction behind it that stops. */
+static uint32_t tail_of(const Witness *w) { return w->arm64 ? 8 : 6; }
+/* The code at an offset puts the trap in the registers of the first two
+   arguments and goes to the one call of the trap routine, which is the end of
+   the function. */
 const char *misreports(const Witness *w, uint32_t to, unsigned code, Span at) {
   const Claim *c = w->c;
-  Decoded d;
-  uint32_t first = c->block[w->f->block_end - w->f->block], last = c->size - 6;
-  if (to < first || c->size < 6 || to >= last)
+  Piece p;
+  const uint32_t first = c->block[w->f->block_end - w->f->block],
+                 tail = tail_of(w), last = c->size - tail;
+  if (to < first || c->size < tail || to >= last)
     return "a check does not lead to a trap";
   uint64_t want[2];
   reported(w, at, want);
   want[0] |= (uint64_t)code << 20;
   for (unsigned k = 0; k < 2; k++) {
-    unsigned n = decode(c->code + to, last - to, &d);
-    if (!n || d.op != D_MOV || d.a.at != AT_REG ||
-        d.a.reg != argument_register[k] || d.b.at != AT_VALUE ||
-        d.b.value != want[k])
+    unsigned n = piece(w, to, last, &p);
+    if (!n || p.kind != P_CONSTANT || p.reg != argument_register[k] ||
+        p.value != want[k])
       return "a trap reports something else";
     to += n;
   }
   if (to == last)
     return NULL;
-  unsigned n = decode(c->code + to, last - to, &d);
-  if (!n || d.op != D_JMP || (int64_t)to + n + d.distance != last)
+  unsigned n = piece(w, to, last, &p);
+  if (!n || p.kind != P_JUMP || (int64_t)to + n + p.distance != last)
     return "a trap does not reach its routine";
   return NULL;
+}
+/* A call that a link completes and an instruction that stops, up to the end. */
+static bool stops(const Witness *w, uint32_t at) {
+  Decoded d;
+  const unsigned char *code = w->c->code + at;
+  if (w->arm64)
+    return stops_arm64(code);
+  return decode(code, 5, &d) && d.op == D_CALL && !d.distance &&
+         code[5] == 0xcc;
 }
 /* Every byte after the last block belongs to a trap, and the last of them are
    the call that ends the program. */
 static bool trap_code(Witness *w) {
   const Claim *c = w->c;
-  Decoded d;
+  const uint32_t tail = tail_of(w);
+  Piece p;
   uint32_t at = c->block[w->f->block_end - w->f->block];
   if (at == c->size)
     return true;
-  if (at > c->size || c->size - at < 6)
+  if (at > c->size || c->size - at < tail)
     return refuse(w, "the code of the traps is not complete");
-  uint32_t last = c->size - 6;
+  uint32_t last = c->size - tail;
   w->link = c->nlinks - (c->nlinks > 0); /* it is behind every other call */
-  static const DecodedOp shape[] = {D_MOV, D_MOV, D_JMP};
+  static const unsigned char shape[] = {P_CONSTANT, P_CONSTANT, P_JUMP};
   unsigned k = 0;
   while (at < last) {
-    unsigned n = decode(c->code + at, last - at, &d);
-    if (!n || d.op != shape[k])
+    unsigned n = piece(w, at, last, &p);
+    if (!n || p.kind != shape[k])
       return refuse(w, "the code of the traps has another form");
     at += n;
     k = (k + 1) % 3;
   }
   /* The last trap may run into the call. */
-  if (k == 1 || !decode(c->code + last, 5, &d) || d.op != D_CALL ||
-      d.distance || c->code[last + 5] != 0xcc || w->link == c->nlinks ||
-      c->links[w->link].at != last + 1 || c->links[w->link].target != LINK_TRAP)
+  if (k == 1 || !stops(w, last) || w->link == c->nlinks ||
+      c->links[w->link].at != last + !w->arm64 ||
+      c->links[w->link].target != LINK_TRAP)
     return refuse(w, "the call of the trap routine is not as it must be");
   w->linked++;
   return true;
@@ -308,6 +336,7 @@ static void clear(Witness *w) {
   for (unsigned r = 0; r < GENERAL; r++)
     w->reg[r] = 0;
   w->flags.by = F_NONE;
+  w->upper = 0;
 }
 /* Each block has to lie at one place, so that the code from the first to the
    last is that of the blocks and of nothing else. What comes before runs into

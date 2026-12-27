@@ -200,8 +200,9 @@ static void record_macos(const Build *b, const Object *o, const char *made,
     printf("],");
   }
   printf("\"kind\":\"build\",%s\"object\":{\"bytes\":%zu,\"sha256\":\"%s\"},"
-         "\"ok\":true,\"output\":\"%s\",%s\"target\":\"%s\",\"version\":8}\n",
-         application(b), o->size, digest, made, permissions(b), t->name);
+         "\"ok\":true,\"output\":\"%s\",%s\"target\":\"%s\",\"version\":%d}\n",
+         application(b), o->size, digest, made, permissions(b), t->name,
+         t->isa == ISA_AARCH64 ? 9 : 8);
 }
 #endif
 static unsigned record_version(const Build *b, unsigned otherwise) {

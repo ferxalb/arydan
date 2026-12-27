@@ -107,11 +107,26 @@ static const char *function_name(uint32_t external) {
 typedef struct {
   File f;
   uint64_t text, size, links, symbols, strings;
-  uint32_t nlinks, defined, undefined;
+  uint32_t nlinks, local, defined, undefined;
+  bool arm64;                   /* and not x86-64 */
   uint32_t external[EXTERNALS]; /* by undefined symbol */
 } Relocatable;
+/* A call that a link completes: on x86-64 the distance that follows its first
+   byte, and on ARM64 the whole instruction with a distance of 0. */
+static uint32_t open_call(const Relocatable *o) {
+  return o->arm64 ? 0x94000000 : 0;
+}
+/* Where the call at `at` in a text leads, counted from the same place. */
+static uint32_t leads(const Relocatable *o, uint32_t at, uint32_t field,
+                      bool *call) {
+  *call = !o->arm64 || field >> 26 == 0x25;
+  if (!o->arm64)
+    return at + 4 + field;
+  const uint32_t words = field & 0x3ffffff;
+  return at + 4 * (words | (words >> 25 ? 0xfc000000 : 0));
+}
 /* The k-th relocation: a call of an undefined symbol, whose field in the text
-   is still 0. */
+   is still open. */
 static bool relocation(const Relocatable *o, uint32_t k, uint32_t *at,
                        uint32_t *external) {
   const uint64_t r = o->links + (uint64_t)k * RELOCATION,
@@ -119,11 +134,12 @@ static bool relocation(const Relocatable *o, uint32_t k, uint32_t *at,
   const uint32_t symbol = (uint32_t)what & 0xffffff;
   *at = (uint32_t)get(&o->f, r, 4);
   /* By the distance of 4 bytes, to a symbol, and as a branch. */
-  if (what >> 24 != 0x2d || symbol < o->defined ||
-      symbol - o->defined >= o->undefined || o->size < 4 || *at > o->size - 4 ||
-      get(&o->f, o->text + *at, 4))
+  if (what >> 24 != 0x2d || symbol < o->local + o->defined ||
+      symbol - o->local - o->defined >= o->undefined || o->size < 4 ||
+      *at > o->size - 4 || (o->arm64 && *at % 4) ||
+      get(&o->f, o->text + *at, 4) != open_call(o))
     return false;
-  *external = o->external[symbol - o->defined];
+  *external = o->external[symbol - o->local - o->defined];
   return true;
 }
 /* The end of a string that begins at `at` and ends within the file. */
@@ -141,27 +157,32 @@ static bool open_object(Relocatable *o, const unsigned char *bytes,
   const File *f = &o->f;
   if (size < TEXT || size > UINT32_MAX)
     return false;
+  o->arm64 = get(f, 4, 4) == 0x0100000c;
   const uint64_t part = HEADER + SEGMENT, version = part + SECTION,
                  symtab = version + 24, dysymtab = symtab + 24;
   o->size = get(f, HEADER + 32, 8);
   if (!within(f, TEXT, o->size))
     return false;
   o->nlinks = (uint32_t)get(f, part + 60, 4);
+  o->local = (uint32_t)get(f, dysymtab + 12, 4);
   o->defined = (uint32_t)get(f, dysymtab + 20, 4);
   o->undefined = (uint32_t)get(f, dysymtab + 28, 4);
-  if (o->nlinks > o->size || o->defined > FUNCS || !o->defined ||
-      o->undefined > EXTERNALS)
+  if (o->nlinks > o->size || o->local > PROGRAM_FUNCS + ROUTINES ||
+      o->defined > FUNCS || !o->defined || o->undefined > EXTERNALS)
     return false;
   /* Where everything is follows from how much there is. */
-  const uint64_t count = o->defined + o->undefined, end = TEXT + o->size;
+  const uint64_t count = (uint64_t)o->local + o->defined + o->undefined,
+                 end = TEXT + o->size;
   o->links = (end + 15) / 16 * 16;
   o->symbols = o->links + (uint64_t)o->nlinks * RELOCATION;
   o->strings = o->symbols + count * SYMBOL;
   if (o->strings >= size || !empty(f, HEADER + COMMANDS, TEXT) ||
       !empty(f, end, o->links))
     return false;
-  if (!FIELDS(f, 0, {0, 4, 0xfeedfacf}, {4, 4, 0x01000007}, {8, 4, 3},
-              {12, 4, 1}, {16, 4, 4}, {20, 4, COMMANDS}, {24, 8, 0}) ||
+  if (!FIELDS(f, 0, {0, 4, 0xfeedfacf},
+              {4, 4, o->arm64 ? 0x0100000c : 0x01000007},
+              {8, 4, o->arm64 ? 0 : 3}, {12, 4, 1}, {16, 4, 4},
+              {20, 4, COMMANDS}, {24, 8, 0}) ||
       !called(f, HEADER + 8, "") ||
       !FIELDS(f, HEADER, {0, 4, 0x19}, {4, 4, SEGMENT + SECTION}, {24, 8, 0},
               {40, 8, TEXT}, {48, 8, o->size}, {56, 4, 7}, {60, 4, 7},
@@ -175,8 +196,8 @@ static bool open_object(Relocatable *o, const unsigned char *bytes,
       !FIELDS(f, symtab, {0, 4, 2}, {4, 4, 24}, {8, 4, o->symbols},
               {12, 4, count}, {16, 4, o->strings},
               {20, 4, size - o->strings}) ||
-      !FIELDS(f, dysymtab, {0, 4, 0xb}, {4, 4, 80}, {8, 8, 0}, {16, 4, 0},
-              {24, 4, o->defined}) ||
+      !FIELDS(f, dysymtab, {0, 4, 0xb}, {4, 4, 80}, {8, 4, 0},
+              {16, 4, o->local}, {24, 4, o->local + o->defined}) ||
       !empty(f, dysymtab + 32, dysymtab + 80))
     return false;
   /* The names follow one another, behind an empty one, in the order of their
@@ -186,14 +207,16 @@ static bool open_object(Relocatable *o, const unsigned char *bytes,
     return false;
   for (uint32_t k = 0; k < count; k++) {
     const uint64_t s = o->symbols + (uint64_t)k * SYMBOL;
-    const bool here = k < o->defined;
+    const bool here = k < o->local + o->defined;
     uint64_t past;
     if (get(f, s, 4) != name - o->strings || !string(f, name, &past) ||
-        get(f, s + 4, 4) != (here ? 0x010fu : 0x0001u) ||
+        get(f, s + 4, 4) != (k < o->local ? 0x010eu
+                             : here       ? 0x010fu
+                                          : 0x0001u) ||
         (here ? get(f, s + 8, 8) >= o->size : get(f, s + 8, 8) != 0))
       return false;
     if (!here) { /* each function once, by increasing number */
-      const uint32_t j = k - o->defined;
+      const uint32_t j = k - o->local - o->defined;
       uint32_t e = j ? o->external[j - 1] + 1 : 0;
       while (e < EXTERNALS &&
              strcmp(function_name(e), (const char *)bytes + name))
@@ -223,22 +246,53 @@ static bool symbol_is(const Relocatable *o, uint32_t k, uint32_t value,
          !memcmp(o->f.at + at, stem, m) &&
          (!n || !memcmp(o->f.at + at + m, name, n)) && !o->f.at[at + m + n];
 }
+/* The names that only a debugger or a profiler sees say where every function
+   and then every routine begins, so that no time is counted for another one. */
+static bool locals(const Relocatable *o, const Text *t,
+                   const uint32_t routine[ROUTINES]) {
+  static const char *const names[ROUTINES] = {
+      "_ery_trap",        "_ery_enter",    "_ery_leave",    "_ery_alloc",
+      "_ery_new",         "_ery_drop",     "_ery_read",     "_ery_write",
+      "_ery_error",       "_ery_count",    "_ery_argument", "_ery_read_file",
+      "_ery_create_file", "_ery_clock",    "_ery_listen",   "_ery_connect",
+      "_ery_wait",        "_ery_readable", "_ery_writable", "_ery_accept",
+      "_ery_receive",     "_ery_send",     "_ery_close",    "_ery_return"};
+  uint32_t n = 0;
+  for (; n < t->nf; n++) {
+    unsigned char number[10];
+    size_t at = sizeof number;
+    uint32_t v = n;
+    do
+      number[--at] = (unsigned char)('0' + v % 10);
+    while (v /= 10);
+    if (n >= o->local || !symbol_is(o, n, t->start[n], "_ery_f", number + at,
+                                    sizeof number - at))
+      return false;
+  }
+  for (uint32_t k = 0; k < ROUTINES; k++)
+    if (routine[k] &&
+        (n >= o->local || !symbol_is(o, n++, routine[k], names[k], NULL, 0)))
+      return false;
+  return n == o->local;
+}
 bool witness_macho(const Text *t, const unsigned char *bytes, size_t size) {
   Relocatable o;
   uint32_t routine[ROUTINES];
   if (t->system != OS_MACOS || !open_object(&o, bytes, size) ||
-      o.size != t->size || !witness_runtime(t, routine))
+      o.arm64 != (t->isa == ISA_AARCH64) || o.size != t->size ||
+      !witness_runtime(t, routine) || !locals(&o, t, routine))
     return false;
   if (t->nexported) {
     if (o.defined != t->nexported || !witness_exports(t))
       return false;
     for (uint32_t k = 0; k < t->nexported; k++) {
       const Span name = t->p->f[t->exported[k]].name;
-      if (!symbol_is(&o, k, t->start[t->nf + k], "_ery_",
+      if (!symbol_is(&o, o.local + k, t->start[t->nf + k], "_ery_",
                      t->source + name.start, name.end - name.start))
         return false;
     }
-  } else if (o.defined != 1 || !symbol_is(&o, 0, t->entry, "_main", NULL, 0))
+  } else if (o.defined != 1 ||
+             !symbol_is(&o, o.local, t->entry, "_main", NULL, 0))
     return false;
   /* All bytes are those of the text but the distances of its links. One within
      the text is complete, and one to the system has the next relocation. */
@@ -251,7 +305,10 @@ bool witness_macho(const Text *t, const unsigned char *bytes, size_t size) {
       return false;
     done = l->at + 4;
     if (witness_target(t, routine, l->target, &to)) {
-      if (get(&o.f, o.text + l->at, 4) != (uint32_t)(to - done))
+      bool call;
+      if (leads(&o, l->at, (uint32_t)get(&o.f, o.text + l->at, 4), &call) !=
+              to ||
+          !call)
         return false;
     } else if (taken == o.nlinks || !relocation(&o, taken++, &at, &external) ||
                at != l->at || l->target != LINK_EXTERNAL(external))
@@ -262,7 +319,7 @@ bool witness_macho(const Text *t, const unsigned char *bytes, size_t size) {
 }
 
 /* The executable. */
-enum { PAGE = 4096, STUB = 6, POINTER = 8 };
+enum { POINTER = 8 };
 #define BASE (UINT64_C(1) << 32)
 /* The commands that one may have, each once but for the segments. The others
    that there are load, run or permit something. */
@@ -279,13 +336,15 @@ typedef enum {
   LIBRARY,
   STARTS,
   DATA,
+  SIGNATURE, /* which every file for ARM64 has, and none for x86-64 may */
   COMMANDS
 } Command;
 static const uint32_t command[COMMANDS] = {
     [FIXUPS] = 0x80000034, [EXPORTS] = 0x80000033, [SYMBOLS] = 2,
     [MORE_SYMBOLS] = 0xb,  [LOADER] = 0xe,         [IDENTITY] = 0x1b,
     [VERSION] = 0x32,      [SOURCE] = 0x2a,        [START] = 0x80000028,
-    [LIBRARY] = 0xc,       [STARTS] = 0x26,        [DATA] = 0x29};
+    [LIBRARY] = 0xc,       [STARTS] = 0x26,        [DATA] = 0x29,
+    [SIGNATURE] = 0x1d};
 enum { ZERO, CODE, POINTERS, LINKING, SEGMENTS };
 typedef struct {
   File f;
@@ -293,18 +352,23 @@ typedef struct {
   uint32_t length[COMMANDS];
   uint64_t segment[SEGMENTS];
   uint64_t end; /* of the commands */
+  bool arm64;
+  uint32_t page, stub; /* bytes of a page, and of a jump to the system */
 } Executable;
-static bool open_executable(Executable *x, const unsigned char *bytes,
-                            size_t size) {
+static bool open_executable(Executable *x, bool arm64,
+                            const unsigned char *bytes, size_t size) {
   enum { MOST = 32 };
-  *x = (Executable){.f = {bytes, size}};
+  *x = (Executable){.f = {bytes, size},
+                    .arm64 = arm64,
+                    .page = arm64 ? 16384 : 4096,
+                    .stub = arm64 ? 12 : 6};
   const File *f = &x->f;
   /* It has no undefined symbol, is for the dynamic loader, names the library
      of each symbol and can be moved. It allows neither a stack nor a heap that
      runs. */
   if (size < HEADER || size > UINT32_MAX ||
-      !FIELDS(f, 0, {0, 4, 0xfeedfacf}, {4, 4, 0x01000007}, {8, 4, 3},
-              {12, 4, 2}, {24, 4, 0x200085}, {28, 4, 0}))
+      !FIELDS(f, 0, {0, 4, 0xfeedfacf}, {4, 4, arm64 ? 0x0100000c : 0x01000007},
+              {8, 4, arm64 ? 0 : 3}, {12, 4, 2}, {24, 4, 0x200085}, {28, 4, 0}))
     return false;
   const uint64_t count = get(f, 16, 4), end = HEADER + get(f, 20, 4);
   uint64_t at = HEADER;
@@ -336,7 +400,7 @@ static bool open_executable(Executable *x, const unsigned char *bytes,
   x->end = end;
   return at == end && segments == SEGMENTS && x->command[FIXUPS] &&
          x->command[LOADER] && x->command[VERSION] && x->command[START] &&
-         x->command[LIBRARY];
+         x->command[LIBRARY] && !x->command[SIGNATURE] == !arm64;
 }
 /* A string behind the fixed part of a command, with nothing after it. */
 static bool path(const Executable *x, Command c, uint32_t from,
@@ -372,10 +436,10 @@ static bool segments(const Executable *x) {
         !FIELDS(f, s, {24, 8, address}, {40, 8, offset}, {56, 4, want[k].may},
                 {60, 4, want[k].may}, {64, 4, want[k].sections},
                 {68, 4, want[k].flags}) ||
-        bytes % PAGE || !bytes || bytes > BASE)
+        bytes % x->page || !bytes || bytes > BASE)
       return false;
     if (k == ZERO      ? bytes != BASE || stored
-        : k == LINKING ? stored > bytes || bytes - stored >= PAGE || !stored
+        : k == LINKING ? stored > bytes || bytes - stored >= x->page || !stored
                        : stored != bytes)
       return false;
     if (!within(f, offset, stored))
@@ -410,6 +474,7 @@ static bool section(const Executable *x, unsigned segment, unsigned k,
 static bool bound(const Executable *x, Extent pointers,
                   uint64_t import[EXTERNALS], uint32_t *count) {
   const File *f = &x->f;
+  const uint32_t PAGE = x->page;
   const uint64_t c = x->command[FIXUPS], at = get(f, c + 8, 4),
                  n = get(f, c + 12, 4), s = x->segment[POINTERS],
                  from = get(f, s + 40, 8), pages = get(f, s + 32, 8) / PAGE;
@@ -466,6 +531,22 @@ static bool bound(const Executable *x, Extent pointers,
   return empty(f, last, at + n) && empty(f, from, pointers.at) &&
          empty(f, pointers.at + pointers.size, from + pages * PAGE);
 }
+/* A jump through a pointer, and where that lies: jmp *distance(%rip). */
+static bool near_jump(const File *f, uint64_t at, uint64_t *to) {
+  *to = (at + 6 + get(f, at + 2, 4)) & UINT32_MAX;
+  return get(f, at, 2) == 0x25ff;
+}
+/* adrp x16; ldr x16, [x16, offset]; br x16: by the page that it is on, and how
+   far into that. */
+static bool far_jump(const File *f, uint64_t at, uint64_t *to) {
+  const uint32_t page = (uint32_t)get(f, at, 4),
+                 load = (uint32_t)get(f, at + 4, 4),
+                 pages = (page >> 5 & 0x7ffff) << 2 | (page >> 29 & 3);
+  *to = (at & ~UINT64_C(0xfff)) + ((uint64_t)pages << 12) +
+        (uint64_t)(load >> 10 & 0xfff) * 8;
+  return (page & 0x9f80001f) == 0x90000010 &&
+         (load & 0xffc003ff) == 0xf9400210 && get(f, at + 8, 4) == 0xd61f0200;
+}
 bool witness_macho_image(const unsigned char *object, size_t object_size,
                          const unsigned char *bytes, size_t size) {
   Relocatable o;
@@ -476,10 +557,11 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
   if (!open_object(&o, object, object_size) || o.defined != 1 ||
       !symbol_is(&o, 0, (uint32_t)get(&o.f, o.symbols + 8, 8), "_main", NULL,
                  0) ||
-      !open_executable(&x, bytes, size) || !segments(&x) ||
+      !open_executable(&x, o.arm64, bytes, size) || !segments(&x) ||
       !section(&x, CODE, 0, "__text", ONLY_CODE, 4, 0, &text) ||
       get(&x.f, x.segment[CODE] + SEGMENT + 68, 4) ||
-      !section(&x, CODE, 1, "__stubs", ONLY_CODE | 8, 1, STUB, &stubs) ||
+      !section(&x, CODE, 1, "__stubs", ONLY_CODE | 8, o.arm64 ? 2 : 1, x.stub,
+               &stubs) ||
       !section(&x, POINTERS, 0, "__got", 6, 3, 0, &pointers) ||
       !bound(&x, pointers, import, &count))
     return false;
@@ -498,7 +580,8 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
     return false;
   /* What says something about the file and not to the loader of it. */
   for (unsigned k = 0; k < COMMANDS; k++)
-    if ((k == EXPORTS || k == STARTS || k == DATA) && x.command[k] &&
+    if ((k == EXPORTS || k == STARTS || k == DATA || k == SIGNATURE) &&
+        x.command[k] &&
         (x.length[k] != 16 || !linking(&x, get(f, x.command[k] + 8, 4),
                                        get(f, x.command[k] + 12, 4))))
       return false;
@@ -512,16 +595,17 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
   /* The segment that runs has the commands, the text, a jump for each pointer
      and nothing else. */
   if (text.size != o.size || text.at < x.end || text.at % 16 ||
-      stubs.at < text.at + text.size || stubs.size != (uint64_t)count * STUB ||
-      !empty(f, x.end, text.at) || !empty(f, text.at + text.size, stubs.at) ||
+      stubs.at < text.at + text.size ||
+      stubs.size != (uint64_t)count * x.stub || !empty(f, x.end, text.at) ||
+      !empty(f, text.at + text.size, stubs.at) ||
       !empty(f, stubs.at + stubs.size, get(f, x.segment[CODE] + 48, 8)))
     return false;
   /* Offsets in the file and addresses differ by the same in both segments. */
   uint32_t pointer[EXTERNALS];
   for (uint32_t k = 0; k < count; k++) {
-    const uint64_t at = stubs.at + (uint64_t)k * STUB,
-                   to = (at + STUB + get(f, at + 2, 4)) & UINT32_MAX;
-    if (get(f, at, 2) != 0x25ff || to < pointers.at ||
+    const uint64_t at = stubs.at + (uint64_t)k * x.stub;
+    uint64_t to;
+    if (!(o.arm64 ? far_jump : near_jump)(f, at, &to) || to < pointers.at ||
         to - pointers.at >= pointers.size || (to - pointers.at) % POINTER)
       return false;
     pointer[k] = (uint32_t)(to - pointers.at) / POINTER;
@@ -532,10 +616,12 @@ bool witness_macho_image(const unsigned char *object, size_t object_size,
         memcmp(object + o.text + done, bytes + text.at + done, at - done))
       return false;
     done = at + 4;
-    const uint64_t to = (text.at + done + get(f, text.at + at, 4)) & UINT32_MAX;
-    if (to < stubs.at || to - stubs.at >= stubs.size ||
-        (to - stubs.at) % STUB ||
-        strcmp((const char *)bytes + import[pointer[(to - stubs.at) / STUB]],
+    bool call;
+    const uint64_t to = leads(&o, (uint32_t)text.at + at,
+                              (uint32_t)get(f, text.at + at, 4), &call);
+    if (!call || to < stubs.at || to - stubs.at >= stubs.size ||
+        (to - stubs.at) % x.stub ||
+        strcmp((const char *)bytes + import[pointer[(to - stubs.at) / x.stub]],
                function_name(external)))
       return false;
   }

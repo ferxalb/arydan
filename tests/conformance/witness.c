@@ -997,24 +997,43 @@ static void whole_program(const char *text, unsigned into,
     object_file(p, MODE_APPLICATION);
   release(p);
 }
-int main(void) {
-  decoder();
-  longer();
-  magic();
-  frames();
-  entered();
+/* Which of how many parts of the programs to take: all without arguments. */
+static unsigned part, parts = 1, counted;
+static bool mine(void) {
+  /* Every program has random numbers of its own, whatever the parts are. */
+  seed = 11 + UINT64_C(1000003) * counted;
+  return counted++ % parts == part;
+}
+int main(int argc, char **argv) {
+  if (argc == 3) {
+    part = (unsigned)strtoul(argv[1], NULL, 10);
+    parts = (unsigned)strtoul(argv[2], NULL, 10);
+  }
+  if (!parts || part >= parts)
+    return 2;
+  if (!part) {
+    decoder();
+    longer();
+    magic();
+    frames();
+    entered();
+  }
   for (unsigned k = 0; k < PROGRAMS; k++)
-    whole_program(programs[k], 0, NULL, 0);
+    if (mine())
+      whole_program(programs[k], 0, NULL, 0);
 #if RUNS_NATIVE
   holds = true;
 #endif
   for (unsigned k = 0; k < HOLDING; k++)
-    whole_program(holding[k], 0, NULL, 0);
+    if (mine())
+      whole_program(holding[k], 0, NULL, 0);
   for (unsigned k = 0; k < MOVING; k++)
-    whole_program(moving[k].source, moving[k].into, moving[k].op,
-                  moving[k].count);
+    if (mine())
+      whole_program(moving[k].source, moving[k].into, moving[k].op,
+                    moving[k].count);
   for (unsigned k = 0; k < REACHING; k++)
-    whole_program(reaching[k], 0, NULL, 0);
+    if (mine())
+      whole_program(reaching[k], 0, NULL, 0);
   if (getenv("REASONS"))
     for (unsigned k = 0; k < nreasons; k++)
       puts(reasons[k]);

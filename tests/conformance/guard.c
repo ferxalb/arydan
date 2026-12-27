@@ -66,7 +66,7 @@ __asm__(ASM_FUNCTION(
                  "call *%r11\n"
                  "1: mov guard_home(%rip),%rsp\n"
                  "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop "
-                 "%rbx\nret\n" ASM_FUNCTION(
+                 "%rbx\nret\n" ASM_NEXT(
                      guard_left) "movl $1,guard_trapped(%rip)\njmp "
                                  "1b\n" ASM_END(guard_enter));
 

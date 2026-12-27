@@ -5,7 +5,7 @@
    value, and nothing depends on addresses or on the host. */
 #include "backend/native/native.h"
 #include <string.h>
-enum { MACHINE = 16 };
+enum { MACHINE = 27 }; /* the most registers of any target */
 typedef struct {
   Work *w;
   const Registers *r;

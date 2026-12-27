@@ -69,10 +69,21 @@ void watch_kill(Watch *w) {
     kill(-w->group, SIGKILL);
   for (int k = 0; k < w->count; k++)
     if (w->pid[k]) {
+      siginfo_t ended;
       kill(w->pid[k], SIGKILL); /* one that has no group of its own yet */
-      while (waitpid(w->pid[k], NULL, 0) < 0 && errno == EINTR)
+      while (waitid(P_PID, (id_t)w->pid[k], &ended, WEXITED | WNOWAIT) < 0 &&
+             errno == EINTR)
         ;
     }
+  /* One that was starting another when the signal came may have finished that.
+     Now none of them can, and while they are not waited for the number of the
+     group is nobody else's. */
+  if (w->group > 0)
+    kill(-w->group, SIGKILL);
+  for (int k = 0; k < w->count; k++)
+    if (w->pid[k])
+      while (waitpid(w->pid[k], NULL, 0) < 0 && errno == EINTR)
+        ;
   *w = (Watch){0};
 }
 Watched watch_end(Watch *w, int *which, struct rusage *used) {

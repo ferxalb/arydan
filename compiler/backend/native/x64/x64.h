@@ -1,9 +1,11 @@
 #ifndef X64_H
 #define X64_H
 /* The instructions of one function between selection and encoding. Private to
-   this directory. Every operand is final: a register, a word of the frame or a
-   constant. rax, rcx and rdx are never lent out, so any operation can load
-   through them, and no instruction needs a register that does not exist. */
+   this directory and to arm64, which writes the same operations as the
+   instructions of another machine. Every operand is final: a register, a word
+   of the frame or a constant. rax, rcx and rdx are never lent out, so any
+   operation can load through them, and no instruction needs a register that
+   does not exist. */
 #include "backend/native/native.h"
 enum {
   RAX,
@@ -21,7 +23,7 @@ enum {
   R12,
   R13,
   R14,
-  R15
+  R15 /* arm64.h goes on from here */
 };
 typedef enum {
   M_MOV, /* to, from. A constant 0 also clears the flags */
@@ -35,7 +37,9 @@ typedef enum {
   M_IMUL, /* to = to * from, or to = from * value */
   M_IMUL3,
   M_MUL,
-  M_SHORTEST, /* rax by rcx without sign, in 32 bits if both have no more */
+  M_SHORTEST, /* rax by rcx without sign, in 32 bits if both have no more. Of
+                 this and M_IDIV `bytes` says what is read: 1 the quotient, 2
+                 the rest, 3 both, and of M_MUL that 1 is the upper half */
   M_IDIV,
   M_NEG,
   M_NOT,
@@ -55,7 +59,9 @@ typedef enum {
   M_RET,
   M_PUSH,
   M_POP,
-  M_STOP, /* int3 */
+  M_ENTER, /* only for arm64: the whole frame, with the registers it keeps */
+  M_LEAVE, /* and the way back out of it */
+  M_STOP,  /* int3 */
   M_LABEL
 } MachineOp;
 enum { ALWAYS = 16 };
@@ -112,7 +118,9 @@ struct Selection {
   uint32_t *label;       /* the encoder's: offsets of blocks and traps */
   Stretch run[VARIANTS]; /* of every enum, each from the lowest up */
   uint16_t first_run[TYPES], runs[TYPES];
-  bool overflow; /* more instructions than were reckoned with */
+  bool overflow;    /* more instructions than were reckoned with */
+  bool framed;      /* a frame is entered and left by M_ENTER and M_LEAVE */
+  uint32_t *length; /* arm64's: bytes of each, as one may be many */
 };
 /* bulk.c. The copy of bytes, which every PUT_BYTES has in its place. */
 enum { BULK_BYTES = 141 };

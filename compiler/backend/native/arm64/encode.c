@@ -507,6 +507,9 @@ static void encode(Out *b, const Selection *s, uint32_t k, unsigned n,
     return;
   case M_CALL:
     word(b, ARM64_CALL);
+    /* A function that is linked gives its result where C has it. */
+    if (is_external_netx(LINK_EXTERNAL(0) - m->label))
+      word(b, 0xaa0003e8); /* mov x8, x0 */
     return;
   case M_ENTER:
     if (framed)

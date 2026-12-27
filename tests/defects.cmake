@@ -5,14 +5,15 @@
 # code, its memory and its witness, libraries, copies of bytes, calls that need no
 # code, files that no linker made, code for ARM64, and the library for HTTP with its server.
 # A defect whose text is no longer in the sources is an error too, so the list follows the
-# code. Run from the root of a clone on Linux x86_64, or on macOS x86_64 for the
-# defects of that system, by hand:
+# code. Run from the root of a clone on Linux x86_64, and with system=ON on macOS,
+# where it plants only those that need that system. exhaustive.yml does both.
 #
 #   cmake -Dwork=DIR [-Dpart=N -Dparts=M] [-Donly=NUMBER;...] [-Dattribute=ON]
-#     [-Dhistory=FILE]
+#     [-Dhistory=FILE] [-Dsystem=ON]
 #     -P tests/defects.cmake
 #
 # DIR must not exist. Parts can run at the same time in different directories.
+# DIR/results.tsv gets the result of each defect, by its number.
 # DIR/history.tsv gets the suite that noticed each defect. FILE is such a file of
 # an earlier run, and tests/harness.cmake says how it is used.
 #
@@ -53,7 +54,7 @@ set(targets context_test whole_test guard_test compose_test hostile_test separat
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
-  library_test bulk_test spared_test image_test http_test network_client netx_test
+  library_test dylib_test bulk_test spared_test image_test http_test network_client netx_test
   wasm_test wasm_generated command_test stage)
 list(PREPEND code macho darwin arm64 inline) # they take a second or two
 list(APPEND targets macho_test darwin_test arm64_test inline_test)
@@ -62,7 +63,8 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
 else() # these need that system, and a defect that only they notice survives here
   list(REMOVE_ITEM code oom mutants_files mutants_types mutants_owners)
   list(REMOVE_ITEM targets oom_test mutant_test)
-  list(PREPEND code macho_programs)
+  list(PREPEND code macho_programs macho_netx)
+  list(APPEND targets macho_netx_test)
 endif()
 prepare()
 
@@ -598,15 +600,13 @@ plant(${f} "get(&f, code + at, 4) != ((target - at - 4) & UINT32_MAX)" "false")
 plant(${f} "&& same(&o, &f, code, done, o.text.size)" "")
 # The untrusted side, where the witness or a run has to say so.
 set(f compiler/backend/native/native.c)
-plant(${f} "  if (!in_profile(program, arm64, e))
-    return false;
-" "")
+plant(${f} "if (!in_profile(program, with_netx, e))" "if (!in_profile(program, with_netx, e) && !program)")
 plant(${f} "target->system != OS_LINUX" "false")
 plant(${f} "    w->every_check = true;" "    w->every_check = false;")
 plant(${f} "  if (refused && (w->leaves_out || w->nsteady)) {" "  if (w->leaves_out) {")
 set(f compiler/backend/native/profile.c)
-plant(${f} "if (!operation(i, arm64))
-        return" "if (!operation(i, arm64) && false)
+plant(${f} "if (!operation(i, with_netx))
+        return" "if (!operation(i, with_netx) && false)
         return")
 set(f compiler/backend/native/live.c)
 plant(${f} "w->last[v] < store" "true")
@@ -771,10 +771,12 @@ set(f interpreter/eval.c)
 plant(${f} "if (!grants && uses_effect(program, EFFECT_ARGUMENTS))" "if (false)")
 plant(${f} "!(grants && grants->files) &&" "!grants &&")
 set(f compiler/std/text.ery)
-plant(${f} "c < 48 || c > 57" "c < 48")
-plant(${f} "c < 48 || c > 57" "c < 47 || c > 57")
+plant(${f} "c < '0' || c > '9'" "c < '0'")
+plant(${f} "c < '0' || c > '9'" "c < '/' || c > '9'")
 plant(${f} "(0xffffffffffffffff - digit) / 10" "0xffffffffffffffff / 10")
-plant(${f} "count > len(buffer)" "count >= len(buffer)")
+plant(${f} "    if count > len(buffer) { return Digits { count: count, status: Status::Small } }
+    rest = value" "    if count >= len(buffer) { return Digits { count: count, status: Status::Small } }
+    rest = value")
 plant(${f} "len(a) == len(b) && " "")
 plant(${f} "if len(prefix) > len(bytes) { return false }" "if len(prefix) >= len(bytes) { return false }")
 set(f compiler/std/fs.ery)
@@ -811,9 +813,10 @@ plant(${f} "if(done==n)return ery_close(fd,%d,done);\\n\"
 set(f compiler/backend/c/emit.c)
 plant(${f} "argc>1?(uint64_t)argc-1:0" "(uint64_t)argc")
 plant(${f} "signal(SIGXFSZ,SIG_IGN);" "")
-# What an application may be built or run with.
+# What an application may be built or run with. The words are read in Erydan now,
+# so the first is the same defect as the one in defects_wasm.cmake.
+plant(tooling/erydan/command.ery "to[2] == 1 || (to[3] == 0 && to[4] == 0)" "true")
 set(f driver/main.c)
-plant(${f} "return (!b->files && !b->net) || b->mode == MODE_APPLICATION;" "return true;")
 plant(${f} "if (b->out && !b->files &&" "if (false &&")
 plant(${f} "r->files ? &working_directory : NULL" "&working_directory")
 plant(${f} "         : b->files                    ? 4
@@ -877,8 +880,10 @@ plant(${f} "{NET_READABLE, ROUTINE_READABLE, 2, true, -1}" "{NET_READABLE, ROUTI
 plant(${f} "if (i->type != U64 || i->n != known_as[k].operands)" "if (i->type != U64)")
 plant(${f} "if (i->n == 2 && lent >= 0 && i->arg[0] == i->arg[1])" "if (false)")
 plant(${f} "for (unsigned j = 0; j < n; j++)
-    if (w->reg[into[j]] != asked[j])" "for (unsigned j = 0; j + 1 < n; j++)
-    if (w->reg[into[j]] != asked[j])")
+    if (w->reg[into[j]] != asked[j])
+      return refuse(w, \"a socket is" "for (unsigned j = 0; j + 1 < n; j++)
+    if (w->reg[into[j]] != asked[j])
+      return refuse(w, \"a socket is")
 plant(${f} "if (lent >= 0)
     changed(w, i->arg[lent], 0);" "")
 set(f compiler/backend/check/runtimes.c)
@@ -940,7 +945,8 @@ plant(${f} "return n >= sizeof bulk &&" "return n >= 19 &&")
 plant(${f} "if (i->type != BOOL || i->n != 3)" "if (i->n != 3)")
 plant(${f} "if (i->type != BOOL || i->n != 3)" "if (i->type != BOOL)")
 plant(${f} "if (i->arg[0] == i->arg[2])" "if (false)")
-plant(${f} "i->arg[1] < w->f->first || i->arg[1] >= at ||" "")
+plant(${f} "i->arg[1] < w->f->first || i->arg[1] >= at ||
+      w->p->ins[i->arg[1]].type != U64)" "w->p->ins[i->arg[1]].type != U64)")
 plant(${f} "w->p->ins[i->arg[1]].type != U64)" "false)")
 plant(${f} "!offered(w, i->arg[0], at, true, asked)" "!offered(w, i->arg[0], at, false, asked)")
 plant(${f} "for (unsigned k = 0; k < ASKED; k++)" "for (unsigned k = 0; k + 1 < ASKED; k++)")
@@ -949,10 +955,10 @@ plant(${f} "if (next_event(w).kind != E_PUT)" "if (next_event(w).kind == E_REFUS
 plant(${f} "  changed(w, i->arg[0], 0);
 " "")
 plant(${f} "  returned(w, 0);
-" "")
+  changed(w, i->arg[0], 0);" "  changed(w, i->arg[0], 0);")
 plant(${f} "if (n < 3 || code[0] != 0x45 || code[1] != 0x31)" "if (n < 2 || code[0] != 0x45)")
 plant(${f} "!memcmp(code, table[k].bytes, table[k].size)" "!memcmp(code, table[k].bytes, 3)")
-plant(${f} "if (next_event(w).kind != want)" "if (next_event(w).kind == E_REFUSED)")
+plant(${f} "if (next_event(w).kind != want)" "if ((void)want, next_event(w).kind == E_REFUSED)")
 set(f compiler/backend/check/meaning.c)
 plant(${f} "if (!narrow_fits(w, i->op, i->type, a, b))" "if (false)")
 set(f compiler/backend/native/x64/bulk.c)
@@ -1036,9 +1042,9 @@ set(f compiler/backend/check/macho.c)
 plant(${f} "what >> 24 != 0x2d ||" "")
 plant(${f} "l->target != LINK_EXTERNAL(external)" "false")
 plant(${f} " || !locals(&o, t, routine))
-    return false;" ")
+    return false;" " || (!locals(&o, t, routine) && !t))
     return false;")
-plant(${f} "get(&o->f, s + 8, 8) == value &&" "")
+plant(${f} "get(&o->f, s + 8, 8) == value &&" "value < UINT32_MAX &&")
 # That the object has no relocation more than the text is no defect to plant: no
 # runtime has four zeros behind its last call, where one could be.
 plant(${f} "  if (name != size)
@@ -1098,7 +1104,7 @@ plant(${f} "p->blocks[f->block].value < body" "false")
 plant(${f} "!is_primitive(i->type) || " "")
 plant(${f} " || p->f[i->target].module != f->module" "")
 plant(${f} " &&
-         r->p->f[i->target].module == r->p->f[k].module" "")
+         r->p->f[i->target].module == r->p->f[k].module" " && k < r->p->nf")
 plant(${f} "size + r->length[i->target] - 1 <= OPS" "true")
 plant(${f} "r->total + r->length[i->target] - 1 <= PROGRAM_OPS" "true")
 plant(${f} "*is >= x && *is <= limit" "*is >= x")
@@ -1107,27 +1113,30 @@ plant(${f} "return y <= x;" "return true;")
 plant(${f} "*is >> y == x && *is <= limit" "*is <= limit")
 plant(${f} "*is >> y == x && *is <= limit" "*is >> y == x")
 plant(${f} "y > 63 || !(limit >> y)" "y > 63")
-plant(${f} "result_at(r, i->target));" "takes - 1);")
+plant(${f} "result_at(r, i->target));" "takes - 1 + 0 * result_at(r, i->target));")
 plant(${f} "          .at = i->at, .op = CONSTANT" "          .op = CONSTANT")
 set(f compiler/backend/check/term.c)
 plant(${f} "holds(t, a, 1) ? b : a" "holds(t, a, 1) ? a : b")
 plant(${f} "UINT64_C(1) << t->node[b].value" "UINT64_C(2) << t->node[b].value")
 include("${CMAKE_CURRENT_LIST_DIR}/defects_wasm.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/defects_arm64.cmake")
 # The file that the linker of macOS makes, which only that host has.
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-  set(f compiler/backend/check/macho.c)
-  plant(${f} "(is & 0x1ff) != 1 ||" "")
-  plant(${f} "return get(f, at, 2) == 0x25ff;" "return true;")
-  plant(${f} "{60, 4, want[k].may}," "")
-  plant(${f} "{24, 4, dylib ? 0x100085 : 0x200085}," "")
-  plant(${f} "{12, 4, dylib ? 6 : 2}," "")
-  plant(${f} "all.names != o->defined" "false")
-  plant(${f} "address != text + get(&o->f, s + 8, 8)" "false")
-  plant(${f} "!path(&x, NAME, 24, install) ||" "")
-  plant(${f} "!empty(f, x->end, text.at))" "false)")
-  plant(${f} "if (j == COMMANDS || x->command[j])" "if (j == COMMANDS)")
-  plant(${f} "strcmp((const char *)bytes + import[pointer[(to - stubs.at) / x->stub]],
-               function_name(external))" "false")
-endif()
+set(needs Darwin)
+set(f compiler/backend/check/macho.c)
+plant(${f} "(is & 0x1ff) != 1 ||" "")
+set(needs Darwin-x86_64)
+plant(${f} "return get(f, at, 2) == 0x25ff;" "return true;")
+set(needs Darwin)
+plant(${f} "{60, 4, want[k].may}," "")
+plant(${f} "{24, 4, dylib ? 0x100085 : 0x200085}," "")
+plant(${f} "{12, 4, dylib ? 6 : 2}," "")
+plant(${f} "all.names != o->defined" "false")
+plant(${f} "address != text + get(&o->f, s + 8, 8)" "text == UINT64_MAX")
+plant(${f} "!path(&x, NAME, 24, install) ||" "!install ||")
+plant(${f} "!empty(f, x->end, text.at))" "false)")
+plant(${f} "if (j == COMMANDS || x->command[j])" "if (j == COMMANDS)")
+plant(${f} "strcmp((const char *)bytes + import[pointer[(to - stubs.at) / x->stub]],
+               function_name(external, o->arm64)))" "!import)")
+set(needs "")
 
 finish()

@@ -236,6 +236,8 @@ bool witness_macho_image(const unsigned char *object, size_t,
 /* library.c. Whether a library exports what it has to, and each entry has the
    bytes that lead from the convention of C to its function and back. */
 bool witness_exports(const Text *);
+/* library_arm64.c. The k-th of these on ARM64, whose links begin with `link`. */
+bool witness_entry_arm64(const Text *, uint32_t k, uint32_t *link);
 /* Whether these bytes are a static executable whose only executable
    bytes are the text of that object with every link resolved, which starts at
    its entry, and in which nothing is both writable and executable. */

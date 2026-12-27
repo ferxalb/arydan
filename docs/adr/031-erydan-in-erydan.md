@@ -9,7 +9,7 @@ The standard library was the only part of the product in Erydan. A part of the c
 ## Decision
 
 * **The build makes it, in one pass.** The compiler is a C library without the driver. `stage` (tooling/stage.c) links with it, reads the Erydan source and writes C into the build directory, and the driver is compiled with that. No generated file is in the repository.
-* **By way of C, for every host.** The native backend has no libraries for ARM64 yet, and the C backend covers all hosts.
+* **By way of C, for every host.** The native backend had no libraries for ARM64 then, and the C backend covers all hosts. Since 0.16.1 a host with macOS on ARM64 makes its parts as machine code, like x86-64, and `-DERYDAN_C_PARTS=ON` stays the way by C.
 * **`emit_c_part` in place of a `main`.** It writes the public functions of the root module as `erydan_NAME`, for unsigned integers and slices of them, and only what they need. It refuses a program that uses the host.
 * **A trap ends the process.** This differs from a [library](../language/library.md), where it is a value. So only code that is shown by tests to have no trap may be used so.
 * **One copy.** The C implementation is gone. tooling/erydan/sha256.ery serves the driver and the tool `digest`. What stays in C beside such a part is the call and the memory for its result.

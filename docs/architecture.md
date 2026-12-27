@@ -103,7 +103,8 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | backend/native/x64/call.c, storage.c | how functions begin, end and call, storage with structs and owners |
 | backend/native/x64/runtime.c, memory.c, host.c, access.c, network.c | the runtime of programs without and with buffers, the same with streams or as applications, and those with arguments, files or sockets |
 | backend/native/x64/darwin.c, queue.c | what a runtime asks libSystem for instead of the kernel of Linux, and its wait with a kqueue |
-| backend/native/arm64/encode.c, bulk.c, runtime.c | the selected operations as instructions of ARM64, the copy of bytes, the runtime for macOS there |
+| backend/native/arm64/encode.c, bulk.c, export.c | the selected operations as instructions of ARM64, the operations on bytes, the entries of a library |
+| backend/native/arm64/runtime.c, kept.c, access.c, network.c | the runtime for macOS there: buffers and streams, mappings that are kept, arguments and files, sockets. host_source.c is their source in C, for the reader |
 | backend/native/library.c, x64/library.c | what a library exports and its header, and the entries for C with their runtime |
 | backend/check/witness.c, decode.c, machine.c | blocks and edges, bytes to instructions, what each instruction does |
 | backend/check/meaning.c, storage.c | what each operation of EryIR means, for scalars and calls, and for storage, structs and owners |
@@ -111,7 +112,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | backend/check/inline.c | the program without calls of short functions, as the witness reads it |
 | backend/check/facts.c | why a check or a read may be missing: orders, known elements and the facts of a claim |
 | backend/check/together.c | what one call reaches at once, and which region is open |
-| backend/check/library.c | the entries of a library |
+| backend/check/library.c, library_arm64.c | the entries of a library |
 | backend/check/reciprocal.c | which division a multiplication is |
 | backend/check/memory.c, lifetime.c | which addresses there are and where arrays lie, what is there and held at a point |
 | backend/check/parts.c, term.c | the values of a function, which terms are equal |

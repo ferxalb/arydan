@@ -3,7 +3,8 @@
 # suites of a mode, measures where the mode says so and writes a report. A step
 # that fails is recorded and the others still run. Run from the root.
 #
-# Probes are in arm_lab_probes.cmake and measurements in arm_lab_bench.cmake.
+# Probes are in arm_lab_probes.cmake, what only native code can show in
+# arm_lab_native.cmake and measurements in arm_lab_bench.cmake.
 #
 #   cmake -Dmode=MODE -Dplatform=NAME [-Dwork=DIR] [-Dout=DIR] [-Dbaseline=FILE]
 #     -P tooling/arm_lab.cmake
@@ -190,9 +191,13 @@ else()
   list(APPEND problems "unknown system ${system}")
 endif()
 string(REGEX REPLACE "\\..*$" "" major "${version}")
-if(expect STREQUAL "arm64" AND
-   ((platform MATCHES "^macos-([0-9]+)" AND NOT (os STREQUAL "macOS" AND major STREQUAL "${CMAKE_MATCH_1}"))
-    OR (platform MATCHES "^ubuntu-([0-9]+)" AND NOT (os STREQUAL "Ubuntu" AND major STREQUAL "${CMAKE_MATCH_1}"))))
+# A match within the same if() would be compared as it was before.
+set(wanted_system "")
+if(platform MATCHES "^(macos|ubuntu)-([0-9]+)")
+  set(wanted_system "${CMAKE_MATCH_1} ${CMAKE_MATCH_2}")
+endif()
+string(TOLOWER "${os} ${major}" this_system)
+if(expect STREQUAL "arm64" AND wanted_system AND NOT this_system STREQUAL wanted_system)
   list(APPEND problems "${os} ${major} is not the system of ${platform}")
 endif()
 set(commit "$ENV{GITHUB_SHA}")
@@ -313,6 +318,7 @@ if(built)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/arm_lab_probes.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/arm_lab_native.cmake")
 
 # --- Suites -----------------------------------------------------------------
 set(suite_rows "")
@@ -322,6 +328,11 @@ set(failed_total 0)
 set(skipped_total 0)
 function(suites tree label pattern seconds)
   set(junit "${out}/junit/${label}.xml")
+  # Two at a time with sanitizers, as in gates.cmake: more of them on three
+  # processors pass the limit of a suite, which is meant for the suite alone.
+  if(label STREQUAL "sanitizer")
+    set(test_jobs 2)
+  endif()
   step(ctest-${label} ${seconds} ok "${CMAKE_CTEST_COMMAND}" --test-dir "${tree}"
     --parallel ${test_jobs} -R "${pattern}" --no-tests=error --output-on-failure
     --output-junit "${junit}")
@@ -361,10 +372,10 @@ function(suites tree label pattern seconds)
   endforeach()
 endfunction()
 set(for_smoke "core|protocol|control|hostile|direct|arm64|tools|wasm")
-set(for_native "native_code|arm64|macho|macho_programs|direct|modules_native|streams_programs|streams_random|scalar_native_[0-3]|tools")
+set(for_native "native_code|arm64|macho|macho_programs|macho_netx|direct|modules_native|streams_programs|streams_random|scalar_native_[0-3]|tools")
 set(for_simd "bulk|arm64|backend_core")
 set(for_memory "memory|resource|compose|separate|heap|guard|reach|oom|memory_native|resource_native|compose_native|compose_random|campaign_memory|campaign_resource")
-set(for_network "network|forged_network|netx|backend_core|http|network_generated|network_programs|ready|sockets|sockets_1")
+set(for_network "access_programs|access_generated|network|forged_network|netx|backend_core|http|network_generated|network_programs|ready|sockets|sockets_1")
 set(for_interop "abi|library|library_programs|archive|macho|modules_native|wasm_host")
 set(for_wasm "wasm|wasm_modules|wasm_host")
 set(for_qualification ".*")
@@ -415,6 +426,11 @@ foreach(item IN LISTS failures)
   string(APPEND failure_list "* ${item}\n")
   math(EXPR index "${index} + 1")
 endforeach()
+if(mode STREQUAL "qualification")
+  # They are planted by one workflow only, and this report claims nothing for them.
+  set(elsewhere "The planted defects that need macOS are not run here. The jobs defects-macos of exhaustive.yml plant them on arm64 and x86_64 and give the result of each in the summary and in the artifact planted-defects-macos-15-${commit}. A qualification needs that run to pass on the same commit.")
+  record_text(planted_defects "${elsewhere}")
+endif()
 file(WRITE "${out}/results.json" "${json}\n")
 
 set(md "# ARM Lab: ${mode} on ${platform}: ${verdict}\n\n")
@@ -440,8 +456,14 @@ endif()
 if(absent_text)
   string(APPEND md "\nNot registered on this host, so neither run nor passed: ${absent_text}\n")
 endif()
-if(mode STREQUAL "simd")
-  string(APPEND md "\nNative byte operations for ARM64 are scalar sequences. There is no vectorized native ARM64 code: unsupported.\n")
+if(mode STREQUAL "qualification")
+  string(APPEND md "\n## Planted defects\n\n${elsewhere}\n\n```sh\ngh workflow run exhaustive.yml --ref BRANCH\ngh run list --workflow exhaustive.yml --commit ${commit}\n```\n")
+endif()
+if(native_rows)
+  string(APPEND md "\n## Native on this host\n\n| What | State | How |\n|---|---|---|\n${native_rows}")
+endif()
+if(byte_rows)
+  string(APPEND md "\n## Bytes\n\nNanoseconds for a call of the same operation in clang++ -O3 and in a library that Erydan made here, the least of 9 rounds. A call of the library includes its entry. Below 1 is faster.\n\n| Operation | Bytes | clang++ | Erydan | Ratio |\n|---|---|---|---|---|\n${byte_rows}")
 endif()
 if(speed_rows)
   string(APPEND md "\n## Speed\n\nWhole processes with startup, one at a time, 15 rounds after 2 warmups, the order rotated. Both sides make the same checks and take their arguments from the input. Ratio is the median of paired ratios to clang++, below 1 is faster. Unstable means that the quartiles are more than 5% of the median apart, and then nothing is claimed. Hosted runners are shared virtual machines.\n\n| Kernel | Side | Median ms | p90 ms | Spread | Work units/s | Ratio | Peak RSS KiB | Verdict |\n|---|---|---|---|---|---|---|---|---|\n${speed_rows}")

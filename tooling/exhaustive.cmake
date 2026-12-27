@@ -1,10 +1,13 @@
-# Qualification beyond the registered suites, on Linux x86_64. Run from the root.
+# Qualification beyond the registered suites, on Linux x86_64, and the defects of
+# macOS on macOS. Run from the root.
 #
-#   cmake -Dpart=PART -Dwork=DIR [-Djobs=N] [-Dshard=N -Dshards=M] -P tooling/exhaustive.cmake
+#   cmake -Dpart=PART -Dwork=DIR [-Djobs=N] [-Dshard=N -Dshards=M] [-Dsystem=ON]
+#     -P tooling/exhaustive.cmake
 #
 # campaigns  every program of the four campaigns through the C backend as well
 # mutation   longer mutation, model and differential runs with other counts
-# defects    tests/defects.cmake, or shard N of M of it
+# defects    tests/defects.cmake, or shard N of M of it. With system=ON only the defects that need
+#            the system of this host, which is how macOS runs it
 #
 # DIR must not exist. The registered suites are not run again: see gates.cmake.
 cmake_minimum_required(VERSION 4.5)
@@ -24,6 +27,7 @@ if(part STREQUAL "defects")
     set(shards 1)
   endif()
   step(36000 "${CMAKE_COMMAND}" "-Dwork=${work}" -Dpart=${shard} -Dparts=${shards}
+    -Dsystem=${system}
     -P tests/defects.cmake)
   return()
 endif()

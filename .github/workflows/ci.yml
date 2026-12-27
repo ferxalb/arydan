@@ -28,7 +28,8 @@ jobs:
           - os: macos-15-intel
             sanitize: ON
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # macos-15-intel takes 15 to 21 minutes for the Release suites alone.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 30 || 20 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

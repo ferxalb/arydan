@@ -50,7 +50,7 @@ enum { INSTRUCTIONS = 0x400 }; /* and the highest bit: nothing but them */
 #define ONLY_CODE (UINT64_C(0x80000000) | INSTRUCTIONS)
 #define LEAST_SYSTEM (UINT64_C(13) << 16) /* macOS 13 */
 /* What each function of the system is called in libSystem. */
-static const char *function_name(uint32_t external) {
+static const char *function_name(uint32_t external, bool arm64) {
   switch (external) {
   case EXTERNAL_READ:
     return "_read";
@@ -71,7 +71,7 @@ static const char *function_name(uint32_t external) {
   case EXTERNAL_OPENAT:
     return "_openat";
   case EXTERNAL_FSTAT:
-    return "_fstat$INODE64";
+    return arm64 ? "_fstat" : "_fstat$INODE64";
   case EXTERNAL_CLOCK:
     return "_clock_gettime";
   case EXTERNAL_FCNTL:
@@ -237,7 +237,7 @@ static bool open_object(Relocatable *o, const unsigned char *bytes,
       const uint32_t j = k - o->local - o->defined;
       uint32_t e = j ? o->external[j - 1] + 1 : 0;
       while (e < EXTERNALS &&
-             strcmp(function_name(e), (const char *)bytes + name))
+             strcmp(function_name(e, o->arm64), (const char *)bytes + name))
         e++;
       if (e == EXTERNALS)
         return false;
@@ -430,7 +430,7 @@ static bool open_executable(Executable *x, bool arm64, bool dylib, bool calls,
     return false;
   if (dylib)
     return x->command[NAME] && x->command[EXPORTS] && !x->command[LOADER] &&
-           !x->command[START] && !x->command[SIGNATURE];
+           !x->command[START] && !x->command[SIGNATURE] == !arm64;
   return x->command[LOADER] && x->command[START] && !x->command[NAME] &&
          !x->command[SIGNATURE] == !arm64;
 }
@@ -647,7 +647,7 @@ static bool linked(const Relocatable *o, const Executable *x,
     if (!call || to < stubs.at || to - stubs.at >= stubs.size ||
         (to - stubs.at) % x->stub ||
         strcmp((const char *)bytes + import[pointer[(to - stubs.at) / x->stub]],
-               function_name(external)))
+               function_name(external, o->arm64)))
       return false;
   }
   return !memcmp(object + o->text + done, bytes + text.at + done,
@@ -783,16 +783,16 @@ bool witness_macho_dylib(const unsigned char *object, size_t object_size,
   Extent text, stubs = {0}, pointers = {0};
   uint64_t import[EXTERNALS];
   uint32_t count = 0;
-  if (!open_object(&o, object, object_size) || o.arm64)
+  if (!open_object(&o, object, object_size))
     return false;
   for (uint32_t k = 0; k < o.undefined; k++)
     if (is_external_netx(o.external[k]))
       return false;
   const bool calls = o.undefined;
-  if (!open_executable(&x, false, true, calls, bytes, size) || !segments(&x) ||
+  if (!open_executable(&x, o.arm64, true, calls, bytes, size) || !segments(&x) ||
       !section(&x, CODE, 0, "__text", ONLY_CODE, 4, 0, &text) ||
-      (calls && (!section(&x, CODE, 1, "__stubs", ONLY_CODE | 8, 1, x.stub,
-                          &stubs) ||
+      (calls && (!section(&x, CODE, 1, "__stubs", ONLY_CODE | 8,
+                          o.arm64 ? 2 : 1, x.stub, &stubs) ||
                  !section(&x, POINTERS, 0, "__got", 6, 3, 0, &pointers) ||
                  !bound(&x, pointers, import, &count))))
     return false;

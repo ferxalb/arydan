@@ -1,8 +1,9 @@
-/* Independent Mach-O executable verifier for x86_64-macos programs that link
-   the precompiled std::netx runtime library (libery_netx.a).
+/* Independent Mach-O executable verifier for macOS programs, on x86-64 and on
+   ARM64, that link the precompiled std::netx runtime library (libery_netx.a).
    Preserves all strict invariants for non-netx programs (which stay in
    macho.c) while verifying:
-   - Exact Mach-O 64-bit x86_64 executable header and flags.
+   - Exact Mach-O 64-bit executable header and flags of the object's processor.
+   - A code signature on ARM64, which the kernel checks and nothing here reads.
    - Strict load-command allowlist (no LC_RPATH, no weak/reexport dylibs).
    - Strict dylib allowlist (libSystem, CoreFoundation, Security only).
    - Contiguous page-aligned segments with NO writable+executable segment.
@@ -46,7 +47,7 @@ static bool ustring(const File *f, uint64_t at, uint64_t limit, uint64_t *end) {
   return at < limit;
 }
 
-static const char *ext_name(uint32_t external) {
+static const char *ext_name(uint32_t external, bool arm64) {
   switch (external) {
   case EXTERNAL_READ:
     return "_read";
@@ -67,7 +68,7 @@ static const char *ext_name(uint32_t external) {
   case EXTERNAL_OPENAT:
     return "_openat";
   case EXTERNAL_FSTAT:
-    return "_fstat$INODE64";
+    return arm64 ? "_fstat" : "_fstat$INODE64";
   case EXTERNAL_CLOCK:
     return "_clock_gettime";
   case EXTERNAL_FCNTL:
@@ -139,8 +140,6 @@ enum {
   SECT = 80,
   RELOC = 8,
   SYM = 16,
-  PAGE = 4096,
-  STUB = 6,
   PTR = 8
 };
 typedef struct {
@@ -148,6 +147,7 @@ typedef struct {
   uint64_t text, size, links, symbols, strings;
   uint32_t nlinks, local, defined, undefined;
   uint32_t external[EXTERNALS];
+  bool arm64;
 } Obj;
 
 static bool read_obj(Obj *o, const unsigned char *bytes, size_t size) {
@@ -156,8 +156,10 @@ static bool read_obj(Obj *o, const unsigned char *bytes, size_t size) {
   const File *f = &o->f;
   if (size < TEXT || size > UINT32_MAX)
     return false;
-  if (uget(f, 0, 4) != 0xfeedfacf || uget(f, 4, 4) != 0x01000007 ||
-      uget(f, 8, 4) != 3 || uget(f, 12, 4) != 1 || uget(f, 16, 4) != 4 ||
+  o->arm64 = uget(f, 4, 4) == 0x0100000c;
+  if (uget(f, 0, 4) != 0xfeedfacf ||
+      uget(f, 4, 4) != (o->arm64 ? 0x0100000c : 0x01000007) ||
+      uget(f, 8, 4) != (o->arm64 ? 0 : 3) || uget(f, 12, 4) != 1 || uget(f, 16, 4) != 4 ||
       uget(f, 20, 4) != CMDS)
     return false;
   const uint64_t part = HDR + SEG, symtab = part + SECT + 24,
@@ -189,7 +191,7 @@ static bool read_obj(Obj *o, const unsigned char *bytes, size_t size) {
     if (!here) {
       const uint32_t j = k - o->local - o->defined;
       uint32_t e = j ? o->external[j - 1] + 1 : 0;
-      while (e < EXTERNALS && strcmp(ext_name(e), (const char *)bytes + name))
+      while (e < EXTERNALS && strcmp(ext_name(e, o->arm64), (const char *)bytes + name))
         e++;
       if (e == EXTERNALS)
         return false;
@@ -240,8 +242,9 @@ static bool lookup_fixup_import(const File *f, uint64_t fix_at, uint64_t fix_sz,
   if (imp_fmt != 1 || imp_off > fix_sz || sym_off >= fix_sz ||
       imp_cnt > (fix_sz - imp_off) / 4)
     return false;
-  /* Chained bind (DYLD_CHAINED_PTR_64 / _OFFSET): bit 63 = bind. */
-  if (!(slot_val >> 63))
+  /* Chained bind (DYLD_CHAINED_PTR_64 / _OFFSET): bit 63 = bind. Bits 24 to 50
+     are what the loader adds to the address, and nothing: 0. */
+  if (!(slot_val >> 63) || slot_val >> 24 & 0x7ffffff)
     return false;
   const uint32_t ordinal = (uint32_t)(slot_val & 0xffffffu);
   if (ordinal >= imp_cnt)
@@ -259,11 +262,47 @@ static bool lookup_fixup_import(const File *f, uint64_t fix_at, uint64_t fix_sz,
   return true;
 }
 
+/* Where the call of the system or of the runtime at `at` leads in the file, if
+   the instruction there is one. A field of x86-64 is a distance behind the
+   opcode, which is a byte of the object, and ARM64 has the whole of a bl. */
+static bool call_target(const File *f, bool arm64, uint64_t at, uint64_t *to) {
+  const uint32_t field = (uint32_t)uget(f, at, 4);
+  if (!arm64) {
+    *to = (uint64_t)((int64_t)at + 4 + (int32_t)field);
+    return true;
+  }
+  int64_t words = field & 0x3ffffff;
+  if (words >> 25)
+    words -= 1 << 26;
+  *to = (uint64_t)((int64_t)at + 4 * words);
+  return field >> 26 == 0x25 && at % 4 == 0;
+}
+/* The address of the pointer that the jump at `at` goes through, if there is
+   one: jmp *distance(%rip), or adrp x16; ldr x16, [x16, offset]; br x16. */
+static bool jump_pointer(const File *f, bool arm64, uint64_t at,
+                         uint64_t address, uint64_t *to) {
+  if (!arm64) {
+    *to = (uint64_t)((int64_t)address + 6 + (int32_t)uget(f, at + 2, 4));
+    return uget(f, at, 2) == 0x25ff;
+  }
+  const uint32_t page = (uint32_t)uget(f, at, 4),
+                 load = (uint32_t)uget(f, at + 4, 4);
+  int64_t pages = (int64_t)((page >> 5 & 0x7ffff) << 2 | (page >> 29 & 3));
+  if (pages >> 20)
+    pages -= 1 << 21;
+  *to = (uint64_t)((int64_t)(address & ~UINT64_C(0xfff)) + pages * 4096 +
+                   (int64_t)(load >> 10 & 0xfff) * 8);
+  return (page & 0x9f00001f) == 0x90000010 &&
+         (load & 0xffc003ff) == 0xf9400210 &&
+         uget(f, at + 8, 4) == 0xd61f0200;
+}
+
 bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
                               const unsigned char *bytes, size_t size) {
   Obj o;
   if (!read_obj(&o, object, object_size))
     return false;
+  const uint32_t PAGE = o.arm64 ? 16384 : 4096, STUB = o.arm64 ? 12 : 6;
   const uint64_t entry_off =
       uget(&o.f, o.symbols + (uint64_t)o.local * SYM + 8, 8);
   const uint64_t entry_str =
@@ -274,7 +313,8 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
 
   const File f = {bytes, size};
   if (size < HDR || size > UINT32_MAX || uget(&f, 0, 4) != 0xfeedfacf ||
-      uget(&f, 4, 4) != 0x01000007 || uget(&f, 8, 4) != 3 ||
+      uget(&f, 4, 4) != (o.arm64 ? 0x0100000c : 0x01000007) ||
+      uget(&f, 8, 4) != (o.arm64 ? 0 : 3) ||
       uget(&f, 12, 4) != 2 || uget(&f, 24, 4) != 0x200085 ||
       uget(&f, 28, 4) != 0)
     return false;
@@ -285,6 +325,8 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
 
   SegInfo segs[8];
   unsigned nsegs = 0;
+  /* Where the kernel maps the code and the pointers. */
+  const SegInfo *code = NULL, *consts = NULL;
   uint64_t text_at = 0, text_sz = 0, text_vm = 0;
   uint64_t stubs_at = 0, stubs_sz = 0;
   uint64_t got_at = 0, got_sz = 0, got_vm = 0;
@@ -293,7 +335,7 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
   uint32_t nsyms = 0;
   uint64_t main_off = 0;
   bool have_main = false, have_dylinker = false, have_fixups = false;
-  bool have_symtab = false;
+  bool have_symtab = false, have_signature = false;
   uint32_t n_dylibs = 0, libsystem_ord = 0;
   uint64_t linkedit_off = 0, linkedit_end = 0;
   uint64_t link_ranges[8][2];
@@ -330,8 +372,9 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
         if (s.vmaddr != 0 || s.filesize != 0 || s.initprot || s.maxprot)
           return false;
       } else if (ucalled(&f, at + 8, "__TEXT")) {
-        if (s.initprot != 5 || s.maxprot != 5 || s.fileoff != 0)
+        if (code || s.initprot != 5 || s.maxprot != 5 || s.fileoff != 0)
           return false;
+        code = &segs[nsegs];
         for (uint32_t j = 0; j < s.nsects; j++) {
           const uint64_t c = at + SEG + (uint64_t)j * SECT;
           if (ucalled(&f, c, "__text")) {
@@ -344,8 +387,9 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
           }
         }
       } else if (ucalled(&f, at + 8, "__DATA_CONST")) {
-        if (s.initprot != 3 || s.maxprot != 3 || s.flags != 0x10)
+        if (consts || s.initprot != 3 || s.maxprot != 3 || s.flags != 0x10)
           return false;
+        consts = &segs[nsegs];
         for (uint32_t j = 0; j < s.nsects; j++) {
           const uint64_t c = at + SEG + (uint64_t)j * SECT;
           if (ucalled(&f, c, "__got")) {
@@ -431,8 +475,9 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
     case 0x26:        /* LC_FUNCTION_STARTS */
     case 0x29:        /* LC_DATA_IN_CODE */
     case 0x1d:        /* LC_CODE_SIGNATURE */
-      if (len != 16)
+      if (len != 16 || (cmd == 0x1d && have_signature))
         return false;
+      have_signature |= cmd == 0x1d;
       if (nlink_ranges < 8) {
         link_ranges[nlink_ranges][0] = uget(&f, at + 8, 4);
         link_ranges[nlink_ranges++][1] = uget(&f, at + 12, 4);
@@ -449,7 +494,7 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
     at += len;
   }
   if (at != cmd_end || !have_dylinker || !have_main || !have_fixups ||
-      !have_symtab || !libsystem_ord || !text_at || !text_sz || !linkedit_off)
+      !have_symtab || (o.arm64 && !have_signature) || !libsystem_ord || !text_at || !text_sz || !linkedit_off)
     return false;
   /* All linkedit data commands must lie strictly within __LINKEDIT. */
   for (unsigned k = 0; k < nlink_ranges; k++)
@@ -461,6 +506,15 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
   for (unsigned k = 1; k < nsegs; k++)
     if (segs[k].vmaddr != segs[k - 1].vmaddr + segs[k - 1].vmsize)
       return false;
+  /* What a section says of its address is for tools. It has to be where the
+     segment puts these bytes. */
+  if (!code || !consts || text_vm != code->vmaddr + text_at ||
+      text_at > code->filesize || text_sz > code->filesize - text_at ||
+      stubs_at > code->filesize || stubs_sz > code->filesize - stubs_at ||
+      got_at < consts->fileoff || got_at - consts->fileoff > consts->filesize ||
+      got_sz > consts->filesize - (got_at - consts->fileoff) ||
+      got_vm != consts->vmaddr + (got_at - consts->fileoff))
+    return false;
   if (text_sz < o.size || text_at < cmd_end || !uwithin(&f, text_at, text_sz) ||
       main_off != text_at + entry_off)
     return false;
@@ -480,15 +534,14 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
     if (what >> 24 != 0x2d || sym_idx < o.local + o.defined ||
         sym_idx - o.local - o.defined >= o.undefined || o.size < 4 ||
         rel_at > o.size - 4 || rel_at < done ||
+        uget(&o.f, o.text + rel_at, 4) != (o.arm64 ? 0x94000000 : 0) ||
         memcmp(object + o.text + done, bytes + text_at + done, rel_at - done))
       return false;
     done = rel_at + 4;
     const uint32_t ext = o.external[sym_idx - o.local - o.defined];
-    const uint32_t disp = (uint32_t)uget(&f, text_at + rel_at, 4);
-    const uint64_t target = (uint64_t)(int64_t)((int64_t)(text_at + rel_at) +
-                                                4 + (int32_t)disp);
-    const char *want = ext_name(ext);
-    if (!want)
+    uint64_t target, got_vm_to;
+    const char *want = ext_name(ext, o.arm64);
+    if (!want || !call_target(&f, o.arm64, text_at + rel_at, &target))
       return false;
     if (is_external_netx(ext)) {
       /* Must jump strictly into the linked runtime's __text range and match
@@ -503,11 +556,9 @@ bool witness_macho_netx_image(const unsigned char *object, size_t object_size,
       /* Must call a __stubs entry jumping through __got to libSystem.B.dylib
          bound to the exact expected symbol name. */
       if (target < stubs_at || target - stubs_at >= stubs_sz ||
-          (target - stubs_at) % STUB || uget(&f, target, 2) != 0x25ff)
+          (target - stubs_at) % STUB ||
+          !jump_pointer(&f, o.arm64, target, text_base + target, &got_vm_to))
         return false;
-      const uint32_t gdisp = (uint32_t)uget(&f, target + 2, 4);
-      const uint64_t got_vm_to =
-          (uint64_t)((int64_t)(text_base + target) + 6 + (int32_t)gdisp);
       if (got_vm_to < got_vm || got_vm_to - got_vm >= got_sz ||
           (got_vm_to - got_vm) % PTR)
         return false;

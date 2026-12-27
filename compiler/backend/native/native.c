@@ -223,13 +223,14 @@ static bool finish(const Work *w, Code *c, Needs needs, const Target *target,
     t.source_bytes = x->root->bytes;
     for (uint32_t k = 0; k < x->count; k++) {
       c->start[p->nf + k] = c->size;
-      if (!x64_export(c, p, x->list[k]))
+      if (!(arm64 ? arm64_export : x64_export)(c, p, x->list[k]))
         return false;
       c->end[p->nf + k] = c->size;
       while (c->size % ALIGN)
-        c->text[c->size++] = FILL;
+        c->text[c->size++] = arm64 ? 0 : FILL;
     }
-    if (!x64_library_runtime(c, system, &t.entry, t.routine))
+    if (!(arm64 ? arm64_library_runtime(c, &t.entry, t.routine)
+                : x64_library_runtime(c, system, &t.entry, t.routine)))
       return false;
   } else if (!(arm64 ? arm64_runtime(c, needs, p->main_id, &t.entry, t.routine)
                      : x64_runtime(c, needs, system, p->main_id, &t.entry,
@@ -293,12 +294,8 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     return false;
   }
   const bool arm64 = target->isa == ISA_AARCH64;
-  const bool with_netx = !arm64 && target->system == OS_MACOS;
-  if (arm64 && root) {
-    *e = (Error){503, {0, 0}, "native target has no libraries", 0};
-    return false;
-  }
-  if (!in_profile(program, arm64, with_netx, e))
+  const bool with_netx = target->system == OS_MACOS;
+  if (!in_profile(program, with_netx, e))
     return false;
   Exports x = {.root = root};
   if (root && !exports_of(program, root, x.list, &x.count, e))

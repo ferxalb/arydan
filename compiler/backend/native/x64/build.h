@@ -148,10 +148,11 @@ static inline void trap(Selection *s, unsigned cc, unsigned code, Span at) {
 }
 
 /* call.c. Moves that happen together, those to registers at the end. Every
-   other one is made at once, so no source of a later one may be its target. */
+   other one is made at once, so no source of a later one may be its target.
+   Each target is another register, of which ARM64 lends 23. */
 typedef struct {
   Selection *s;
-  Operand to[16], from[16];
+  Operand to[31], from[31];
   unsigned n;
 } Moves;
 void x64_together(Moves *, Operand to, Operand from);

@@ -189,7 +189,7 @@ Inference *inference_at(void *, size_t values, size_t blocks);
 void infer_facts(Work *);
 /* profile.c. The first thing in the program that the backend does not take, as
    a diagnostic, or true. */
-bool in_profile(const Program *, bool arm64, bool with_netx, Error *);
+bool in_profile(const Program *, bool with_netx, Error *);
 /* Whether the program needs the state of the runtime. */
 bool allocates(const IR *);
 /* live.c */
@@ -248,6 +248,8 @@ extern const Registers arm64_registers, arm64_fewer_registers;
 bool arm64_encode(const Selection *, Work *, Code *);
 bool arm64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
                    uint32_t routine[ROUTINES]);
+bool arm64_export(Code *, const IR *, uint32_t function);
+bool arm64_library_runtime(Code *, uint32_t *entry, uint32_t routine[ROUTINES]);
 /* inline.c. The program with short functions in the place of their calls, or
    NULL if it has no such call. The caller frees it. False without memory. */
 bool inline_calls(const IR *, IR **);

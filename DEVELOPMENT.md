@@ -25,13 +25,27 @@ On the web: the repository, **Actions**, **ARM Lab**, **Run workflow**, then the
 
 Every run first proves the host: `uname`, what the runner says, no Rosetta or emulated processor, and the architecture of the executables it built. It then probes each backend with one program of each kind and runs the suites of the mode. `memory` and `qualification` also build with ASan and UBSan. `benchmark` and `qualification` measure the kernels of benchmarks/kernels as native code (macOS only), by the C backend and as the same C++ built with `clang++ -O3`.
 
-**Read the results with the target in mind.** On macOS the native backend covers programs without arguments, files, sockets, the clock and libraries, and has no vectorized ARM64 code. On Linux ARM64 it refuses every program with E503, so nothing there is evidence of native execution. The report says `unsupported` for these, never `passed`.
+**Read the results with the target in mind.** On macOS a run also makes a static, an object and a dynamic library and calls them from C, counts the vector instructions in a program that it ran, and serves examples/backend/api.ery over HTTP and HTTPS, with a certificate made for that run. `simd`, `benchmark` and `qualification` compare the operations on bytes with clang++. On Linux ARM64 it refuses every program with E503, so nothing there is evidence of native execution. The report says `unsupported` for these, never `passed`.
 
 The job summary has the capability matrix, the suites, the speed and the commands to reproduce. The artifact `arm-lab-PLATFORM-MODE` has `summary.md`, `results.json`, JUnit files, logs and disassembly of some kernels, also when the run fails. It is kept for 30 days. As AGENTS.md demands of everything published, it names a system and a compiler by their major version, and the processor by its architecture and features only.
 
 A regression is suspected when the ratio of a side to `clang++` is more than 10% above that of the last `benchmark` run of the platform on the default branch, and both runs were stable.
 
-The work is in tooling/arm_lab.cmake, which also runs by hand on an ARM64 host: `cmake -Dmode=smoke -Dplatform=macos-15 -P tooling/arm_lab.cmake`. The upload uses the action `actions/upload-artifact` (MIT license), pinned to a commit.
+The work is in tooling/arm_lab.cmake and the three files that it includes, which also runs by hand on an ARM64 host: `cmake -Dmode=smoke -Dplatform=macos-15 -P tooling/arm_lab.cmake`. The upload uses the action `actions/upload-artifact` (MIT license), pinned to a commit.
+
+## Qualifying a release
+
+One commit has to pass all of these. A pull request runs the `pr` profile of ci.yml only, so start ci.yml by hand: then it runs every suite. A new commit needs all of them again.
+
+```sh
+SHA=$(git rev-parse HEAD)                       # pushed as BRANCH
+gh workflow run ci.yml --ref BRANCH             # full profile, three systems, Release and sanitizers
+gh workflow run exhaustive.yml --ref BRANCH     # campaigns, mutation, planted defects of Linux and macOS
+gh workflow run arm-lab.yml --ref BRANCH -f platform=macos-15 -f mode=qualification
+gh run list --commit "$SHA"
+```
+
+The mode `qualification` of the ARM Lab does not plant defects. Its report names the jobs `defects-macos` of exhaustive.yml, which have to pass on the same commit.
 
 ## Profiles
 
@@ -75,7 +89,11 @@ When the witness refuses a program that it should take, `REASONS=1 witness_test`
 
 ## Planted defects
 
-A test that cannot fail proves nothing. `cmake -Dwork=DIR -P tests/defects.cmake` copies the sources to DIR, which must not exist, breaks one rule at a time and requires a suite to fail. Four processes with `-Dparts=4` and `-Dpart=0` to `3`, each with its own directory, take more than an hour. `-Donly=` with a list of numbers separated by semicolons repeats only those. Run it on Linux x86_64 after a change to a rule for owners, loans, modules, instances or native code, in the validator, the witness or elsewhere, and add the defect that the change makes possible. It is not a gate, because it tests the tests. On macOS x86_64 it has the defects of the linked Mach-O file too, and lacks the suites that need Linux, so a defect that only those notice survives there. Use `-Donly=` with the last ones.
+A test that cannot fail proves nothing. `cmake -Dwork=DIR -P tests/defects.cmake` copies the sources to DIR, which must not exist, breaks one rule at a time and requires a suite to fail. Four processes with `-Dparts=4` and `-Dpart=0` to `3`, each with its own directory, take more than an hour. `-Donly=` with a list of numbers separated by semicolons repeats only those. Run it on Linux x86_64 after a change to a rule for owners, loans, modules, instances or native code, in the validator, the witness or elsewhere, and add the defect that the change makes possible. It is not a gate, because it tests the tests.
+
+Some defects are in what only macOS links, and a few in what only one processor has. Each says so with `needs` in the list, keeps its number on every host and is named at the end of a run that left it out. `-Dsystem=ON` plants only those of the system it runs on, which is how to use the list on macOS: suites that need Linux are missing there, so other defects would survive. exhaustive.yml runs the whole list on Linux x86_64 and these on macOS arm64 and x86_64.
+
+`DIR/results.tsv` has one line for each defect: its number, file, the host it needs, the result and the suite that noticed it. The jobs show it and keep it as an artifact named after the commit. A defect whose text is gone (`stale`) or that does not build (`undecided`) fails the run and does not stop it.
 
 A suite that could not run, or whose output says that the host failed it, notices nothing, and a defect that no other suite notices is then undecided and fails the run. A run writes `DIR/history.tsv`, and `-Dhistory=` with such a file asks the suite that noticed each defect first. It changes the order and no verdict. tests/harness.cmake has both rules.
 

@@ -33,8 +33,11 @@ refused(1 "E503.*not supported" build "${answer}" --backend native
   --target aarch64-linux --out "${exe}")
 refused(1 "E503.*needs a linker" build "${answer}" ${mac} --no-linker)
 refused(1 "E503.*needs a linker" build "${answer}" ${arm64} --no-linker)
-# What has no code for ARM64 yet says so before a linker is asked for.
-refused(1 "E504" build "${root}/examples/system/filecat.ery" ${arm64} --app --allow-files)
+# A program with files has code for ARM64 too, and only the linker is missing.
+if(NOT direct OR NOT target STREQUAL "aarch64-macos")
+  refused(1 "E503.*no linker" build "${root}/examples/system/filecat.ery" ${arm64}
+    --app --allow-files)
+endif()
 # The target is always stated, and options of the other backend are not taken.
 refused(2 E012 build "${answer}" --backend native --out "${exe}")
 refused(2 E012 build "${answer}" ${to} --opt 2)

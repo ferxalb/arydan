@@ -1,6 +1,7 @@
 # ARM64 development and measurements on hosted runners, started by hand only.
 # tooling/arm_lab.cmake does the work and DEVELOPMENT.md says how to start it.
-# The qualification of a release stays with ci.yml and exhaustive.yml.
+# The qualification of a release stays with ci.yml and exhaustive.yml, whose job
+# defects-macos plants the defects that need macOS.
 name: ARM Lab
 run-name: ARM Lab ${{ inputs.mode }} on ${{ inputs.platform }}
 on:

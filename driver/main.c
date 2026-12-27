@@ -8,8 +8,8 @@
 #ifdef MODULE_HOST
 #include "files.h"
 #include "modules.h"
-#include "netx.h"
 #include "network.h"
+#include "netx.h"
 #include "streams.h"
 #endif
 #ifdef HOST_CC
@@ -30,7 +30,9 @@ static const char *permissions(const Build *b) {
                             : "";
 }
 #ifdef HOST_CC
-/* Version 8 is for every build for macOS, and says what was made. */
+/* Version 8 is for every build for macOS on x86-64 but a dynamic library, which
+   has version 10, and says what was made. On ARM64 a program without
+   permissions has version 9, and everything else 12. */
 static void record_macos(const Build *b, const Object *o, const char *made,
                          const Target *t) {
   char digest[65];
@@ -46,7 +48,9 @@ static void record_macos(const Build *b, const Object *o, const char *made,
   printf("\"kind\":\"build\",%s\"object\":{\"bytes\":%zu,\"sha256\":\"%s\"},"
          "\"ok\":true,\"output\":\"%s\",%s\"target\":\"%s\",\"version\":%d}\n",
          application(b), o->size, digest, made, permissions(b), t->name,
-         b->dynamic ? 10 : t->isa == ISA_AARCH64 ? 9 : 8);
+         t->isa == ISA_AARCH64 ? (b->header || b->files || b->net ? 12 : 9)
+         : b->dynamic          ? 10
+                               : 8);
 }
 #endif
 static unsigned record_version(const Build *b, unsigned otherwise) {
@@ -139,9 +143,8 @@ static int build_shared(const Program *p, const Build *b, const Target *t,
     unsigned char *image = NULL;
     size_t n = 0;
     const Linked linked = link_shared(o, b->out, &image, &n);
-    const bool done =
-        linked == LINK_DONE &&
-        publish_library(p, sources, image, n, b->out, b->header);
+    const bool done = linked == LINK_DONE &&
+                      publish_library(p, sources, image, n, b->out, b->header);
     free(image);
     if (done && b->record)
       record_macos(b, o, "dynamic", t);
@@ -149,10 +152,12 @@ static int build_shared(const Program *p, const Build *b, const Target *t,
     if (done)
       return 0;
     e = linked == LINK_REFUSED
-            ? (Error){505, {0, 0}, "linked program failed its independent check",
+            ? (Error){505,
+                      {0, 0},
+                      "linked program failed its independent check",
                       0}
-            : (Error){501, {0, 0}, "native build failed or destination exists",
-                      0};
+            : (Error){
+                  501, {0, 0}, "native build failed or destination exists", 0};
     return report(e, sources);
   }
 #else
@@ -296,7 +301,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.16.0");
+    puts("erydan 0.16.1");
     return 0;
   }
   Request how;

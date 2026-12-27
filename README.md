@@ -140,8 +140,9 @@ Every module is [written in Erydan](compiler/std/).
 | System | Interpreter and C backend | Native backend |
 | --- | --- | --- |
 | Linux x86_64 | yes | yes, except `std::netx` |
-| macOS x86_64 | yes | yes, except `std::netx` |
-| macOS arm64 | yes | programs without arguments, files, sockets or libraries |
+| Linux arm64 | yes | no |
+| macOS x86_64 | yes | yes |
+| macOS arm64 | yes | yes |
 | Windows | no | no |
 
 A program that only computes can also become a [WebAssembly module](docs/language/portable.md) that asks its host for nothing. Linux and macOS can make one.

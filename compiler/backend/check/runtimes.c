@@ -275,25 +275,41 @@ static bool with_calls(const Text *t, uint32_t is[8]) {
 }
 /* Those for ARM64, with the distance of every call still 0 and their calls of
    the system in the digest, as above. */
-#define ARM64_MEMORY                                                           \
-  [ROUTINE_TRAP] = 0x80, [ROUTINE_ENTER] = 0x190, [ROUTINE_LEAVE] = 0x1b4,     \
-  [ROUTINE_ALLOC] = 0x20c, [ROUTINE_NEW] = 0x234, [ROUTINE_DROP] = 0x370
+#define ARM64_MEMORY(at)                                                       \
+  [ROUTINE_TRAP] = (at) + 0x80, [ROUTINE_ENTER] = (at) + 0x190,                \
+  [ROUTINE_LEAVE] = (at) + 0x1b4, [ROUTINE_ALLOC] = (at) + 0x20c,              \
+  [ROUTINE_NEW] = (at) + 0x234
 #define ARM64_STREAMS(at)                                                      \
   [ROUTINE_READ] = (at) + 0x24, [ROUTINE_WRITE] = (at) + 0x2c,                 \
   [ROUTINE_ERROR] = (at) + 0x34
+#define ARM64_ARGUMENTS(at)                                                    \
+  ARM64_MEMORY(at), ARM64_STREAMS((at) + 0x644),                               \
+      [ROUTINE_COUNT] = (at) + 0x704, [ROUTINE_ARGUMENT] = (at) + 0x72c
+#define ARM64_FILES(at)                                                        \
+  [ROUTINE_READ_FILE] = (at) + 0x44, [ROUTINE_CREATE_FILE] = (at) + 0x23c
+#define ARM64_SOCKETS(at)                                                      \
+  [ROUTINE_CLOCK] = (at), [ROUTINE_LISTEN] = (at) + 0x50,                      \
+  [ROUTINE_CONNECT] = (at) + 0x3b4, [ROUTINE_WAIT] = (at) + 0x5d4,             \
+  [ROUTINE_READABLE] = (at) + 0x7f4, [ROUTINE_WRITABLE] = (at) + 0x8e8,        \
+  [ROUTINE_ACCEPT] = (at) + 0x918, [ROUTINE_RECEIVE] = (at) + 0xb50,           \
+  [ROUTINE_SEND] = (at) + 0xc48, [ROUTINE_CLOSE] = (at) + 0xc78,               \
+  [ROUTINE_DROP] = (at) + 0xd54
+/* One with arguments has 4 bytes before the others, or 20 with sockets. */
 static const Known known_arm64[] = {
+    /* Without memory, and with it. */
     {284,
      0xc,
      MODE_RESULT,
      {[ROUTINE_TRAP] = 0x48},
      {0x2e0b586e, 0x61ffeb11, 0xbcee7509, 0xd7cde7ed, 0x77a358ab, 0xcd332949,
       0xebf2e392, 0x6bd33cb9}},
-    {1140,
+    {0x644,
      0x28,
      MODE_RESULT,
-     {ARM64_MEMORY},
-     {0xa3cfa7f5, 0x99730ef6, 0xc74569f3, 0x2693daf8, 0x4c588cc4, 0x4abb0862,
-      0xaef7d1e5, 0xd9496c61}},
+     {ARM64_MEMORY(0), [ROUTINE_DROP] = 0x370},
+     {0x16ccf085, 0xd590b679, 0x0f0063b9, 0x6236b858, 0x9837b31a, 0xd6477792,
+      0x8eb4555a, 0x71ce008e}},
+    /* With the streams, in the same order. */
     {476,
      0xc,
      MODE_RESULT,
@@ -306,22 +322,81 @@ static const Known known_arm64[] = {
      {[ROUTINE_TRAP] = 0x48, ARM64_STREAMS(0x11c)},
      {0x9eef3607, 0x784b27c1, 0x60bc4e91, 0x766faad7, 0xa9f5f09d, 0x01ec02b5,
       0xb1c78b2f, 0x7d4e9348}},
-    {1332,
+    {0x704,
      0x28,
      MODE_RESULT,
-     {ARM64_MEMORY, ARM64_STREAMS(0x474)},
-     {0xb3597194, 0x13d1f7c4, 0xdeadbf28, 0xccd7f416, 0x897aae60, 0xa4a489aa,
-      0xd992f635, 0xa8df3775}},
-    {1332,
+     {ARM64_MEMORY(0), [ROUTINE_DROP] = 0x370, ARM64_STREAMS(0x644)},
+     {0x75cbaaf2, 0x1a1132eb, 0xd7fd3225, 0x9d36ad8b, 0xa38fc4d7, 0x94255405,
+      0x74255c2c, 0x40600bb5}},
+    {0x704,
      0x28,
      MODE_APPLICATION,
-     {ARM64_MEMORY, ARM64_STREAMS(0x474)},
-     {0x6a0bc860, 0xd75d531d, 0x97e8d428, 0xd4ab4d5b, 0xf4113ad8, 0xbe1e4a4e,
-      0xa883dc2e, 0x07cc223f}}
-
+     {ARM64_MEMORY(0), [ROUTINE_DROP] = 0x370, ARM64_STREAMS(0x644)},
+     {0xc0bbaab5, 0x721d068b, 0x57541953, 0xeb288431, 0x38278f15, 0x1fa153b9,
+      0xf93ffad5, 0x356ba142}},
+    /* With arguments, and then with files too. */
+    {0x7d0,
+     0x2c,
+     MODE_RESULT,
+     {ARM64_ARGUMENTS(4), [ROUTINE_DROP] = 0x374},
+     {0x1511add5, 0x1907ab1c, 0xde45da90, 0xcf4a53b8, 0x822d0c81, 0xdb6b44e4,
+      0x7d587d87, 0x19f578cc}},
+    {0x7d0,
+     0x2c,
+     MODE_APPLICATION,
+     {ARM64_ARGUMENTS(4), [ROUTINE_DROP] = 0x374},
+     {0x39112cc0, 0x173069cf, 0x0d68915c, 0xae5ef663, 0xbf15a63b, 0xc78ad84a,
+      0x19214617, 0x1fc9763e}},
+    {0xbb8,
+     0x2c,
+     MODE_RESULT,
+     {ARM64_ARGUMENTS(4), [ROUTINE_DROP] = 0x374, ARM64_FILES(0x7d0)},
+     {0xcf97c40e, 0x26a1dfd8, 0x5b50b334, 0xc4688175, 0x0c719852, 0xe5c3f1fa,
+      0xb2d931f3, 0x9fac5ab7}},
+    {0xbb8,
+     0x2c,
+     MODE_APPLICATION,
+     {ARM64_ARGUMENTS(4), [ROUTINE_DROP] = 0x374, ARM64_FILES(0x7d0)},
+     {0x63b1b490, 0x8e4f429e, 0x53ae8675, 0x7d06f8a2, 0xba4e1653, 0xecae7acf,
+      0x456f60de, 0x05478632}},
+    /* With arguments and sockets, and then with files too. */
+    {0x15b8,
+     0x3c,
+     MODE_RESULT,
+     {ARM64_ARGUMENTS(0x14), ARM64_SOCKETS(0x7e0)},
+     {0x6337acf4, 0xca2ae02d, 0x22413b3f, 0xb044d85f, 0x492a27c9, 0xd57b46ab,
+      0x0e8fd8d3, 0xc8654f7a}},
+    {0x15b8,
+     0x3c,
+     MODE_APPLICATION,
+     {ARM64_ARGUMENTS(0x14), ARM64_SOCKETS(0x7e0)},
+     {0x72c9d9e0, 0x43a322b7, 0x7a4b6d2c, 0xb9354e43, 0x74686071, 0x75a3729e,
+      0x8bc45997, 0x0c84d15e}},
+    {0x19a0,
+     0x3c,
+     MODE_RESULT,
+     {ARM64_ARGUMENTS(0x14), ARM64_FILES(0x7e0), ARM64_SOCKETS(0xbc8)},
+     {0x5bf9470a, 0x72fe2c2d, 0xe32e1cc3, 0xa7280b76, 0x5d27a193, 0x36919bfa,
+      0x95c73f11, 0xf75ebd33}},
+    {0x19a0,
+     0x3c,
+     MODE_APPLICATION,
+     {ARM64_ARGUMENTS(0x14), ARM64_FILES(0x7e0), ARM64_SOCKETS(0xbc8)},
+     {0x3558e5ef, 0x86ba1ad0, 0x81fcbc00, 0x8775579b, 0x4e19fa19, 0x4afe2833,
+      0xd4fad3c9, 0x9486ad13}},
+    /* For the calls of a library. */
+    {0x674,
+     0,
+     MODE_RESULT,
+     {ARM64_MEMORY(0), [ROUTINE_DROP] = 0x370, [ROUTINE_RETURN] = 4},
+     {0xd18264f1, 0xc5de132b, 0x8d6f7420, 0xef244f9f, 0x9d9c3bf9, 0xa54596af,
+      0x79f894a8, 0x924286b6}},
 };
 #undef ARM64_MEMORY
 #undef ARM64_STREAMS
+#undef ARM64_ARGUMENTS
+#undef ARM64_FILES
+#undef ARM64_SOCKETS
 static bool recognized_arm64(const Text *t, Known *found) {
   uint32_t is[8];
   if (!with_calls(t, is))

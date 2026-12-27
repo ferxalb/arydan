@@ -3,7 +3,7 @@
    added to EryIR is refused here, before any code exists, until somebody
    teaches it to every stage and to the witness. */
 #include "backend/native/native.h"
-static bool operation(const Inst *i, bool arm64, bool with_netx) {
+static bool operation(const Inst *i, bool with_netx) {
   switch (i->op) {
   case PARAM:
   case CONSTANT:
@@ -62,8 +62,6 @@ static bool operation(const Inst *i, bool arm64, bool with_netx) {
   case COUNT_BYTE:
   case EQUAL_BYTES:
   case PREFIX_BYTES:
-    return true;
-  /* What the runtime for ARM64 has no routine for. */
   case ARG_COUNT:
   case ARG_GET:
   case READ_FILE:
@@ -78,7 +76,7 @@ static bool operation(const Inst *i, bool arm64, bool with_netx) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
-    return !arm64;
+    return true;
   /* EryIR 13 scalable networking: supported natively where the verified
      precompiled netx runtime and Mach-O witness validation are wired. */
   case NETX_BIND:
@@ -104,7 +102,7 @@ static bool outside(const Program *p, const Function *f, Span at,
 static bool known(const IR *p, unsigned t) {
   return !t || t == UNIT || reference(t) || is_value(p, t);
 }
-bool in_profile(const Program *program, bool arm64, bool with_netx, Error *e) {
+bool in_profile(const Program *program, bool with_netx, Error *e) {
   const IR *p = &program->ir;
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
@@ -113,7 +111,7 @@ bool in_profile(const Program *program, bool arm64, bool with_netx, Error *e) {
                      "function result is outside the native profile", e);
     for (unsigned j = f->first; j < f->end; j++) {
       const Inst *i = &p->ins[j];
-      if (!operation(i, arm64, with_netx))
+      if (!operation(i, with_netx))
         return outside(program, f, i->at,
                        "operation is outside the native profile", e);
       if (!known(p, i->type) || (i->elem < BUFFER && !known(p, i->elem)))

@@ -157,13 +157,18 @@ typedef struct {
   uint32_t nsteady;
 } Claim;
 typedef struct Witness Witness;
-/* A workspace for the functions of one program, or NULL without memory. */
+/* A workspace for the functions of one program, or NULL without memory. Calls
+   of short functions are read as what these do, so a claim counts the registers
+   and instructions of `witness_reading`. */
 Witness *witness_open(const IR *, const Layout *);
 /* The code is for a library, where r15 is the runtime's in every program. */
 void witness_library(Witness *);
 /* The code is for ARM64. */
 void witness_arm64(Witness *);
 void witness_close(Witness *);
+/* inline.c. That program, or NULL if it is the one that is given. The caller
+   frees it. False without memory. */
+bool witness_reading(const IR *, IR **);
 /* Whether the code does what function k says. */
 bool witness_function(Witness *, unsigned k, const Claim *);
 /* Why the last refusal happened, as a fixed string. */

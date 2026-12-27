@@ -89,7 +89,11 @@ static bool allocating(const IR *p) {
 }
 void witness_library(Witness *w) { w->stateful = true; }
 void witness_arm64(Witness *w) { w->arm64 = true; }
-Witness *witness_open(const IR *p, const Layout *layout) {
+Witness *witness_open(const IR *validated, const Layout *layout) {
+  IR *reading;
+  if (!witness_reading(validated, &reading))
+    return NULL;
+  const IR *p = reading ? reading : validated;
   Witness start = {.p = p, .layout = layout, .stateful = allocating(p)};
   all_runs(&start);
   Extent n = extent(&start);
@@ -107,10 +111,13 @@ Witness *witness_open(const IR *p, const Layout *layout) {
              sizeof(uint32_t);
   unsigned char *at =
       calloc(1, head + nodes + cells + rows + words + n.values + 2 * n.blocks);
-  if (!at)
+  if (!at) {
+    free(reading);
     return NULL;
+  }
   Witness *w = (Witness *)(void *)at;
   *w = start;
+  w->own = reading;
   w->room = (uint32_t)n.frame;
   w->terms.node = (Node *)(void *)(at + head);
   w->frame = (Cell *)(void *)(at + head + nodes);
@@ -141,7 +148,11 @@ Witness *witness_open(const IR *p, const Layout *layout) {
   w->terms.mask = (uint32_t)buckets - 1;
   return w;
 }
-void witness_close(Witness *w) { free(w); }
+void witness_close(Witness *w) {
+  if (w)
+    free(w->own);
+  free(w);
+}
 void reported(const Witness *w, Span at, uint64_t half[2]) {
   /* A trap in a module that is not the root says which. */
   unsigned module =

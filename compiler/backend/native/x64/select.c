@@ -71,6 +71,19 @@ static bool commutes(unsigned op) {
   return op == ADD || op == MUL || op == BAND || op == BOR || op == BXOR ||
          op == WADD || op == WMUL;
 }
+/* r = a * by, where nobody asks the flags. */
+static void scaled(Selection *s, Operand r, Operand a, uint64_t by) {
+  unsigned k = 0;
+  while (k < 63 && by >> k != 1)
+    k++;
+  if (by != UINT64_C(1) << k) {
+    put(s, (Machine){.op = M_IMUL3, .to = r, .from = a, .value = by});
+    return;
+  }
+  move(s, r, a);
+  if (k)
+    two(s, M_SHL, r, number(k));
+}
 /* + - * & | ^ in every form. */
 static void arithmetic(Selection *s, const Inst *i, unsigned at) {
   unsigned x = i->arg[0], y = i->arg[1], bytes = type_bytes(i->type);
@@ -92,7 +105,7 @@ static void arithmetic(Selection *s, const Inst *i, unsigned at) {
     Operand a = value(s, x), r = to.kind == REGISTER ? to : reg(RAX);
     two(s, M_CMP, in_register(s, UINT64_MAX / by.value, RCX), a);
     trap(s, CC_B, 401, i->at);
-    put(s, (Machine){.op = M_IMUL3, .to = r, .from = a, .value = by.value});
+    scaled(s, r, a, by.value);
     move(s, to, r);
     return;
   }
@@ -112,7 +125,10 @@ static void arithmetic(Selection *s, const Inst *i, unsigned at) {
       [BAND] = M_AND, [BOR] = M_OR,   [BXOR] = M_XOR};
   if (ops[i->op] == M_IMUL && b.kind == NUMBER) {
     Operand a = held(s, x, RAX);
-    put(s, (Machine){.op = M_IMUL3, .to = r, .from = a, .value = b.value});
+    if (checked && bytes == 8)
+      put(s, (Machine){.op = M_IMUL3, .to = r, .from = a, .value = b.value});
+    else
+      scaled(s, r, a, b.value);
   } else {
     move(s, r, value(s, x));
     two(s, (MachineOp)ops[i->op], r, b);

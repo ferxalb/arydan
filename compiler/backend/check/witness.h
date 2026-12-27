@@ -54,6 +54,7 @@ typedef struct {
 } Element;
 struct Witness {
   const IR *p;
+  IR *own; /* the same if this was made here, and otherwise NULL */
   const Layout *layout;
   const Claim *c;
   const Function *f;

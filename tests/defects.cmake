@@ -32,7 +32,7 @@ if(NOT parts)
   set(part 0)
   set(parts 1)
 endif()
-foreach(entry CMakeLists.txt compiler interpreter include driver tests examples benchmarks schemas)
+foreach(entry CMakeLists.txt tooling compiler interpreter include driver tests examples benchmarks schemas)
   file(COPY "${root}/${entry}" DESTINATION "${work}/src")
 endforeach()
 set(build "${work}/build")
@@ -48,8 +48,8 @@ set(targets context_test whole_test guard_test compose_test hostile_test separat
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
   library_test bulk_test spared_test image_test http_test network_client)
-list(PREPEND code macho darwin arm64) # they take a second or two
-list(APPEND targets macho_test darwin_test arm64_test)
+list(PREPEND code macho darwin arm64 inline) # they take a second or two
+list(APPEND targets macho_test darwin_test arm64_test inline_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND targets access_faults starved)
 else() # these need that system, and a defect that only they notice survives here
@@ -1066,6 +1066,30 @@ plant(${f} "    if (t->size - t->entry == known_arm64[k].size &&
 plant(${f} "t->text[past] != (arm64 ? 0 : 0xcc)" "!arm64 && t->text[past] != 0xcc")
 set(f compiler/backend/check/macho.c)
 plant(${f} "*call = !o->arm64 || field >> 26 == 0x25;" "*call = true;")
+# Short functions in the place of their calls: which, how many, and what is
+# known in them.
+set(f compiler/backend/check/inline.c)
+plant(${f} "  MOST = 12," "  MOST = 13,")
+plant(${f} "f->arity == 0 || " "")
+plant(${f} "f->block + 1 != f->block_end ||" "")
+plant(${f} "p->blocks[f->block].value < body" "false")
+plant(${f} "!is_primitive(i->type) || " "")
+plant(${f} " || p->f[i->target].module != f->module" "")
+plant(${f} " &&
+         r->p->f[i->target].module == r->p->f[k].module" "")
+plant(${f} "size + r->length[i->target] - 1 <= OPS" "true")
+plant(${f} "r->total + r->length[i->target] - 1 <= PROGRAM_OPS" "true")
+plant(${f} "*is >= x && *is <= limit" "*is >= x")
+plant(${f} "*is >= x && *is <= limit" "*is <= limit")
+plant(${f} "return y <= x;" "return true;")
+plant(${f} "*is >> y == x && *is <= limit" "*is <= limit")
+plant(${f} "*is >> y == x && *is <= limit" "*is >> y == x")
+plant(${f} "y > 63 || !(limit >> y)" "y > 63")
+plant(${f} "result_at(r, i->target));" "takes - 1);")
+plant(${f} "          .at = i->at, .op = CONSTANT" "          .op = CONSTANT")
+set(f compiler/backend/check/term.c)
+plant(${f} "holds(t, a, 1) ? b : a" "holds(t, a, 1) ? a : b")
+plant(${f} "UINT64_C(1) << t->node[b].value" "UINT64_C(2) << t->node[b].value")
 # The file that the linker of macOS makes, which only that host has.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
   set(f compiler/backend/check/macho.c)

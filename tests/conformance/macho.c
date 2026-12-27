@@ -56,7 +56,7 @@ static const struct {
   const char *source;
   Needs needs;
 } programs[] = {
-    {"fn f(a:u64)->u64{a+1} fn main()->u64{f(f(2))}", {0}},
+    {"fn f(a:u64)->u64{let mut b=a b+1} fn main()->u64{f(f(2))}", {0}},
     {"fn main()->u64{let a=own(3) region{let b=alloc(2) return "
      "len(a)+len(b)}}",
      {.memory = true}},

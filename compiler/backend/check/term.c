@@ -136,6 +136,13 @@ Term t_make(Terms *t, TermKind kind, Term a, Term b) {
       a = b;
       b = swap;
     }
+    if (kind == T_MUL && (holds(t, a, 1) || holds(t, b, 1)))
+      return holds(t, a, 1) ? b : a;
+    break;
+  case T_SHL: /* a product too, as code has one for the other */
+    if (is_constant(t, b) && t->node[b].value < 64)
+      return t_make(t, T_MUL, a,
+                    t_constant(t, UINT64_C(1) << t->node[b].value));
     break;
   case T_UDIV:
     if (power(t, b))

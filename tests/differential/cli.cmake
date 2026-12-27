@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.5)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
-expect(0 "^erydan 0.12.0\n$" --version)
+expect(0 "^erydan 0.13.0\n$" --version)
 set(example "${root}/examples/answer.ery")
 expect(0 "check" check "${example}" --json)
 expect(0 "root::main" inspect "${example}" --json)

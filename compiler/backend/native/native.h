@@ -217,7 +217,7 @@ typedef struct {
   uint32_t *start, *end; /* by function, then by entry of a library */
   bool full;             /* over a limit rather than out of memory */
 } Code;
-enum { TEXT_MOST = 1 << 28 }; /* bytes of native code in one program */
+enum { TEXT_MOST = 1 << 28 };   /* bytes of native code in one program */
 enum { ARM64_REACH = 1 << 27 }; /* and what a call of ARM64 reaches of it */
 bool code_reserve(Code *, uint32_t bytes, uint32_t links);
 
@@ -248,6 +248,9 @@ extern const Registers arm64_registers, arm64_fewer_registers;
 bool arm64_encode(const Selection *, Work *, Code *);
 bool arm64_runtime(Code *, Needs, uint32_t main_id, uint32_t *entry,
                    uint32_t routine[ROUTINES]);
+/* inline.c. The program with short functions in the place of their calls, or
+   NULL if it has no such call. The caller frees it. False without memory. */
+bool inline_calls(const IR *, IR **);
 /* library.c. The functions of the root module that a library exports, in order
    or a diagnostic. */
 bool exports_of(const Program *, const Source *root, uint32_t list[FUNCS],

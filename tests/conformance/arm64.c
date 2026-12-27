@@ -241,7 +241,8 @@ static const struct {
     {ONE_ARRAY(1500), {{TOUCH, 0, 1, 0}}, false},
     {ONE_ARRAY(510), {{TOUCH, 0, 1, 0}}, false},
     /* A function that calls another does not keep where it came from. */
-    {"fn g(a:u64)->u64{a+2} fn f(a:u64)->u64{g(a)*3} fn main()->u64{f(3)}",
+    {"fn g(a:u64)->u64{let mut b=a b+2} fn f(a:u64)->u64{g(a)*3} "
+     "fn main()->u64{f(3)}",
      {{0xd10043ff, 0, 2, 0}, {0xf94007fe, 0, 2, 0}},
      false}};
 static struct {

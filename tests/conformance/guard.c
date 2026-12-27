@@ -194,7 +194,9 @@ static void frames(unsigned names, unsigned deep, unsigned chain, bool traps) {
   static const char head[] =
       "(a:u64,b:u64,c:u64,d:u64,e:u64,f:u64,g:u64,h:u64)->u64{";
   length = 0;
-  say("fn f0%sa^h}fn f1%s%s}", head, head, traps ? "a/(b^b)" : "b");
+  /* With a slot, so that they are called and not put in. */
+  say("fn f0%slet mut r=a^h r}fn f1%slet mut r=%s r}", head, head,
+      traps ? "a/(b^b)" : "b");
   for (unsigned n = 0; n < chain; n++) {
     say("fn f%u%s", n + 2, head);
     crowded(names, deep, n + 1);

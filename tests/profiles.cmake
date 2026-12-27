@@ -35,6 +35,7 @@ set(suites
   darwin:fast:1:all
   macho_programs:fast:3:macos
   spared:fast:1:all
+  inline:fast:1:all
   forged:fast:1:all
   forged_memory:fast:1:all
   forged_streams:fast:1:all
@@ -90,6 +91,7 @@ set(suites
   network_programs:pr:30:posix
   ready:fast:8:native
   library_programs:fast:3:posix
+  tools:fast:2:posix
   scalar_native_0:pr:29:all
   scalar_native_1:pr:29:all
   scalar_native_2:pr:29:all

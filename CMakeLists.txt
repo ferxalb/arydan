@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.12.0 LANGUAGES C)
+project(erydan VERSION 0.13.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -51,6 +51,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/check/parts.c compiler/backend/check/digest.c compiler/backend/check/meaning.c
   compiler/backend/check/witness.c compiler/backend/check/object.c
   compiler/backend/check/library.c compiler/backend/check/runtimes.c
+  compiler/backend/check/inline.c
   compiler/backend/check/macho.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
   compiler/backend/native/reciprocal.c
@@ -68,7 +69,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
   compiler/backend/native/x64/queue.c
   compiler/backend/native/x64/library.c compiler/backend/native/library.c
-  compiler/backend/native/elf.c compiler/backend/native/macho.c
+  compiler/backend/native/elf.c compiler/backend/native/inline.c compiler/backend/native/macho.c
   compiler/backend/native/image.c compiler/backend/native/x64/darwin.c
   compiler/backend/native/x64/bulk.c
   compiler/backend/check/bulk.c
@@ -228,6 +229,11 @@ if(BUILD_TESTING)
   target_link_libraries(spared_test PRIVATE once ery)
   target_include_directories(spared_test PRIVATE compiler)
   add_test(NAME spared COMMAND spared_test)
+  # Short functions in the place of their calls, by the generator and the witness.
+  add_executable(inline_test tests/conformance/inline.c)
+  target_link_libraries(inline_test PRIVATE once ery)
+  target_include_directories(inline_test PRIVATE compiler)
+  add_test(NAME inline COMMAND inline_test)
   add_executable(forged_test tests/conformance/forged.c)
   target_link_libraries(forged_test PRIVATE ery)
   target_include_directories(forged_test PRIVATE compiler)
@@ -571,6 +577,11 @@ if(BUILD_TESTING)
         -P ${PROJECT_SOURCE_DIR}/tests/differential/ready.cmake)
       set_tests_properties(ready PROPERTIES TIMEOUT 170)
     endif()
+    # What tooling/erydan has, against the same tools of others.
+    add_test(NAME tools COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -Ddirect=${links} -Dtarget=${host_target}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/tools.cmake)
+    set_tests_properties(tools PROPERTIES TIMEOUT 170)
     add_test(NAME library_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dcc=${CMAKE_C_COMPILER} -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
       -Ddirect=${links_all} -Dtarget=${host_target} -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)

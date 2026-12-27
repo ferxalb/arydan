@@ -279,6 +279,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                  const Source *root, Object *out, Object *image, Error *e,
                  Observer *o) {
   const IR *p = &program->ir;
+  IR *made = NULL;
   *out = (Object){0};
   if (image)
     *image = (Object){0};
@@ -303,7 +304,13 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     return false;
   Layout layout;
   layout_all(p, &layout);
-  Work w = {.p = p, .layout = &layout, .stateful = root || allocates(p)};
+  if (!inline_calls(p, &made)) {
+    *e = (Error){4, {0, 0}, "allocation failed", 0};
+    return false;
+  }
+  Work w = {.p = made ? made : p,
+            .layout = &layout,
+            .stateful = root || allocates(p)};
   Code c = {0};
   void *space = workspace(&w);
   Selection *s = selection_open(&w, arm64);
@@ -344,6 +351,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
       *e = (Error){4, {0, 0}, "allocation failed", 0};
   }
   free(space);
+  free(made);
   selection_close(s);
   witness_close(witness);
   free(c.text);

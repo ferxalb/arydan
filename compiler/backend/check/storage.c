@@ -527,6 +527,11 @@ bool follow_storage(Witness *w, unsigned at) {
     return netx_checked(w, i, at);
   case PUT_BYTES:
     return put_bytes(w, i, at);
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
+    return bulk_read_bytes(w, i, at);
   default:
     return refuse(w, "an operation is outside what the witness knows");
   }

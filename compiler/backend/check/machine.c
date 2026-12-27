@@ -352,6 +352,12 @@ Event step_machine(Witness *w) {
       w->at += bulk;
       return (Event){.kind = E_PUT};
     }
+    EventKind read_kind;
+    bulk = bulk_read_at(w->c->code + start, w->end - start, &read_kind);
+    if (bulk) {
+      w->at += bulk;
+      return (Event){.kind = read_kind};
+    }
     if (shortest_at(w->c->code + start, w->end - start)) {
       w->at += sizeof shortest;
       if (!divide_shortest(w))

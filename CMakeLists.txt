@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.15.0 LANGUAGES C)
+project(erydan VERSION 0.15.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -172,22 +172,21 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(erydan PRIVATE HOST_LD="${CMAKE_LINKER}"
       HOST_TARGET="x86_64-linux")
   endif()
-  # On macOS the linker of the developer tools, and the description of libSystem
-  # that comes with them. Both are found here and are fixed from then on. Without
-  # them the driver refuses to link.
+  # On macOS the linker and SDK are resolved on the destination host via xcrun
+  # rather than baking build-machine paths into the binary.
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|arm64)$" AND
      (NOT CMAKE_OSX_ARCHITECTURES OR CMAKE_OSX_ARCHITECTURES STREQUAL CMAKE_SYSTEM_PROCESSOR))
-    execute_process(COMMAND xcrun --sdk macosx --find ld OUTPUT_VARIABLE MACOS_LD
-      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE no_ld)
-    execute_process(COMMAND xcrun --sdk macosx --show-sdk-path OUTPUT_VARIABLE MACOS_SDK
-      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE no_sdk)
+    execute_process(COMMAND /usr/bin/xcrun --sdk macosx --find ld OUTPUT_QUIET
+      ERROR_QUIET RESULT_VARIABLE no_ld)
+    execute_process(COMMAND /usr/bin/xcrun --sdk macosx --show-sdk-path OUTPUT_QUIET
+      ERROR_QUIET RESULT_VARIABLE no_sdk)
     if(no_ld STREQUAL "0" AND no_sdk STREQUAL "0")
       if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
         set(macos_target aarch64-macos)
       else()
         set(macos_target x86_64-macos)
       endif()
-      target_compile_definitions(erydan PRIVATE HOST_LD="${MACOS_LD}" HOST_SDK="${MACOS_SDK}"
+      target_compile_definitions(erydan PRIVATE HOST_MACOS_TOOLCHAIN=1
         HOST_ARCH="${CMAKE_SYSTEM_PROCESSOR}" HOST_TARGET="${macos_target}")
       if(macos_target STREQUAL "x86_64-macos")
         target_compile_definitions(erydan PRIVATE HOST_NETX=1)
@@ -765,6 +764,10 @@ if(BUILD_TESTING)
     if(links_all)
       add_executable(bench_native benchmarks/native.c)
       target_link_libraries(bench_native PRIVATE ery ${CMAKE_DL_LIBS})
+      target_include_directories(bench_native PRIVATE compiler)
+      add_executable(bench_bytes benchmarks/bench_bytes.c)
+      target_link_libraries(bench_bytes PRIVATE ery ${CMAKE_DL_LIBS})
+      target_include_directories(bench_bytes PRIVATE compiler)
     endif()
     if(direct)
       add_executable(bench_streams benchmarks/streams.c benchmarks/watch.c)

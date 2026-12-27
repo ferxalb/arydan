@@ -319,6 +319,14 @@ Event step_arm64(Witness *w) {
     switch (a.op) {
     case A_PUT:
       return (Event){.kind = E_PUT};
+    case A_FIND:
+      return (Event){.kind = E_FIND};
+    case A_COUNT:
+      return (Event){.kind = E_COUNT};
+    case A_EQ:
+      return (Event){.kind = E_EQ};
+    case A_PREFIX:
+      return (Event){.kind = E_PREFIX};
     case A_FILL:
     case A_COPY:
       return many(w, a.op == A_COPY);

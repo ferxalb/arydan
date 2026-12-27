@@ -252,6 +252,15 @@ The witness does not follow the sequence: it has a loop and instructions that th
 
 What the 141 bytes do is trusted like the contract of a routine, and tests follow them through every length up to 70 and longer ones with an account of each byte.
 
+### Read-only bulk byte operations
+
+`FIND_BYTE`, `COUNT_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` lower to four fixed machine-code sequences in `native/x64/bulk.c` (independently mirrored in `check/bulk.c`) and to four portable scalar sequences in `native/arm64/bulk.c` (mirrored in `check/decode_arm64.c`). On x86_64:
+
+* Parameters arrive in `rdi`, `rsi`, `rdx` and `rcx`; the result is returned in `rax`.
+* Each sequence preserves `rbx`, `rbp`, `rsp` and `r12`–`r15`, touches no stack word, and reads strictly within `[ptr, ptr + len)` with zero out-of-bounds vector loads (including tails and page boundaries).
+* SSE2 is the baseline, with an SSE2 first-16-byte fast path for `FIND_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` before any feature query, and a branchless scalar tail for `COUNT_BYTE`. For remaining lengths of 8192 bytes or more, each sequence verifies `CPUID(1)` (`OSXSAVE` and `AVX`), `XGETBV(0)` (OS saves XMM and YMM), and `CPUID(7,0)` (`AVX2`) before entering the AVX2 loop (with `rbx` preserved in `r10`), falls back to SSE2 otherwise, and issues `vzeroupper` before exiting the AVX2 path.
+* Each x86_64 sequence begins with a `0x31` opcode form refused by `check/decode.c` and is accepted by the witness only as a complete exact byte match inside one block. None invalidates existing memory windows or known elements.
+
 ### Short functions
 
 A call is replaced by the body of its function if the function
@@ -281,7 +290,7 @@ A claim may say that a check of an instruction is missing, or its read of an ele
 
 **When a claim is refused.** The generator makes the function once more with every check, read, division and call, and the witness judges that code as it does any other. A second refusal is E505. Lack of memory is reported as such and never leads to either.
 
-What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of types below 64 bits, reads across calls, and calls that are neither of a constant nor of a [short function](#short-functions).
+What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of narrow signed operations or narrow unsigned operations without proven bounds (proven unsigned narrow `ADD`/`SUB` bounds are checked by `narrow_fits`), reads across calls, and calls that are neither of a constant nor of a [short function](#short-functions).
 
 ### What it does not cover
 

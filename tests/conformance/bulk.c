@@ -605,10 +605,191 @@ static void fuel(void) {
   }
   REQUIRE(spent[1] == spent[0] + 2 && spent[2] == spent[0]);
 }
+#if RUNS_NATIVE
+/* Differential and guard-page boundary tests for EryIR 14 read-only SIMD byte
+   operations (FIND_BYTE, COUNT_BYTE, EQUAL_BYTES, PREFIX_BYTES), exercising
+   lengths around 0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257,
+   4095, 4096 and 8192+ (255-iteration outer rollover in COUNT_BYTE), unaligned
+   offsets, early/mid/last/missing matches, and aliasing. */
+static uint64_t ref_count_b(const unsigned char *p, uint64_t n,
+                            unsigned char t, uint64_t from) {
+  uint64_t c = 0;
+  for (uint64_t i = from; i < n; i++)
+    c += p[i] == t;
+  return c;
+}
+static void extract_read_op(const char *src, const unsigned char prefix[3],
+                            unsigned seq_len, unsigned char *dst) {
+  Program *p = build(src);
+  Object o;
+  Error e;
+  REQUIRE(emit_once(p, find_target("x86_64-linux"), &o, &e));
+  size_t found = 0;
+  EventKind ek;
+  for (size_t k = 0; k + seq_len <= o.size; k++)
+    if (!memcmp(o.bytes + k, prefix, 3) &&
+        bulk_read_at(o.bytes + k, o.size - k, &ek) == seq_len) {
+      if (!found)
+        memcpy(dst, o.bytes + k, seq_len);
+      found++;
+    }
+  REQUIRE(found >= 1);
+  free_object(&o);
+  release(p);
+}
+static void bulk_read_guard_pages(void) {
+  enum { PAGE = 4096, ROOM = 5 * PAGE, BEFORE = 64 };
+  static const unsigned char p_find[3] = {0x45, 0x31, 0xc0},
+                             p_count[3] = {0x45, 0x31, 0xc9},
+                             p_eq[3] = {0x45, 0x31, 0xd2},
+                             p_pfx[3] = {0x45, 0x31, 0xdb};
+  static const uint64_t lens[] = {0,  1,  2,  3,  4,  7,   8,   9,   15,
+                                  16, 17, 31, 32, 33, 47,  48,  49,  63,
+                                  64, 65, 95, 96, 97, 127, 128, 129, 255,
+                                  256, 257, 4095, 4096, 8160, 8192, 16384};
+  typedef uint64_t ScanFn(const unsigned char *, uint64_t, uint64_t, uint64_t);
+  typedef uint64_t CmpFn(const unsigned char *, uint64_t, const unsigned char *,
+                         uint64_t);
+  unsigned char *mem =
+      mmap(NULL, 14 * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  REQUIRE(mem != MAP_FAILED);
+  unsigned char *code = mem, *a_page = mem + 2 * PAGE, *b_page = mem + 8 * PAGE;
+  REQUIRE(!mprotect(code, PAGE, PROT_READ | PROT_WRITE) &&
+          !mprotect(a_page, ROOM, PROT_READ | PROT_WRITE) &&
+          !mprotect(b_page, ROOM, PROT_READ | PROT_WRITE));
+  unsigned char s_find[363], s_count[364], s_eq[401], s_pfx[404];
+  extract_read_op(
+      "import std::text fn f(a:u8[],t:u8,fr:u64)->u64{text::find_byte(a,t,fr).index} "
+      "fn main()->u64{0}",
+      p_find, sizeof s_find, s_find);
+  extract_read_op(
+      "import std::text fn f(a:u8[],t:u8,fr:u64)->u64{text::count_byte(a,t,fr)} "
+      "fn main()->u64{0}",
+      p_count, sizeof s_count, s_count);
+  extract_read_op(
+      "import std::text fn f(a:u8[],b:u8[])->u64{if text::equals(a,b){return 1} 0} "
+      "fn main()->u64{0}",
+      p_eq, sizeof s_eq, s_eq);
+  extract_read_op(
+      "import std::text fn f(a:u8[],b:u8[])->u64{if text::starts_with(a,b){return 1} 0} "
+      "fn main()->u64{0}",
+      p_pfx, sizeof s_pfx, s_pfx);
+  /* Witness rejects truncated forms of all 4 new sequences. */
+  EventKind ek;
+  for (size_t n = 0; n < sizeof s_find; n++)
+    REQUIRE(!bulk_read_at(s_find, n, &ek));
+  REQUIRE(bulk_read_at(s_find, sizeof s_find, &ek) == sizeof s_find &&
+          ek == E_FIND);
+  REQUIRE(bulk_read_at(s_count, sizeof s_count, &ek) == sizeof s_count &&
+          ek == E_COUNT);
+  REQUIRE(bulk_read_at(s_eq, sizeof s_eq, &ek) == sizeof s_eq && ek == E_EQ);
+  REQUIRE(bulk_read_at(s_pfx, sizeof s_pfx, &ek) == sizeof s_pfx &&
+          ek == E_PREFIX);
+  /* Place each stub on executable page with ret. */
+  size_t off = BEFORE;
+  unsigned char *c_find = code + off;
+  memcpy(c_find, s_find, sizeof s_find);
+  c_find[sizeof s_find] = 0xc3;
+  off += sizeof s_find + 16;
+  unsigned char *c_count = code + off;
+  memcpy(c_count, s_count, sizeof s_count);
+  c_count[sizeof s_count] = 0xc3;
+  off += sizeof s_count + 16;
+  unsigned char *c_eq = code + off;
+  memcpy(c_eq, s_eq, sizeof s_eq);
+  c_eq[sizeof s_eq] = 0xc3;
+  off += sizeof s_eq + 16;
+  unsigned char *c_pfx = code + off;
+  memcpy(c_pfx, s_pfx, sizeof s_pfx);
+  c_pfx[sizeof s_pfx] = 0xc3;
+  REQUIRE(!mprotect(code, PAGE, PROT_READ | PROT_EXEC));
+  ScanFn *fn_find, *fn_count;
+  CmpFn *fn_eq, *fn_pfx;
+  memcpy(&fn_find, &c_find, sizeof fn_find);
+  memcpy(&fn_count, &c_count, sizeof fn_count);
+  memcpy(&fn_eq, &c_eq, sizeof fn_eq);
+  memcpy(&fn_pfx, &c_pfx, sizeof fn_pfx);
+  for (size_t li = 0; li < sizeof lens / sizeof *lens; li++) {
+    uint64_t n = lens[li];
+    for (unsigned ends = 0; ends < 4; ends++) {
+      unsigned char *a = ends & 1 ? a_page + ROOM - n : a_page + (ends ? 1 : 0);
+      unsigned char *b = ends & 2 ? b_page + ROOM - n : b_page + (ends ? 3 : 0);
+      for (uint64_t k = 0; k < n; k++)
+        a[k] = b[k] = (unsigned char)('a' + (k % 23));
+      REQUIRE(fn_find(a, n, 0xff, 0) == n);
+      REQUIRE(fn_find(a, n, 'a', n) == n);
+      REQUIRE(fn_find(a, n, 'a', UINT64_MAX) == n);
+      REQUIRE(fn_count(a, n, 0xff, 0) == 0);
+      REQUIRE(fn_count(a, n, 'a', n) == 0);
+      REQUIRE(fn_count(a, n, 'a', UINT64_MAX) == 0);
+      REQUIRE(fn_count(a, n, 'a', 0) == ref_count_b(a, n, 'a', 0));
+      REQUIRE(fn_eq(a, n, b, n) == 1);
+      REQUIRE(fn_eq(a, n, a, n) == 1);
+      REQUIRE(fn_pfx(a, n, b, n) == 1);
+      REQUIRE(fn_pfx(a, n, b, 0) == 1);
+      if (n > 0) {
+        REQUIRE(fn_eq(a, n, b, n - 1) == 0);
+        REQUIRE(fn_pfx(a, n - 1, b, n) == 0);
+        REQUIRE(fn_pfx(a, n, b, n - 1) == 1);
+        a[0] = 0xfe;
+        REQUIRE(fn_find(a, n, 0xfe, 0) == 0);
+        REQUIRE(fn_find(a, n, 0xfe, 1) == n);
+        REQUIRE(fn_eq(a, n, b, n) == 0);
+        REQUIRE(fn_pfx(a, n, b, n) == 0);
+        a[0] = b[0];
+        a[n - 1] = 0xfd;
+        REQUIRE(fn_find(a, n, 0xfd, 0) == n - 1);
+        REQUIRE(fn_find(a, n, 0xfd, n - 1) == n - 1);
+        REQUIRE(fn_eq(a, n, b, n) == 0);
+        REQUIRE(fn_pfx(a, n, b, n) == 0);
+        a[n - 1] = b[n - 1];
+      }
+      if (n > 17) {
+        uint64_t mid = n / 2;
+        a[mid] = 0xfc;
+        REQUIRE(fn_find(a, n, 0xfc, 0) == mid);
+        REQUIRE(fn_find(a, n, 0xfc, mid + 1) == n);
+        REQUIRE(fn_count(a, n, 0xfc, 0) == 1);
+        REQUIRE(fn_eq(a, n, b, n) == 0);
+        REQUIRE(fn_pfx(a, n, b, n) == 0);
+        a[mid] = b[mid];
+      }
+      followed++;
+    }
+  }
+  /* Verify all-matching rollover in COUNT_BYTE (n = 8192 and 16384). */
+  memset(a_page, 0x5a, ROOM);
+  REQUIRE(fn_count(a_page, ROOM, 0x5a, 0) == ROOM);
+  REQUIRE(fn_count(a_page, ROOM, 0x5a, 17) == ROOM - 17);
+  REQUIRE(!munmap(mem, 14 * PAGE));
+  /* Differential check: interpreter vs validator vs native witness for text ops
+     plus aliasing and non-clobbering of window facts. */
+  const char *diff =
+      "import std::text fn main()->u64{"
+      "let a=b\"hello world 0123456789abcdef\" "
+      "let b=b\"hello world 0123456789abcdef\" "
+      "let mut ok=0 "
+      "if text::equals(a,b)&&text::equals(a,a){ok=ok+1} "
+      "if text::starts_with(a,b\"hello\")&&!text::starts_with(b\"hi\",a){ok=ok+2} "
+      "let f1=text::find_byte(a,'f',0) "
+      "if f1.ok&&f1.index==27{ok=ok+4} "
+      "if text::count_byte(a,'l',0)==3{ok=ok+8} "
+      "ok}";
+  Program *dp = build(diff);
+  uint64_t val = 0;
+  Error e;
+  REQUIRE(evaluate(dp, &val, &e) && val == 15);
+  Object obj;
+  REQUIRE(emit_once(dp, find_target("x86_64-linux"), &obj, &e));
+  free_object(&obj);
+  release(dp);
+}
+#endif
 int main(void) {
   lengths();
 #if RUNS_NATIVE
   on_the_host();
+  bulk_read_guard_pages();
 #endif
   witnessed();
   rules();

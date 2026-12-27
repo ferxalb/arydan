@@ -34,6 +34,10 @@ typedef enum {
   A_FILL, /* x3 words at x0 become 0 */
   A_COPY, /* x3 words at x0 become those at x1. x16 is lost */
   A_PUT,  /* the copy of many bytes */
+  A_FIND,
+  A_COUNT,
+  A_EQ,
+  A_PREFIX,
   A_JUMP,
   A_BRANCH, /* if cc holds */
   A_CALL,

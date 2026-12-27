@@ -61,7 +61,9 @@ static void place(Scan *s, uint32_t v) {
       take(s, v, r->kept[k]);
       return;
     }
-  /* The cheapest to keep in the frame, this one included. */
+  /* The cheapest to keep in the frame, this one included: prefer keeping
+     higher loop-weighted values in registers, breaking ties by longer span so
+     short-lived temporaries do not evict active loop variables. */
   uint32_t least = v;
   unsigned from = MACHINE;
   for (unsigned reg = 0; reg < MACHINE; reg++) {
@@ -70,7 +72,8 @@ static void place(Scan *s, uint32_t v) {
       continue;
     uint64_t a = w->to[u] - w->from[u] + UINT64_C(1),
              b = w->to[least] - w->from[least] + UINT64_C(1);
-    if (w->weight[u] * b < w->weight[least] * a) {
+    if (w->weight[u] < w->weight[least] ||
+        (w->weight[u] == w->weight[least] && a > b)) {
       least = u;
       from = reg;
     }
@@ -82,11 +85,11 @@ static void place(Scan *s, uint32_t v) {
 /* Registers that save a move: the one of the first operand, the one a value is
    copied from, and the one where a call wants its argument. */
 static void prefer(Work *w, uint32_t to, uint32_t of) {
-  if (to != of && !w->near[to])
+  if (to != of && (!w->near[to] || w->weight[of] > w->weight[w->near[to] - 1]))
     w->near[to] = of + 1;
 }
 static void wish(Work *w, const Registers *r, unsigned word, uint32_t v) {
-  if (word < r->narguments)
+  if (word < r->narguments && !w->hint[owner(w, v)])
     w->hint[owner(w, v)] = r->argument[word] + 1u;
 }
 static void wishes(Work *w, const Registers *r) {
@@ -112,6 +115,10 @@ static void wishes(Work *w, const Registers *r) {
     case NET_SEND:
     case NET_CLOSE:
     case PUT_BYTES:
+    case FIND_BYTE:
+    case COUNT_BYTE:
+    case EQUAL_BYTES:
+    case PREFIX_BYTES:
     case CALL: {
       Range a[READS];
       unsigned n = reads_of(w, k, a), at = 0;

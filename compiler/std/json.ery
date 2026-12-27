@@ -133,14 +133,15 @@ fn scan_number(src: u8[], from: u64) {
     Token { status: Status::Ok, kind: Kind::Number, start: from, end: i, next: i }
 }
 
+fn eq_slice(a: u8[], b: u8[]) { bulk_eq(a, b) }
+
+fn prefix_slice(a: u8[], b: u8[]) { bulk_prefix(a, b) }
+
+fn find_ch(src: u8[], c: u8, from: u64) { bulk_find(src, c, from) }
+
 fn match_word(src: u8[], at: u64, word: u8[]) {
     if at > len(src) || len(src) - at < len(word) { return false }
-    let mut i = 0
-    while i < len(word) {
-        if src[at + i] != word[i] { return false }
-        i = i + 1
-    }
-    true
+    prefix_slice(src[at..], word)
 }
 
 fn if_obj_kind(c: u8) {
@@ -342,14 +343,7 @@ pub fn next_item(src: u8[], at: u64, first: bool, depth: u64) {
 }
 
 pub fn key_equals(src: u8[], f: Field, expected: u8[]) {
-    let n = f.key_end - f.key_start
-    if n != len(expected) { return false }
-    let mut i = 0
-    while i < n {
-        if src[f.key_start + i] != expected[i] { return false }
-        i = i + 1
-    }
-    true
+    eq_slice(src[f.key_start..f.key_end], expected)
 }
 
 pub fn expect_bool(src: u8[], from: u64) {
@@ -459,7 +453,7 @@ pub fn decode_string(src: u8[], start: u64, end: u64, dst: mut u8[]) {
     let mut out = 0
     while i < end {
         let run = i
-        while i < end && src[i] != '\\' { i = i + 1 }
+        i = find_ch(src[..end], '\\', i)
         if i > run {
             if !copy_run(dst, out, src[run..i]) {
                 return StrVal { count: out, status: Status::Small, next: end }

@@ -188,6 +188,17 @@ static bool moved(const IR *p, const Function *f, unsigned at, const Inst *i) {
          i->arg[0] != i->arg[2] && bytes(p, f, at, i->arg[0], true) &&
          reg(p, f, i->arg[1], U64) && bytes(p, f, at, i->arg[2], false);
 }
+/* Read-only bulk byte operations on byte parameters. Aliasing is permitted. */
+static bool bulk_read(const IR *p, const Function *f, unsigned at,
+                      const Inst *i) {
+  if (i->elem || i->target)
+    return false;
+  if (i->op == FIND_BYTE || i->op == COUNT_BYTE)
+    return i->n == 3 && i->type == U64 && bytes(p, f, at, i->arg[0], false) &&
+           reg(p, f, i->arg[1], U8) && reg(p, f, i->arg[2], U64);
+  return i->n == 2 && i->type == BOOL && bytes(p, f, at, i->arg[0], false) &&
+         bytes(p, f, at, i->arg[1], false);
+}
 static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
                    const Inst *i) {
   switch (i->op) {
@@ -260,6 +271,11 @@ static bool memory(const IR *p, const Layout *l, const Function *f, unsigned at,
     return network(p, f, at, i);
   case PUT_BYTES:
     return moved(p, f, at, i);
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
+    return bulk_read(p, f, at, i);
   case NETX_BIND:
   case NETX_CONNECT:
   case NETX_ACCEPT:

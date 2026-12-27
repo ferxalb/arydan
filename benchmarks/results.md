@@ -1,5 +1,80 @@
 # Recorded results
 
+## Native Performance Engine (0.15.1)
+
+Host and target: `macOS 26 x86_64`, incremental Release build, single workload at a time, no overlapping builds/tests. Reference compilers: system `cc` (`-std=c17 -O0`/`-O2`) and `clang++` (`-std=c++20 -O0`/`-O3` for handwritten C++ kernels and `bytes_cpp.cpp`; `-std=c++17 -O3` for `benchmarks/api_cpp.cpp`). Local profile; qualifies no release.
+
+**Verified SSE2/AVX2 bulk byte operations (`benchmarks/bench_bytes.c` vs `benchmarks/bytes_cpp.cpp`, 7 alternating rounds after warmup, peak RSS 3,536 KiB):**
+
+SSE2 first-16-byte fast path for `find`, `eq` and `prefix`, branchless scalar tail for `count`, runtime-checked AVX2 dispatch (`CPUID` `OSXSAVE`+`AVX`, `XGETBV` XMM+YMM, `CPUID` `AVX2`) for remaining lengths of 8192 bytes or more.
+
+| Op | Compile, ms | Witness, ms | Spills | Text, B |
+| --- | ---: | ---: | ---: | ---: |
+| `find` | 4.683 | 0.325 | 3 | 5,279 |
+| `count` | 1.064 | 0.152 | 3 | 5,279 |
+| `equals` | 0.755 | 0.151 | 3 | 5,295 |
+| `prefix` | 0.733 | 0.147 | 3 | 5,295 |
+| `put` | 0.736 | 0.148 | 3 | 5,311 |
+
+| Case | Op | Erydan, ns | C++ `-O3`, ns | Erydan GiB/s | C++ GiB/s | Erydan/C++ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `len=0` | `find` / `count` / `eq` / `prefix` / `put` | 3.10 / 2.60 / 3.02 / 2.83 / 3.48 | 1.75 / 1.75 / 1.75 / 1.75 / 2.00 | 0.00 | 0.00 | 1.48x–1.76x |
+| `len=15 unalign+3` | `find` | 7.79 | 4.56 | 1.93 | 3.29 | 1.71x |
+| `len=15 unalign+3` | `count` | 10.29 | 5.76 | 1.46 | 2.60 | 1.78x |
+| `len=15 unalign+3` | `eq` | 3.27 | 8.07 | 4.58 | 1.86 | 0.41x |
+| `len=15 unalign+3` | `prefix` | 3.51 | 7.93 | 4.27 | 1.89 | 0.44x |
+| `len=15 unalign+3` | `put` | 3.02 | 4.28 | 4.96 | 3.51 | 0.71x |
+| `len=16 align+0` | `find` / `count` / `eq` / `prefix` / `put` | 3.76 / 4.76 / 3.26 / 3.26 / 3.26 | 4.51 / 5.51 / 8.20 / 8.19 / 4.39 | 3.36–4.91 | 1.95–3.64 | 0.40x–0.86x |
+| `len=17 unalign+1` | `find` / `count` / `eq` / `prefix` / `put` | 4.01 / 5.01 / 3.76 / 3.75 / 3.26 | 4.52 / 6.26 / 8.32 / 8.43 / 4.27 | 3.39–5.21 | 2.02–3.98 | 0.45x–0.89x |
+| `len=31 unalign+7` | `find` / `count` / `eq` / `prefix` / `put` | 3.91 / 11.94 / 3.67 / 3.67 / 3.18 | 4.45 / 9.54 / 12.26 / 26.16 / 4.41 | 2.60–9.75 | 1.19–7.04 | 0.14x–1.25x |
+| `len=32 align+0` | `find` / `count` / `eq` / `prefix` / `put` | 3.92 / 5.38 / 4.16 / 3.91 / 3.18 | 4.45 / 8.26 / 4.88 / 4.92 / 4.16 | 5.95–10.06 | 3.88–7.70 | 0.65x–0.88x |
+| `len=33 unalign+15` | `find` / `count` / `eq` / `prefix` / `put` | 4.16 / 6.09 / 4.16 / 3.91 / 3.44 | 4.41 / 8.57 / 5.38 / 5.41 / 4.52 | 5.42–9.61 | 3.85–7.49 | 0.71x–0.94x |
+| `len=64 align+0` | `find` / `count` / `eq` / `prefix` / `put` | 5.62 / 6.84 / 5.62 / 4.89 / 3.92 | 4.41 / 14.38 / 5.87 / 5.87 / 4.41 | 9.35–16.31 | 4.45–14.53 | 0.48x–1.27x |
+| `len=65 unalign+1` | `find` / `count` / `eq` / `prefix` / `put` | 5.14 / 6.60 / 5.62 / 4.89 / 4.16 | 4.94 / 14.93 / 13.96 / 14.32 / 4.55 | 9.85–15.64 | 4.36–14.27 | 0.34x–1.04x |
+| `len=4096 early` | `find` / `eq` / `prefix` | 3.17 / 2.95 / 3.20 | 4.17 / 4.17 / 4.40 | 1,280–1,388 | 931–981 | 0.71x–0.76x |
+| `len=4096 miss/eq` | `find` / `count` / `eq` / `prefix` / `put` | 133.78 / 136.22 / 198.75 / 136.28 / 79.12 | 36.17 / 826.95 / 136.38 / 138.45 / 37.70 | 20.61–51.77 | 4.95–113.23 | 0.16x–3.70x |
+| `len=4096 unalign+13` | `find` / `count` / `eq` / `prefix` / `put` | 134.22 / 135.88 / 195.85 / 135.18 / 108.08 | 36.25 / 820.85 / 136.43 / 136.97 / 39.42 | 20.91–37.90 | 4.99–112.99 | 0.17x–3.70x |
+| `len=65536 early` | `find` / `eq` / `prefix` | 3.20 / 3.00 / 3.20 | 4.20 / 4.20 / 4.60 | 20,480–21,845 | 14,247–15,604 | 0.70x–0.76x |
+| `len=65536 early` | `count` / `put` | 1,037.60 / 1,784.20 | 13,181.60 / 1,306.40 | 63.16 / 36.73 | 4.97 / 50.17 | 0.08x / 1.37x |
+| `len=65536 miss/eq` | `find` | 1,139.40 | 746.20 | 57.52 | 87.83 | 1.53x |
+| `len=65536 miss/eq` | `count` | 1,030.00 | 13,171.20 | 63.63 | 4.98 | 0.08x |
+| `len=65536 miss/eq` | `eq` | 1,964.80 | 2,115.40 | 33.36 | 30.98 | 0.93x |
+| `len=65536 miss/eq` | `prefix` | 1,957.80 | 2,156.80 | 33.47 | 30.39 | 0.91x |
+| `len=65536 miss/eq` | `put` | 1,824.60 | 1,308.00 | 35.92 | 50.10 | 1.39x |
+| `len=65536 unalign+7` | `find` / `count` / `eq` / `prefix` / `put` | 1,128.00 / 1,056.40 / 1,963.20 / 1,980.80 / 2,143.00 | 730.00 / 13,247.40 / 2,138.20 / 2,129.00 / 1,509.40 | 30.58–62.04 | 4.95–89.78 | 0.08x–1.55x |
+
+**Native kernels (`benchmarks/bench_native`, 5 alternating rounds after warmup, peak RSS 7,776 KiB):**
+
+| Kernel | Native, ms | `cc -O2` C17, ms | `clang++ -O3` C++20, ms | Native/C++ | Text, B | Compile, ms | Witness, ms | Spills |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mix` | 71.42 | 66.14 | 66.43 | 1.08x | 527 | 0.14 | 0.03 | 0/11 |
+| `gcd` | 72.84 | 66.74 | 66.49 | 1.10x | 463 | 0.25 | 0.06 | 0/13 |
+| `primes` | 106.11 | 143.12 | 140.50 | 0.76x | 543 | 0.28 | 0.04 | 0/13 |
+| `collatz` | 35.01 | 39.02 | 38.52 | 0.91x | 399 | 0.28 | 0.02 | 0/9 |
+| `scan` | 24.89 | 23.92 | 24.13 | 1.03x | 1,236 | 0.48 | 0.04 | 0/19 |
+| `bytes` | 18.45 | 17.93 | 17.78 | 1.04x | 1,332 | 0.33 | 0.07 | 0/25 |
+| `stencil` | 16.21 | 17.95 | 17.56 | 0.92x | 607 | 0.20 | 0.04 | 0/16 |
+| `lend` | 6.21 | 5.16 | 5.21 | 1.19x | 863 | 0.27 | 0.06 | 0/32 |
+| `split` | 4.45 | 4.38 | 4.36 | 1.02x | 847 | 0.66 | 0.04 | 0/34 |
+| `churn` | 9.41 | 39.37 | 39.48 | 0.24x | 1,204 | 0.39 | 0.03 | 0/13 |
+| `relay` | 10.33 | 37.47 | 37.64 | 0.27x | 1,508 | 0.54 | 0.04 | 3/29 |
+| `parcel` | 8.28 | 19.38 | 19.23 | 0.43x | 1,988 | 0.73 | 0.05 | 14/65 |
+
+Allocation microbenchmark (ns each): loop alone 0.3; region and buffer 0/8/128/129/65536 elements 29.8 / 18.1 / 24.6 / 4,500.3 / 4,660.6; owned buffer 20.1 / 14.6 / 20.2 / 4,539.3 / 4,676.0.
+
+**`examples/backend/api.ery` (`--host` native + `libery_netx.a`) vs `benchmarks/api_cpp.cpp` (`clang++ -std=c++17 -O3`), `benchmarks/bench_api.c` (1.5 s measured after 0.20–0.25 s warmup):**
+
+Note: `api.ery` passes the full `verify` suite (IPv6, IPv4 dual-stack, keep-alive, 1-byte incremental, JSON, `400`/`404`/`405`/`409`/`415`/`422`, 200 concurrent sockets, graceful `SIGTERM`). `api_cpp.cpp` failed `verify` on duplicate-email `409 Conflict` (returned `201 Created`). Binary sizes: `api.ery` object 132,200 B / executable 165 KiB; `api_cpp` executable 35 KiB.
+
+| Workload | Server | req/s | p50, us | p99, us | CPU, us/req | Peak, KiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| IPv4 `GET /health` 1/1 | `api.ery` (`--host` native) | 42,303 | 19.0 | 35.0 | 14.64 | 9,284 |
+| IPv4 `GET /health` 1/1 | `api_cpp` (`-O3`) | 47,379 | 16.0 | 37.0 | 11.50 | 9,268 |
+| IPv4 `GET /health` 63/63 | `api.ery` (`--host` native) | 139,779 | 442.0 | 862.0 | 8.62 | 9,676 |
+| IPv4 `GET /health` 63/63 | `api_cpp` (`-O3`) | 173,736 | 289.0 | 632.0 | 6.93 | 9,580 |
+| IPv4 `GET /health` JSON(10) | `api.ery` (`--host` native) | 36,149 | 27.0 | 51.0 | 18.52 | 9,316 |
+| IPv4 `GET /health` JSON(10) | `api_cpp` (`-O3`) | 42,739 | 22.0 | 44.0 | 14.49 | 9,540 |
+
 ## Backend Development Core (0.14.0)
 
 Host and target: macOS 26 x86_64, native execution, Release build with Clang (`-std=c17 -O2` for emitted C, `-std=c++17 -O2` for `benchmarks/api_cpp.cpp`). Isolated runs with `ulimit -n 2048` where `conns > 250`, no competing build/test workload. Local profile; qualifies no release.

@@ -55,6 +55,10 @@ typedef enum {
   M_FILL,   /* rcx words at rdi become rax, upwards */
   M_COPY,   /* rcx words at rdi become those at rsi, upwards */
   M_PUT,    /* the bytes of bulk.c */
+  M_FIND,
+  M_COUNT,
+  M_EQ,
+  M_PREFIX,
   M_CALL,   /* the function `label`, or a routine of the runtime */
   M_RET,
   M_PUSH,
@@ -94,7 +98,8 @@ typedef struct {
   };
 } Operand;
 typedef struct {
-  unsigned char op, cc, bytes, length; /* the last is the encoder's */
+  unsigned char op, cc, bytes;
+  uint16_t length; /* the encoder's */
   bool sign;
   uint32_t label; /* a block, `blocks` + a trap, or a target of a link */
   Operand to, from;
@@ -122,9 +127,19 @@ struct Selection {
   bool framed;      /* a frame is entered and left by M_ENTER and M_LEAVE */
   uint32_t *length; /* arm64's: bytes of each, as one may be many */
 };
-/* bulk.c. The copy of bytes, which every PUT_BYTES has in its place. */
-enum { BULK_BYTES = 141 };
+/* bulk.c. Fixed byte sequences for PUT_BYTES and bulk read operations. */
+enum {
+  BULK_BYTES = 141,
+  BULK_FIND_BYTES = 363,
+  BULK_COUNT_BYTES = 364,
+  BULK_EQ_BYTES = 401,
+  BULK_PREFIX_BYTES = 404
+};
 extern const unsigned char x64_bulk[BULK_BYTES];
+extern const unsigned char x64_find[BULK_FIND_BYTES];
+extern const unsigned char x64_count[BULK_COUNT_BYTES];
+extern const unsigned char x64_eq[BULK_EQ_BYTES];
+extern const unsigned char x64_prefix[BULK_PREFIX_BYTES];
 /* encode.c. The bytes of M_SHORTEST. */
 enum { SHORTEST_BYTES = 21 };
 /* A runtime as bytes: where the call of main has its distance and where each

@@ -11,13 +11,7 @@ pub struct Range { start: u64, end: u64 }
 pub struct Found { index: u64, ok: bool }
 
 pub fn starts_with(bytes: u8[], prefix: u8[]) {
-    if len(prefix) > len(bytes) { return false }
-    let mut i = 0
-    while i < len(prefix) {
-        if bytes[i] != prefix[i] { return false }
-        i = i + 1
-    }
-    true
+    bulk_prefix(bytes, prefix)
 }
 
 pub fn ends_with(bytes: u8[], suffix: u8[]) {
@@ -26,7 +20,7 @@ pub fn ends_with(bytes: u8[], suffix: u8[]) {
 }
 
 pub fn equals(a: u8[], b: u8[]) {
-    len(a) == len(b) && starts_with(a, b)
+    bulk_eq(a, b)
 }
 
 fn lower_ascii(c: u8) {
@@ -49,12 +43,12 @@ pub fn equals_ascii_ci(a: u8[], b: u8[]) {
 }
 
 pub fn find_byte(bytes: u8[], target: u8, from: u64) {
-    let mut i = from
-    while i < len(bytes) {
-        if bytes[i] == target { return Found { index: i, ok: true } }
-        i = i + 1
-    }
-    Found { index: len(bytes), ok: false }
+    let i = bulk_find(bytes, target, from)
+    Found { index: i, ok: i < len(bytes) }
+}
+
+pub fn count_byte(bytes: u8[], target: u8, from: u64) {
+    bulk_count(bytes, target, from)
 }
 
 fn if_min(a: u64, b: u64) {
@@ -72,10 +66,12 @@ pub fn find_bytes(haystack: u8[], needle: u8[], from: u64) {
     let first = needle[0]
     let mut i = from
     while i <= limit {
-        if haystack[i] == first && starts_with(haystack[i..], needle) {
-            return Found { index: i, ok: true }
+        let hit = bulk_find(haystack, first, i)
+        if hit > limit { return Found { index: len(haystack), ok: false } }
+        if starts_with(haystack[hit..], needle) {
+            return Found { index: hit, ok: true }
         }
-        i = i + 1
+        i = hit + 1
     }
     Found { index: len(haystack), ok: false }
 }

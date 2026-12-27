@@ -213,6 +213,29 @@ static const uint32_t fill[] = {0xf800841f, 0xf1000463, 0x54ffffc1},
                           0x39400062, 0x38656866, 0x38676869, 0x39000002,
                           0x38256806, 0x38276809,
 };
+                      static const uint32_t find_arm64[] = {
+                          0xaa0103e8, 0xeb01007f, 0x54000162, 0x12001c42,
+                          0xaa0303e5, 0x38656806, 0x6b0200df, 0x540000a0,
+                          0x910004a5, 0xeb0100bf, 0x54ffff63, 0x14000002,
+                          0xaa0503e8,
+                      };
+                      static const uint32_t count_arm64[] = {
+                          0xd2800008, 0xeb01007f, 0x54000122, 0x12001c42,
+                          0xaa0303e5, 0x38656806, 0x6b0200df, 0x9a881508,
+                          0x910004a5, 0xeb0100bf, 0x54ffff63,
+                      };
+                      static const uint32_t eq_arm64[] = {
+                          0xd2800008, 0xeb03003f, 0x54000161, 0xb4000121,
+                          0xd2800005, 0x38656806, 0x38656847, 0x6b0700df,
+                          0x540000a1, 0x910004a5, 0xeb0100bf, 0x54ffff43,
+                          0xd2800028,
+                      };
+                      static const uint32_t prefix_arm64[] = {
+                          0xd2800008, 0xeb01007f, 0x54000168, 0xb4000123,
+                          0xd2800005, 0x38656806, 0x38656847, 0x6b0700df,
+                          0x540000a1, 0x910004a5, 0xeb0300bf, 0x54ffff43,
+                          0xd2800028,
+                      };
 static bool is(const unsigned char *code, size_t n, const uint32_t *want,
                size_t words) {
   if (n / 4 < words)
@@ -269,6 +292,14 @@ unsigned decode_arm64(const unsigned char *code, size_t n, Arm *a) {
     return a->op = A_FILL, (unsigned)sizeof fill;
   if (is(code, n, copy, sizeof copy / 4))
     return a->op = A_COPY, (unsigned)sizeof copy;
+  if (w == *find_arm64 && is(code, n, find_arm64, sizeof find_arm64 / 4))
+    return a->op = A_FIND, (unsigned)sizeof find_arm64;
+  if (w == *count_arm64 && is(code, n, count_arm64, sizeof count_arm64 / 4))
+    return a->op = A_COUNT, (unsigned)sizeof count_arm64;
+  if (w == *eq_arm64 && is(code, n, eq_arm64, sizeof eq_arm64 / 4))
+    return a->op = A_EQ, (unsigned)sizeof eq_arm64;
+  if (w == *prefix_arm64 && is(code, n, prefix_arm64, sizeof prefix_arm64 / 4))
+    return a->op = A_PREFIX, (unsigned)sizeof prefix_arm64;
   if ((w & 0xff800000) == 0xd2800000 || (w & 0xff800000) == 0x92800000) {
     if (w == *put && is(code, n, put, sizeof put / 4))
       return a->op = A_PUT, (unsigned)sizeof put;

@@ -57,13 +57,11 @@ fn is_text(c: u8) {
 }
 
 fn equals(a: u8[], b: u8[]) {
-    if len(a) != len(b) { return false }
-    let mut i = 0
-    while i < len(a) {
-        if a[i] != b[i] { return false }
-        i = i + 1
-    }
-    true
+    bulk_eq(a, b)
+}
+
+fn find_ch(bytes: u8[], target: u8, from: u64) {
+    bulk_find(bytes, target, from)
 }
 
 fn is_named(a: u8[], lower: u8[]) {
@@ -675,26 +673,36 @@ pub fn find_header(bytes: u8[], head_end: u64, lower_name: u8[]) {
             return Span { start: 0, end: 0, ok: false }
         }
         let ns = i
-        while i < end && bytes[i] != ':' { i = i + 1 }
+        i = find_ch(bytes[..end], ':', i)
         if i >= end { return Span { start: 0, end: 0, ok: false } }
         let ne = i
         i = i + 1
         while i < end && (bytes[i] == ' ' || bytes[i] == '\t') { i = i + 1 }
         let vs = i
-        while i + 1 < end && !(bytes[i] == '\r' && bytes[i + 1] == '\n') { i = i + 1 }
-        let mut ve = i
-        while ve > vs && (bytes[ve - 1] == ' ' || bytes[ve - 1] == '\t') { ve = ve - 1 }
-        if is_named(bytes[ns..ne], lower_name) {
-            return Span { start: vs, end: ve, ok: true }
+        let mut scanning = true
+        while scanning && i + 1 < end {
+            i = find_ch(bytes[..end], '\r', i)
+            if i + 1 < end && bytes[i + 1] == '\n' {
+                let mut ve = i
+                while ve > vs && (bytes[ve - 1] == ' ' || bytes[ve - 1] == '\t') { ve = ve - 1 }
+                if is_named(bytes[ns..ne], lower_name) {
+                    return Span { start: vs, end: ve, ok: true }
+                }
+                i = i + 2
+                scanning = false
+            } else if i + 1 < end {
+                i = i + 1
+            }
         }
-        i = i + 2
+        if scanning { return Span { start: 0, end: 0, ok: false } }
     }
     Span { start: 0, end: 0, ok: false }
 }
 
 pub fn path_of(req: Request, bytes: u8[]) {
-    let mut i = req.target
-    while i < req.target_end && i < len(bytes) && bytes[i] != '?' { i = i + 1 }
+    let mut end = req.target_end
+    if end > len(bytes) { end = len(bytes) }
+    let i = find_ch(bytes[..end], '?', req.target)
     Span { start: req.target, end: i, ok: true }
 }
 

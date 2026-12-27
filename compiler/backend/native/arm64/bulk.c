@@ -49,3 +49,24 @@ const uint32_t arm64_bulk[ARM64_BULK] = {
     0x38256806, /* a0: strb w6, [x0, x5] */
     0x38276809, /* a4: strb w9, [x0, x7] */
 };
+/* Portable scalar byte operations on ARM64. Parameters in x0..x3, result in
+   x8. Only x0..x8 and flags are modified; no byte outside the slice is read. */
+const uint32_t arm64_find[ARM64_FIND] = {
+    0xaa0103e8, 0xeb01007f, 0x54000162, 0x12001c42, 0xaa0303e5, 0x38656806,
+    0x6b0200df, 0x540000a0, 0x910004a5, 0xeb0100bf, 0x54ffff63, 0x14000002,
+    0xaa0503e8,
+};
+const uint32_t arm64_count[ARM64_COUNT] = {
+    0xd2800008, 0xeb01007f, 0x54000122, 0x12001c42, 0xaa0303e5, 0x38656806,
+    0x6b0200df, 0x9a881508, 0x910004a5, 0xeb0100bf, 0x54ffff63,
+};
+const uint32_t arm64_eq[ARM64_EQ] = {
+    0xd2800008, 0xeb03003f, 0x54000161, 0xb4000121, 0xd2800005, 0x38656806,
+    0x38656847, 0x6b0700df, 0x540000a1, 0x910004a5, 0xeb0100bf, 0x54ffff43,
+    0xd2800028,
+};
+const uint32_t arm64_prefix[ARM64_PREFIX] = {
+    0xd2800008, 0xeb01007f, 0x54000168, 0xb4000123, 0xd2800005, 0x38656806,
+    0x38656847, 0x6b0700df, 0x540000a1, 0x910004a5, 0xeb0300bf, 0x54ffff43,
+    0xd2800028,
+};

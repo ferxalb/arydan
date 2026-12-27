@@ -154,6 +154,14 @@ bool sums(Inference *s, Ref a, Ref b) {
     }
   return false;
 }
+bool sums_within(Inference *s, Ref a, Ref b, uint64_t limit) {
+  uint64_t x, y;
+  return both_bounded(s, a, b, &x, &y) && x <= limit - y;
+}
+bool within(Inference *s, Ref a, uint64_t limit) {
+  uint64_t x;
+  return bounded(s, a, &x) && x <= limit;
+}
 bool multiplies(Inference *s, Ref a, Ref b) {
   uint64_t x, y;
   return both_bounded(s, a, b, &x, &y) && (!x || y <= UINT64_MAX / x);

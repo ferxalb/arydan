@@ -213,6 +213,10 @@ unsigned reads_of(const Work *w, unsigned at, Range out[READS]) {
   case NETX_TLS_CONFIG:
   case NETX_RESOLVE:
   case PUT_BYTES:
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
   case CALL:
     for (; n < i->n; n++)
       out[n] = whole(w, i->arg[n]);
@@ -278,6 +282,10 @@ bool disturbs(const Work *w, unsigned at) {
   case NETX_TLS_CONFIG:
   case NETX_RESOLVE:
   case PUT_BYTES: /* it has its registers to itself */
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
     return true;
   case ARRAY:
   case COPY:

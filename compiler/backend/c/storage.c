@@ -245,6 +245,20 @@ bool memory(const Unit *u, const Inst *i, unsigned j) {
     fprintf(out, "v%u=ery_put(p%u,n%u,v%u,p%u,n%u);\n", j, a, a, b,
             (unsigned)i->arg[2], (unsigned)i->arg[2]);
     return true;
+  case FIND_BYTE:
+    fprintf(out, "v%u=ery_find_byte(p%u,n%u,v%u,v%u);\n", j, a, a, b,
+            (unsigned)i->arg[2]);
+    return true;
+  case COUNT_BYTE:
+    fprintf(out, "v%u=ery_count_byte(p%u,n%u,v%u,v%u);\n", j, a, a, b,
+            (unsigned)i->arg[2]);
+    return true;
+  case EQUAL_BYTES:
+    fprintf(out, "v%u=ery_eq_bytes(p%u,n%u,p%u,n%u);\n", j, a, a, b, b);
+    return true;
+  case PREFIX_BYTES:
+    fprintf(out, "v%u=ery_prefix_bytes(p%u,n%u,p%u,n%u);\n", j, a, a, b, b);
+    return true;
   case NETX_BIND:
   case NETX_CONNECT:
   case NETX_ACCEPT:

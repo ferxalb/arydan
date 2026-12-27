@@ -330,7 +330,7 @@ static bool emit(const Program *program, Mode mode, const Source *part,
             .netx = uses_netx(program),
             .modules = module_count(p),
             .mode = mode};
-  bool reads = false, writes = false, puts = false;
+  bool reads = false, writes = false, puts = false, bulk_reads = false;
   Reach reach = {false, false, false};
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
@@ -348,6 +348,7 @@ static bool emit(const Program *program, Mode mode, const Source *part,
       u.owners += owned_by(&u, i->type);
     reads |= i->op == READ_IN;
     puts |= i->op == PUT_BYTES;
+    bulk_reads |= is_bulk_read(i->op);
     writes |= i->op == WRITE_OUT || i->op == WRITE_ERR;
     reach.arguments |= i->op == ARG_COUNT || i->op == ARG_GET;
     reach.reads |= i->op == READ_FILE;
@@ -414,6 +415,8 @@ static bool emit(const Program *program, Mode mode, const Source *part,
     helpers(out);
   if (puts)
     bulk(out);
+  if (bulk_reads)
+    bulk_read_helpers(out);
   if (host)
     streams(out, reads, writes);
   access_functions(out, reach);

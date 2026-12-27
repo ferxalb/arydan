@@ -151,14 +151,14 @@ static const Kept kept[] = {
     {0, 0, 3, 0,
      "fn go(k:u64)->u64{let mut i=k let mut n=0 while i!=0&&n<9{i=i-1 n=n+1} "
      "i+n}"},
-    {0, 0, 0, 0,
+    {0, 0, 1, 0,
      "fn go(k:u64)->u64{let mut i=0u8 let n=cast(u8,k) while i<n{i=i+100u8} "
      "cast(u64,i)}"},
     /* Overflow that a comparison excludes, and one that it does not. */
-    {0, 0, 0, 0,
+    {1, 0, 1, 0,
      "fn go(k:u64)->u64{let x=cast(u8,k) if x<200u8{return cast(u64,x+56u8)} "
      "cast(u64,x-200u8)}"},
-    {0, 0, 0, 0,
+    {0, 0, 2, 0,
      "fn go(k:u64)->u64{let x=cast(u8,k) if x<=200u8{return cast(u64,x+56u8)} "
      "cast(u64,x-201u8)}"},
     {1, 0, 1, 0, "fn go(k:u64)->u64{let x=k%1000 x*x+x}"},

@@ -231,6 +231,36 @@ static bool bulk_operation(Parser *p, Span at, Value *out, unsigned depth) {
   i.arg[2] = from.reg;
   return emit(p, i, out);
 }
+/* Read-only bulk byte searches, counts and comparisons on byte parameters. */
+static bool bulk_read_operation(Parser *p, unsigned op, Span at, Value *out,
+                                unsigned depth) {
+  Value a, b, c;
+  if (op == FIND_BYTE || op == COUNT_BYTE) {
+    if (!expression(p, &a, depth + 1) || !require(p, &a, VIEW, a.at) ||
+        !need(p, ',') || !expression(p, &b, depth + 1) ||
+        !require(p, &b, U8, b.at) || !need(p, ',') ||
+        !expression(p, &c, depth + 1) || !require(p, &c, U64, c.at) ||
+        !need(p, ')'))
+      return false;
+    if (!unify(&p->types, a.elem, U8))
+      return fail(p, 208, at, "type mismatch");
+    Inst i = {.op = (unsigned char)op, .type = U64, .at = at, .n = 3};
+    i.arg[0] = a.reg;
+    i.arg[1] = b.reg;
+    i.arg[2] = c.reg;
+    return emit(p, i, out);
+  }
+  if (!expression(p, &a, depth + 1) || !require(p, &a, VIEW, a.at) ||
+      !need(p, ',') || !expression(p, &b, depth + 1) ||
+      !require(p, &b, VIEW, b.at) || !need(p, ')'))
+    return false;
+  if (!unify(&p->types, a.elem, U8) || !unify(&p->types, b.elem, U8))
+    return fail(p, 208, at, "type mismatch");
+  Inst i = {.op = (unsigned char)op, .type = BOOL, .at = at, .n = 2};
+  i.arg[0] = a.reg;
+  i.arg[1] = b.reg;
+  return emit(p, i, out);
+}
 /* The builtin a call names when no earlier function has that name. The '(' is
    consumed. Returns false through *known when it is no builtin. */
 static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
@@ -263,6 +293,10 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
          : spelled(p, id, "host_send")        ? NET_SEND
          : spelled(p, id, "host_close")       ? NET_CLOSE
          : spelled(p, id, "bulk_put")         ? PUT_BYTES
+         : spelled(p, id, "bulk_find")        ? FIND_BYTE
+         : spelled(p, id, "bulk_count")       ? COUNT_BYTE
+         : spelled(p, id, "bulk_eq")          ? EQUAL_BYTES
+         : spelled(p, id, "bulk_prefix")      ? PREFIX_BYTES
          : spelled(p, id, "netx_bind")        ? NETX_BIND
          : spelled(p, id, "netx_connect")     ? NETX_CONNECT
          : spelled(p, id, "netx_accept")      ? NETX_ACCEPT
@@ -284,6 +318,8 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
     return netx_operation(p, op, at, out, depth);
   if (op == PUT_BYTES)
     return bulk_operation(p, at, out, depth);
+  if (is_bulk_read(op))
+    return bulk_read_operation(p, op, at, out, depth);
   if (op == MOVE)
     return transfer(p, at, out);
   if (op == NEW) {

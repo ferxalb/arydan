@@ -38,7 +38,7 @@ static uint64_t turn(uint8_t *text, uint64_t n) {
   return sum;
 }
 static uint64_t f1(uint64_t n, uint64_t seed) {
-  uint8_t *text = calloc(65536, 1);
+  uint8_t *text = (uint8_t *)calloc(65536, 1);
   uint64_t i = 0, total = 0, round = 0;
   if (!text)
     trap("E406");

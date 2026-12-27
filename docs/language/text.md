@@ -11,6 +11,7 @@
 | `text::ends_with(bytes, suffix)` | the same of the last bytes |
 | `text::equals_ascii_ci(a, b)`, `text::starts_with_ascii_ci(bytes, prefix)` | the same with `A` to `Z` equal to `a` to `z`. No other byte changes |
 | `text::find_byte(bytes, byte, from)` | `Found { index: u64, ok: bool }`, the first such byte at `from` or after it |
+| `text::count_byte(bytes, byte, from)` | the number of occurrences of `byte` at `from` or after it |
 | `text::find_bytes(bytes, part, from)` | the same for several bytes. No bytes at all are found at `from`, or at the end if that comes first |
 | `text::contains(bytes, part)` | whether they are there |
 | `text::split_once(bytes, byte)` | `find_byte` from 0. What stands before and after `index` is `bytes[..index]` and `bytes[index + 1..]` |
@@ -62,4 +63,4 @@ fn main() {
 }
 ```
 
-`put` takes every `at`: one past the end does not fit, and nothing fits at the end but no bytes. The buffer is exclusive, so `bytes` may come from the same storage only as a range [shown to be disjoint](memory.md#disjoint-ranges), as in `text::put(a[..n], 0, a[n..])`. It is the way to copy many bytes: native code moves 16 at a time where a loop moves one and checks two indexes.
+`put` takes every `at`: one past the end does not fit, and nothing fits at the end but no bytes. The buffer is exclusive, so `bytes` may come from the same storage only as a range [shown to be disjoint](memory.md#disjoint-ranges), as in `text::put(a[..n], 0, a[n..])`. It is the way to copy many bytes: native code moves 16 at a time where a loop moves one and checks two indexes. On x86_64, `equals`, `starts_with`, `find_byte` and `count_byte` likewise lower to verified SSE2 sequences with runtime-checked AVX2 dispatch for buffers of 8192 bytes or more.

@@ -435,6 +435,28 @@ static void terminator(Selection *s, unsigned b, unsigned next) {
   const Block *block = &s->p->blocks[f->block + b];
   uint32_t to = block->to - f->block, other = block->other - f->block;
   if (block->term == RETURN) {
+    if (!s->framed && s->w->f->returns != UNIT &&
+        parts_of(s->w, s->w->f->returns) == 1 && s->n &&
+        s->code[s->n - 1].op == M_MOV &&
+        s->code[s->n - 1].to.kind == REGISTER) {
+      uint32_t v = value_of(s->w, block->value);
+      uint32_t p = located(s->w, v);
+      if (s->w->role[v] == ROLE_PLACE && s->w->home[v] == s->block &&
+          s->w->uses[v] == 1 && p >= PLACE_REG && p < PLACE_FRAME &&
+          same_operand(s->code[s->n - 1].to, at_place(s, p))) {
+        if (same_operand(s->code[s->n - 1].from, reg(RAX)))
+          s->n--;
+        else
+          s->code[s->n - 1].to = reg(RAX);
+        uint32_t bytes = 8 * (s->w->frame - s->w->saved);
+        if (bytes)
+          two(s, M_ADD, reg(RSP), number(bytes));
+        for (unsigned k = s->w->saved; k-- > 0;)
+          one(s, M_POP, reg(s->w->pushed[k]));
+        one(s, M_RET, reg(RAX));
+        return;
+      }
+    }
     x64_return(s, block);
     return;
   }

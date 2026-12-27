@@ -943,6 +943,11 @@ plant(${f} "  changed(w, i->arg[0], 0);
 " "")
 plant(${f} "  returned(w, 0);
 " "")
+plant(${f} "if (n < 3 || code[0] != 0x45 || code[1] != 0x31)" "if (n < 2 || code[0] != 0x45)")
+plant(${f} "!memcmp(code, table[k].bytes, table[k].size)" "!memcmp(code, table[k].bytes, 3)")
+plant(${f} "if (next_event(w).kind != want)" "if (next_event(w).kind == E_REFUSED)")
+set(f compiler/backend/check/meaning.c)
+plant(${f} "if (!narrow_fits(w, i->op, i->type, a, b))" "if (false)")
 set(f compiler/backend/native/x64/bulk.c)
 plant(${f} "0x72, 0x7d,                         /*     jb end */" "0x76, 0x7d,                         /*     jbe end */")
 set(f compiler/backend/native/facts.c)

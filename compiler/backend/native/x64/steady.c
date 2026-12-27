@@ -6,7 +6,7 @@
    the loop that they still hold what they did. */
 #include "backend/native/reciprocal.h"
 #include "backend/native/x64/build.h"
-enum { LOOPS_MOST = 64, WANTED = 3, MACHINE_REGISTERS = 27 };
+enum { LOOPS_MOST = 64, WANTED = 6, MACHINE_REGISTERS = 27 };
 /* The constant that select.c needs in a register for an instruction, besides
    operands that it cannot carry. */
 static bool wants(const Work *w, unsigned at, uint64_t *v) {
@@ -16,8 +16,17 @@ static bool wants(const Work *w, unsigned at, uint64_t *v) {
   if (i->type != U64 && !(is_integer(i->type) && !is_signed(i->type)))
     return false;
   if (i->n != 2 || w->role[value_of(w, at)] == ROLE_ALIAS ||
-      divided_before(w, at) || constant_value(w, i->arg[0], &c) ||
-      !constant_value(w, i->arg[1], &c))
+      divided_before(w, at))
+    return false;
+  unsigned lhs = i->arg[0], rhs = i->arg[1];
+  const bool comm = i->op == ADD || i->op == MUL ||
+                    (i->op >= BAND && i->op <= BXOR);
+  if (comm && constant_value(w, lhs, &c) && !constant_value(w, rhs, &c)) {
+    unsigned swap = lhs;
+    lhs = rhs;
+    rhs = swap;
+  }
+  if (constant_value(w, lhs, &c) || !constant_value(w, rhs, &c))
     return false;
   if (i->op == DIV || i->op == REM) {
     if (!reciprocal(64, c, &by))

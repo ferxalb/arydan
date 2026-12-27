@@ -1,3 +1,12 @@
+# EryIR 14
+
+EryIR 14 extends EryIR 13 with four reusable read-only bulk byte operations (`FIND_BYTE`, `COUNT_BYTE`, `EQUAL_BYTES`, `PREFIX_BYTES`), exposed only to the standard library as `bulk_find`, `bulk_count`, `bulk_eq` and `bulk_prefix`. All EryIR 13 instruction numbers and meanings are unchanged. None traps, none writes memory, and none touches any host resource.
+
+* `FIND_BYTE` takes a `VIEW` or `LOAN` `u8[]` PARAM, a `u8` target byte and a `u64` start offset, and returns the first matching index `>= from` or `len(bytes)` (`from >= len(bytes)` returns `len(bytes)`).
+* `COUNT_BYTE` takes the same operands and returns the count of matching bytes at indices `>= from` (`0` if `from >= len(bytes)`).
+* `EQUAL_BYTES` takes two `VIEW` or `LOAN` `u8[]` PARAMs (aliasing allowed) and returns `true` iff both have equal length and bytes.
+* `PREFIX_BYTES` takes two `VIEW` or `LOAN` `u8[]` PARAMs (aliasing allowed) and returns `true` iff the second is a prefix of the first.
+
 # EryIR 13
 
 EryIR 13 extends EryIR 12 with nine scalable networking and platform TLS operations (`NETX_BIND`, `NETX_CONNECT`, `NETX_ACCEPT`, `NETX_RECV`, `NETX_SEND`, `NETX_WAIT`, `NETX_CTL`, `NETX_TLS_CONFIG`, `NETX_RESOLVE`) behind `std::netx`, preserving all EryIR 12 instruction numbers and meanings. Written slice parameters (`NETX_RECV`, `NETX_WAIT`, `NETX_RESOLVE`) require `LOAN` access and are tracked as origin writes in validation and flow analysis; read-only parameters require `VIEW` or `LOAN`. `NETX_RESOLVE` forbids aliasing its two slice parameters. All outcomes pack `NetOutcome` above `OUTCOME_SHIFT` and a count or generational opaque handle below it; no OS descriptor or error number is exposed. `uses_network` and `inspect --schema 8` cover `std::netx`. Native backends refuse these operations with `E504`.

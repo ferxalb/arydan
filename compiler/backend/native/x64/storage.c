@@ -294,6 +294,16 @@ static void copy_bytes(Selection *s, const Inst *i, unsigned at) {
   if (located(s->w, value_of(s->w, at)))
     move(s, target(s, value_of(s->w, at)), reg(RAX));
 }
+static void bulk_read_op(Selection *s, const Inst *i, unsigned at) {
+  MachineOp op = i->op == FIND_BYTE    ? M_FIND
+                 : i->op == COUNT_BYTE ? M_COUNT
+                 : i->op == EQUAL_BYTES ? M_EQ
+                                        : M_PREFIX;
+  hand_over(s, i);
+  one(s, op, reg(RAX));
+  if (located(s->w, value_of(s->w, at)))
+    move(s, target(s, value_of(s->w, at)), reg(RAX));
+}
 /* Buffers go in the reverse of the order in which they are declared. */
 static void drop(Selection *s, unsigned r, unsigned first, unsigned count) {
   for (unsigned k = first + count; k-- > first;) {
@@ -372,6 +382,12 @@ bool x64_storage(Selection *s, const Inst *i, unsigned at) {
     return true;
   case PUT_BYTES:
     copy_bytes(s, i, at);
+    return true;
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
+    bulk_read_op(s, i, at);
     return true;
   case ARRAY:
   case COPY:
@@ -508,6 +524,14 @@ uint32_t x64_most(const Selection *s, const Inst *i) {
     break;
   case PUT_BYTES: /* counted as if its bytes were short instructions */
     return EACH + BULK_BYTES / 8;
+  case FIND_BYTE:
+    return EACH + BULK_FIND_BYTES / 8;
+  case COUNT_BYTE:
+    return EACH + BULK_COUNT_BYTES / 8;
+  case EQUAL_BYTES:
+    return EACH + BULK_EQ_BYTES / 8;
+  case PREFIX_BYTES:
+    return EACH + BULK_PREFIX_BYTES / 8;
   default:
     return EACH;
   }

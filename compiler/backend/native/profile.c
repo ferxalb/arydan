@@ -58,6 +58,10 @@ static bool operation(const Inst *i, bool arm64, bool with_netx) {
   case WRITE_OUT:
   case WRITE_ERR:
   case PUT_BYTES:
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
     return true;
   /* What the runtime for ARM64 has no routine for. */
   case ARG_COUNT:

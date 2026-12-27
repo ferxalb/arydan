@@ -10,10 +10,13 @@
    sides take turns to go first, after one round to warm up. */
 #define _DEFAULT_SOURCE
 #include "../tests/differential/run.h"
+#include "backend/native/native.h"
 #include <dlfcn.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -42,6 +45,18 @@ static double now(void) {
 static int order(const void *a, const void *b) {
   double x = *(const double *)a, y = *(const double *)b;
   return (x > y) - (x < y);
+}
+typedef struct {
+  double started, stage[STAGES];
+  int current;
+} ObsTime;
+static void obs_begin(void *ctx, Stage s) {
+  ObsTime *t = ctx;
+  double tnow = now();
+  if (t->current >= 0 && t->current < STAGES)
+    t->stage[t->current] += tnow - t->started;
+  t->current = (int)s;
+  t->started = tnow;
 }
 static const struct {
   const char *name;
@@ -122,9 +137,13 @@ int main(int argc, char **argv) {
       die("cannot read a kernel");
     Error e;
     Object o;
+    double tc0 = now();
     Program *p = compile(source, bytes, &e);
-    if (!p || !emit_native(p, find_target("x86_64-linux"), &o, &e))
+    ObsTime ot = {.started = now(), .current = -1};
+    Observer ob = {.begin = obs_begin, .context = &ot};
+    if (!p || !emit_observed(p, find_target("x86_64-linux"), &o, &e, &ob))
       die(e.message);
+    double tc1 = now();
     if (!run_load(&loaded, &o, NULL, 0))
       die("cannot map the code");
     free_object(&o);
@@ -145,8 +164,10 @@ int main(int argc, char **argv) {
       if (!f ||
           fprintf(f,
                   "#define main unit_main\n#include \"%s%s%s%s\"\n#undef main\n"
+                  "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
                   "uint64_t kernel(uint64_t,uint64_t);\n"
-                  "uint64_t kernel(uint64_t n,uint64_t s){return f%u(n,s);}\n",
+                  "uint64_t kernel(uint64_t n,uint64_t s){return f%u(n,s);}\n"
+                  "#ifdef __cplusplus\n}\n#endif\n",
                   written ? argv[2] : unit, written ? "/kernels/" : "",
                   written ? cases[c].name : "", written ? ".c" : "",
                   cases[c].function) < 0 ||
@@ -157,16 +178,27 @@ int main(int argc, char **argv) {
         die("memory");
       snprintf(object, 4200, "%s/%s-%u.so", argv[3], cases[c].name, s);
       snprintf(include, 8300, "-I%s", argv[2]);
-      tool((char *[]){cc, "-std=c17", fast ? "-O2" : "-O0", "-fPIC", "-shared",
-                      "-w", "-DBOUNDS", include, shared, "-o", object, NULL});
+      const char *base = strrchr(cc, '/');
+      const char *bname = base ? base + 1 : cc;
+      const bool is_cpp = strstr(bname, "++") != NULL;
+      if (is_cpp && written)
+        tool((char *[]){cc, "-std=c++20", "-x", "c++", fast ? "-O3" : "-O0",
+                        "-fPIC", "-shared", "-w", "-DBOUNDS", include, shared,
+                        "-o", object, NULL});
+      else
+        tool((char *[]){cc, "-std=c17", "-x", "c",
+                        fast ? (is_cpp ? "-O3" : "-O2") : "-O0", "-fPIC",
+                        "-shared", "-w", "-DBOUNDS", include, shared, "-o",
+                        object, NULL});
       void *library = dlopen(object, RTLD_NOW | RTLD_LOCAL),
            *symbol = library ? dlsym(library, "kernel") : NULL;
       if (!symbol)
         die("cannot load a unit");
       memcpy(&kernel[s], &symbol, sizeof symbol);
-      const char *base = strrchr(cc, '/');
-      snprintf(label[s], sizeof label[s], "%s %s, %s C", base ? base + 1 : cc,
-               fast ? "-O2" : "-O0", written ? "handwritten" : "emitted");
+      snprintf(label[s], sizeof label[s], "%s %s, %s %s", bname,
+               fast ? (is_cpp ? "-O3" : "-O2") : "-O0",
+               written ? "handwritten" : "emitted",
+               (is_cpp && written) ? "C++" : "C");
       free(include);
       free(object);
     }
@@ -188,8 +220,9 @@ int main(int argc, char **argv) {
           spent[s][r - 1] = taken;
       }
     printf("%s: n=%" PRIu64 " seed=%" PRIu64 " result=%" PRIu64
-           ", native text %zu B\n",
-           cases[c].name, cases[c].n, cases[c].seed, want, loaded.size);
+           ", text %zu B, compile %.2f ms, witness %.2f ms, spills %u/%u\n",
+           cases[c].name, cases[c].n, cases[c].seed, want, loaded.size,
+           tc1 - tc0, ot.stage[STAGE_CHECK], ob.spilled, ob.values);
     for (unsigned s = 0; s < sides; s++) {
       qsort(spent[s], rounds, sizeof *spent[s], order);
       printf("  %-28s median %8.2f ms  min %8.2f  native/this %.2f\n", label[s],
@@ -197,6 +230,9 @@ int main(int argc, char **argv) {
              spent[0][rounds / 2] / spent[s][rounds / 2]);
     }
   }
+  struct rusage ru;
+  getrusage(RUSAGE_SELF, &ru);
+  printf("peak RSS: %ld KiB\n", ru.ru_maxrss / 1024);
   return 0;
 }
 #else

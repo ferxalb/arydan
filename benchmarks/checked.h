@@ -56,7 +56,7 @@ static uint64_t *held;
 static inline uint64_t *take(uint64_t n) {
   if (n > (UINT64_C(1) << 20))
     trap("E405");
-  held = calloc((size_t)n, sizeof *held);
+  held = (uint64_t *)calloc((size_t)n, sizeof *held);
   if (!held)
     trap("E406");
   return held;

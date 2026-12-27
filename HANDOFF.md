@@ -1,3 +1,72 @@
+# Native Performance Engine · 2026-12-27
+
+Version 0.15.1, on top of `fe40f29` (0.15.0, preserving CI fixes). Host and target: `macOS 26 x86_64`.
+
+## What was added
+
+1. **Verified SIMD byte operations (EryIR 14)**:
+   * Added read-only `FIND_BYTE`, `COUNT_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` across EryIR, validator (`compiler/ir/rules.c`), library-only frontend builtins (`compiler/frontend/expr.c`: `bulk_find`, `bulk_count`, `bulk_eq`, `bulk_prefix`), interpreter (`interpreter/eval.c`), C backend (`compiler/backend/c/`), native backend (`compiler/backend/native/`), and independent witness (`compiler/backend/check/`).
+   * x86_64 (`compiler/backend/native/x64/bulk.c`, mirrored independently in `compiler/backend/check/bulk.c`): SSE2 baseline with SSE2 first-16-byte fast path for `FIND_BYTE` (363 B), `EQUAL_BYTES` (401 B) and `PREFIX_BYTES` (404 B), branchless scalar tail for `COUNT_BYTE` (364 B), and runtime-checked AVX2 dispatch for remaining lengths of 8192 bytes or more (`CPUID(1)` `OSXSAVE`+`AVX`, `XGETBV(0)` XMM+YMM, `CPUID(7,0)` `AVX2`, `rbx` saved in `r10`, `vzeroupper` on exit). Zero out-of-bounds loads (including tails and guard pages), zero stack touches, exact-sequence witness verification starting with a `0x31` form refused by `check/decode.c`. Changed `Machine.length` in `compiler/backend/native/x64/x64.h` from `unsigned char` to `uint16_t` so sequences over 255 bytes are never truncated.
+   * ARM64 (`compiler/backend/native/arm64/bulk.c`, mirrored in `compiler/backend/check/decode_arm64.c`): portable scalar sequences (11–13 words).
+   * Standard library adoption with no new user syntax: `compiler/std/text.ery` (`equals`, `starts_with`, `find_byte`, `find_bytes`, new `pub fn count_byte`), `compiler/std/http.ery` (`equals`, `find_header`, `path_of`), and `compiler/std/json.ery` (`eq_slice`, `prefix_slice`, `find_ch`).
+   * Updated `docs/internals/ir.md`, `docs/internals/native.md` and `docs/language/text.md`. Added 4 planted defects to `tests/defects.cmake`.
+2. **Native code quality**:
+   * `compiler/backend/native/x64/steady.c`: raised `WANTED` from 3 to 6 (hoists the 4th large constant `0x624dd2f1a9fbe77` in `mix::_ery_f0` into `%r12`) and checked commutative `arg[0]` constants (hoists `0x5555555555555555` in `collatz::_ery_f0` into `%rbx`).
+   * `compiler/backend/native/allocate.c`: weight-primary spill victim selection (keeping hot loop values over short-lived branch temporaries) and stricter `prefer()`/`wish()` retention.
+   * `compiler/backend/native/x64/select.c`: single-scalar `RETURN` move folding in `terminator()`. (`M_LEA` for `*3`/`*5`/`*9` was tested and reverted because the witness forbids `D_LEA` on non-address integer terms.)
+   * `compiler/backend/native/facts.h`, `orders.c`, `facts.c` and `compiler/backend/check/witness.h`, `facts.c`, `meaning.c`: added `sums_within()`/`within()` and witness `narrow_fits()` to omit proven-safe narrow unsigned `ADD`/`SUB` range checks (removed redundant `fits()` checks on `c - 32u8` and `c + 32u8` in `bytes::_ery_f0`). Updated `tests/conformance/facts.c` expectations for the 3 cases where `narrow_fits` now participates in `OMIT_FIRST` checking.
+3. **Performance infrastructure**:
+   * Added `benchmarks/bytes_cpp.cpp` and `benchmarks/bench_bytes.c` (wired in `CMakeLists.txt` under `links_all`) comparing Erydan native byte ops against `clang++ -std=c++20 -O3` with warmups, alternating order, independent verification, compile/witness time, spills, text size and peak RSS.
+   * Extended `benchmarks/native.c` with `Observer` compile/witness timing, spills, text size, `getrusage` peak RSS, and C++20 `-O3` support for handwritten kernels (`extern "C"` linkage; C++ compatibility casts in `benchmarks/checked.h` and `benchmarks/kernels/bytes.c`).
+   * Recorded actual results on `macOS 26 x86_64` in `benchmarks/results.md`.
+4. **Portable macOS toolchain**:
+   * `CMakeLists.txt`, `driver/posix.c` and `driver/main.c`: removed baked build-machine `HOST_LD`/`HOST_SDK` absolute paths; `resolve_darwin()` resolves the active Apple linker and SDK path at runtime via `/usr/bin/xcrun --sdk macosx` with `execve`, minimal fixed environment, deadline, and `stat` validation while preserving `libery_netx.a` discovery and explicit errors. `strings build/erydan` confirms zero baked Xcode/SDK paths.
+
+## Evidence on `macOS 26 x86_64`
+
+Incremental Release build (`--parallel 2`, `-Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow`, zero warnings), strictly sequential single-suite execution:
+
+* `bulk_test`: passed (`copies followed: 79228, claims accepted: 6, refused: 36117`), including `PROT_NONE` guard-page boundary tests for lengths `0..16384` (both SSE2 `< 8192` and AVX2 `8192`, `16384`, `20480` rollover), unaligned offsets, early/mid/last/missing matches, aliasing, truncated sequence refusal, and interpreter vs native differential test.
+* `facts_test`: passed (`calls: 3315, of which trap: 1729, forgeries: 707868`).
+* `backend_core_test`: passed (`char literals, text, json, http incremental/chunked, web, netx contracts OK`).
+* `http_test 20000`: passed (`requests: 20516, 3147, 2887, 10967, 7, 218, 3290`).
+* `driver_test`, `revision_test`, `archive_test`: passed (exit 0).
+* `ctest -j 1 -R '^(protocol|macho_programs)$'`: `macho_programs` passed (4.09 s, links real executables via runtime `xcrun`), `protocol` passed (11.48 s, verifies `erydan 0.15.1`).
+* Previously passed before SIMD v2/facts-test update (not re-run after those two edits): `access_test`, `arm64_test`, `native_test` (5,345,682 calls), `spared_test`, `inline_test`, `darwin_test`, `library_test`, `macho_test`.
+* Disassembly verified via `erydan build benchmarks/kernels/{bytes,parcel,stencil,collatz,mix}.ery --host`: `bytes::_ery_f0` omits `fits()` on `c - 32u8`/`c + 32u8`, `mix::_ery_f0` hoists all 4 constants (`%r11`, `%rbx`, `%rbp`, `%r12`), `collatz::_ery_f0` hoists `0x5555555555555555` into `%rbx`.
+* `bench_bytes` (7 alternating rounds vs `clang++ -std=c++20 -O3`, peak RSS 3,536 KiB): `len=65536 early` dropped from ~128 ns (v1) to 3.00–3.20 ns vs C++ 4.20–4.60 ns (0.70x–0.76x); `len=64`/`65` avoided CPUID overhead (4.89–6.84 ns, `count`/`eq`/`prefix` 0.34x–0.96x); `len=31 eq`/`prefix` 3.67 ns vs 12.26/26.16 ns (0.30x/0.14x); `len=65536 miss/eq` `count` 1,030.00 ns (63.63 GiB/s) vs 13,171.20 ns (0.08x), `eq`/`prefix` 0.91x–0.93x, `find` 1,139.40 ns vs 746.20 ns (1.53x).
+* `bench_native` (5 alternating rounds vs `cc -O2` and `clang++ -O3`, peak RSS 7,776 KiB): 0 spills on 10 of 12 kernels (`relay` 3/29, `parcel` 14/65); native vs `clang++ -O3` is 0.24x–0.43x on `churn`/`relay`/`parcel`, 0.76x on `primes`, 0.91x–0.92x on `collatz`/`stencil`, 1.02x–1.19x on `split`/`scan`/`bytes`/`mix`/`gcd`/`lend`.
+* `examples/backend/api.ery` (`--host --app --allow-net --allow-files`, object 132,200 B, executable 165 KiB) passed full `bench_api verify`; alternating 1.5 s probe vs `api_cpp` (`-std=c++17 -O3`, executable 35 KiB): 42,303 vs 47,379 req/s (`1/1`), 139,779 vs 173,736 req/s (`63/63`), 36,149 vs 42,739 req/s (`JSON(10)`).
+
+## File size review (>700 lines)
+
+* `interpreter/eval.c` (808 lines): single opcode dispatch loop responsibility; kept together.
+* `tests/conformance/bulk.c` (800 lines): bulk byte conformance and guard-page tests; kept together.
+* `compiler/frontend/expr.c` (770 lines): expression parsing and builtin lowering; kept together.
+
+## Unverified targets & remaining limitations
+
+* **CI-only (not run locally)**: Linux x86_64, macOS ARM64 execution, full Release and ASan/UBSan qualification, exhaustive differential campaigns, mutation/planted-defect verification (`tests/defects.cmake`, including the 4 new defects), large benchmarks and stress tests.
+* **Stateless `cpuid` threshold**: without writable global cache in position-independent machine code, AVX2 dispatch queries `CPUID`/`XGETBV` per call and is gated at remaining length >= 8192 bytes; `len=4096 miss/eq` `find` therefore runs SSE2 (133.78 ns vs libSystem `memchr` 36.17 ns) and `len=65536 miss/eq` `find` is 1.53x vs `memchr`.
+* **Short-slice HTTP overhead**: `api.ery` (`--host` native) at `63/63` is 139,779 req/s vs `api_cpp -O3` 173,736 req/s (and lower than 0.14.0 `--backend c -O2` 179,028 req/s) because short header/path comparisons execute the full inline bulk sequences.
+* **No cross-block live-range splitting**: implementing it requires extending the `Claim` format and witness transition tracking; left for a future version.
+* **`stencil::_ery_f0`**: inner loop 2 still emits `leaq (%rsp), %rdx; movq -0x8(%rdx,%rdi,8), %r9` because `storage.c` checks negative displacement against frame bounds.
+* **C backend & Apple tools**: `HOST_CC` remains CMake-configured for the C backend; macOS linking still requires installed Apple developer tools (`xcrun`, `ld`, SDK).
+* **`benchmarks/api_cpp.cpp`**: pre-existing file fails `bench_api verify` on duplicate-email `409 Conflict` (returned `201 Created`). Not modified in 0.15.1.
+* **Not re-run after final SIMD v2/`facts.c` edits**: `native_test`, `arm64_test`, `access_test`, `spared_test`, `inline_test`, `darwin_test`, `library_test`, `macho_test`.
+
+## Reproduction commands
+
+```sh
+cmake --build build --target erydan generated_tool bulk_test facts_test bench_native bench_bytes driver_test revision_test archive_test --parallel 2
+./build/bulk_test && ./build/facts_test && ./build/backend_core_test && ./build/http_test 20000
+./build/driver_test && ./build/revision_test && ./build/archive_test
+ctest --test-dir build -j 1 --output-on-failure -R '^(protocol|macho_programs)$'
+clang++ -std=c++20 -O3 -shared -fPIC benchmarks/bytes_cpp.cpp -o build/bytes_cpp.dylib && ./build/bench_bytes build/bytes_cpp.dylib 7
+./build/bench_native ./build/generated_tool "$PWD/benchmarks" build/ery_native_work 5 /usr/bin/cc /usr/bin/clang++
+cmake -P tooling/public.cmake
+```
+
 # Native Self-Hosting and Interoperability · 2026-12-27
 
 Version 0.15.0, on top of `1e56ac0`. Host and target: `macOS 26 x86_64`.

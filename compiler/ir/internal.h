@@ -121,6 +121,12 @@ enum {
   NETX_CTL,        /* cmd u64, handle u64, arg u64 -> outcome|value */
   NETX_TLS_CONFIG, /* mode u64, data VIEW, pass VIEW -> outcome|0 */
   NETX_RESOLVE,    /* host VIEW, out LOAN -> outcome|bytes */
+  /* EryIR 14. Reusable read-only bulk byte operations. */
+  FIND_BYTE,    /* first index >= arg[2] in u8 PARAM arg[0] equal to u8 arg[1],
+                   or len(arg[0]). Never traps. */
+  COUNT_BYTE,   /* count of u8 arg[1] in u8 PARAM arg[0] from u64 arg[2]. */
+  EQUAL_BYTES,  /* whether u8 PARAMs arg[0] and arg[1] hold identical bytes. */
+  PREFIX_BYTES, /* whether u8 PARAM arg[1] is a prefix of u8 PARAM arg[0]. */
   OPCODES
 };
 /* The host operations. Each asks the host once for a transfer of at most the
@@ -141,6 +147,10 @@ static inline bool is_net(unsigned op) {
 /* The operations on scalable sockets, DNS, persistent readiness and TLS. */
 static inline bool is_netx(unsigned op) {
   return op >= NETX_BIND && op <= NETX_RESOLVE;
+}
+/* Reusable read-only bulk byte operations. */
+static inline bool is_bulk_read(unsigned op) {
+  return op >= FIND_BYTE && op <= PREFIX_BYTES;
 }
 enum { JUMP = 1, BRANCH, RETURN };
 /* The most names and numbers a bound may be a sum of, for two ranges to be

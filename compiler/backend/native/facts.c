@@ -18,7 +18,8 @@ static bool relevant(unsigned op) {
 static void plus(Inference *s, unsigned at, Ref a, Ref b) {
   uint32_t v = value_of(s->w, at);
   const Inst *i = &s->w->p->ins[at];
-  if (i->type == U64 && sums(s, a, b))
+  if (i->type == U64 ? sums(s, a, b)
+                     : sums_within(s, a, b, type_mask(i->type)))
     leave_out(s, at, OMIT_FIRST);
   Ref r = {v, 0};
   if (s->relevant <= RELEVANT && (numeral(a) || numeral(b))) {
@@ -34,7 +35,9 @@ static void plus(Inference *s, unsigned at, Ref a, Ref b) {
 }
 static void minus(Inference *s, unsigned at, Ref a, Ref b) {
   uint32_t v = value_of(s->w, at);
-  if (s->w->p->ins[at].type == U64 && ordered(s, b, 0, a))
+  unsigned type = s->w->p->ins[at].type;
+  if (!is_signed(type) && ordered(s, b, 0, a) &&
+      (type == U64 || within(s, a, type_mask(type))))
     leave_out(s, at, OMIT_FIRST);
   Ref r = {v, 0};
   if (s->relevant <= RELEVANT && numeral(b) && a.add - b.add >= -FAR)
@@ -374,6 +377,10 @@ void infer_instruction(Inference *s, unsigned at) {
     /* Whatever may write, release, or give up storage. */
     s->helds = 0;
     /* fallthrough */
+  case FIND_BYTE:
+  case COUNT_BYTE:
+  case EQUAL_BYTES:
+  case PREFIX_BYTES:
   default: {
     Range to = writes_of(w, at);
     for (uint32_t k = to.first; k < to.first + to.n; k++)

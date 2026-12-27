@@ -127,8 +127,10 @@ int64_t best(const Inference *, uint32_t node);
 void needs_fact(Inference *, uint32_t fact);
 void rests_on(Inference *, uint32_t node);
 bool ordered(Inference *, Ref x, int64_t k, Ref y);
-/* Whether a + b, or a * b, stays below 2^64. */
+/* Whether a + b, or a * b, stays below 2^64 (or `limit`). */
 bool sums(Inference *, Ref a, Ref b);
+bool sums_within(Inference *, Ref a, Ref b, uint64_t limit);
+bool within(Inference *, Ref a, uint64_t limit);
 bool multiplies(Inference *, Ref a, Ref b);
 
 /* facts.c. */

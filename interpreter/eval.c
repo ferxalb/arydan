@@ -120,6 +120,57 @@ static bool storage(Machine *m, const Inst *i, unsigned j) {
     memcpy((unsigned char *)to.cells + place, from.cells, (size_t)from.n);
     return true;
   }
+  case FIND_BYTE: {
+    const Ref src = m->r[i->arg[0]];
+    const unsigned char target = (unsigned char)m->v[i->arg[1]];
+    const uint64_t from = m->v[i->arg[2]];
+    if (from >= src.n) {
+      m->v[j] = src.n;
+      return true;
+    }
+    const unsigned char *base = (const unsigned char *)src.cells + from;
+    const size_t rem = (size_t)(src.n - from);
+    const unsigned char *hit = memchr(base, target, rem);
+    const uint64_t scanned = hit ? (uint64_t)(hit - base) + 1 : src.n - from;
+    if (!spend(m, scanned / 8 + (scanned % 8 != 0), i->at))
+      return false;
+    m->v[j] = hit ? from + (uint64_t)(hit - base) : src.n;
+    return true;
+  }
+  case COUNT_BYTE: {
+    const Ref src = m->r[i->arg[0]];
+    const unsigned char target = (unsigned char)m->v[i->arg[1]];
+    const uint64_t from = m->v[i->arg[2]];
+    if (from >= src.n) {
+      m->v[j] = 0;
+      return true;
+    }
+    const uint64_t rem = src.n - from;
+    if (!spend(m, rem / 8 + (rem % 8 != 0), i->at))
+      return false;
+    const unsigned char *base = (const unsigned char *)src.cells + from;
+    uint64_t count = 0;
+    for (uint64_t k = 0; k < rem; k++)
+      count += base[k] == target;
+    m->v[j] = count;
+    return true;
+  }
+  case EQUAL_BYTES:
+  case PREFIX_BYTES: {
+    const Ref a = m->r[i->arg[0]], b = m->r[i->arg[1]];
+    if (i->op == EQUAL_BYTES ? a.n != b.n : b.n > a.n) {
+      m->v[j] = 0;
+      return true;
+    }
+    if (!b.n) {
+      m->v[j] = 1;
+      return true;
+    }
+    if (!spend(m, b.n / 8 + (b.n % 8 != 0), i->at))
+      return false;
+    m->v[j] = memcmp(a.cells, b.cells, (size_t)b.n) == 0;
+    return true;
+  }
   default:
     return stop(m, 301, i->at, "invalid instruction");
   }

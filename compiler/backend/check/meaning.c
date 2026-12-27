@@ -113,7 +113,10 @@ static Term sum(Witness *w, const Inst *i, Term a, Term b) {
   Term r = t_make(t, i->op == ADD ? T_ADD : i->op == SUB ? T_SUB : T_MUL, a, b);
   bool sign = is_signed(i->type);
   if (type_bytes(i->type) < 8) {
-    if (!fits(w, r, i->type, 401, i->at))
+    if (!sign && (i->op == ADD || i->op == SUB) && omits(w, i, OMIT_FIRST)) {
+      if (!narrow_fits(w, i->op, i->type, a, b))
+        return refuse(w, "a check is left out that is not shown to pass"), 0;
+    } else if (!fits(w, r, i->type, 401, i->at))
       return 0;
     if (!sign) /* in 64 bits these are the exact values */
       learn(w, i->op, r, a, b);

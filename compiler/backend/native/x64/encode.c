@@ -176,6 +176,22 @@ static void encode(Bytes *b, const Machine *m) {
     memcpy(b->at + b->n, x64_bulk, BULK_BYTES);
     b->n += BULK_BYTES;
     return;
+  case M_FIND:
+    memcpy(b->at + b->n, x64_find, BULK_FIND_BYTES);
+    b->n += BULK_FIND_BYTES;
+    return;
+  case M_COUNT:
+    memcpy(b->at + b->n, x64_count, BULK_COUNT_BYTES);
+    b->n += BULK_COUNT_BYTES;
+    return;
+  case M_EQ:
+    memcpy(b->at + b->n, x64_eq, BULK_EQ_BYTES);
+    b->n += BULK_EQ_BYTES;
+    return;
+  case M_PREFIX:
+    memcpy(b->at + b->n, x64_prefix, BULK_PREFIX_BYTES);
+    b->n += BULK_PREFIX_BYTES;
+    return;
   case M_CALL:
     byte(b, 0xe8);
     wide(b, 0, 4);
@@ -244,7 +260,7 @@ bool x64_encode(const Selection *s, Work *w, Code *c) {
     uint32_t before = b.n;
     if (m->op != M_JUMP)
       encode(&b, m);
-    m->length = (unsigned char)(m->op == M_JUMP ? SHORT : b.n - before);
+    m->length = (uint16_t)(m->op == M_JUMP ? SHORT : b.n - before);
     calls += m->op == M_CALL;
   }
   uint32_t size = relax(s), end = 0;

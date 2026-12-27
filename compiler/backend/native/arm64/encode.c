@@ -489,6 +489,22 @@ static void encode(Out *b, const Selection *s, uint32_t k, unsigned n,
     for (unsigned j = 0; j < ARM64_BULK; j++)
       word(b, arm64_bulk[j]);
     return;
+  case M_FIND:
+    for (unsigned j = 0; j < ARM64_FIND; j++)
+      word(b, arm64_find[j]);
+    return;
+  case M_COUNT:
+    for (unsigned j = 0; j < ARM64_COUNT; j++)
+      word(b, arm64_count[j]);
+    return;
+  case M_EQ:
+    for (unsigned j = 0; j < ARM64_EQ; j++)
+      word(b, arm64_eq[j]);
+    return;
+  case M_PREFIX:
+    for (unsigned j = 0; j < ARM64_PREFIX; j++)
+      word(b, arm64_prefix[j]);
+    return;
   case M_CALL:
     word(b, ARM64_CALL);
     return;

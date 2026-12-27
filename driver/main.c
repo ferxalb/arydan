@@ -256,7 +256,7 @@ static int build_direct(const Program *p, const Build *b,
   Object o;
   if (!t || !emit_native_mode(p, t, b->mode, &o, &e))
     return report(e, sources);
-#ifdef HOST_LD
+#if defined(HOST_LD) || defined(HOST_MACOS_TOOLCHAIN)
   if (strcmp(t->name, HOST_TARGET)) {
     free_object(&o);
     e = (Error){
@@ -294,7 +294,7 @@ static int build_direct(const Program *p, const Build *b,
 static int build_shared(const Program *p, const Build *b, const Target *t,
                         Object *o, const Source *sources) {
   Error e = {503, {0, 0}, "no linker for this native target on this host", 0};
-#ifdef HOST_SDK
+#ifdef HOST_MACOS_TOOLCHAIN
   if (!strcmp(t->name, HOST_TARGET)) {
     unsigned char *image = NULL;
     size_t n = 0;
@@ -435,7 +435,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.15.0");
+    puts("erydan 0.15.1");
     return 0;
   }
   Request how;

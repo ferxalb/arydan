@@ -137,8 +137,12 @@ typedef enum {
   E_WRITE, /* of `value` to an element */
   E_FILL,  /* `count` words from `where` on become 0 */
   E_COPY,  /* and the same from `value` on, an address */
-  E_PUT,   /* the bytes of a slice into another one, if they fit */
-  E_LEAVE, /* the first instruction of a return, not yet followed */
+  E_PUT,    /* the bytes of a slice into another one, if they fit */
+  E_FIND,   /* first match of a byte in a slice from an index, or len */
+  E_COUNT,  /* count of a byte in a slice from an index */
+  E_EQ,     /* byte equality of two slices */
+  E_PREFIX, /* whether the second slice is a prefix of the first */
+  E_LEAVE,  /* the first instruction of a return, not yet followed */
 } EventKind;
 typedef struct {
   EventKind kind;
@@ -236,6 +240,8 @@ void forget_elements(Witness *);
 bool claimed_facts(Witness *);
 bool begin_facts(Witness *, uint32_t block);
 bool facts_hold(Witness *, uint32_t block, Term taken);
+/* Whether a narrow unsigned sum or difference fits in its type. */
+bool narrow_fits(Witness *, unsigned op, unsigned type, Term a, Term b);
 /* storage.c. The operations on storage and structs, true if this is one of them
    and it was carried out. */
 bool follow_storage(Witness *, unsigned at);
@@ -244,7 +250,9 @@ Term to_enum(Witness *, const Inst *, Term);
 /* bulk.c. How long the copy of many bytes is if one starts at `code`, or 0,
    and the operation that it stands for. */
 unsigned bulk_at(const unsigned char *code, size_t n);
+unsigned bulk_read_at(const unsigned char *code, size_t n, EventKind *kind);
 bool put_bytes(Witness *, const Inst *, unsigned at);
+bool bulk_read_bytes(Witness *, const Inst *, unsigned at);
 /* A parameter that is a slice of bytes, as it came. */
 bool offered(Witness *, unsigned reg, unsigned at, bool written, Term part[2]);
 /* lifetime.c. Which storage exists. One that a register gave up, that was

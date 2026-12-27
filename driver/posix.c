@@ -216,7 +216,7 @@ bool publish_library(const Program *p, const Source *root,
   scratch_close(&s);
   return ok;
 }
-#ifdef HOST_LD
+#if defined(HOST_LD) || defined(HOST_MACOS_TOOLCHAIN)
 /* A regular file of at most `most` bytes, or NULL. */
 static unsigned char *load(const char *path, size_t most, size_t *n) {
   int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -246,7 +246,7 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
   *n = size;
   return bytes;
 }
-#if defined(HOST_SDK) && defined(HOST_NETX)
+#if defined(HOST_MACOS_TOOLCHAIN) && defined(HOST_NETX)
 /* The runtime of std::netx: beside the driver as it was built, or in
    ../lib/erydan from where it was installed. No path of a build tree is in the
    driver. */
@@ -269,6 +269,103 @@ static bool netx_runtime(char out[4096]) {
   return false;
 }
 #endif
+#ifdef HOST_MACOS_TOOLCHAIN
+/* Resolves the active Apple linker or SDK path on the destination host via
+   /usr/bin/xcrun without baking build-machine paths into the compiler. */
+static bool resolve_darwin(const char *flag, const char *arg, bool is_dir,
+                           char out[4096]) {
+  int ends[2];
+  if (pipe(ends))
+    return false;
+  int out_r = fcntl(ends[0], F_DUPFD_CLOEXEC, 3);
+  int out_w = fcntl(ends[1], F_DUPFD, 3);
+  close(ends[0]);
+  close(ends[1]);
+  if (out_r < 0 || out_w < 0) {
+    if (out_r >= 0)
+      close(out_r);
+    if (out_w >= 0)
+      close(out_w);
+    return false;
+  }
+  pid_t child = fork();
+  if (child < 0) {
+    close(out_r);
+    close(out_w);
+    return false;
+  }
+  if (!child) {
+    int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (setpgid(0, 0) || dup2(out_w, STDOUT_FILENO) < 0 ||
+        (devnull >= 0 && dup2(devnull, STDERR_FILENO) < 0))
+      _exit(126);
+    if (devnull >= 0)
+      close(devnull);
+    close(out_r);
+    close(out_w);
+    char *args[] = {"/usr/bin/xcrun", "--sdk", "macosx", (char *)flag,
+                    (char *)arg, NULL};
+    char *env[] = {"PATH=/usr/bin:/bin", "LC_ALL=C", "TMPDIR=.", NULL};
+    execve(args[0], args, env);
+    _exit(127);
+  }
+  close(out_w);
+  size_t have = 0;
+  bool overflow = false;
+  long long deadline = milliseconds() + TOOL_DEADLINE_MS;
+  for (;;) {
+    long long left = deadline - milliseconds();
+    if (left <= 0) {
+      kill(-child, SIGKILL);
+      kill(child, SIGKILL);
+      while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
+      }
+      close(out_r);
+      return false;
+    }
+    struct pollfd pfd = {out_r, POLLIN, 0};
+    int pr = poll(&pfd, 1, left > 100 ? 100 : (int)left);
+    if (pr < 0 && errno == EINTR)
+      continue;
+    if (pr > 0) {
+      char buf[256];
+      ssize_t got = read(out_r, buf, sizeof buf);
+      if (got < 0 && errno == EINTR)
+        continue;
+      if (got <= 0)
+        break;
+      if ((size_t)got > 4096 - 1 - have) {
+        overflow = true;
+        break;
+      }
+      memcpy(out + have, buf, (size_t)got);
+      have += (size_t)got;
+    }
+  }
+  close(out_r);
+  int status = 0;
+  while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+  }
+  if (overflow || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || !have)
+    return false;
+  if (out[have - 1] == '\n')
+    have--;
+  out[have] = 0;
+  if (!have || out[0] != '/')
+    return false;
+  for (size_t k = 0; k < have; k++) {
+    unsigned char ch = (unsigned char)out[k];
+    if (ch < 32 || ch == 127)
+      return false;
+  }
+  struct stat st;
+  if (stat(out, &st) != 0)
+    return false;
+  if (is_dir)
+    return S_ISDIR(st.st_mode);
+  return S_ISREG(st.st_mode) && access(out, X_OK) == 0;
+}
+#endif
 /* Links an object into a program for this host, which is static on Linux and
    has libSystem alone on macOS. The linker is not believed: its output
    is read back and compared with the object, and what is published is a copy of
@@ -279,8 +376,14 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
   if (!scratch_open(&s, out, "unit.o"))
     return LINK_FAILED;
   Linked result = LINK_FAILED;
-#ifdef HOST_SDK
-  char *args_plain[] = {HOST_LD,
+#ifdef HOST_MACOS_TOOLCHAIN
+  char ld_path[4096], sdk_path[4096];
+  if (!resolve_darwin("--find", "ld", false, ld_path) ||
+      !resolve_darwin("--show-sdk-path", NULL, true, sdk_path)) {
+    scratch_close(&s);
+    return LINK_FAILED;
+  }
+  char *args_plain[] = {ld_path,
                         "-arch",
                         HOST_ARCH,
                         "-platform_version",
@@ -288,7 +391,7 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
                         "13.0",
                         "13.0",
                         "-syslibroot",
-                        HOST_SDK,
+                        sdk_path,
                         "-lSystem",
                         "-e",
                         "_main",
@@ -306,7 +409,7 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
     scratch_close(&s);
     return LINK_FAILED;
   }
-  char *args_netx[] = {HOST_LD,
+  char *args_netx[] = {ld_path,
                        "-arch",
                        HOST_ARCH,
                        "-platform_version",
@@ -314,7 +417,7 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
                        "13.0",
                        "13.0",
                        "-syslibroot",
-                       HOST_SDK,
+                       sdk_path,
                        "-lSystem",
                        "-framework",
                        "Security",
@@ -362,8 +465,9 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
 Linked link_shared(const Object *o, const char *out, unsigned char **image,
                    size_t *size) {
   *image = NULL;
-#ifdef HOST_SDK
+#ifdef HOST_MACOS_TOOLCHAIN
   enum { HEADERS = 1 << 20, NAME = 512 };
+  char ld_path[4096], sdk_path[4096];
   const char *slash = strrchr(out, '/');
   char install[NAME];
   const int length =
@@ -371,7 +475,12 @@ Linked link_shared(const Object *o, const char *out, unsigned char **image,
   Scratch s;
   if (length < 0 || length >= NAME || !scratch_open(&s, out, "unit.o"))
     return LINK_FAILED;
-  char *args[] = {HOST_LD,
+  if (!resolve_darwin("--find", "ld", false, ld_path) ||
+      !resolve_darwin("--show-sdk-path", NULL, true, sdk_path)) {
+    scratch_close(&s);
+    return LINK_FAILED;
+  }
+  char *args[] = {ld_path,
                   "-dylib",
                   "-arch",
                   HOST_ARCH,
@@ -380,7 +489,7 @@ Linked link_shared(const Object *o, const char *out, unsigned char **image,
                   "13.0",
                   "13.0",
                   "-syslibroot",
-                  HOST_SDK,
+                  sdk_path,
                   "-lSystem",
                   "-install_name",
                   install,

@@ -190,6 +190,18 @@ static bool no_excess(Witness *w, Term a, Term b) {
   uint64_t x, y;
   return bounded(w, a, &x) && bounded(w, b, &y) && !upper_product(x, y);
 }
+bool narrow_fits(Witness *w, unsigned op, unsigned type, Term a, Term b) {
+  if (w->dead)
+    return true;
+  if (is_signed(type) || !is_integer(type) || type_bytes(type) >= 8)
+    return false;
+  uint64_t x, y, limit = type_mask(type);
+  if (op == ADD)
+    return bounded(w, a, &x) && bounded(w, b, &y) && x <= limit - y;
+  if (op == SUB)
+    return ordered(w, b, 0, a) && bounded(w, a, &x) && x <= limit;
+  return false;
+}
 void assume(Witness *w, Term c) {
   if (!w->learns || !is_condition(&w->terms, c))
     return;

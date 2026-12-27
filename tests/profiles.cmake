@@ -105,6 +105,7 @@ set(suites
   campaign_memory:pr:14:all
   campaign_resource:pr:17:all
   campaign_compose:pr:30:all
+  campaign_compose_rest:pr:30:all
   campaign_typed:pr:21:all
   x64_selection:fast:1:all
   x64_native:fast:1:x64

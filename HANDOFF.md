@@ -2,6 +2,12 @@
 
 Version 0.15.0, on top of `1e56ac0`. Host and target: `macOS 26 x86_64`.
 
+## CI corrections after `c7973c7`
+
+* tests/conformance/driver.c passes `false` for `with_netx` in the four calls of `link_native`. The calls are compiled on Linux only, so macOS did not notice.
+* `campaign_compose` overran its deadline on the macOS Intel runner. Its range is now shared with `campaign_compose_rest`: the same programs, deadlines and total minimum (12,750 each), with the C comparison and the complete builds once.
+* Open: Linux has not compiled past driver.c in the runs inspected, so later errors there would still be unseen. Neither half of compose has run in full.
+
 **Written in Erydan:** the standard library (compiler/std), the tool `digest`, and of the driver SHA-256 and the archive of a library (tooling/erydan/sha256.ery, revision.ery, archive.ery). No further utility was moved in this version.
 
 **Compiled directly to verified machine code:** revision.ery with sha256.ery, and archive.ery, on x86_64 macOS (run here) and x86_64 Linux (configured, not run). `stage --native` uses `emit_library`. Other hosts and `-DERYDAN_C_PARTS=ON` use `emit_c_part`.

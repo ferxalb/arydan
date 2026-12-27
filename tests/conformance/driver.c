@@ -168,7 +168,7 @@ static void link_as(const Object *o, const char *how, Linked expected) {
   FILE *f = fopen("driver-how", "w");
   REQUIRE(f && fputs(how, f) >= 0 && !fclose(f));
   unlink("driver-output");
-  REQUIRE(link_native(o, "driver-output") == expected);
+  REQUIRE(link_native(o, "driver-output", false) == expected);
   REQUIRE((access("driver-output", F_OK) == 0) == (expected == LINK_DONE));
   if (strcmp(how, "directory"))
     REQUIRE(scratch() == 0);
@@ -203,7 +203,7 @@ static void direct(const Program *p) {
     FILE *f = fopen("driver-how", "w");
     REQUIRE(f && fputs("link", f) >= 0 && !fclose(f));
     unlink("driver-output");
-    Linked linked = link_native(&o, "driver-output");
+    Linked linked = link_native(&o, "driver-output", false);
     REQUIRE(linked == (until_failure ? LINK_DONE : LINK_FAILED));
     REQUIRE((access("driver-output", F_OK) == 0) == (linked == LINK_DONE));
     REQUIRE(scratch() == 0);
@@ -217,12 +217,12 @@ static void direct(const Program *p) {
   /* Nothing is replaced. */
   FILE *f = fopen("driver-output", "w");
   REQUIRE(f && fputs("kept", f) >= 0 && !fclose(f));
-  REQUIRE(link_native(&o, "driver-output") == LINK_FAILED && scratch() == 0);
+  REQUIRE(link_native(&o, "driver-output", false) == LINK_FAILED && scratch() == 0);
   f = fopen("driver-output", "r");
   char got[8] = {0};
   REQUIRE(f && fgets(got, sizeof got, f) && !fclose(f));
   REQUIRE(!strcmp(got, "kept") && !unlink("driver-output"));
-  REQUIRE(link_native(&o, "no-such-directory/output") == LINK_FAILED);
+  REQUIRE(link_native(&o, "no-such-directory/output", false) == LINK_FAILED);
   unlink("driver-how");
   unlink("driver-twin");
   free_object(&o);

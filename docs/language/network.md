@@ -3,7 +3,7 @@
 | Module | Gives | Engines |
 | --- | --- | --- |
 | `std::net` | TCP over IPv4 for up to 64 sockets, which belong to bytes of a buffer, and a monotonic clock | all |
-| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | interpreter and C backend. The native backend refuses it with E504 |
+| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | interpreter, C backend, and native `x86_64-macos`. Other native targets refuse it with E504 |
 | [`std::http`](#http) | the text of HTTP/1.1. It does no transfers | all |
 | [`std::web`](#web) | routes, parameters and answers in JSON over `std::http` | all |
 
@@ -239,11 +239,11 @@ erydan build program.ery --backend c --app --allow-net --out program
 | `netx::now()`, `netx::deadline(milliseconds)` | the clock, as in `std::net` |
 
 * **Hosts.** A host is an address or a name, as bytes. `b"::"`, or none for `listen`, means every address of the machine over IPv6 and IPv4. The flags `flag_ipv4()` and `flag_ipv6()` allow one of the two.
-* **A name can hold the program up.** `listen`, `connect` and `resolve` ask the resolver of the system for a name, and no deadline ends that, not even in `connect_until`. A server that must not stop uses addresses.
+* **A name can have a deadline.** On macOS, `resolve`, `connect`, and `connect_until` use asynchronous `DNSServiceGetAddrInfo` with `kDNSServiceFlagsTimeout` and `kDNSServiceFlagsReturnIntermediates`, cooperative cancellation, and a 5 s default timeout when no caller deadline is set. `connect_until` passes its deadline via `set_connect_deadline` (`NETX_CTL` cmd 17). On Linux, `getaddrinfo` is used and deadlines are checked before and after lookup.
 * **Events.** A new socket is watched for reading, and one that is connecting for writing. An event takes 8 bytes of the buffer, and one wait gives at most 128. `Again` from a wait means to wait again.
 * **`Again` from a transfer** has in `count` what to watch for, where the socket knows it. With TLS a `recv` may have to write first.
 * **The end.** After `enable_signals()` SIGINT and SIGTERM do not end the program. A wait gives `ev_shutdown()` instead, with the handle 0. `cancel_all()` wakes a wait with `ev_cancel()`, `cancel(handle)` makes every later transfer of that socket `Closed`, and `shutdown_requested()` asks without waiting.
-* **No limit on what is under way.** `set_high_water(handle, bytes)` keeps the number and nothing reads it yet. A program that must bound this asks `pending_bytes`, which knows the answer only on macOS and is 0 elsewhere.
+* **Backpressure.** `set_high_water(handle, bytes)` (clamped to `[4096, 16777216]`) limits writes using `pending_bytes` (`SO_NWRITE` on macOS, `TIOCOUTQ` on Linux), returning `Again` with write-readiness (`2`) when queued bytes reach the limit, preserving in-flight TLS record flushes, and setting `SO_SNDBUF` to align kernel readiness.
 
 The statuses are those of `std::net` by name, with the same meaning. Their numbers differ, so compare them by name.
 

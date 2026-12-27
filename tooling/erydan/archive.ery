@@ -1,0 +1,182 @@
+import std::text
+
+struct Globals { symbols: u64, names: u64, count: u64, each: u64 }
+
+fn little(bytes: u8[], at: u64, n: u64) {
+    let mut value = 0
+    let mut k = 0
+    while k < n {
+        value = value | (cast(u64, bytes[at + k]) << (8 * k))
+        k = k + 1
+    }
+    value
+}
+
+fn is_macho(object: u8[]) {
+    object[0] == 0xcfu8
+}
+
+fn macho_globals(object: u8[]) {
+    let symtab = 208
+    let dysymtab = symtab + 24
+    Globals {
+        symbols: little(object, symtab + 8, 4) + little(object, dysymtab + 16, 4) * 16,
+        names: little(object, symtab + 16, 4),
+        count: little(object, dysymtab + 20, 4),
+        each: 16
+    }
+}
+
+fn elf_globals(object: u8[]) {
+    let table = little(object, 40, 8)
+    let sections = little(object, 60, 2)
+    let mut k = 1
+    while k < sections {
+        let s = table + 64 * k
+        if little(object, s + 4, 4) == 2 {
+            let first = little(object, s + 44, 4)
+            return Globals {
+                symbols: little(object, s + 24, 8) + first * 24,
+                names: little(object, table + 64 * little(object, s + 40, 4) + 24, 8),
+                count: little(object, s + 32, 8) / 24 - first,
+                each: 24
+            }
+        }
+        k = k + 1
+    }
+    Globals { symbols: 0, names: 0, count: 0, each: 24 }
+}
+
+fn globals(object: u8[]) {
+    if is_macho(object) { return macho_globals(object) }
+    elf_globals(object)
+}
+
+fn name_at(object: u8[], g: Globals, k: u64) {
+    g.names + little(object, g.symbols + k * g.each, 4)
+}
+
+fn name_end(object: u8[], g: Globals, k: u64) {
+    text::find_byte(object, 0, name_at(object, g, k)).index + 1
+}
+
+fn names_size(object: u8[], g: Globals) {
+    let mut size = 0
+    let mut k = 0
+    while k < g.count {
+        size = size + name_end(object, g, k) - name_at(object, g, k)
+        k = k + 1
+    }
+    size
+}
+
+fn rounded(n: u64, unit: u64) {
+    (n + unit - 1) / unit * unit
+}
+
+fn index_size(object: u8[], g: Globals) {
+    if is_macho(object) { return 20 + 4 + 8 * g.count + 4 + rounded(names_size(object, g), 8) }
+    rounded(4 + 4 * g.count + names_size(object, g), 2)
+}
+
+fn copy_to(out: mut u8[], at: u64, bytes: u8[]) {
+    if !text::put(out, at, bytes) { out[len(out)] = 0 }
+}
+
+fn put_little(out: mut u8[], at: u64, value: u64) {
+    let mut b = 0
+    while b < 4 {
+        out[at + b] = cast(u8, (value >> (8 * b)) & 255)
+        b = b + 1
+    }
+}
+
+fn put_big(out: mut u8[], at: u64, value: u64) {
+    let mut b = 0
+    while b < 4 {
+        out[at + b] = cast(u8, (value >> (24 - 8 * b)) & 255)
+        b = b + 1
+    }
+}
+
+fn put_header(out: mut u8[], at: u64, called: u8[], size: u64) {
+    let mut k = 0
+    while k < 58 {
+        out[at + k] = ' '
+        k = k + 1
+    }
+    copy_to(out, at, called)
+    out[at + 16] = '0'
+    out[at + 28] = '0'
+    out[at + 34] = '0'
+    copy_to(out, at + 40, b"644")
+    let mut digits = array(u8, 20)
+    let d = text::format_u64(size, digits)
+    copy_to(out, at + 48, digits[..d.count])
+    copy_to(out, at + 58, b"`\n")
+}
+
+fn write_macho(object: u8[], g: Globals, out: mut u8[]) {
+    let index = index_size(object, g)
+    let member = 8 + 60 + index
+    put_header(out, 8, b"#1/20", index)
+    copy_to(out, 68, b"__.SYMDEF")
+    put_little(out, 88, 8 * g.count)
+    let strings = 92 + 8 * g.count
+    put_little(out, strings, rounded(names_size(object, g), 8))
+    let mut from = 0
+    let mut k = 0
+    while k < g.count {
+        let low = name_at(object, g, k)
+        let high = name_end(object, g, k)
+        put_little(out, 92 + 8 * k, from)
+        put_little(out, 96 + 8 * k, member)
+        copy_to(out, strings + 4 + from, object[low..high])
+        from = from + high - low
+        k = k + 1
+    }
+    put_header(out, member, b"#1/12", 12 + rounded(len(object), 8))
+    copy_to(out, member + 60, b"unit.o")
+    copy_to(out, member + 72, object)
+}
+
+fn write_elf(object: u8[], g: Globals, out: mut u8[]) {
+    let index = index_size(object, g)
+    let member = 8 + 60 + index
+    put_header(out, 8, b"/", index)
+    put_big(out, 68, g.count)
+    let mut to = 72 + 4 * g.count
+    let mut k = 0
+    while k < g.count {
+        let low = name_at(object, g, k)
+        let high = name_end(object, g, k)
+        put_big(out, 72 + 4 * k, member)
+        copy_to(out, to, object[low..high])
+        to = to + high - low
+        k = k + 1
+    }
+    put_header(out, member, b"unit.o/", len(object))
+    copy_to(out, member + 60, object)
+    if len(object) % 2 == 1 { out[member + 60 + len(object)] = '\n' }
+}
+
+pub fn archive_size(object: u8[]) -> u64 {
+    let member = 8 + 60 + index_size(object, globals(object)) + 60
+    if is_macho(object) { return member + 12 + rounded(len(object), 8) }
+    member + rounded(len(object), 2)
+}
+
+pub fn archive_write(object: u8[], out: mut u8[]) {
+    copy_to(out, 0, b"!<arch>\n")
+    if is_macho(object) { write_macho(object, globals(object), out) }
+    else { write_elf(object, globals(object), out) }
+}
+
+pub fn archive_symbol(object: u8[], k: u64) -> u64 {
+    let g = globals(object)
+    if k >= g.count { return 0 }
+    if is_macho(object) { return name_at(object, g, k) + 1 }
+    name_at(object, g, k)
+}
+
+fn main() { 0 }

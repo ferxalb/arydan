@@ -1,6 +1,6 @@
 # ADR 031 · Accepted
 
-Parts of Erydan are written in Erydan, beginning with the SHA-256 of the driver. What is written in which language: [architecture](../architecture.md#what-is-written-in-erydan). Extends [ADR 011](011-foundation.md), whose requirement stays: a build starts from a C17 compiler and CMake, and from nothing else.
+Parts of Erydan are written in Erydan, beginning with two of the driver: SHA-256 and the archive of a library. What is written in which language: [architecture](../architecture.md#what-is-written-in-erydan). Extends [ADR 011](011-foundation.md), whose requirement stays: a build starts from a C17 compiler and CMake, and from nothing else.
 
 ## Context
 
@@ -12,10 +12,10 @@ The standard library was the only part of the product in Erydan. A part of the c
 * **By way of C, for every host.** The native backend has no libraries for ARM64 yet, and the C backend covers all hosts.
 * **`emit_c_part` in place of a `main`.** It writes the public functions of the root module as `erydan_NAME`, for unsigned integers and slices of them, and only what they need. It refuses a program that uses the host.
 * **A trap ends the process.** This differs from a [library](../language/library.md), where it is a value. So only code that is shown by tests to have no trap may be used so.
-* **One copy.** The C implementation is gone. tooling/erydan/sha256.ery serves the driver and the tool `digest`.
+* **One copy.** The C implementation is gone. tooling/erydan/sha256.ery serves the driver and the tool `digest`. What stays in C beside such a part is the call and the memory for its result.
 
 ## Consequences
 
 * What `stage` is linked with cannot itself be in Erydan this way: the frontend, the validator and the C backend. For them another start is needed, and this decision makes none. The driver, and the native backend if it becomes a library of its own, can follow.
 * A cross build has to run `stage` while it builds, by `CMAKE_CROSSCOMPILING_EMULATOR`. Without one it stops there.
-* A mistake in the C backend can now change the driver. Its digest is held against values of the standard and of other tools.
+* A mistake in the C backend can now change the driver. So each part has a suite with expectations of its own: `revision` has values of the standard and of another tool, `archive` puts the bytes together by itself.

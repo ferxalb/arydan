@@ -75,6 +75,8 @@ typedef struct {
   uint16_t port;
   int count;
   int done;
+  int need_v4, need_v6;
+  int err_v4, err_v6;
   DNSServiceErrorType err;
 } NxDnsState;
 
@@ -89,11 +91,21 @@ static void DNSSD_API nx_dns_cb(DNSServiceRef sdRef, DNSServiceFlags flags,
   if (errorCode != kDNSServiceErr_NoError) {
     if (st->err == kDNSServiceErr_NoError)
       st->err = errorCode;
-    if (!(flags & kDNSServiceFlagsMoreComing))
+    if (address && address->sa_family == AF_INET)
+      st->err_v4 = 1;
+    else if (address && address->sa_family == AF_INET6)
+      st->err_v6 = 1;
+    else {
+      st->err_v4 = 1;
+      st->err_v6 = 1;
+    }
+    if (!(flags & kDNSServiceFlagsMoreComing) &&
+        (st->count > 0 || ((!st->need_v4 || st->err_v4) &&
+                           (!st->need_v6 || st->err_v6))))
       st->done = 1;
     return;
   }
-  if (address && st->count < NX_MAX_ADDRS) {
+  if ((flags & kDNSServiceFlagsAdd) && address && st->count < NX_MAX_ADDRS) {
     socklen_t al = 0;
     if (address->sa_family == AF_INET)
       al = sizeof(struct sockaddr_in);
@@ -116,11 +128,14 @@ NetOutcome nx_resolve_addrs(const char *host, uint16_t port, uint64_t flags,
                             uint64_t deadline,
                             struct sockaddr_storage addrs[NX_MAX_ADDRS],
                             socklen_t lens[NX_MAX_ADDRS], int *count) {
+  const uint64_t dns_default_ns = UINT64_C(5000000000);
   *count = 0;
   if (deadline && nx_now() >= deadline)
     return NET_EXPIRED;
   if (nx_interrupted())
     return NET_CLOSED;
+  const int caller_dl = deadline != 0;
+  const uint64_t limit = caller_dl ? deadline : (nx_now() + dns_default_ns);
   DNSServiceProtocol proto = (flags & 4)   ? kDNSServiceProtocol_IPv4
                              : (flags & 8) ? kDNSServiceProtocol_IPv6
                                            : (kDNSServiceProtocol_IPv4 |
@@ -128,14 +143,17 @@ NetOutcome nx_resolve_addrs(const char *host, uint16_t port, uint64_t flags,
   NxDnsState st = {.addrs = addrs,
                    .lens = lens,
                    .port = port,
+                   .need_v4 = (proto & kDNSServiceProtocol_IPv4) != 0,
+                   .need_v6 = (proto & kDNSServiceProtocol_IPv6) != 0,
                    .err = kDNSServiceErr_NoError};
   DNSServiceRef sd = NULL;
-  DNSServiceErrorType err =
-      DNSServiceGetAddrInfo(&sd, 0, 0, proto, host, nx_dns_cb, &st);
+  DNSServiceErrorType err = DNSServiceGetAddrInfo(
+      &sd, kDNSServiceFlagsTimeout | kDNSServiceFlagsReturnIntermediates, 0,
+      proto, host, nx_dns_cb, &st);
   if (err != kDNSServiceErr_NoError || !sd) {
     if (sd)
       DNSServiceRefDeallocate(sd);
-    if (!deadline && err == kDNSServiceErr_ServiceNotRunning)
+    if (!caller_dl && err == kDNSServiceErr_ServiceNotRunning)
       return resolve_gai(host, port, flags, deadline, addrs, lens, count);
     return err == kDNSServiceErr_ServiceNotRunning ? NET_FAILED : NET_REFUSED;
   }
@@ -151,17 +169,17 @@ NetOutcome nx_resolve_addrs(const char *host, uint16_t port, uint64_t flags,
       goto cleanup;
     }
     int ms = 50;
-    if (deadline) {
-      uint64_t at = nx_now();
-      if (at >= deadline) {
-        outcome = NET_EXPIRED;
-        goto cleanup;
-      }
-      uint64_t left = deadline - at;
-      uint64_t left_ms = left / 1000000 + (left % 1000000 != 0);
-      if (left_ms < (uint64_t)ms)
-        ms = (int)left_ms;
+    uint64_t at = nx_now();
+    if (at >= limit) {
+      if (st.count > 0)
+        break;
+      outcome = caller_dl ? NET_EXPIRED : NET_REFUSED;
+      goto cleanup;
     }
+    uint64_t left = limit - at;
+    uint64_t left_ms = left / 1000000 + (left % 1000000 != 0);
+    if (left_ms < (uint64_t)ms)
+      ms = (int)left_ms;
     struct pollfd pf = {.fd = fd, .events = POLLIN, .revents = 0};
     int pr = poll(&pf, 1, ms);
     if (pr < 0) {

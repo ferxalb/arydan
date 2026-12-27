@@ -57,14 +57,11 @@ Not run: macOS 26 on arm64, for which no runner was free on two tries, `qualific
 
 ## Limits and what remains
 
-* **Linux on ARM64 has no native backend.** It needs a runtime of system calls and an ELF object of its own.
+* **Linux on ARM64 has no native backend.** It needs a runtime of system calls and an ELF object of its own. For macOS, no suite makes the words of the runtime from host_source.c again.
 * **Short calls of a library** on bytes take 11 to 15 ns against 2 to 7 for a C++ function, most of it the entry. A large PUT_BYTES takes 1.2 to 2 times as long as `memcpy`, since it moves 16 bytes at a time.
-* **Kernels** ran 0.39 to 1.39 times as long as `clang++ -O3` on macOS 15 arm64, but nearly every row was unstable and claims nothing. `scan` was stable and 8% slower. `lend` was the slowest: some of its functions are made again with every check.
-* **The sources of the ARM64 runtime** in host_source.c are for the reader. No suite makes the words from them again.
+* **Kernels** ran 0.39 to 1.39 times as long as `clang++ -O3` on macOS 15 arm64, but nearly every row was unstable and claims nothing. `scan` was stable and 8% slower. `lend` was the slowest: some of its functions are made again with every check. The throughput and the latency of the server were not measured.
 * **`tests/defects.cmake`** has seven entries whose text is not in the sources exactly once, in std/text.ery, driver/main.c, check/storage.c and check/bulk.c. They were stale at `8cc620a` too, and the whole list stops at the first.
 * **No more helpers were moved to Erydan.** Paths, diagnostics and the wording of records are still C.
-* **Not measured:** the throughput and the latency of the server on ARM64.
-
 ## File size review (>700 lines)
 
 * native/arm64/network.c (952) is the words of one runtime part, a table. It cannot be split without splitting the digest's subject.

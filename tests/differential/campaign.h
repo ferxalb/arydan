@@ -5,6 +5,7 @@
    them itself. */
 #ifndef CAMPAIGN_H
 #define CAMPAIGN_H
+#include "../conformance/arm64_machine.h"
 #include "../conformance/once.h"
 #include "mappings.h"
 #include "run.h"
@@ -14,7 +15,7 @@
 #include <stdlib.h>
 static struct {
   const char *dir;
-  unsigned units, unit, rows, native, faults, id[1 << 16];
+  unsigned units, unit, rows, native, faults, arm64, id[1 << 16];
   uint64_t count;
   char want[1 << 16][48];
   FILE *out;
@@ -145,6 +146,8 @@ static bool campaign_c(const Program *p) {
   free(c);
   return true;
 }
+/* One of so many programs is made for ARM64 as well, and followed. */
+enum { ARM64_SHARE = 10 };
 /* Program k of the run. False after the first disagreement. */
 static bool campaign_check(const Program *p, unsigned k, unsigned id,
                            const char *source, const char *want,
@@ -153,6 +156,12 @@ static bool campaign_check(const Program *p, unsigned k, unsigned id,
   campaign_text = source;
   if (!campaign_native(p, want, m))
     return false;
+  if (id % ARM64_SHARE == 0) {
+    const char *why = arm64_differs(p, want, m->n);
+    if (why)
+      return campaign_differs(why, want);
+    campaign.arm64++;
+  }
   if (!campaign.units)
     return true;
   uint64_t unit = (uint64_t)k * campaign.units / campaign.count;
@@ -194,6 +203,7 @@ static bool campaign_step(unsigned k) {
   return ok;
 }
 static void campaign_report(void) {
-  printf("native %u, failed mappings %u\n", campaign.native, campaign.faults);
+  printf("native %u, failed mappings %u, followed for arm64 %u\n",
+         campaign.native, campaign.faults, campaign.arm64);
 }
 #endif

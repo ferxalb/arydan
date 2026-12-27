@@ -947,8 +947,13 @@ static bool nested(bool files, Mode mode, size_t *from, size_t *to) {
   }
   return b[ROUTINE_DROP] == OLD_DROP;
 }
-int main(void) {
+/* Its arguments say which of how many parts of the instructions to change. */
+int main(int argc, char **argv) {
+  const unsigned part = argc == 3 ? (unsigned)strtoul(argv[1], NULL, 10) : 0,
+                 parts = argc == 3 ? (unsigned)strtoul(argv[2], NULL, 10) : 1;
   size_t from = 0, to = 0;
+  if (part >= parts)
+    return 2;
   for (unsigned k = 0; k < 4; k++)
     if (!nested(k & 1, k & 2 ? MODE_APPLICATION : MODE_RESULT, &from, &to)) {
       fprintf(stderr, "a runtime is not the other one with sockets\n");
@@ -972,8 +977,17 @@ int main(void) {
   printf("%zu bytes, %u instructions, %lu steps\n", to - from, instructions,
          steps);
   fflush(stdout);
-  change_all(from, to);
-  failed += excuses_left();
+  size_t first = 0, past = 0;
+  unsigned number = 0;
+  for (size_t at = from; at < to; number++) {
+    if (number == instructions * part / parts)
+      first = at;
+    at += form_at(bytes, size, at).length;
+    if (number + 1 == instructions * (part + 1) / parts)
+      past = at;
+  }
+  change_all(first, past);
+  failed += excuses_left(first, past);
   printf("changes: %lu, not noticed and excused: %lu\n", changes, unnoticed);
   return failed != 0;
 }

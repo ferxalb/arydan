@@ -21,6 +21,9 @@ static inline bool same_operand(Operand a, Operand b) {
 static inline bool encodes(uint64_t v) {
   return v <= INT32_MAX || v >= UINT64_MAX - INT32_MAX;
 }
+/* Whether select.c shows that a product with this constant fits by comparing
+   the other factor. */
+static inline bool limits_product(uint64_t by) { return by > 1 && encodes(by); }
 static inline void put(Selection *s, Machine m) {
   if (s->n == s->room)
     s->overflow = true;
@@ -86,14 +89,25 @@ static inline Operand part(const Selection *s, unsigned r, unsigned k) {
   }
   return k ? at_place(s, located(w, value_of(w, r) + k)) : value(s, r);
 }
+/* A constant in a register: in the one that has it throughout a loop, or else
+   in `spare`. */
+static inline Operand in_register(Selection *s, uint64_t v, uint32_t spare) {
+  const Work *w = s->w;
+  for (uint32_t k = 0; k < w->nsteady; k++) {
+    const Steady *c = &w->steady[k];
+    if (c->value == v && s->block >= c->first && s->block <= c->last)
+      return reg(c->reg);
+  }
+  two(s, M_MOV, reg(spare), number(v));
+  return reg(spare);
+}
 /* The same as `value`, but in the given register if no instruction could carry
    it. */
 static inline Operand usable(Selection *s, unsigned r, uint32_t spare) {
   Operand o = value(s, r);
   if (o.kind != NUMBER || encodes(o.value))
     return o;
-  two(s, M_MOV, reg(spare), o);
-  return reg(spare);
+  return in_register(s, o.value, spare);
 }
 /* The same, and never a constant. */
 static inline Operand held(Selection *s, unsigned r, uint32_t spare) {

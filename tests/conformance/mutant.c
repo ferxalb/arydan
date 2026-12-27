@@ -307,11 +307,18 @@ static void change(Subject *s, unsigned rounds) {
     }
     restore(s);
   }
+  enum { DIVISION = 21 };
   static uint32_t start[1 << 14];
   uint32_t n = 0;
   Decoded d;
   for (uint32_t at = 0; at < s->size; n++) {
     unsigned size = decode(s->was + at, s->size - at, &d);
+    /* The division is one step for the witness, and its first instruction is of
+       a form that nothing else has. The changes of single bytes reach into it.
+     */
+    if (!size && s->size - at >= DIVISION &&
+        !memcmp(s->was + at, "\x48\x89\xc2", 3))
+      size = DIVISION;
     REQUIRE(size && n + 1 < sizeof start / sizeof *start);
     start[n] = at;
     at += size;

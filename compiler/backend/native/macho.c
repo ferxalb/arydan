@@ -1,7 +1,7 @@
-/* A Mach-O relocatable file for x86-64 macOS: one section of text, a relocation
-   for each call of the system, a symbol for the entry or for each function that
-   a library exports, and one for each function of libSystem that is called.
-   Calls within the text are complete here, since a section without
+/* A Mach-O relocatable file for macOS on x86-64 or ARM64: one section of text,
+   a relocation for each call of the system, a symbol for the entry or for each
+   function that a library exports, and one for each function of libSystem that
+   is called. Calls within the text are complete here, since a section without
    MH_SUBSECTIONS_VIA_SYMBOLS stays in one piece. Written byte by byte, so the
    host's order and layout do not matter, and without a date or a path. The
    names of exported functions are the only ones from the source. */
@@ -41,9 +41,10 @@ static const char *const system_name[EXTERNALS] = {
     [EXTERNAL_CONNECT] = "_connect",
     [EXTERNAL_POLL] = "_poll",
     [EXTERNAL_GETSOCKOPT] = "_getsockopt",
-    [EXTERNAL_KQUEUE] = "_kqueue"};
-static const char process[] = "_main", stem[] = "_ery_";
-enum { STEM = sizeof stem - 1 };
+    [EXTERNAL_KQUEUE] = "_kqueue",
+    [EXTERNAL_KEVENT] = "_kevent"};
+static const char process[] = "_main", stem[] = "_ery_", local[] = "_ery_f";
+enum { STEM = sizeof stem - 1, LOCAL = sizeof local - 1 };
 _Static_assert(STEM == EXPORT_PREFIX + 1, "ery_ as C has it on macOS");
 typedef struct {
   unsigned char *at;
@@ -55,6 +56,14 @@ static void put(Out *o, uint64_t v, unsigned bytes) {
 static void name16(Out *o, const char *name) {
   memcpy(o->at, name, strlen(name)); /* the rest is 0 already */
   o->at += 16;
+}
+/* One in the section: 0x0e for this file alone, 0x0f for all. */
+static void symbol(Out *o, uint32_t name, unsigned type, uint32_t value) {
+  put(o, name, 4);
+  put(o, type, 1);
+  put(o, 1, 1);
+  put(o, 0, 2);
+  put(o, value, 8);
 }
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_macho(const Text *t, unsigned char **out, size_t *size) {
@@ -68,6 +77,7 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
     }
   }
   const uint32_t defined = t->nexported ? t->nexported : 1;
+  uint32_t locals = t->nf; /* every function, then the routines there are */
   /* The text is below 2^28 bytes and every link takes some of it, so all of
      these stay below 2^32. */
   uint64_t strings = 1 + (t->nexported ? 0 : sizeof process);
@@ -75,25 +85,33 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
     const Span name = t->p->f[t->exported[k]].name;
     strings += STEM + name.end - name.start + 1;
   }
+  for (uint32_t k = 0; k < t->nf; k++)
+    strings += LOCAL + digits(k) + 1;
+  for (uint32_t k = 0; k < ROUTINES; k++)
+    if (t->routine[k]) {
+      strings += 1 + strlen(routine_name[k]) + 1;
+      locals++;
+    }
   for (uint32_t k = 0; k < EXTERNALS; k++)
     if (used[k]) {
-      rank[k] = defined + undefined++;
+      rank[k] = locals + defined + undefined++;
       strings += strlen(system_name[k]) + 1;
     }
   const uint64_t text_at = aligned(HEADER + COMMANDS),
                  links_at = aligned(text_at + t->size),
                  symbols_at = links_at + relocations * RELOCATION,
-                 strings_at =
-                     symbols_at + (uint64_t)(defined + undefined) * SYMBOL,
+                 symbols = (uint64_t)locals + defined + undefined,
+                 strings_at = symbols_at + symbols * SYMBOL,
                  whole = strings_at + strings;
   unsigned char *bytes = calloc(1, (size_t)whole);
   if (!bytes)
     return false;
   Out o = {bytes};
   put(&o, 0xfeedfacf, 4);
-  put(&o, 0x01000007, 4); /* x86-64 */
-  put(&o, 3, 4);          /* every one of them */
-  put(&o, 1, 4);          /* relocatable */
+  const bool arm64 = t->isa == ISA_AARCH64;
+  put(&o, arm64 ? 0x0100000c : 0x01000007, 4);
+  put(&o, arm64 ? 0 : 3, 4); /* every one of them */
+  put(&o, 1, 4);             /* relocatable */
   put(&o, 4, 4);
   put(&o, COMMANDS, 4);
   put(&o, 0, 8);
@@ -117,7 +135,8 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
   put(&o, relocations ? links_at : 0, 4);
   put(&o, relocations, 4);
   put(&o, 0x80000400, 4); /* nothing but instructions */
-  put(&o, 0, 12);
+  put(&o, 0, 8);
+  put(&o, 0, 4);
   put(&o, 0x32, 4); /* what it is built for */
   put(&o, VERSION, 4);
   put(&o, 1, 4);
@@ -127,15 +146,16 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
   put(&o, 2, 4); /* the symbols */
   put(&o, SYMTAB, 4);
   put(&o, symbols_at, 4);
-  put(&o, defined + undefined, 4);
+  put(&o, symbols, 4);
   put(&o, strings_at, 4);
   put(&o, strings, 4);
-  put(&o, 0xb, 4); /* and which of them are what: none local */
+  put(&o, 0xb, 4); /* and which of them are what */
   put(&o, DYSYMTAB, 4);
-  put(&o, 0, 8);
   put(&o, 0, 4);
+  put(&o, locals, 4);
+  put(&o, locals, 4);
   put(&o, defined, 4);
-  put(&o, defined, 4);
+  put(&o, locals + defined, 4);
   put(&o, undefined, 4);
   memcpy(bytes + text_at, t->text, t->size);
   Out r = {bytes + links_at};
@@ -144,24 +164,36 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
     const uint32_t external = LINK_EXTERNAL(0) - l->target;
     if (external < EXTERNALS) {
       put(&r, l->at, 4);
-      /* a call of a symbol, by the distance of 4 bytes */
+      /* a call of a symbol, by its distance. It is the same for both */
       put(&r, 0x2d000000 | rank[external], 4);
       continue;
     }
     const uint32_t to = l->target < t->nf ? t->start[l->target]
                                           : t->routine[UINT32_MAX - l->target];
     o.at = bytes + text_at + l->at;
-    put(&o, (uint64_t)to - l->at - 4, 4);
+    if (arm64)
+      put(&o, 0x94000000 | ((to - l->at) / 4 & 0x3ffffff), 4);
+    else
+      put(&o, (uint64_t)to - l->at - 4, 4);
   }
   o.at = bytes + symbols_at;
   char *text = (char *)bytes + strings_at;
   uint32_t name = 1;
+  for (uint32_t k = 0; k < t->nf; k++) {
+    symbol(&o, name, 0x0e, t->start[k]);
+    memcpy(text + name, local, LOCAL);
+    name += LOCAL + write_number(text + name + LOCAL, k) + 1;
+  }
+  for (uint32_t k = 0; k < ROUTINES; k++)
+    if (t->routine[k]) {
+      const size_t n = strlen(routine_name[k]) + 1;
+      symbol(&o, name, 0x0e, t->routine[k]);
+      text[name] = '_';
+      memcpy(text + name + 1, routine_name[k], n);
+      name += 1 + (uint32_t)n;
+    }
   for (uint32_t k = 0; k < defined; k++) {
-    put(&o, name, 4);
-    put(&o, 0x0f, 1); /* in a section, for all */
-    put(&o, 1, 1);
-    put(&o, 0, 2);
-    put(&o, t->nexported ? t->start[t->nf + k] : t->entry, 8);
+    symbol(&o, name, 0x0f, t->nexported ? t->start[t->nf + k] : t->entry);
     if (!t->nexported) {
       memcpy(text + name, process, sizeof process);
       name += sizeof process;

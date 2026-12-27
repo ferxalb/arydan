@@ -1,5 +1,46 @@
 # Recorded results
 
+## Darwin Native Core
+
+Host and target: Ubuntu 24 x86_64, native execution. Release build with GCC, C at `-O2` with GCC, one processor pinned for the kernels, a shared machine without reservation. Its speed changed by up to a fifth between runs, so only rows of one run are compared. This is a local profile and qualifies no release. Nothing of this version was measured on macOS.
+
+**Kernels** as functions in one process, by `bench_native` with 7 rounds, medians in ms. Handwritten C has the same checks.
+
+| Kernel | Native | Emitted C | Handwritten C | Native against the last |
+| --- | --- | --- | --- | --- |
+| mix | 75.20 | 65.08 | 65.29 | 1.15 |
+| gcd | 43.63 | 46.63 | 47.13 | 0.93 |
+| primes | 60.66 | 90.70 | 90.49 | 0.67 |
+| collatz | 32.12 | 25.77 | 25.69 | 1.25 |
+| scan | 26.18 | 25.88 | 25.76 | 1.02 |
+| bytes | 20.77 | 10.62 | 15.69 | 1.32 |
+| stencil | 17.27 | 13.85 | 13.71 | 1.26 |
+| lend | 4.46 | 4.42 | 4.38 | 1.02 |
+| split | 2.94 | 3.29 | 3.01 | 0.98 |
+| churn | 7.92 | 12.21 | 11.22 | 0.71 |
+| relay | 8.89 | 12.26 | 10.31 | 0.86 |
+| parcel | 7.20 | 7.03 | 4.84 | 1.49 |
+
+`bytes`, `parcel`, `stencil` and `collatz` are behind. In `bytes` the C compiler takes several bytes at once, which native code does not do.
+
+Against version 0.12.0 on the same host, medians in ms of an earlier run without calls of short functions, which none of these kernels has: mix 32.12 to 30.13, gcd 37.15 to 33.50, primes 26.43 to 17.54, collatz 20.87 to 20.65, stencil 17.50 to 17.30, lend 4.92 to 4.25, split 3.51 to 2.93, parcel 6.94 to 6.83, scan, bytes and relay within 1.5%, and churn 8.40 to 9.68 with equal minimums, 7.76 and 7.65, which is taken for noise.
+
+**Short functions.** `tooling/erydan/digest.ery` with 200 MB of zeros, one run each, processor time of the user in s: 6.38 with every call, 2.79 without the calls of short functions, 1.94 with their constants folded and shifts for products. The same program by the C backend took 1.76 in elapsed time in another run.
+
+**A server**, `bench_http` with 3 rounds of 2 s and 63 connections that ask at once:
+
+| Server | Requests in a second | p50, us | p99, us | CPU for one, us | Peak, KiB |
+| --- | --- | --- | --- | --- | --- |
+| server.ery, before short functions | 94,785 | 659.5 | 856.1 | 10.546 | 332 |
+| server.ery | 109,469 | 565.2 | 958.5 | 9.129 | 340 |
+| in C | 95,425 | 667.6 | 1,130.5 | 10.474 | 2,012 |
+
+Three rounds are few. The p99 of the new one is above that of the old one and below that of C, and the slowest of a thousand is the shortest of the three.
+
+**Streams**, `bench_streams` with 3 rounds and 256 MiB, medians in ms, native, C backend and C: copy.ery 44.2, 45.0 and 44.0, count.ery 125.7, 123.2 and 116.5. Their native builds took 3.2 and 3.3 ms without a linker's description of a system library to read, against 51.7 and 67.2 by the C backend.
+
+**The compiler.** 95,881 lines in 127 modules, medians of 5, two runs of each build in turn: machine code in 208.3 and 208.6 ms before short functions, and 289.8 and 186.1 with them, which says no more than that the machine changed its speed. The peak of memory rose from 79 to 109 MiB for the two expanded programs. The worst program found, with 293,440 calls of a function of 12 instructions near the limits of a program, takes 0.73 s and 173 MiB against 0.32 s and 85 MiB, and its file is 3.7 MB against 3.3.
+
 ## Native Platform Core
 
 Host and target: macOS 26 x86_64, native execution. Release build of Erydan with Clang, one machine, one session, no other load. The C backend and the handwritten C use `-O2`. The machine was not reserved and no processor was pinned. This is a local profile and qualifies no release.

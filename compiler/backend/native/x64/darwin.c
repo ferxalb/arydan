@@ -23,13 +23,15 @@
        adapter asks for the error of the socket.
      - mmap and munmap set errno. In a library that is the caller's, so both
        put back what it was, whatever they answer.
-     - poll counts in milliseconds. The time is rounded up, and one above
+     - A wait counts in milliseconds. The time is rounded up, and one above
        1000000 ends as if by a signal, after which the runtime looks again.
+     - A program with sockets waits through a queue, which queue.c has with what
+       it needs of the others.
 
-   An adapter uses at most 144 bytes of stack besides what libSystem does. Only
-   the ones that a runtime reaches follow it, so a program asks for no function
-   of the system that its operations do not need. No witness reads these bytes.
-   They are part of what is trusted, and known by their digest. */
+   An adapter here uses at most 144 bytes of stack besides what libSystem does.
+   Only the ones that a runtime reaches follow it, so a program asks for no
+   function of the system that its operations do not need. No witness reads
+   these bytes. They are part of what is trusted, and known by their digest. */
 #include "backend/native/x64/x64.h"
 #include <string.h>
 static const unsigned char out_part[] = {
@@ -279,45 +281,6 @@ static const unsigned char prepare_part[] = {
     0x48, 0x8b, 0x45, 0xc8,             /* movq -0x38(%rbp), %rax */
     0xe9, 0x00, 0x00, 0x00, 0x00        /* jmp out */
 };
-static const unsigned char socket_part[] = {
-    0x55,                         /* pushq %rbp */
-    0x48, 0x89, 0xe5,             /* movq %rsp, %rbp */
-    0x57,                         /* pushq %rdi */
-    0x56,                         /* pushq %rsi */
-    0x52,                         /* pushq %rdx */
-    0x41, 0x50,                   /* pushq %r8 */
-    0x41, 0x51,                   /* pushq %r9 */
-    0x41, 0x52,                   /* pushq %r10 */
-    0x48, 0x8d, 0x64, 0x24, 0xe8, /* leaq -0x18(%rsp), %rsp */
-    0x48, 0x83, 0xe4, 0xf0,       /* andq $-0x10, %rsp */
-    0xbe, 0x01, 0x00, 0x00, 0x00, /* movl $0x1, %esi */
-    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _socket */
-    0xe9, 0x00, 0x00, 0x00, 0x00  /* jmp prepare */
-};
-static const unsigned char accept_part[] = {
-    0x55,                               /* pushq %rbp */
-    0x48, 0x89, 0xe5,                   /* movq %rsp, %rbp */
-    0x57,                               /* pushq %rdi */
-    0x56,                               /* pushq %rsi */
-    0x52,                               /* pushq %rdx */
-    0x41, 0x50,                         /* pushq %r8 */
-    0x41, 0x51,                         /* pushq %r9 */
-    0x41, 0x52,                         /* pushq %r10 */
-    0x48, 0x8d, 0x64, 0x24, 0xe8,       /* leaq -0x18(%rsp), %rsp */
-    0x48, 0x83, 0xe4, 0xf0,             /* andq $-0x10, %rsp */
-    0xe8, 0x00, 0x00, 0x00, 0x00,       /* callq _kqueue */
-    0x85, 0xc0,                         /* testl %eax, %eax */
-    0x0f, 0x88, 0x00, 0x00, 0x00, 0x00, /* js result */
-    0x89, 0xc7,                         /* movl %eax, %edi */
-    0xe8, 0x00, 0x00, 0x00, 0x00,       /* callq _close */
-    0x85, 0xc0,                         /* testl %eax, %eax */
-    0x0f, 0x85, 0x00, 0x00, 0x00, 0x00, /* jne result */
-    0x48, 0x8b, 0x7d, 0xf8,             /* movq -0x8(%rbp), %rdi */
-    0x31, 0xf6,                         /* xorl %esi, %esi */
-    0x31, 0xd2,                         /* xorl %edx, %edx */
-    0xe8, 0x00, 0x00, 0x00, 0x00,       /* callq _accept */
-    0xe9, 0x00, 0x00, 0x00, 0x00        /* jmp prepare */
-};
 static const unsigned char option_part[] = {
     0x55,                         /* pushq %rbp */
     0x48, 0x89, 0xe5,             /* movq %rsp, %rbp */
@@ -436,37 +399,6 @@ static const unsigned char move_part[] = {
     0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _write */
     0xe9, 0x02, 0x00, 0x00, 0x00  /* jmp result */
 };
-static const unsigned char wait_part[] = {
-    0x55,                                     /* pushq %rbp */
-    0x48, 0x89, 0xe5,                         /* movq %rsp, %rbp */
-    0x57,                                     /* pushq %rdi */
-    0x56,                                     /* pushq %rsi */
-    0x52,                                     /* pushq %rdx */
-    0x41, 0x50,                               /* pushq %r8 */
-    0x41, 0x51,                               /* pushq %r9 */
-    0x41, 0x52,                               /* pushq %r10 */
-    0x48, 0x8d, 0x64, 0x24, 0xe8,             /* leaq -0x18(%rsp), %rsp */
-    0x48, 0x83, 0xe4, 0xf0,                   /* andq $-0x10, %rsp */
-    0x48, 0x69, 0x0a, 0xe8, 0x03, 0x00, 0x00, /* imulq $0x3e8, (%rdx), %rcx */
-    0x48, 0x8b, 0x42, 0x08,                   /* movq 0x8(%rdx), %rax */
-    0x48, 0x05, 0x3f, 0x42, 0x0f, 0x00,       /* addq $0xf423f, %rax */
-    0x31, 0xd2,                               /* xorl %edx, %edx */
-    0x41, 0xb8, 0x40, 0x42, 0x0f, 0x00,       /* movl $0xf4240, %r8d */
-    0x49, 0xf7, 0xf0,                         /* divq %r8 */
-    0x48, 0x01, 0xc8,                         /* addq %rcx, %rax */
-    0x4c, 0x89, 0xc2,                         /* movq %r8, %rdx */
-    0x4c, 0x39, 0xc0,                         /* cmpq %r8, %rax */
-    0x48, 0x0f, 0x46, 0xd0,                   /* cmovbeq %rax, %rdx */
-    0x48, 0x89, 0x45, 0xc8,                   /* movq %rax, -0x38(%rbp) */
-    0xe8, 0x00, 0x00, 0x00, 0x00,             /* callq _poll */
-    0x85, 0xc0,                               /* testl %eax, %eax */
-    0x0f, 0x85, 0x00, 0x00, 0x00, 0x00,       /* jne result */
-    0x48, 0x81, 0x7d, 0xc8, 0x40, 0x42, 0x0f,
-    0x00,                                     /* cmpq $0xf4240, -0x38(%rbp) */
-    0x0f, 0x86, 0x00, 0x00, 0x00, 0x00,       /* jbe result */
-    0x48, 0xc7, 0xc0, 0xfc, 0xff, 0xff, 0xff, /* movq $-0x4, %rax */
-    0xe9, 0x00, 0x00, 0x00, 0x00              /* jmp out */
-};
 /* An adapter leads only to those before it. */
 typedef enum {
   PART_OUT,
@@ -479,6 +411,8 @@ typedef enum {
   PART_MAP,
   PART_UNMAP,
   PART_CLOSE,
+  PART_SHUT,
+  PART_SPARE,
   PART_ARGUMENT,
   PART_OPEN,
   PART_STATUS,
@@ -495,10 +429,7 @@ typedef enum {
   PART_WAIT,
   PARTS
 } PartName;
-static const struct {
-  const unsigned char *bytes;
-  uint32_t size;
-} parts[PARTS] = {
+static const Part64 parts[PARTS] = {
     [PART_OUT] = {out_part, sizeof out_part},
     [PART_ERROR] = {error_part, sizeof error_part},
     [PART_RESULT] = {result_part, sizeof result_part},
@@ -514,89 +445,106 @@ static const struct {
     [PART_STATUS] = {status_part, sizeof status_part},
     [PART_CLOCK] = {clock_part, sizeof clock_part},
     [PART_PREPARE] = {prepare_part, sizeof prepare_part},
-    [PART_SOCKET] = {socket_part, sizeof socket_part},
-    [PART_ACCEPT] = {accept_part, sizeof accept_part},
     [PART_OPTION] = {option_part, sizeof option_part},
     [PART_BIND] = {bind_part, sizeof bind_part},
     [PART_LISTEN] = {listen_part, sizeof listen_part},
     [PART_NAME] = {name_part, sizeof name_part},
     [PART_CONNECT] = {connect_part, sizeof connect_part},
     [PART_MOVE] = {move_part, sizeof move_part},
-    [PART_WAIT] = {wait_part, sizeof wait_part},
 };
-/* The distances in them that depend on where another is, or on the system. */
+static const Part64 *part_of(unsigned k) {
+  static const unsigned char other[PARTS] = {[PART_SHUT] = 1 + QUEUE_SHUT,
+                                             [PART_SPARE] = 1 + QUEUE_SPARE,
+                                             [PART_SOCKET] = 1 + QUEUE_SOCKET,
+                                             [PART_ACCEPT] = 1 + QUEUE_ACCEPT,
+                                             [PART_WAIT] = 1 + QUEUE_WAIT};
+  return other[k] ? &x64_queue_part[other[k] - 1] : &parts[k];
+}
+/* The distances in them that depend on where another is, or on the system.
+   They are in the order of the text, which an object has to keep. */
 enum { SYSTEM = PARTS };
 static const struct {
-  unsigned char part, at, to;
+  unsigned char part, to;
+  uint16_t at;
 } joints[] = {
-    {PART_ERROR, 2, SYSTEM + EXTERNAL_ERRNO},
-    {PART_RESULT, 8, PART_OUT},
-    {PART_RESULT, 13, PART_ERROR},
-    {PART_RESULT, 18, PART_OUT},
-    {PART_EXIT, 5, SYSTEM + EXTERNAL_EXIT},
-    {PART_WRITE, 23, SYSTEM + EXTERNAL_WRITE},
-    {PART_WRITE, 28, PART_RESULT},
-    {PART_READ, 35, SYSTEM + EXTERNAL_READ},
-    {PART_READ, 45, PART_OUT},
-    {PART_READ, 50, PART_ERROR},
-    {PART_READ, 61, PART_OUT},
-    {PART_SIGNAL, 23, SYSTEM + EXTERNAL_SIGACTION},
-    {PART_SIGNAL, 28, PART_RESULT},
-    {PART_MAP, 23, SYSTEM + EXTERNAL_ERRNO},
-    {PART_MAP, 62, SYSTEM + EXTERNAL_MMAP},
-    {PART_MAP, 76, PART_OUT},
-    {PART_UNMAP, 23, SYSTEM + EXTERNAL_ERRNO},
-    {PART_UNMAP, 45, SYSTEM + EXTERNAL_MUNMAP},
-    {PART_UNMAP, 61, PART_OUT},
-    {PART_CLOSE, 23, SYSTEM + EXTERNAL_CLOSE},
-    {PART_CLOSE, 28, PART_RESULT},
-    {PART_OPEN, 55, SYSTEM + EXTERNAL_OPENAT},
-    {PART_OPEN, 60, PART_RESULT},
-    {PART_STATUS, 23, SYSTEM + EXTERNAL_FSTAT},
-    {PART_STATUS, 31, PART_RESULT},
-    {PART_STATUS, 47, PART_OUT},
-    {PART_CLOCK, 28, SYSTEM + EXTERNAL_CLOCK},
-    {PART_CLOCK, 33, PART_RESULT},
-    {PART_PREPARE, 10, PART_RESULT},
-    {PART_PREPARE, 29, SYSTEM + EXTERNAL_FCNTL},
-    {PART_PREPARE, 53, SYSTEM + EXTERNAL_FCNTL},
-    {PART_PREPARE, 66, PART_OUT},
-    {PART_PREPARE, 71, PART_ERROR},
-    {PART_PREPARE, 83, SYSTEM + EXTERNAL_CLOSE},
-    {PART_PREPARE, 92, PART_OUT},
-    {PART_SOCKET, 28, SYSTEM + EXTERNAL_SOCKET},
-    {PART_SOCKET, 33, PART_PREPARE},
-    {PART_ACCEPT, 23, SYSTEM + EXTERNAL_KQUEUE},
-    {PART_ACCEPT, 31, PART_RESULT},
-    {PART_ACCEPT, 38, SYSTEM + EXTERNAL_CLOSE},
-    {PART_ACCEPT, 46, PART_RESULT},
-    {PART_ACCEPT, 59, SYSTEM + EXTERNAL_ACCEPT},
-    {PART_ACCEPT, 64, PART_PREPARE},
-    {PART_OPTION, 36, SYSTEM + EXTERNAL_SETSOCKOPT},
-    {PART_OPTION, 41, PART_RESULT},
-    {PART_BIND, 28, SYSTEM + EXTERNAL_BIND},
-    {PART_BIND, 33, PART_RESULT},
-    {PART_LISTEN, 23, SYSTEM + EXTERNAL_LISTEN},
-    {PART_LISTEN, 28, PART_RESULT},
-    {PART_NAME, 23, SYSTEM + EXTERNAL_GETSOCKNAME},
-    {PART_NAME, 28, PART_RESULT},
-    {PART_CONNECT, 34, SYSTEM + EXTERNAL_CONNECT},
-    {PART_CONNECT, 39, PART_RESULT},
-    {PART_CONNECT, 65, SYSTEM + EXTERNAL_POLL},
-    {PART_CONNECT, 80, PART_OUT},
-    {PART_CONNECT, 114, SYSTEM + EXTERNAL_GETSOCKOPT},
-    {PART_CONNECT, 122, PART_RESULT},
-    {PART_CONNECT, 133, PART_OUT},
-    {PART_CONNECT, 138, PART_ERROR},
-    {PART_CONNECT, 143, PART_OUT},
-    {PART_MOVE, 28, SYSTEM + EXTERNAL_READ},
-    {PART_MOVE, 33, PART_RESULT},
-    {PART_MOVE, 38, SYSTEM + EXTERNAL_WRITE},
-    {PART_MOVE, 43, PART_RESULT},
-    {PART_WAIT, 68, SYSTEM + EXTERNAL_POLL},
-    {PART_WAIT, 76, PART_RESULT},
-    {PART_WAIT, 90, PART_RESULT},
-    {PART_WAIT, 102, PART_OUT},
+    {PART_ERROR, SYSTEM + EXTERNAL_ERRNO, 2},
+    {PART_RESULT, PART_OUT, 8},
+    {PART_RESULT, PART_ERROR, 13},
+    {PART_RESULT, PART_OUT, 18},
+    {PART_EXIT, SYSTEM + EXTERNAL_EXIT, 5},
+    {PART_WRITE, SYSTEM + EXTERNAL_WRITE, 23},
+    {PART_WRITE, PART_RESULT, 28},
+    {PART_READ, SYSTEM + EXTERNAL_READ, 35},
+    {PART_READ, PART_OUT, 45},
+    {PART_READ, PART_ERROR, 50},
+    {PART_READ, PART_OUT, 61},
+    {PART_SIGNAL, SYSTEM + EXTERNAL_SIGACTION, 23},
+    {PART_SIGNAL, PART_RESULT, 28},
+    {PART_MAP, SYSTEM + EXTERNAL_ERRNO, 23},
+    {PART_MAP, SYSTEM + EXTERNAL_MMAP, 62},
+    {PART_MAP, PART_OUT, 76},
+    {PART_UNMAP, SYSTEM + EXTERNAL_ERRNO, 23},
+    {PART_UNMAP, SYSTEM + EXTERNAL_MUNMAP, 45},
+    {PART_UNMAP, PART_OUT, 61},
+    {PART_CLOSE, SYSTEM + EXTERNAL_CLOSE, 23},
+    {PART_CLOSE, PART_RESULT, 28},
+    {PART_SHUT, PART_CLOSE, 32},
+    {PART_SPARE, PART_ERROR, 1},
+    {PART_SPARE, SYSTEM + EXTERNAL_CLOSE, 35},
+    {PART_OPEN, SYSTEM + EXTERNAL_OPENAT, 55},
+    {PART_OPEN, PART_RESULT, 60},
+    {PART_STATUS, SYSTEM + EXTERNAL_FSTAT, 23},
+    {PART_STATUS, PART_RESULT, 31},
+    {PART_STATUS, PART_OUT, 47},
+    {PART_CLOCK, SYSTEM + EXTERNAL_CLOCK, 28},
+    {PART_CLOCK, PART_RESULT, 33},
+    {PART_PREPARE, PART_RESULT, 10},
+    {PART_PREPARE, SYSTEM + EXTERNAL_FCNTL, 29},
+    {PART_PREPARE, SYSTEM + EXTERNAL_FCNTL, 53},
+    {PART_PREPARE, PART_OUT, 66},
+    {PART_PREPARE, PART_ERROR, 71},
+    {PART_PREPARE, SYSTEM + EXTERNAL_CLOSE, 83},
+    {PART_PREPARE, PART_OUT, 92},
+    {PART_SOCKET, SYSTEM + EXTERNAL_SOCKET, 36},
+    {PART_SOCKET, PART_PREPARE, 44},
+    {PART_SOCKET, PART_SPARE, 54},
+    {PART_SOCKET, PART_OUT, 66},
+    {PART_ACCEPT, SYSTEM + EXTERNAL_KQUEUE, 23},
+    {PART_ACCEPT, PART_SPARE, 37},
+    {PART_ACCEPT, PART_OUT, 49},
+    {PART_ACCEPT, SYSTEM + EXTERNAL_CLOSE, 56},
+    {PART_ACCEPT, PART_RESULT, 64},
+    {PART_ACCEPT, SYSTEM + EXTERNAL_ACCEPT, 77},
+    {PART_ACCEPT, PART_PREPARE, 82},
+    {PART_OPTION, SYSTEM + EXTERNAL_SETSOCKOPT, 36},
+    {PART_OPTION, PART_RESULT, 41},
+    {PART_BIND, SYSTEM + EXTERNAL_BIND, 28},
+    {PART_BIND, PART_RESULT, 33},
+    {PART_LISTEN, SYSTEM + EXTERNAL_LISTEN, 23},
+    {PART_LISTEN, PART_RESULT, 28},
+    {PART_NAME, SYSTEM + EXTERNAL_GETSOCKNAME, 23},
+    {PART_NAME, PART_RESULT, 28},
+    {PART_CONNECT, SYSTEM + EXTERNAL_CONNECT, 34},
+    {PART_CONNECT, PART_RESULT, 39},
+    {PART_CONNECT, SYSTEM + EXTERNAL_POLL, 65},
+    {PART_CONNECT, PART_OUT, 80},
+    {PART_CONNECT, SYSTEM + EXTERNAL_GETSOCKOPT, 114},
+    {PART_CONNECT, PART_RESULT, 122},
+    {PART_CONNECT, PART_OUT, 133},
+    {PART_CONNECT, PART_ERROR, 138},
+    {PART_CONNECT, PART_OUT, 143},
+    {PART_MOVE, SYSTEM + EXTERNAL_READ, 28},
+    {PART_MOVE, PART_RESULT, 33},
+    {PART_MOVE, SYSTEM + EXTERNAL_WRITE, 38},
+    {PART_MOVE, PART_RESULT, 43},
+    {PART_WAIT, SYSTEM + EXTERNAL_KQUEUE, 111},
+    {PART_WAIT, SYSTEM + EXTERNAL_FCNTL, 145},
+    {PART_WAIT, SYSTEM + EXTERNAL_KEVENT, 382},
+    {PART_WAIT, PART_ERROR, 467},
+    {PART_WAIT, SYSTEM + EXTERNAL_CLOSE, 484},
+    {PART_WAIT, SYSTEM + EXTERNAL_POLL, 508},
+    {PART_WAIT, PART_ERROR, 527},
+    {PART_WAIT, PART_OUT, 561},
 };
 /* What the runtimes have where they enter the kernel, and at the one place
    where the arguments lie elsewhere. */
@@ -635,13 +583,20 @@ static void set_field(unsigned char *at, uint32_t v) {
     at[k] = (unsigned char)(v >> (8 * k));
 }
 /* The process starts with the count in rdi and the address of the arguments in
-   rsi, which go where a runtime looks for the count. */
-bool x64_darwin_entry(Code *c) {
-  static const unsigned char pushes[] = {0x56, 0x57}; /* push %rsi, %rdi */
-  if (!code_reserve(c, sizeof pushes, 0))
+   rsi, which go where a runtime looks for the count. With sockets the state of
+   queue.c lies before them. */
+bool x64_darwin_entry(Code *c, bool with_network) {
+  static const unsigned char pushes[] = {0x6a, 0x42, /* push $66 */
+                                         0x59,       /* pop %rcx */
+                                         0x6a, 0x00, /* push $0 */
+                                         0xe2, 0xfc, /* loop 3 */
+                                         0x56,       /* push %rsi */
+                                         0x57};      /* push %rdi */
+  const uint32_t skipped = with_network ? 0 : 7, n = sizeof pushes - skipped;
+  if (!code_reserve(c, n, 0))
     return false;
-  memcpy(c->text + c->size, pushes, sizeof pushes);
-  c->size += sizeof pushes;
+  memcpy(c->text + c->size, pushes + skipped, n);
+  c->size += n;
   return true;
 }
 bool x64_darwin(Code *c, uint32_t from) {
@@ -671,19 +626,27 @@ bool x64_darwin(Code *c, uint32_t from) {
       at += taken - 1;
       break;
     }
+  /* Only a program with sockets has a wait, and then each descriptor that is
+     closed may be one that the queue knows. */
+  if (used[PART_WAIT]) {
+    for (unsigned k = 0; k < sites; k++)
+      if (site[k].part == PART_CLOSE)
+        site[k].part = PART_SHUT;
+    used[PART_SHUT] = true;
+  }
   const unsigned count = sizeof joints / sizeof *joints;
   for (unsigned k = count; k-- > 0;)
     if (used[joints[k].part] && joints[k].to < SYSTEM)
       used[joints[k].to] = true;
   for (unsigned k = 0; k < PARTS; k++) {
     start[k] = to + room;
-    room += used[k] ? parts[k].size : 0;
+    room += used[k] ? part_of(k)->size : 0;
   }
   if (!code_reserve(c, room, count))
     return false;
   for (unsigned k = 0; k < PARTS; k++)
     if (used[k])
-      memcpy(c->text + start[k], parts[k].bytes, parts[k].size);
+      memcpy(c->text + start[k], part_of(k)->bytes, part_of(k)->size);
   c->size = to + room;
   for (unsigned k = 0; k < sites; k++)
     set_field(c->text + site[k].at + 1,

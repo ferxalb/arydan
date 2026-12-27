@@ -12,6 +12,7 @@
    scalar FIRST COUNT DIR UNITS HOSTED
      check programs FIRST .. FIRST+COUNT, write their C to UNITS files in DIR
      and the first HOSTED of them as sources for complete builds */
+#include "../conformance/arm64_machine.h"
 #include "../conformance/once.h"
 #include "erydan/ery.h"
 #include "run.h"
@@ -770,7 +771,7 @@ int main(int argc, char **argv) {
   uint64_t count = strtoull(argv[2], NULL, 10);
   const char *dir = argv[3];
   unsigned units = (unsigned)strtoul(argv[4], NULL, 10), trapping = 0,
-           native = 0, several = 0, skipped = 0;
+           native = 0, followed = 0, several = 0, skipped = 0;
   uint64_t hosted = strtoull(argv[5], NULL, 10);
 #if RUNS_NATIVE
   static Loaded loaded;
@@ -853,6 +854,16 @@ int main(int argc, char **argv) {
     }
     native++;
 #endif
+    if (number % 10 == 0) { /* and for ARM64, on every host */
+      snprintf(expected + strlen(expected), 2, "\n");
+      const char *why = arm64_differs(p, expected, 0);
+      if (why) {
+        fprintf(stderr, "expected %s: %s\n", expected, why);
+        fatal("the code for ARM64 disagrees");
+      }
+      expected[strcspn(expected, "\n")] = 0;
+      followed++;
+    }
     /* The functions that the object names, the trap routine and the entry. */
     uint64_t table_at = 0, symbols = 0;
     for (unsigned b = 8; b-- > 0;)
@@ -894,7 +905,7 @@ int main(int argc, char **argv) {
     }
   }
   printf("checked %" PRIu64 " programs, native %u, trapping %u, of several "
-         "modules %u, replaced %u\n",
-         count, native, trapping, several, skipped);
+         "modules %u, replaced %u, followed for arm64 %u\n",
+         count, native, trapping, several, skipped, followed);
   return 0;
 }

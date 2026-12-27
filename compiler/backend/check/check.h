@@ -81,6 +81,7 @@ enum {
   EXTERNAL_POLL,
   EXTERNAL_GETSOCKOPT,
   EXTERNAL_KQUEUE,
+  EXTERNAL_KEVENT,
   EXTERNALS
 };
 #define LINK_ROUTINE(k) (UINT32_MAX - (uint32_t)(k))
@@ -110,6 +111,13 @@ typedef struct {
   uint32_t a, b, c;
   int64_t k;
 } Fact;
+/* A constant that a register holds whenever one of these blocks is entered. */
+typedef struct {
+  uint32_t first, last; /* blocks, both of them included */
+  uint32_t before;      /* the one that sets it, which nobody has to believe */
+  uint32_t reg;         /* its hardware number */
+  uint64_t value;
+} Steady;
 /* What the maker says about the code of one function. Values are counted in the
    order of the registers of the function, then of its slots. One of them stands
    for a scalar and for a register that holds nothing. Storage is two, its
@@ -127,7 +135,10 @@ typedef struct {
   /* How many values and blocks it speaks of, which have to be those of the
      function, since the arrays below are as long as these say. */
   uint32_t values, blocks;
-  const uint32_t *block;  /* where each block starts, and where the last ends */
+  const uint32_t *block;  /* where the code of each block starts, one after the
+                             other as they lie, and where the last ends */
+  const uint32_t *turn;   /* which block lies at each of these places, the first
+                             one at the first. NULL: each at its own number */
   const uint32_t *place;  /* by value */
   const uint32_t *global; /* the values that cross from block to block */
   uint32_t nglobal;
@@ -142,13 +153,22 @@ typedef struct {
   const unsigned char *omit; /* by instruction of the function: OMIT_ */
   const Fact *facts;         /* by increasing block */
   uint32_t nfacts;
+  const Steady *steady;
+  uint32_t nsteady;
 } Claim;
 typedef struct Witness Witness;
-/* A workspace for the functions of one program, or NULL without memory. */
+/* A workspace for the functions of one program, or NULL without memory. Calls
+   of short functions are read as what these do, so a claim counts the registers
+   and instructions of `witness_reading`. */
 Witness *witness_open(const IR *, const Layout *);
 /* The code is for a library, where r15 is the runtime's in every program. */
 void witness_library(Witness *);
+/* The code is for ARM64. */
+void witness_arm64(Witness *);
 void witness_close(Witness *);
+/* inline.c. That program, or NULL if it is the one that is given. The caller
+   frees it. False without memory. */
+bool witness_reading(const IR *, IR **);
 /* Whether the code does what function k says. */
 bool witness_function(Witness *, unsigned k, const Claim *);
 /* Why the last refusal happened, as a fixed string. */
@@ -164,6 +184,7 @@ typedef struct {
   const uint32_t *start, *end; /* by function, then by entry of a library */
   uint32_t nf, main_id;
   System system;              /* whose object it goes into */
+  Isa isa;                    /* and for which machine */
   Mode mode;                  /* how the process has to end */
   uint32_t entry;             /* where the runtime begins */
   uint32_t routine[ROUTINES]; /* and its routines, 0 for those it lacks */

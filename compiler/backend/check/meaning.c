@@ -380,7 +380,7 @@ bool follow(Witness *w, unsigned at) {
 /* The code goes on to one block, by a jump or because it comes next. */
 static bool proceed(Witness *w, unsigned block, Term taken) {
   Event e = next_event(w);
-  uint32_t start = w->c->block[block - w->f->block];
+  uint32_t start = start_of(w, block);
   if (e.kind == E_REFUSED)
     return false;
   if (!(e.kind == E_END && start == w->end) &&
@@ -427,14 +427,14 @@ bool conclude(Witness *w, const Block *b) {
   do
     e = step_machine(w);
   while (e.kind == E_BRANCH && t_never(t, e.when) &&
-         !(e.when == chosen && e.to == w->c->block[b->to - w->f->block]) &&
-         !(e.when == other && e.to == w->c->block[b->other - w->f->block]));
+         !(e.when == chosen && e.to == start_of(w, b->to)) &&
+         !(e.when == other && e.to == start_of(w, b->other)));
   if (e.kind == E_REFUSED)
     return false;
   bool straight = e.when == chosen;
   unsigned there = straight ? b->to : b->other;
   if (e.kind != E_BRANCH || (!straight && e.when != other) ||
-      e.to != w->c->block[there - w->f->block])
+      e.to != start_of(w, there))
     return refuse(w, "a branch tests or reaches something else");
   return reaches(w, there, straight ? chosen : other) && keeps(w, there) &&
          proceed(w, straight ? b->other : b->to, straight ? other : chosen);

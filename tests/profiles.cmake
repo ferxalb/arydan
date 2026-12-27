@@ -25,13 +25,17 @@ set(suites
   native_code:fast:2:all
   reciprocal:fast:2:all
   facts:fast:1:all
-  witness:pr:6:all
+  witness:pr:3:all
+  witness_1:pr:3:all
+  witness_2:pr:3:all
   bulk:fast:3:all
+  arm64:fast:2:all
   image:fast:1:all
   macho:fast:1:all
   darwin:fast:1:all
   macho_programs:fast:3:macos
   spared:fast:1:all
+  inline:fast:1:all
   forged:fast:1:all
   forged_memory:fast:1:all
   forged_streams:fast:1:all
@@ -41,13 +45,18 @@ set(suites
   forged_network:fast:1:all
   network:fast:1:all
   http:fast:5:all
-  sockets:pr:10:all
+  sockets:pr:6:all
+  sockets_1:pr:6:all
   reach:fast:1:all
   heap:fast:1:all
-  runtime_0:pr:26:all
-  runtime_1:pr:27:all
-  runtime_2:pr:25:all
-  runtime_3:pr:25:all
+  runtime_0:pr:13:all
+  runtime_1:pr:13:all
+  runtime_2:pr:13:all
+  runtime_3:pr:13:all
+  runtime_4:pr:13:all
+  runtime_5:pr:13:all
+  runtime_6:pr:13:all
+  runtime_7:pr:13:all
   library:fast:1:all
   abi:fast:1:all
   guard:fast:1:all
@@ -67,8 +76,10 @@ set(suites
   modules_native:fast:1:all
   memory_native:pr:8:all
   resource_native:pr:12:all
-  compose_native:pr:16:all
-  typed_native:pr:13:all
+  compose_native:pr:8:all
+  compose_random:pr:8:all
+  typed_native:pr:8:all
+  typed_random:pr:5:all
   typed_programs:pr:6:all
   direct:fast:1:all
   streams_generated:pr:12:all
@@ -80,6 +91,7 @@ set(suites
   network_programs:pr:30:posix
   ready:fast:8:native
   library_programs:fast:3:posix
+  tools:fast:2:posix
   scalar_native_0:pr:29:all
   scalar_native_1:pr:29:all
   scalar_native_2:pr:29:all
@@ -101,7 +113,7 @@ set(need_linux FALSE)
 set(need_direct FALSE)
 set(need_x64 FALSE)
 set(need_macos FALSE)
-if(macos) # the linker and the SDK are there, which only the host can say
+if(macos_target) # the linker and the SDK are there, which only the host can say
   set(need_macos TRUE)
 endif()
 if(UNIX)

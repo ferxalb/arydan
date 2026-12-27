@@ -5,7 +5,7 @@
    value, and nothing depends on addresses or on the host. */
 #include "backend/native/native.h"
 #include <string.h>
-enum { MACHINE = 16 };
+enum { MACHINE = 27 }; /* the most registers of any target */
 typedef struct {
   Work *w;
   const Registers *r;
@@ -186,12 +186,14 @@ static void areas(Work *w) {
 static unsigned above(unsigned words, unsigned most) {
   return words > most ? words - most : 0;
 }
-static void frame(Work *w, const Registers *r) {
+void lay_out(Work *w, const Registers *r) {
   bool changed[MACHINE] = {false};
   w->spills = w->saved = w->outgoing = 0;
   for (uint32_t v = 0; v < w->values; v++)
     if (w->place[v] >= PLACE_REG && w->place[v] < PLACE_FRAME)
       changed[w->place[v] - PLACE_REG] = true;
+  for (uint32_t k = 0; k < w->nsteady; k++)
+    changed[w->steady[k].reg] = true;
   for (unsigned k = 0; k < r->nkept; k++)
     if (changed[r->kept[k]])
       w->pushed[w->saved++] = r->kept[k];
@@ -237,5 +239,4 @@ void allocate(Work *w, const Registers *r) {
     for (uint32_t v = w->head[at]; v != NOWHERE; v = w->next[v])
       place(&s, v);
   }
-  frame(w, r);
 }

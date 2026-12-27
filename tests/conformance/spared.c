@@ -181,7 +181,9 @@ int main(void) {
   counts("fn a()->u64{3+4} " MAIN, 0, 1);
   counts("fn a()->u64{let x=7 x} " MAIN, 1, 0);
   counts("fn a()->u64{let mut x=7 x} " MAIN, 0, 1);
-  counts("fn a(b:u64)->u64{7} fn main()->u64{a(1)+1}", 0, 1);
+  counts("fn a(b:u64)->u64{let mut c=b 7} fn main()->u64{a(1)+1}", 0, 1);
+  /* This one is put in where it is called: see tests/conformance/inline.c. */
+  counts("fn a(b:u64)->u64{7} fn main()->u64{a(1)+1}", 0, 0);
   counts("fn b()->u64{7} fn a()->u64{b()} " MAIN, 0, 1);
   counts("fn a()->u64{let x=7 let y=1-2 x} " MAIN, 0, 1);
   counts("fn a()->u64{let b=array(u8,2) 7} " MAIN, 0, 1);

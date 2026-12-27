@@ -1,14 +1,15 @@
 # Native backend
 
-`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it, or `emit_program` makes [one without](#without-a-linker). No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md), [ADR 024](../adr/024-arguments-and-files.md), [ADR 025](../adr/025-sockets.md), [ADR 026](../adr/026-c-libraries.md), [ADR 027](../adr/027-bulk-bytes.md), [ADR 028](../adr/028-direct-executable.md) and [ADR 029](../adr/029-native-macos.md) record the decisions, [targets](targets.md) the matrix of targets.
+`emit_native` takes a validated Program and a target and returns a relocatable object, or an error and nothing. The driver has the system linker make an executable of it, or `emit_program` makes [one without](#without-a-linker). No C, assembler, code generation library or run-time code generation takes part. [ADR 019](../adr/019-native-backend.md), [ADR 021](../adr/021-native-memory.md), [ADR 022](../adr/022-checked-optimization.md), [ADR 023](../adr/023-standard-streams.md), [ADR 024](../adr/024-arguments-and-files.md), [ADR 025](../adr/025-sockets.md), [ADR 026](../adr/026-c-libraries.md), [ADR 027](../adr/027-bulk-bytes.md), [ADR 028](../adr/028-direct-executable.md), [ADR 029](../adr/029-native-macos.md) and [ADR 030](../adr/030-darwin-native-core.md) record the decisions, [targets](targets.md) the matrix of targets.
 
 ```sh
 erydan build FILE --backend native --target x86_64-linux [--app] --out PROGRAM [--no-linker] [--json]
 erydan build FILE --native [--app] --out PROGRAM [--no-linker] [--json]
+erydan build FILE --host [--app] --out PROGRAM [--json]
 erydan build FILE --native (--library | --object) --out OUT --header HEADER [--json]
 ```
 
-`--native` stands for `--backend native --target x86_64-linux` and for nothing else, on every host. For macOS the target is `x86_64-macos` in the first form, without `--no-linker`, and in the third with `--backend native --target x86_64-macos`. What is said here of the file and the system is for Linux, and [below](#macos) for macOS. The rest is the same for both. The C backend stays the default way to build. `--app` makes an [application](../language/streams.md#applications). The third form makes a [library](#libraries).
+`--native` stands for `--backend native --target x86_64-linux` and for nothing else, on every host. `--host` stands for the system that the driver runs on. For macOS the target is `x86_64-macos` in the first form, without `--no-linker`, and in the third with `--backend native --target x86_64-macos`. What is said here of the file and the system is for Linux, and [below](#macos) for macOS. The rest is the same for both. [ARM64](#macos-on-arm64) has a part of it. The C backend stays the default way to build. `--app` makes an [application](../language/streams.md#applications). The third form makes a [library](#libraries).
 
 ## Coverage
 
@@ -35,13 +36,15 @@ The list in native/profile.c is written out. An operation or type that a later E
 | Stage | File under compiler/backend | Turns | Into |
 | --- | --- | --- | --- |
 | profile | native/profile.c | validated EryIR | the same, or E504 |
+| short functions | native/inline.c, check/inline.c | EryIR | the same without calls of [short functions](#short-functions), once for the generator and once for the witness |
 | values | native/parts.c | registers and slots | numbered values, and what each instruction reads, writes and copies |
 | liveness | native/live.c | one function | which values need a place, their intervals, what lives across blocks |
 | facts | native/orders.c, facts.c, carry.c | one function | which checks, reads and divisions the code can do without, and what holds at each block for that |
 | allocation | native/allocate.c | intervals | a register or a frame word for each value, an area for each array, and the frame |
 | selection | native/x64/select.c, call.c, storage.c, bulk.c | EryIR with places | machine instructions with final operands |
-| encoding | native/x64/encode.c | machine instructions | bytes, and links for calls |
-| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, bulk.c, decode.c | bytes, EryIR and a claim | accepted or E505 |
+| loops | native/turn.c, native/x64/steady.c | blocks and selected code | the condition of a loop at its end, constants of a loop kept in registers |
+| encoding | native/x64/encode.c, native/arm64/encode.c | machine instructions | bytes, and links for calls |
+| witness | check/witness.c, machine.c, meaning.c, storage.c, lifetime.c, memory.c, together.c, facts.c, parts.c, term.c, reciprocal.c, bulk.c, decode.c, for ARM64 machine_arm64.c and decode_arm64.c | bytes, EryIR and a claim | accepted or E505 |
 | runtime | native/x64/runtime.c, memory.c, host.c, access.c, network.c | | the entry, the trap routine, for programs that allocate the buffers, for those with streams the transfers, and for others arguments, files and sockets |
 | library | native/library.c, native/x64/library.c, check/library.c | a program without operations on the host | what it exports, the header, the entries for C and their runtime, and the check of these |
 | object | native/elf.c | text and links | an ELF64 relocatable file |
@@ -60,7 +63,7 @@ Functions go through the stages up to the witness one at a time. The workspace i
 
 **Allocation.** Linear scan. A value has one place for its whole life, so no code ever moves it between two. Twelve registers are lent out, eleven in programs that allocate, where `r15` belongs to the runtime: `rsi`, `rdi`, `r8` to `r11`, and `rbx`, `rbp`, `r12` to `r15`, which a function saves if it uses them. A value that lives across a call gets one of the latter or a frame word. `rax`, `rcx` and `rdx` never hold a value between instructions. When registers run out the value goes to the frame that is touched least for the time it lives, with a use counted eight times for each loop around it, up to five.
 
-**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division of a value by a constant is a multiplication, with one more bit where the constant needs it, and a shift for a power of two. Its remainder is what is left after that quotient, and a quotient and a remainder of the same two values are computed once. A check, a read of an element, a division or a call is left out only as [below](#what-may-be-left-out). No operation is moved, so the order of traps is that of EryIR. Nothing is assumed about loans that may not overlap.
+**Selection.** Constants are operands where the architecture has room for them. A comparison that only its branch uses leaves its answer in the flags. A narrow operation is computed in 64 bits and checked by extending its low part again. Unsigned division of a value by a constant is a multiplication, with one more bit where the constant needs it, and a shift for a power of two, as is a product by one whose carry nobody asks for. Its remainder is what is left after that quotient, and a quotient and a remainder of the same two values are computed once. A check, a read of an element, a division or a call is left out only as [below](#what-may-be-left-out). No operation is moved, so the order of traps is that of EryIR. Nothing is assumed about loans that may not overlap.
 
 **Encoding.** Every instruction has one form, the shortest. A jump starts short and grows if it must. After eight rounds the rest grow at once.
 
@@ -249,6 +252,19 @@ The witness does not follow the sequence: it has a loop and instructions that th
 
 What the 141 bytes do is trusted like the contract of a routine, and tests follow them through every length up to 70 and longer ones with an account of each byte.
 
+### Short functions
+
+A call is replaced by the body of its function if the function
+
+* is in the module of the caller, as a trap names the module of the function that it is in;
+* has a parameter, one block and no slot, and gives something that is not a parameter;
+* takes, computes and returns only integers and truth values, with CONSTANT, NOT, CAST, arithmetic, comparisons and operations on bits, and with calls that are replaced themselves;
+* has at most 12 instructions after that, its parameters not counted.
+
+Calls are taken in written order while the caller stays within the limit of instructions for a function and the program within that for a program. A later one stays a call. `+`, `-`, `<<` and `>>` without sign of a body that is put in become a constant if the call gives them constants and they do not trap. Each instruction keeps its place in the source, so traps are the same.
+
+The generator does this in a copy of EryIR for itself. The witness does it from the validated program, by another implementation in check/inline.c, and compares the code with what it has read. A claim counts registers and instructions of that program. The functions themselves stay in the text. Tests compare the two copies for every generated program and require that validation accepts them.
+
 ### What may be left out
 
 A claim may say that a check of an instruction is missing, or its read of an element, or a call, and it may state facts for the start of a block. All of it is refused unless the witness shows it, from EryIR and the terms that the code has computed.
@@ -265,7 +281,7 @@ A claim may say that a check of an instruction is missing, or its read of an ele
 
 **When a claim is refused.** The generator makes the function once more with every check, read, division and call, and the witness judges that code as it does any other. A second refusal is E505. Lack of memory is reported as such and never leads to either.
 
-What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of types below 64 bits, reads across calls, and calls of functions with parameters or more than one instruction.
+What is not left out, though it could be: checks of products beyond 64-bit bounds, checks on signed values, the overflow of types below 64 bits, reads across calls, and calls that are neither of a constant nor of a [short function](#short-functions).
 
 ### What it does not cover
 
@@ -314,17 +330,27 @@ A program for `x86_64-macos` has the functions of the one for Linux, byte for by
 | streams, without and with buffers | 647, 1,485 | also `read`, `sigaction` |
 | arguments | 1,628 | as with streams and buffers |
 | files | 2,163 | as arguments, and `openat`, `fstat`, `close` |
-| sockets or the clock | 3,717 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `close` |
-| both | 4,220 | all of these |
+| sockets or the clock | 4,341 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `kevent`, `close` |
+| both | 4,844 | all of these |
 | a library | 1,037 | `mmap`, `munmap`, `__error` |
 
-**The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls, and no names for functions.
+**The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls. Before these it has a local symbol for the start of each function, `_ery_f0` and on, and of each routine. No name comes from the source but those of exports.
+
+**A wait** for more than one socket asks a kqueue that the program opens once and keeps (native/x64/queue.c). It is told only what changed since the last wait. `poll` is asked for one socket, after any failure of the queue, and while a quarter of the sockets or more had an answer the last time. `accept` without a free descriptor lends the one of the queue for its question. The queue ends with the process.
 
 **The executable** is made by the linker that the configure found, with its SDK. The driver gives it no path of the user and nothing from the environment.
 
 **The witness** has the bytes of each runtime with its adapters by a digest of their own, which also covers where each function of libSystem is called and which one it is. So no call can go to another function than the one that was reviewed. The object has one form, and any other bit is refused. In the executable these are required: the segments `__PAGEZERO`, `__TEXT`, `__DATA_CONST` and `__LINKEDIT` in this order without a gap, of which one can be run and it cannot be written; in the one that runs, the text of the object with its distances, one jump for each function and zeros elsewhere; a pointer for each jump, bound by name to `/usr/lib/libSystem.B.dylib` and to nothing else; the entry at `_main`; and no load command besides those listed in check/macho.c, so no second library, no search path, no initializer and no variables for the loader. Not compared, as nothing follows them to code, are symbols, the export table, the identity, the versions of the SDK, the tools and the library, and the indirect symbol numbers.
 
-**Not there:** a file without a linker, names for a debugger or profiler, and a signature, which this processor does not ask for.
+**Not there:** a file without a linker, lines of the source for a debugger, and a signature, which this processor does not ask for.
+
+### macOS on ARM64
+
+`aarch64-macos` takes programs with numbers, structs, storage, regions, owners, copies of bytes and the standard streams, as a program that prints its result or as an application. Operations on arguments, files, sockets and the clock are E504, and libraries and `--no-linker` E503, before any code exists. The record is [version 9](../../schemas/build.v9.json).
+
+Everything up to the selection is that of x86-64. native/arm64/encode.c turns each selected operation into one or a few instructions, with `x16` and `x17` for what one of them needs in between. `x18` is the system's and is never touched, `x29` and `x30` are kept as Darwin asks, and `sp` is a multiple of 16. A result of a function is in `x8`. Pages are 16 KiB, and a frame is still taken in steps of 4 KiB.
+
+native/arm64/runtime.c is a runtime of its own that calls libSystem by the convention of the system. The witness knows it by digests and reads functions with a decoder and an account of the processor of its own, which gives terms to the same rules for EryIR. In the executable it also requires the three instructions of each jump to the system and a signature, which the linker makes and the kernel checks. The witness does not read the signature.
 
 ## Libraries
 

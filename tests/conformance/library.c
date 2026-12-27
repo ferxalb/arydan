@@ -569,9 +569,10 @@ static void noise(void *at, size_t n) {
   for (size_t k = 0; k < n; k++)
     ((unsigned char *)at)[k] = (unsigned char)random64();
 }
-static unsigned long returned, stopped, turned_away, starved, kept_back;
+static unsigned long returned, stopped, turned_away, starved;
 static bool refused_map; /* during this call */
 #ifdef __APPLE__
+static unsigned long kept_back;
 /* The system for the library: it always leaves a number in errno, now and then
    has no memory, and now and then says that it took nothing back. */
 static void *some_memory(void *at, size_t n, int may, int how, int file,
@@ -715,8 +716,11 @@ static void placed(const Program *p, unsigned char *code, uint32_t *entry) {
     memcpy(code + jump, "\xff\x25\0\0\0\0", 6); /* jmp *(%rip) */
     memcpy(code + jump + 6, &to, sizeof to);
   }
+  /* The symbols that only this file sees come first. */
+  const uint32_t first = (uint32_t)get(o.bytes + SYMTAB + 24 + 16, 4);
+  REQUIRE(get(o.bytes + SYMTAB + 24 + 20, 4) == FUNCTIONS);
   for (unsigned k = 0; k < FUNCTIONS; k++)
-    entry[k] = (uint32_t)get(o.bytes + symbols + 16 * k + 8, 8);
+    entry[k] = (uint32_t)get(o.bytes + symbols + 16 * (first + k) + 8, 8);
   free_object(&o);
 }
 #else

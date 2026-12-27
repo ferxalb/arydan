@@ -1,0 +1,33 @@
+import sha256
+import std::io
+
+fn main() {
+    let mut k = array(u32, 64)
+    sha256::constants(k)
+    let mut state = sha256::start()
+    let mut buffer = array(u8, 64)
+    let mut total = 0
+    let mut open = true
+    while open {
+        let from = total % 64
+        let got = io::read(buffer[from..])
+        if got.status != io::Status::Ok { open = false }
+        if got.status != io::Status::Ok && got.status != io::Status::End { return 1 }
+        total = total + got.count
+        if from + got.count == 64 { state = sha256::block(state, buffer, k) }
+    }
+    state = sha256::finish(state, buffer, total, k)
+    let mut line = array(u8, 65)
+    sha256::hex(state.a, line[0..8])
+    sha256::hex(state.b, line[8..16])
+    sha256::hex(state.c, line[16..24])
+    sha256::hex(state.d, line[24..32])
+    sha256::hex(state.e, line[32..40])
+    sha256::hex(state.f, line[40..48])
+    sha256::hex(state.g, line[48..56])
+    sha256::hex(state.h, line[56..64])
+    line[64] = 10
+    let done = io::write_all(line)
+    if done.status != io::Status::Ok { return 2 }
+    0
+}

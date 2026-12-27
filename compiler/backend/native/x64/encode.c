@@ -67,11 +67,22 @@ static void constant(Bytes *b, Operand to, uint64_t v) {
     wide(b, v, full ? 8 : 4);
   }
 }
+/* A division in 64 bits takes several times as long as one in 32 on many
+   processors, whatever the operands are, and most of them are small. */
+static const unsigned char shortest[SHORTEST_BYTES] = {
+    0x48, 0x89, 0xc2,       /* mov rdx, rax */
+    0x48, 0x09, 0xca,       /* or rdx, rcx */
+    0x48, 0xc1, 0xea, 0x20, /* shr rdx, 32 */
+    0x75, 0x04,             /* jne to the long one. Otherwise rdx is 0 */
+    0xf7, 0xf1,             /* div ecx */
+    0xeb, 0x05,             /* jmp past the long one */
+    0x31, 0xd2,             /* xor edx, edx */
+    0x48, 0xf7, 0xf1};      /* div rcx */
 static void encode(Bytes *b, const Machine *m) {
   static const unsigned char group[] = {
-      [M_ADD] = 0,  [M_OR] = 1,  [M_AND] = 4, [M_SUB] = 5, [M_XOR] = 6,
-      [M_CMP] = 7,  [M_NOT] = 2, [M_NEG] = 3, [M_MUL] = 4, [M_DIV] = 6,
-      [M_IDIV] = 7, [M_SHL] = 4, [M_SHR] = 5, [M_SAR] = 7};
+      [M_ADD] = 0, [M_OR] = 1,  [M_AND] = 4, [M_SUB] = 5, [M_XOR] = 6,
+      [M_CMP] = 7, [M_NOT] = 2, [M_NEG] = 3, [M_MUL] = 4, [M_IDIV] = 7,
+      [M_SHL] = 4, [M_SHR] = 5, [M_SAR] = 7};
   switch ((MachineOp)m->op) {
   case M_MOV:
     if (m->from.kind == NUMBER)
@@ -107,7 +118,6 @@ static void encode(Bytes *b, const Machine *m) {
     return;
   }
   case M_MUL:
-  case M_DIV:
   case M_IDIV:
   case M_NEG:
   case M_NOT:
@@ -158,6 +168,10 @@ static void encode(Bytes *b, const Machine *m) {
     byte(b, 0x48);
     byte(b, m->op == M_FILL ? 0xab : 0xa5);
     return;
+  case M_SHORTEST:
+    memcpy(b->at + b->n, shortest, SHORTEST_BYTES);
+    b->n += SHORTEST_BYTES;
+    return;
   case M_PUT:
     memcpy(b->at + b->n, x64_bulk, BULK_BYTES);
     b->n += BULK_BYTES;
@@ -178,6 +192,8 @@ static void encode(Bytes *b, const Machine *m) {
   case M_STOP:
     byte(b, 0xcc);
     return;
+  case M_ENTER:
+  case M_LEAVE:
   case M_JUMP:
   case M_LABEL:
     return;
@@ -265,7 +281,7 @@ bool x64_encode(const Selection *s, Work *w, Code *c) {
   memcpy(b.at + copied, from, end - copied);
   c->size += size;
   for (uint32_t k = 0; k < w->blocks; k++)
-    w->offset[k] = s->label[k];
+    w->offset[k] = s->label[w->turn[k]];
   w->offset[w->blocks] = s->label[w->blocks + s->trap_room];
   return true;
 }

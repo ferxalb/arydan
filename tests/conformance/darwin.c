@@ -61,8 +61,10 @@ static int64_t fake_write(int d, const void *b, size_t n) {
   ALIGNED();
   return note(EXTERNAL_WRITE, N(d), P(b), n, 0, 0, 0);
 }
+static void model_close(int d);
 static int fake_close(int d) {
   ALIGNED();
+  model_close(d);
   return (int)note(EXTERNAL_CLOSE, N(d), 0, 0, 0, 0, 0);
 }
 static int *fake_error(void) {
@@ -140,9 +142,17 @@ static int fake_connect(int d, const void *a, uint32_t n) {
   ALIGNED();
   return (int)note(EXTERNAL_CONNECT, N(d), P(a), n, 0, 0, 0);
 }
+/* While `modelled`, readiness is that of the system further down. */
+static bool modelled;
+static unsigned polls;
 static int asked_descriptor, asked_events;
-static int fake_poll(const unsigned char *list, uint32_t n, int ms) {
+static int model_poll(unsigned char *list, uint32_t n);
+static int fake_poll(unsigned char *list, uint32_t n, int ms) {
   ALIGNED();
+  if (modelled) {
+    polls++;
+    return model_poll(list, n);
+  }
   asked_descriptor = 0;
   if (list) {
     memcpy(&asked_descriptor, list, 4);
@@ -160,6 +170,24 @@ static int fake_getsockopt(int d, int level, int name, void *v, uint32_t *n) {
 static int fake_kqueue(void) {
   ALIGNED();
   return (int)note(EXTERNAL_KQUEUE, 0, 0, 0, 0, 0, 0);
+}
+typedef struct {
+  uint64_t ident;
+  int16_t filter;
+  uint16_t flags;
+  uint32_t more;
+  int64_t data;
+  uint64_t with;
+} Event;
+_Static_assert(sizeof(Event) == 32, "struct kevent of macOS");
+static int model_kevent(const Event *change, int n, Event *to, int room);
+static int64_t waited[2];
+static int fake_kevent(int q, const Event *change, int n, Event *to, int room,
+                       const int64_t *time) {
+  ALIGNED();
+  memcpy(waited, time, sizeof waited);
+  const int64_t is = note(EXTERNAL_KEVENT, N(q), N(n), N(room), 0, 0, 0);
+  return is ? (int)is : model_kevent(change, n, to, room);
 }
 static void fake_exit(int status) {
   ALIGNED();
@@ -189,10 +217,16 @@ static const Any fakes[EXTERNALS] = {
     [EXTERNAL_CONNECT] = (Any)fake_connect,
     [EXTERNAL_POLL] = (Any)fake_poll,
     [EXTERNAL_GETSOCKOPT] = (Any)fake_getsockopt,
-    [EXTERNAL_KQUEUE] = (Any)fake_kqueue};
+    [EXTERNAL_KQUEUE] = (Any)fake_kqueue,
+    [EXTERNAL_KEVENT] = (Any)fake_kevent};
 
 /* Calls an adapter: rdi, rsi, rdx, r10, r8 and r9 from `in`. `out` gets rax,
-   those six, and whether rbx, rbp, r12 to r15 and rsp are what they were. */
+   those six, and whether rbx, rbp, r12 to r15 and rsp are what they were. r15
+   has the state of the runtime, whose last word leads to that of the queue. */
+enum { STATE = 0x330, QUEUE = 528 };
+extern uint64_t state[STATE / 8] ASM_NAME(darwin_state);
+uint64_t state[STATE / 8];
+static uint64_t first[2 + QUEUE / 8 + 1];
 void darwin_enter(const void *adapter, const uint64_t in[6], uint64_t out[8])
     ASM_NAME(darwin_enter);
 __asm__(ASM_FUNCTION(
@@ -200,12 +234,14 @@ __asm__(ASM_FUNCTION(
                   "%r15\n"
                   "push %rdx\nmov %rdi,%rax\nmov %rsi,%r11\n"
                   "mov $0x1111,%ebx\nmov $0x2222,%ebp\nmov $0x3333,%r12d\n"
-                  "mov $0x4444,%r13d\nmov $0x5555,%r14d\nmov %rsp,%r15\n"
+                  "mov $0x4444,%r13d\nmov %rsp,%r14\nlea "
+                  "darwin_state(%rip),%r15\n"
                   "mov (%r11),%rdi\nmov 8(%r11),%rsi\nmov 16(%r11),%rdx\n"
                   "mov 24(%r11),%r10\nmov 32(%r11),%r8\nmov 40(%r11),%r9\n"
                   "call *%rax\n"
                   "xor $0x1111,%rbx\nxor $0x2222,%rbp\nxor $0x3333,%r12\n"
-                  "xor $0x4444,%r13\nxor $0x5555,%r14\nxor %rsp,%r15\n"
+                  "xor $0x4444,%r13\nxor %rsp,%r14\n"
+                  "lea darwin_state(%rip),%rcx\nxor %rcx,%r15\n"
                   "or %rbp,%rbx\nor %r12,%rbx\nor %r13,%rbx\nor %r14,%rbx\nor "
                   "%r15,%rbx\n"
                   "pop %rcx\n"
@@ -227,7 +263,7 @@ static uint32_t get(const unsigned char *at) {
 /* Both forms of the largest runtime. They may differ only where the one enters
    the kernel and where the arguments of the process are. */
 static void find(void) {
-  enum { ROOM = 1 << 16, THROUGH = 14 };
+  enum { ROOM = 1 << 16, THROUGH = 14, BEFORE = 9 };
   Code l = {0}, d = {0};
   uint32_t entry, routine[ROUTINES];
   const Needs all = {.files = true, .network = true, .mode = MODE_APPLICATION};
@@ -250,16 +286,17 @@ static void find(void) {
     memcpy(code + jump + 6, &fakes[is], 8);
   }
   REQUIRE(!mprotect(code, ROOM, PROT_READ | PROT_EXEC));
-  REQUIRE(!memcmp(d.text, "\x56\x57", 2)); /* push %rsi, %rdi */
-  const unsigned char *a = l.text, *b = d.text + 2;
+  /* push $66, pop %rcx, push $0, loop, push %rsi, %rdi */
+  REQUIRE(!memcmp(d.text, "\x6a\x42\x59\x6a\0\xe2\xfc\x56\x57", BEFORE));
+  const unsigned char *a = l.text, *b = d.text + BEFORE;
   for (uint32_t at = 0; at < l.size;) {
     if (a[at] == b[at]) {
       at++;
       continue;
     }
     REQUIRE(b[at] == 0xe8);
-    const unsigned char *to = code + 2 + at + 5 + (int32_t)get(b + at + 1);
-    REQUIRE(to >= code + 2 + l.size && to < code + d.size);
+    const unsigned char *to = code + BEFORE + at + 5 + (int32_t)get(b + at + 1);
+    REQUIRE(to >= code + BEFORE + l.size && to < code + d.size);
     unsigned number, n;
     if (a[at] == 0xb8 && a[at + 5] == 0x0f && a[at + 6] == 0x05) {
       number = get(a + at + 1);
@@ -283,6 +320,16 @@ static void find(void) {
     places++;
     at += n;
   }
+  /* The first stack pointer is where the runtime itself puts it, mov %rdx to
+     a word of its state, and no other word of that is an address. */
+  uint32_t at = 0;
+  while (at + 7 < l.size && memcmp(l.text + at, "\x49\x89\x97", 3))
+    at++;
+  const uint32_t kept = get(l.text + at + 3);
+  REQUIRE(at + 7 < l.size && kept % 8 == 0 && kept < STATE);
+  for (unsigned k = 0; k < STATE / 8; k++)
+    state[k] = UINT64_C(0x8000000000000000) + k;
+  state[kept / 8] = P(first);
   free(l.text), free(l.links), free(d.text), free(d.links);
 }
 
@@ -501,6 +548,245 @@ static void connections(void) {
   }
   REQUIRE(begun == INT32_MIN);
 }
+/* A system with descriptors that are ready for something, and a queue that
+   knows what it was asked of each. It refuses a change that makes no sense, so
+   what the adapter believes is always what the system knows. */
+enum { DESCRIPTORS = 80, PLACES = 64, RECEIVE = 1, TRANSMIT = 4, HANGS = 16 };
+static struct {
+  bool open, asked[2];
+  unsigned ready;
+} model[DESCRIPTORS];
+static bool queue_open;
+enum { THE_QUEUE = 1000 };
+static void model_close(int d) {
+  if (!modelled)
+    return;
+  if (d == THE_QUEUE) {
+    REQUIRE(queue_open);
+    queue_open = false;
+    for (unsigned k = 0; k < DESCRIPTORS; k++)
+      model[k].asked[0] = model[k].asked[1] = false;
+    return;
+  }
+  REQUIRE(d >= 0 && d < DESCRIPTORS && model[d].open);
+  memset(&model[d], 0, sizeof model[d]); /* the queue forgets it */
+}
+static int model_poll(unsigned char *list, uint32_t n) {
+  int count = 0;
+  for (uint32_t k = 0; k < n; k++) {
+    int d;
+    memcpy(&d, list + 8 * k, 4);
+    list[8 * k + 6] = 0;
+    if (d < 0)
+      continue;
+    REQUIRE(d < DESCRIPTORS && model[d].open);
+    const unsigned asked = list[8 * k + 4];
+    unsigned is = model[d].ready & (asked | HANGS);
+    list[8 * k + 6] = (unsigned char)is;
+    count += is != 0;
+  }
+  return count;
+}
+static unsigned changes;
+static int model_kevent(const Event *change, int n, Event *to, int room) {
+  enum { PUT_IN = 1, TAKE_OUT = 2, FAILED = 0x4000, ENDED = 0x8000 };
+  REQUIRE(queue_open && n >= 0 && n <= 2 * PLACES && room == 2 * PLACES);
+  static uint64_t with[DESCRIPTORS][2];
+  for (int k = 0; k < n; k++) {
+    const Event e = change[k];
+    REQUIRE(e.ident < DESCRIPTORS && !e.more && !e.data);
+    REQUIRE(e.filter == -1 || e.filter == -2);
+    const unsigned way = e.filter == -2;
+    bool *asked = &model[e.ident].asked[way];
+    REQUIRE(model[e.ident].open && *asked == (e.flags == TAKE_OUT) &&
+            (e.flags == PUT_IN || e.flags == TAKE_OUT));
+    *asked = !*asked;
+    with[e.ident][way] = e.with;
+    changes++;
+  }
+  int count = 0;
+  for (unsigned d = 0; d < DESCRIPTORS; d++)
+    for (unsigned way = 0; way < 2; way++) {
+      const unsigned is = model[d].ready;
+      if (!model[d].asked[way] || !(is & (HANGS | (way ? TRANSMIT : RECEIVE))))
+        continue;
+      REQUIRE(count < room);
+      to[count++] = (Event){.ident = d,
+                            .filter = way ? -2 : -1,
+                            .flags = is & HANGS ? PUT_IN | ENDED : PUT_IN,
+                            .data = 77,
+                            .with = with[d][way]};
+    }
+  return count;
+}
+static uint32_t chance(uint32_t n) {
+  static uint32_t x = 2463534242;
+  x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+  return x % n;
+}
+enum { AT_QUEUE = 4, AT_LAST = 5, GIVEN_UP = -1 };
+static int32_t queue_word(unsigned at) {
+  int32_t is;
+  memcpy(&is, (unsigned char *)first + 4 * at, 4);
+  return is;
+}
+static void fresh(void) {
+  memset(first, 0, sizeof first);
+  first[2 + QUEUE / 8] = 0x5a5a5a5a5a5a5a5a;
+  memset(model, 0, sizeof model);
+  queue_open = false;
+}
+/* The table that the runtime makes: a place without a socket, or whose byte
+   asks for nothing, has the descriptor -1. */
+static int place[PLACES];
+static unsigned char table[8 * PLACES], polled[8 * PLACES];
+static uint32_t make_table(unsigned density) {
+  uint32_t n = 0;
+  for (unsigned k = 0; k < PLACES; k++) {
+    const bool asks = place[k] >= 0 && chance(8) < density;
+    const int d = asks ? place[k] : -1;
+    memset(table + 8 * k, 0, 8);
+    memcpy(table + 8 * k, &d, 4);
+    if (asks) {
+      table[8 * k + 4] = (unsigned char[]){RECEIVE, TRANSMIT, 5}[chance(3)];
+      n = k + 1;
+    }
+  }
+  return n;
+}
+/* Which bits a caller of the wait gets: those it asked for, all after an end.
+ */
+static unsigned told(const unsigned char *t, unsigned k) {
+  const unsigned is = t[8 * k + 6], asked = t[8 * k + 4];
+  return is & HANGS ? asked : is & asked;
+}
+static void queues(void) {
+  int64_t t[2] = {0, 1};
+  modelled = true;
+  unsigned waits = 0, queued = 0;
+  for (unsigned round = 0; round < 60; round++) {
+    fresh();
+    for (unsigned k = 0; k < PLACES; k++)
+      place[k] = -1;
+    const unsigned busy = round % 5; /* how often a socket is ready */
+    for (unsigned turn = 0; turn < 200; turn++) {
+      /* Sockets come and go, and take the lowest descriptor that is free. */
+      for (unsigned k = 0; k < PLACES; k++) {
+        if (chance(16))
+          continue;
+        if (place[k] < 0) {
+          int d = 3;
+          while (model[d].open)
+            d++;
+          model[d].open = true;
+          place[k] = d;
+        } else {
+          set((uint64_t)place[k], 0, 0, 7, 8, 9);
+          REQUIRE(!enter(3) && ncalls == 1); /* the runtime closes it */
+          place[k] = -1;
+        }
+      }
+      for (unsigned d = 0; d < DESCRIPTORS; d++)
+        if (model[d].open)
+          model[d].ready = chance(8) >= busy ? 0
+                           : chance(6)       ? 1 + 3 * chance(2)
+                                             : HANGS | RECEIVE;
+      const uint32_t n = make_table(1 + round % 8);
+      if (!n)
+        continue;
+      memcpy(polled, table, sizeof table);
+      const int expected = model_poll(polled, n);
+      set(P(table), n, P(t), 0, 8, 9);
+      if (queue_word(AT_QUEUE) == 0) {
+        answer(0, THE_QUEUE, 0);
+        queue_open = true;
+      }
+      polls = 0;
+      REQUIRE(enter(271) == expected);
+      if (queue_word(AT_QUEUE) == 0)
+        queue_open = false; /* it was not needed yet */
+      for (unsigned k = 0; k < n; k++)
+        REQUIRE(told(table, k) == told(polled, k));
+      REQUIRE(queue_word(AT_LAST) == expected);
+      waits++;
+      queued += !polls;
+      REQUIRE(first[2 + QUEUE / 8] == 0x5a5a5a5a5a5a5a5a);
+    }
+  }
+  REQUIRE(queued > waits / 4 && queued < waits && changes);
+  /* What a wait that nothing ends asks for, and what each failure leads to. */
+  int d[3] = {3, -1, 5};
+  for (unsigned way = 0; way < 8; way++) {
+    fresh();
+    model[3].open = model[5].open = true;
+    model[5].ready = TRANSMIT;
+    for (unsigned k = 0; k < 3; k++) {
+      memset(table + 8 * k, 0, 8);
+      memcpy(table + 8 * k, &d[k], 4);
+      table[8 * k + 4] = d[k] < 0 ? 0 : 5;
+    }
+    t[0] = way == 7 ? 5000 : 12, t[1] = 345000001;
+    set(P(table), 3, P(t), 0, 8, 9);
+    queue_open = way != 1;
+    answer(0, way == 1 ? -1 : THE_QUEUE, 24);
+    answer(1, way == 2 ? -1 : 0, 9);
+    answer(2, way == 3 || way == 4 ? -1 : 0, way == 3 ? 9 : 4);
+    polls = 0;
+    if (way >= 6)
+      model[5].ready = 0;
+    const int64_t is = enter(271);
+    if (way == 0 || way == 5) {
+      REQUIRE(is == 1 && !polls && ncalls == 3 && waited[0] == 12 &&
+              waited[1] == 346000000 && calls[2].a[0] == THE_QUEUE &&
+              calls[2].a[1] == 4);
+      REQUIRE(was(1, EXTERNAL_FCNTL, THE_QUEUE, 2, 1));
+      REQUIRE(table[22] == TRANSMIT && !table[6] &&
+              queue_word(AT_QUEUE) == THE_QUEUE + 1);
+      /* One of two had an answer, so the next is a poll. */
+      REQUIRE(enter(271) == 1 && polls == 1 && !ncalls);
+    } else if (way < 4) {
+      REQUIRE(is == 1 && polls == 1 && table[22] == TRANSMIT &&
+              queue_word(AT_QUEUE) == GIVEN_UP && !queue_open);
+      REQUIRE(ncalls == (way == 1 ? 1u : way == 2 ? 3u : 4u));
+      REQUIRE(enter(271) == 1 && polls == 2 && !ncalls);
+    } else if (way == 4) { /* a signal: the queue stays, and was not told all */
+      REQUIRE(is == -4 && !polls && queue_open);
+    } else {
+      REQUIRE(is == (way == 7 ? -4 : 0) && !polls && !queue_word(AT_LAST));
+      REQUIRE(waited[0] == (way == 7 ? 1000 : 12));
+      /* Nothing changed, so nothing is told. */
+      REQUIRE(enter(271) == is && ncalls == 1 && !calls[0].a[1]);
+    }
+  }
+  /* A change that the system refuses comes back as an event. */
+  modelled = false;
+  /* Where descriptors run out, the queue gives its own back, once. */
+  static const int out[] = {24, 23};
+  for (unsigned k = 0; k < 2; k++)
+    for (unsigned number = 41; number < 300; number += 288 - 41) {
+      const unsigned more = number == 288 ? 2 : 0;
+      fresh();
+      const int32_t one = 1000 + 1;
+      memcpy((unsigned char *)first + 4 * AT_QUEUE, &one, 4);
+      set(5, 1, 0, 7, 8, 9);
+      answer(0, -1, out[k]);
+      answer(2, 9, 0);
+      answer(2 + more, 9, 0);
+      REQUIRE(enter(number) == 9 && ncalls == 5 + more &&
+              was(1, EXTERNAL_CLOSE, 1000, 0, 0) &&
+              queue_word(AT_QUEUE) == GIVEN_UP);
+      REQUIRE(was(2 + more, more ? EXTERNAL_ACCEPT : EXTERNAL_SOCKET,
+                  more ? 5 : 5, more ? 0 : 1, 0));
+      answer(0, -1, out[k]);
+      REQUIRE(enter(number) == linux_(out[k]) && ncalls == 1);
+      fresh(); /* one that never was cannot be given back */
+      answer(0, -1, out[k]);
+      REQUIRE(enter(number) == linux_(out[k]) && ncalls == 1 &&
+              !queue_word(AT_QUEUE));
+    }
+  printf("darwin: %u waits, %u of them by the queue, %u changes\n", waits,
+         queued, changes);
+}
 static void waits(void) {
   static const struct {
     int64_t seconds, nanoseconds, ms;
@@ -520,11 +806,11 @@ static void waits(void) {
                {INT64_C(9223372036), 854775807, 1000000, true}};
   for (unsigned k = 0; k < sizeof times / sizeof *times; k++) {
     int64_t t[2] = {times[k].seconds, times[k].nanoseconds};
-    set(P(memory), 3, P(t), 0, 8, 9);
+    set(P(memory), 1, P(t), 0, 8, 9); /* one place is asked by poll */
     single(271, EXTERNAL_POLL, 2);
     answer(0, 0, 0); /* the time is over, or only the first part of it */
     REQUIRE(enter(271) == (times[k].capped ? -4 : 0) &&
-            was(0, EXTERNAL_POLL, P(memory), 3, (uint64_t)times[k].ms));
+            was(0, EXTERNAL_POLL, P(memory), 1, (uint64_t)times[k].ms));
   }
 }
 int main(void) {
@@ -534,6 +820,7 @@ int main(void) {
   sockets();
   connections();
   waits();
+  queues();
   REQUIRE(adapter[231]); /* the end of the process, which every program shows */
   printf("darwin: %u calls of adapters at %u places\n", step, places);
   return 0;

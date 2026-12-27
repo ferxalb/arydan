@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:9",
+  "$comment": "a native program for macOS on ARM64, which the system linker made",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 9
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "mode": {
+      "$comment": "present for an application",
+      "const": "application"
+    },
+    "backend": {
+      "const": "native"
+    },
+    "output": {
+      "const": "program"
+    },
+    "target": {
+      "const": "aarch64-macos"
+    },
+    "object": {
+      "$comment": "the relocatable object that the program was linked from",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["version", "kind", "ok", "backend", "output", "target", "object"],
+  "additionalProperties": false
+}

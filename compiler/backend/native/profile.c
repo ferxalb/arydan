@@ -3,7 +3,7 @@
    added to EryIR is refused here, before any code exists, until somebody
    teaches it to every stage and to the witness. */
 #include "backend/native/native.h"
-static bool operation(const Inst *i) {
+static bool operation(const Inst *i, bool arm64) {
   switch (i->op) {
   case PARAM:
   case CONSTANT:
@@ -57,6 +57,9 @@ static bool operation(const Inst *i) {
   case READ_IN:
   case WRITE_OUT:
   case WRITE_ERR:
+  case PUT_BYTES:
+    return true;
+  /* What the runtime for ARM64 has no routine for. */
   case ARG_COUNT:
   case ARG_GET:
   case READ_FILE:
@@ -71,8 +74,7 @@ static bool operation(const Inst *i) {
   case NET_RECEIVE:
   case NET_SEND:
   case NET_CLOSE:
-  case PUT_BYTES:
-    return true;
+    return !arm64;
   default:
     return false;
   }
@@ -86,7 +88,7 @@ static bool outside(const Program *p, const Function *f, Span at,
 static bool known(const IR *p, unsigned t) {
   return !t || t == UNIT || reference(t) || is_value(p, t);
 }
-bool in_profile(const Program *program, Error *e) {
+bool in_profile(const Program *program, bool arm64, Error *e) {
   const IR *p = &program->ir;
   for (unsigned k = 0; k < p->nf; k++) {
     const Function *f = &p->f[k];
@@ -95,7 +97,7 @@ bool in_profile(const Program *program, Error *e) {
                      "function result is outside the native profile", e);
     for (unsigned j = f->first; j < f->end; j++) {
       const Inst *i = &p->ins[j];
-      if (!operation(i))
+      if (!operation(i, arm64))
         return outside(program, f, i->at,
                        "operation is outside the native profile", e);
       if (!known(p, i->type) || (i->elem < BUFFER && !known(p, i->elem)))

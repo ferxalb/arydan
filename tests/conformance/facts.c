@@ -22,6 +22,7 @@ static const char *source = "";
 #define CHECK "a check is left out that is not shown to pass"
 #define ENTRY "a fact does not hold on a way into its block"
 #define READ "a read is left out of what is not known"
+#define TESTS "a check is missing or tests something else"
 typedef struct {
   unsigned checks, reads; /* that are left out in all functions */
   /* That are there, and that the witness does not let a claim leave out. */
@@ -378,15 +379,22 @@ static const Forged forged[] = {
      "fn go(k:u64)->u64{let mut t=k let mut n=0 let mut i=8 while "
      "n<k{t=t^100/i i=i+2-@ n=n+1} t}",
      "1", "2", "3"},
-    /* A write to the element itself. */
+    /* A write to the element itself. No index is k alone: an address without a
+       distance has another encoding, which no change of one byte makes. */
     {ENTRY,
-     "fn go(k:u64)->u64{let mut a=[11,12,13,14,15,16] if k<3{let v=a[k] "
-     "a[k+@]=9 if v>12{return v+a[k]}} 0}",
-     "2", "1", "0"},
+     "fn go(k:u64)->u64{let mut a=[11,12,13,14,15,16] if k<3{let m=k+1 let "
+     "v=a[m] a[k+@]=9 if v>12{return v+a[m]}} 0}",
+     "3", "2", "1"},
+    /* The element is then 9, and the check of the sum is of another one. */
+    {TESTS,
+     "fn go(k:u64)->u64{let mut a=[11,12,13,14,15,16] if k<3{let m=k+1 let "
+     "v=a[m] a[k+@]=9 return v+a[m]} 0}",
+     "3", "2", "1"},
+    /* A read of another element than the one that is left out. */
     {READ,
-     "fn go(k:u64)->u64{let mut a=[11,12,13,14,15,16] if k<3{let v=a[k] "
-     "a[k+@]=9 return v+a[k]} 0}",
-     "2", "1", "0"},
+     "fn go(k:u64)->u64{let mut a=[11,12,13,14,15,16] if k<3{let m=k+2 let "
+     "v=a[k+@] a[k+3]=9 return v+a[m]} 0}",
+     "2", "2", "1"},
 };
 static const Forged *under;
 static Program *other;

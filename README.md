@@ -1,6 +1,6 @@
-# Erydan · Native Interop & Network Core
+# Erydan · Darwin Native Core
 
-Experimental systems language with a C17 compiler, validated EryIR 11, reference interpreter, a complete C backend and, for Linux and macOS on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
+Experimental systems language with a C17 compiler, validated EryIR 12, reference interpreter, a complete C backend and, for Linux and macOS on x86_64, a complete [native backend](docs/internals/native.md) that writes machine code itself, and a part of it for macOS on ARM64. A hosted C17 toolchain and CMake 4.5+ suffice. Builds currently use a POSIX driver. See [qualification status](HANDOFF.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -44,7 +44,7 @@ build/erydan build examples/system/count.ery --native --app --out count
 ./copy < README.md | ./count
 ```
 
-With `--app` the streams belong to the program and its result is the [exit status](docs/language/streams.md#applications). `--native` writes machine code for Linux on x86_64 without a C compiler. For [macOS on x86_64](docs/internals/native.md#macos) write `--backend native --target x86_64-macos` in its place, here and below. Elsewhere use `--backend c --app`. `erydan run FILE --app` runs the same program in the interpreter, up to its budget.
+With `--app` the streams belong to the program and its result is the [exit status](docs/language/streams.md#applications). `--native` writes machine code for Linux on x86_64 without a C compiler. For [macOS on x86_64](docs/internals/native.md#macos) write `--host` in its place, here and below, which is machine code for the system at hand. On [macOS with ARM64](docs/internals/native.md#macos-on-arm64) that covers programs without arguments, files and sockets. Elsewhere use `--backend c --app`. `erydan run FILE --app` runs the same program in the interpreter, up to its budget.
 
 [`std::args` and `std::fs`](docs/language/files.md) give it its arguments and whole files of its working directory, and [`std::text`](docs/language/text.md) compares bytes and reads and writes decimal numbers. Files take a permission, in a run and in a build:
 

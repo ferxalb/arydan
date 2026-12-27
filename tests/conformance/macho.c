@@ -5,9 +5,15 @@
    links go elsewhere, and none of it may pass.
 
      macho_test              the objects, on every host
-     macho_test write DIR    leaves the programs as DIR/N.ery
-     macho_test attack DIR   reads the executables DIR/N that the driver made of
+     macho_test write DIR TARGET
+                             leaves the programs as DIR/N.ery, those for which
+                             there is code for this target
+     macho_test attack DIR TARGET
+                             reads the executables DIR/N that the driver made of
                              them, and changes every bit of those too
+
+   For ARM64 the functions are those of the object, and which of their calls
+   mean what is read from the instructions.
 
    That the files run is shown by the suites that run programs. */
 #include "backend/native/native.h"
@@ -50,7 +56,7 @@ static const struct {
   const char *source;
   Needs needs;
 } programs[] = {
-    {"fn f(a:u64)->u64{a+1} fn main()->u64{f(f(2))}", {0}},
+    {"fn f(a:u64)->u64{let mut b=a b+1} fn main()->u64{f(f(2))}", {0}},
     {"fn main()->u64{let a=own(3) region{let b=alloc(2) return "
      "len(a)+len(b)}}",
      {.memory = true}},
@@ -132,7 +138,58 @@ static void join(Made *m, const Object *elf, Needs needs) {
                   : x64_runtime(c, needs, OS_MACOS, p->main_id, &m->t.entry,
                                 m->t.routine));
 }
-static void make(Made *m, const char *source, Needs needs, bool library) {
+/* The same for ARM64. A call of the program has its distance already. */
+static void join_arm64(Made *m, Needs needs) {
+  const unsigned char *b = m->object.bytes, *symbol = b + get(b + 208 + 8, 4),
+                      *names = b + get(b + 208 + 16, 4);
+  const IR *p = &m->p->ir;
+  uint32_t starts[FUNCS], entry, routine[ROUTINES], runtime = 0;
+  for (uint64_t k = get(b + 208 + 12, 4); k--; symbol += 16) {
+    const char *name = (const char *)names + get(symbol, 4);
+    if (!strcmp(name, "_main"))
+      runtime = (uint32_t)get(symbol + 8, 8);
+    else if (!strncmp(name, "_ery_f", 6))
+      starts[strtoul(name + 6, NULL, 10)] = (uint32_t)get(symbol + 8, 8);
+  }
+  Code *c = &m->c, only = {0};
+  REQUIRE(runtime && code_reserve(c, runtime, runtime / 4));
+  memcpy(c->text, b + get(b + 32 + 72 + 48, 4), runtime);
+  c->size = runtime;
+  REQUIRE(arm64_runtime(&only, needs, p->main_id, &entry, routine));
+  for (uint32_t at = 0; at < runtime; at += 4) {
+    const uint32_t v = (uint32_t)get(c->text + at, 4);
+    if (v >> 26 != 0x25)
+      continue;
+    const int32_t by = (int32_t)(v << 6) >> 4;
+    const uint32_t to = (uint32_t)((int32_t)at + by);
+    uint32_t target = 0;
+    if (to < runtime) {
+      while (target < p->nf && starts[target] != to)
+        target++;
+      REQUIRE(target < p->nf);
+    } else {
+      while (target < ROUTINES &&
+             (!routine[target] || routine[target] - entry != to - runtime))
+        target++;
+      REQUIRE(target < ROUTINES);
+      target = LINK_ROUTINE(target);
+    }
+    c->links[c->nlinks++] = (Link){at, target};
+  }
+  free(only.text);
+  free(only.links);
+  /* Between functions there are zeros, which are no instruction. */
+  for (uint32_t k = 0; k < p->nf; k++) {
+    m->start[k] = starts[k];
+    m->end[k] = k + 1 < p->nf ? starts[k + 1] : runtime;
+    while (!get(c->text + m->end[k] - 4, 4))
+      m->end[k] -= 4;
+  }
+  REQUIRE(arm64_runtime(c, needs, p->main_id, &m->t.entry, m->t.routine));
+  m->t.isa = ISA_AARCH64;
+}
+static void make(Made *m, const char *source, Needs needs, bool library,
+                 bool arm64) {
   *m = (Made){0};
   now = source;
   Error e;
@@ -140,7 +197,7 @@ static void make(Made *m, const char *source, Needs needs, bool library) {
   REQUIRE(m->p);
   const Source root = {"root", (const unsigned char *)source, strlen(source)};
   const Target *linux_ = find_target("x86_64-linux"),
-               *macos = find_target("x86_64-macos");
+               *macos = find_target(arm64 ? "aarch64-macos" : "x86_64-macos");
   Object elf;
   if (library)
     REQUIRE(emit_library(m->p, linux_, &root, &elf, &e) &&
@@ -152,7 +209,11 @@ static void make(Made *m, const char *source, Needs needs, bool library) {
   for (uint32_t k = 0; library && k < p->nf; k++)
     if (p->f[k].shared && k != p->main_id)
       m->exported[m->t.nexported++] = k;
-  join(m, &elf, needs);
+  m->t.isa = ISA_X86_64;
+  if (arm64)
+    join_arm64(m, needs);
+  else
+    join(m, &elf, needs);
   free_object(&elf);
   m->t.text = m->c.text;
   m->t.size = m->c.size;
@@ -283,7 +344,10 @@ static void misled(Made *m) {
 /* No instruction of ours enters the kernel, and the object names just what it
    calls. The bytes 0f 05 do not occur by chance in these programs either. */
 static void quiet(const Made *m) {
-  for (uint32_t at = 0; at + 1 < m->t.size; at++)
+  const bool arm64 = m->t.isa == ISA_AARCH64;
+  for (uint32_t at = 0; arm64 && at < m->t.size; at += 4)
+    REQUIRE((get(m->t.text + at, 4) & 0xffe0001f) != 0xd4000001);
+  for (uint32_t at = 0; !arm64 && at + 1 < m->t.size; at++)
     REQUIRE(m->t.text[at] != 0x0f ||
             (m->t.text[at + 1] != 0x05 && m->t.text[at + 1] != 0x34));
   bool called[EXTERNALS] = {false};
@@ -332,6 +396,11 @@ static void save(const char *dir, unsigned k, const char *source) {
   FILE *f = fopen(name, "wb");
   REQUIRE(f && fputs(source, f) >= 0 && !fclose(f));
 }
+/* What there is code for. */
+static bool has(unsigned k, bool arm64) {
+  const Needs *n = &programs[k].needs;
+  return !arm64 || (!n->arguments && !n->files && !n->network);
+}
 /* The driver has files and sockets only for an application. */
 static bool driven(unsigned k) {
   const Needs *n = &programs[k].needs;
@@ -356,6 +425,7 @@ enum {
   MORE_SYMBOLS = 0xb,
   LIBRARY = 0xc,
   IDENTITY = 0x1b,
+  SIGNATURE = 0x1d,
   SOURCE = 0x2a,
   VERSION = 0x32
 };
@@ -364,7 +434,8 @@ enum {
 /* The bytes that may say something else, since they are for tools and neither
    the kernel nor the loader follows them to code: symbols, what the program
    exports, which is nothing, the identity and versions. Two more change without
-   another meaning: how much empty room the table of pointers has behind it, and
+   another meaning: which part is the signature, whose digests only the kernel
+   compares, how much empty room the table of pointers has behind it, and
    which of two forms its pointers have, which differ only for one that is no
    function of a library. */
 static bool idle(const unsigned char *b, size_t at) {
@@ -384,9 +455,10 @@ static bool idle(const unsigned char *b, size_t at) {
   const struct {
     uint32_t kind;
     size_t from, to;
-  } free_[] = {{SYMBOLS, 8, 24}, {MORE_SYMBOLS, 8, 80}, {LIBRARY, 12, 24},
-               {EXPORTS, 8, 16}, {FIXUPS, 12, 16},      {IDENTITY, 8, 24},
-               {SOURCE, 8, 16},  {VERSION, 16, 20},     {VERSION, 24, 1024}};
+  } free_[] = {{SYMBOLS, 8, 24},   {MORE_SYMBOLS, 8, 80}, {LIBRARY, 12, 24},
+               {EXPORTS, 8, 16},   {SIGNATURE, 8, 16},    {FIXUPS, 12, 16},
+               {IDENTITY, 8, 24},  {SOURCE, 8, 16},       {VERSION, 16, 20},
+               {VERSION, 24, 1024}};
   for (unsigned k = 0; k < sizeof free_ / sizeof *free_; k++) {
     const size_t c = command(b, free_[k].kind, 0);
     if (c && at >= c + free_[k].from && at < c + free_[k].to &&
@@ -435,13 +507,17 @@ static void attack(const Object *o, unsigned char *b, size_t size,
   REQUIRE(!linked(o, b, size));
   memcpy(two, one, 3);
   memcpy(one, kept, 3);
-  const uint32_t first = (uint32_t)get(b + stubs + 2, 4),
-                 second = (uint32_t)get(b + stubs + 8, 4);
-  set(b + stubs + 2, second + 6, 4);
-  set(b + stubs + 8, first - 6, 4);
-  REQUIRE(!linked(o, b, size));
-  set(b + stubs + 2, first, 4);
-  set(b + stubs + 8, second, 4);
+  /* On ARM64 a jump has the page of its pointer, which is one page for all,
+     and then the place there. */
+  const bool arm64 = get(b + 4, 4) == 0x0100000c;
+  const size_t near = stubs + (arm64 ? 4 : 2), far = near + (arm64 ? 12 : 6);
+  const uint32_t first = (uint32_t)get(b + near, 4),
+                 second = (uint32_t)get(b + far, 4);
+  set(b + near, arm64 ? second : second + 6, 4);
+  set(b + far, arm64 ? first : first - 6, 4);
+  REQUIRE(first != second && !linked(o, b, size));
+  set(b + near, first, 4);
+  set(b + far, second, 4);
   const size_t chain = get(b + command(b, FIXUPS, 0) + 8, 4),
                imports = chain + get(b + chain + 8, 4);
   memcpy(kept, b + imports, 8);
@@ -480,20 +556,21 @@ static void attack(const Object *o, unsigned char *b, size_t size,
 }
 int main(int argc, char **argv) {
   static Made m;
-  const bool writes = argc == 3 && !strcmp(argv[1], "write"),
-             attacks = argc == 3 && !strcmp(argv[1], "attack");
+  const bool writes = argc == 4 && !strcmp(argv[1], "write"),
+             attacks = argc == 4 && !strcmp(argv[1], "attack"),
+             arm64 = argc == 4 && !strcmp(argv[3], "aarch64-macos");
   REQUIRE(argc == 1 || writes || attacks);
   for (unsigned k = 0; k <= PROGRAMS; k++) {
-    if (argc > 1 && (k == PROGRAMS || !driven(k)))
+    if (argc > 1 && (k == PROGRAMS || !driven(k) || !has(k, arm64)))
       continue;
     if (writes) {
       save(argv[2], k, programs[k].source);
       continue;
     }
     if (k < PROGRAMS)
-      make(&m, programs[k].source, programs[k].needs, false);
+      make(&m, programs[k].source, programs[k].needs, false, arm64);
     else
-      make(&m, exports, (Needs){0}, true);
+      make(&m, exports, (Needs){0}, true, false);
     if (attacks) {
       size_t size;
       unsigned char *b = load(argv[2], k, &size);
@@ -508,6 +585,15 @@ int main(int argc, char **argv) {
       changed(&m, k % PROGRAMS ? 17 : 1);
       misled(&m);
     }
+    drop(&m);
+  }
+  for (unsigned k = 0; k < PROGRAMS && argc == 1; k++) {
+    if (!has(k, true))
+      continue;
+    make(&m, programs[k].source, programs[k].needs, false, true);
+    quiet(&m);
+    changed(&m, k ? 17 : 1);
+    misled(&m);
     drop(&m);
   }
   REQUIRE(argc > 1 || absent);

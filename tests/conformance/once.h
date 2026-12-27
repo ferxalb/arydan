@@ -5,6 +5,12 @@
 #ifndef ONCE_H
 #define ONCE_H
 #include "erydan/ery.h"
-/* As emit_native, but false with E505 if any function was made again. */
+/* The program with short functions in the place of their calls, which the
+   generator and the witness make each in its own way. False if they differ, or
+   if it is not valid. Otherwise the caller frees it, and NULL means that no
+   call goes. */
+bool expand_once(const Program *, Program **);
+/* As emit_native, but false with E505 if any function was made again or
+   the two do not expand the program to the same. */
 bool emit_once(const Program *, const Target *, Object *, Error *);
 #endif

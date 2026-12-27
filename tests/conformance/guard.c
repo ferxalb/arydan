@@ -66,7 +66,7 @@ __asm__(ASM_FUNCTION(
                  "call *%r11\n"
                  "1: mov guard_home(%rip),%rsp\n"
                  "pop %r15\npop %r14\npop %r13\npop %r12\npop %rbp\npop "
-                 "%rbx\nret\n" ASM_FUNCTION(
+                 "%rbx\nret\n" ASM_NEXT(
                      guard_left) "movl $1,guard_trapped(%rip)\njmp "
                                  "1b\n" ASM_END(guard_enter));
 
@@ -194,7 +194,9 @@ static void frames(unsigned names, unsigned deep, unsigned chain, bool traps) {
   static const char head[] =
       "(a:u64,b:u64,c:u64,d:u64,e:u64,f:u64,g:u64,h:u64)->u64{";
   length = 0;
-  say("fn f0%sa^h}fn f1%s%s}", head, head, traps ? "a/(b^b)" : "b");
+  /* With a slot, so that they are called and not put in. */
+  say("fn f0%slet mut r=a^h r}fn f1%slet mut r=%s r}", head, head,
+      traps ? "a/(b^b)" : "b");
   for (unsigned n = 0; n < chain; n++) {
     say("fn f%u%s", n + 2, head);
     crowded(names, deep, n + 1);
@@ -299,7 +301,7 @@ static void aggregates(unsigned names) {
 typedef struct {
   unsigned char code[8192];
   Link link[32];
-  uint32_t block[8], place[1024], global[1024];
+  uint32_t block[8], turn[8], place[1024], global[1024];
   uint64_t live[128];
   Claim claim;
 } Grown;
@@ -364,6 +366,8 @@ static void grow(void *context, unsigned function, Claim *c) {
     grown.block[k] = c->block[k] + moved;
   for (uint32_t k = 0; k < c->values; k++)
     grown.place[k] = c->place[k] + (c->place[k] >= PLACE_FRAME ? more : 0);
+  REQUIRE(c->turn && !c->nsteady);
+  memcpy(grown.turn, c->turn, c->blocks * sizeof *c->turn);
   if (c->nglobal)
     memcpy(grown.global, c->global, c->nglobal * sizeof *c->global);
   if (c->words)
@@ -375,6 +379,7 @@ static void grow(void *context, unsigned function, Claim *c) {
   grown.claim.size = c->size + moved;
   grown.claim.links = grown.link;
   grown.claim.block = grown.block;
+  grown.claim.turn = grown.turn;
   grown.claim.place = grown.place;
   grown.claim.global = grown.global;
   grown.claim.live = grown.live;

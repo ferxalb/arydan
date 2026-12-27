@@ -24,7 +24,8 @@ bool code_reserve(Code *c, uint32_t bytes, uint32_t links) {
     c->room = (uint32_t)room;
   }
   if (link_need > c->link_room) {
-    /* A link takes 5 bytes of text, so this stays below TEXT_MOST too. */
+    /* A link takes at least 4 bytes of text, so this stays below TEXT_MOST too.
+     */
     uint64_t room = c->link_room ? (uint64_t)c->link_room * 2 : 256;
     room = room < link_need ? link_need : room;
     Link *grown = realloc(c->links, (size_t)room * sizeof *grown);
@@ -58,7 +59,7 @@ static void *workspace(Work *w) {
   }
   enum { BY_VALUE = 14 };
   size_t words = BY_VALUE * values + 2 * slots + 3 * registers +
-                 (registers + 1) + (2 * registers + 3) + 2 * (blocks + 1),
+                 (registers + 1) + (2 * registers + 3) + 3 * (blocks + 1),
          facts = blocks * FACTS * sizeof(Fact);
   /* Validation bounds the leaves of all structs, so this stays below 48 MiB. */
   uint64_t *space = malloc(
@@ -90,7 +91,8 @@ static void *workspace(Work *w) {
   w->calls = w->partner + registers;
   w->head = w->calls + registers + 1;
   w->nest = w->head + 2 * registers + 3;
-  w->offset = w->nest + blocks + 1;
+  w->turn = w->nest + blocks + 1;
+  w->offset = w->turn + blocks + 1;
   w->role = (unsigned char *)(w->offset + blocks + 1);
   w->crosses = w->role + values;
   w->spoken = w->crosses + values;
@@ -104,12 +106,20 @@ static void begin(const Observer *o, Stage stage) {
 /* Makes the code of a function and has it checked. `refused` says whether it
    was the witness that did not accept it, and not a want of memory or room. */
 static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
-                    unsigned k, Observer *o, Error *e, bool *refused) {
+                    unsigned k, bool arm64, Observer *o, Error *e,
+                    bool *refused) {
   *refused = false;
   begin(o, STAGE_ANALYZE);
   analyze(w, k);
   begin(o, STAGE_ALLOCATE);
-  allocate(w, w->stateful ? &x64_fewer_registers : &x64_registers);
+  const Registers *lent =
+      arm64         ? w->stateful ? &arm64_fewer_registers : &arm64_registers
+      : w->stateful ? &x64_fewer_registers
+                    : &x64_registers;
+  allocate(w, lent);
+  x64_steady(w, lent);
+  lay_out(w, lent);
+  arrange(w);
   begin(o, STAGE_SELECT);
   if (!x64_select(s, w)) {
     e->code = 505;
@@ -117,7 +127,7 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
   }
   begin(o, STAGE_ENCODE);
   uint32_t start = c->start[k] = c->size, first = c->nlinks;
-  if (!x64_encode(s, w, c))
+  if (!(arm64 ? arm64_encode : x64_encode)(s, w, c))
     return false;
   begin(o, STAGE_CHECK);
   uint32_t nlinks = c->nlinks - first;
@@ -130,6 +140,7 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
                  .values = w->values,
                  .blocks = w->f->block_end - w->f->block,
                  .block = w->offset,
+                 .turn = w->turn,
                  .place = w->place,
                  .global = w->global,
                  .nglobal = w->nglobal,
@@ -138,7 +149,9 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
                  .known = w->leaves_out && w->speaks ? w->known : NULL,
                  .omit = w->leaves_out ? w->omit : NULL,
                  .facts = w->fact,
-                 .nfacts = w->nfacts};
+                 .nfacts = w->nfacts,
+                 .steady = w->steady,
+                 .nsteady = w->nsteady};
   if (o) {
     for (unsigned v = 0; v < w->values; v++)
       o->values += w->role[v] == ROLE_PLACE;
@@ -155,27 +168,27 @@ static bool attempt(Work *w, Selection *s, Witness *witness, Code *c,
   for (uint32_t n = first; n < c->nlinks; n++)
     c->links[n].at += start;
   c->end[k] = c->size;
-  while (c->size % ALIGN) /* there is room: see code_reserve */
-    c->text[c->size++] = FILL;
+  while (c->size % ALIGN)                  /* there is room: see code_reserve */
+    c->text[c->size++] = arm64 ? 0 : FILL; /* undefined or int3 */
   return true;
 }
 /* What is left out has to be shown by the witness alone. Where it does not find
    the reasons that the generator had, the function gets every check instead,
    and that code is checked in the same way. There is no third attempt. */
 static bool function(Work *w, Selection *s, Witness *witness, Code *c,
-                     unsigned k, Observer *o, Error *e) {
+                     unsigned k, bool arm64, Observer *o, Error *e) {
   uint32_t size = c->size, nlinks = c->nlinks;
   bool refused;
   w->every_check = false;
-  if (attempt(w, s, witness, c, k, o, e, &refused))
+  if (attempt(w, s, witness, c, k, arm64, o, e, &refused))
     return true;
-  if (refused && w->leaves_out) {
+  if (refused && (w->leaves_out || w->nsteady)) {
     c->size = size;
     c->nlinks = nlinks;
     if (o)
       o->repeated++;
     w->every_check = true;
-    if (attempt(w, s, witness, c, k, o, e, &refused))
+    if (attempt(w, s, witness, c, k, arm64, o, e, &refused))
       return true;
   }
   if (refused)
@@ -188,15 +201,18 @@ typedef struct {
   const Source *root;
   uint32_t list[FUNCS], count;
 } Exports;
-static bool finish(const Work *w, Code *c, Needs needs, System system,
+static bool finish(const Work *w, Code *c, Needs needs, const Target *target,
                    const Exports *x, Object *out, Object *image, Observer *o,
                    Error *e) {
   const IR *p = w->p;
+  const System system = target->system;
+  const bool arm64 = target->isa == ISA_AARCH64;
   Text t = {.start = c->start,
             .end = c->end,
             .nf = p->nf,
             .main_id = p->main_id,
             .system = system,
+            .isa = target->isa,
             .mode = needs.mode,
             .p = p};
   begin(o, STAGE_OBJECT);
@@ -215,8 +231,14 @@ static bool finish(const Work *w, Code *c, Needs needs, System system,
     }
     if (!x64_library_runtime(c, system, &t.entry, t.routine))
       return false;
-  } else if (!x64_runtime(c, needs, system, p->main_id, &t.entry, t.routine))
+  } else if (!(arm64 ? arm64_runtime(c, needs, p->main_id, &t.entry, t.routine)
+                     : x64_runtime(c, needs, system, p->main_id, &t.entry,
+                                   t.routine)))
     return false;
+  if (arm64 && c->size >= ARM64_REACH) {
+    c->full = true;
+    return false;
+  }
   t.text = c->text;
   t.size = c->size;
   t.links = c->links;
@@ -234,9 +256,14 @@ static bool finish(const Work *w, Code *c, Needs needs, System system,
   }
   return true;
 }
-/* The two systems that x86-64 code is made for, each with its own object and
-   its own runtime. Every part of a target has to be the one that is meant. */
+/* The two systems that x86-64 code is made for and the one for ARM64, each with
+   its own object and its own runtime. Every part of a target has to be the one
+   that is meant. */
 static bool taken(const Target *t) {
+  if (t && t->supported && t->isa == ISA_AARCH64)
+    return t->abi == ABI_AAPCS64_DARWIN && t->system == OS_MACOS &&
+           !t->features && t->object == OBJECT_MACHO64 &&
+           t->runtime == RUNTIME_MACOS_PROCESS;
   if (!t || !t->supported || t->isa != ISA_X86_64 || t->abi != ABI_SYSV_AMD64 ||
       t->features != FEATURE_X86_64_BASELINE)
     return false;
@@ -252,6 +279,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                  const Source *root, Object *out, Object *image, Error *e,
                  Observer *o) {
   const IR *p = &program->ir;
+  IR *made = NULL;
   *out = (Object){0};
   if (image)
     *image = (Object){0};
@@ -264,20 +292,33 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     *e = (Error){503, {0, 0}, "native target needs a linker", 0};
     return false;
   }
-  if (!in_profile(program, e))
+  const bool arm64 = target->isa == ISA_AARCH64;
+  if (arm64 && root) {
+    *e = (Error){503, {0, 0}, "native target has no libraries", 0};
+    return false;
+  }
+  if (!in_profile(program, arm64, e))
     return false;
   Exports x = {.root = root};
   if (root && !exports_of(program, root, x.list, &x.count, e))
     return false;
   Layout layout;
   layout_all(p, &layout);
-  Work w = {.p = p, .layout = &layout, .stateful = root || allocates(p)};
+  if (!inline_calls(p, &made)) {
+    *e = (Error){4, {0, 0}, "allocation failed", 0};
+    return false;
+  }
+  Work w = {.p = made ? made : p,
+            .layout = &layout,
+            .stateful = root || allocates(p)};
   Code c = {0};
   void *space = workspace(&w);
-  Selection *s = selection_open(&w);
+  Selection *s = selection_open(&w, arm64);
   Witness *witness = witness_open(p, &layout);
   if (root && witness)
     witness_library(witness);
+  if (arm64 && witness)
+    witness_arm64(witness);
   const size_t starts = (size_t)p->nf + x.count;
   c.start = malloc(2 * starts * sizeof *c.start);
   /* Both parts of `c` exist from here on, though the first functions may add no
@@ -286,7 +327,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
   if (ok)
     c.end = c.start + starts;
   for (unsigned k = 0; ok && k < p->nf; k++)
-    ok = function(&w, s, witness, &c, k, o, e);
+    ok = function(&w, s, witness, &c, k, arm64, o, e);
   ok = ok && finish(&w, &c,
                     (Needs){.memory = w.stateful,
                             .streams = uses_streams(program),
@@ -295,7 +336,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                             .files = uses_effect(program, EFFECT_READ_FILE) ||
                                      uses_effect(program, EFFECT_CREATE_FILE),
                             .network = uses_network(program)},
-                    target->system, &x, out, image, o, e);
+                    target, &x, out, image, o, e);
   begin(o, STAGES);
   if (!ok) {
     free_object(out);
@@ -310,6 +351,7 @@ static bool emit(const Program *program, const Target *target, Mode mode,
       *e = (Error){4, {0, 0}, "allocation failed", 0};
   }
   free(space);
+  free(made);
   selection_close(s);
   witness_close(witness);
   free(c.text);

@@ -1,8 +1,8 @@
 /* Fails each host allocation of the compiler, the interpreter and the native
    backend in turn. Every failure must be reported as such and release what was
    already taken. Needs a linker with --wrap. */
+#include "backend/native/native.h"
 #include "ir/internal.h"
-#include "once.h"
 #include <stdlib.h>
 #include <string.h>
 #define REQUIRE(x)                                                             \
@@ -61,8 +61,9 @@ static unsigned emitted(const Program *p) {
   for (unsigned k = 1;; k++) {
     Object o;
     countdown = k;
-    bool ok = emit_once(p, find_target("x86_64-linux"), &o, &e);
-    REQUIRE(k < 64);
+    Observer watch = {0};
+    bool ok = emit_observed(p, find_target("x86_64-linux"), &o, &e, &watch);
+    REQUIRE(k < 64 && !watch.repeated);
     if (ok) {
       REQUIRE(countdown); /* nothing failed that was tried again */
       REQUIRE(outstanding == before + 1);

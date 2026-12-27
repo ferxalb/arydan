@@ -1,8 +1,13 @@
 /* What each decoded instruction does to registers, frame and flags. */
 #include "backend/check/witness.h"
+#include <string.h>
 const unsigned char argument_register[ARGUMENTS] = {R_DI, R_SI, R_DX,
                                                     R_CX, R_8,  R_9};
-bool is_kept(unsigned r) { return r == R_BX || r == R_BP || r >= R_12; }
+/* Those from 16 on are ARM64's alone, and the first of them are not kept. */
+bool is_kept(unsigned r) {
+  return r == R_BX || r == R_BP || (r >= R_12 && r <= R_15) ||
+         (r >= 23 && r < 27);
+}
 static bool saves(const Witness *w, unsigned r) {
   for (unsigned k = 0; k < w->saved; k++)
     if (w->kept[k] == r)
@@ -10,8 +15,8 @@ static bool saves(const Witness *w, unsigned r) {
   return false;
 }
 bool usable(const Witness *w, unsigned r) {
-  return r < GENERAL && r != R_SP && !(r == R_15 && w->stateful) &&
-         (!is_kept(r) || saves(w, r));
+  return r < (w->arm64 ? GENERAL : R_15 + 1) && r != R_SP &&
+         !(r == R_15 && w->stateful) && (!is_kept(r) || saves(w, r));
 }
 /* A word of the frame that may hold a value, by its number from the top. */
 static bool own(const Witness *w, uint32_t word) {
@@ -33,7 +38,7 @@ static bool word_at(int32_t offset, uint32_t *word) {
   *word = (uint32_t)offset / 8;
   return offset >= 0 && offset % 8 == 0;
 }
-static Term read(Witness *w, const Where *from) {
+Term read_operand(Witness *w, const Where *from) {
   uint32_t word;
   Term x = 0;
   switch (from->at) {
@@ -72,7 +77,7 @@ static Term read(Witness *w, const Where *from) {
   refuse(w, "memory outside the frame is read");
   return 0;
 }
-static bool write(Witness *w, const Where *to, Term x) {
+bool write_operand(Witness *w, const Where *to, Term x) {
   uint32_t word;
   if (!x)
     return refuse(w, "a value has no term");
@@ -139,7 +144,7 @@ static bool touches(Witness *w, const Decoded *d, Event *e) {
     return true;
   }
   if ((d->op == D_MOV || d->op == D_STORE) && element_at(w, &d->a, &where)) {
-    Term x = where ? read(w, &d->b) : 0;
+    Term x = where ? read_operand(w, &d->b) : 0;
     if (x)
       *e = (Event){.kind = E_WRITE,
                    .where = where,
@@ -154,10 +159,10 @@ static bool addressed(Witness *w, const Decoded *d) {
   Term where;
   if (!element_at(w, &d->b, &where) || !where)
     return refuse(w, "an address is taken that is not of storage");
-  return write(w, &d->a, where);
+  return write_operand(w, &d->a, where);
 }
 /* The condition of a jump or of SETcc, or 0 if the flags do not decide it. */
-static Term condition(Witness *w, unsigned cc) {
+Term holds_condition(Witness *w, unsigned cc) {
   enum { O = 0, B = 1, E = 2, BE = 3, S = 4, L = 6, G = 7 };
   Terms *t = &w->terms;
   Term a = w->flags.a, b = w->flags.b, r = w->flags.result, x = 0,
@@ -203,7 +208,7 @@ static Term condition(Witness *w, unsigned cc) {
 static bool divide(Witness *w, const Decoded *d) {
   Terms *t = &w->terms;
   bool sign = d->op == D_IDIV;
-  Term x = w->reg[R_AX], y = read(w, &d->a);
+  Term x = w->reg[R_AX], y = read_operand(w, &d->a);
   if (!x || !y ||
       w->reg[R_DX] != (sign ? t_make(t, T_SIGN, x, 0) : t_constant(t, 0)))
     return refuse(w, "a division has no proper dividend");
@@ -215,6 +220,32 @@ static bool divide(Witness *w, const Decoded *d) {
   flags(w, F_NONE, 0, 0, 0);
   return true;
 }
+/* An unsigned division that is made in 32 bits if both operands have no more.
+   With a the dividend in rax and d the divisor in rcx:
+
+     mov rdx, rax    or rdx, rcx    shr rdx, 32    jne long
+     div ecx         jmp done
+     long: xor edx, edx    div rcx
+     done:
+
+   Without the jump rdx is 0, so a and d are both below 2^32, and edx:eax is a.
+   The quotient is at most a and the rest below d, so both fit in 32 bits, and
+   writing eax and edx clears the upper halves. With it this is the plain form.
+   Either way rax is a / d and rdx a % d, and the instruction faults only for a
+   d of 0. The first instruction has the form that the decoder refuses, so
+   nothing else begins like this, and no jump leads into the middle. */
+static const unsigned char shortest[] = {
+    0x48, 0x89, 0xc2, 0x48, 0x09, 0xca, 0x48, 0xc1, 0xea, 0x20, 0x75,
+    0x04, 0xf7, 0xf1, 0xeb, 0x05, 0x31, 0xd2, 0x48, 0xf7, 0xf1};
+static bool shortest_at(const unsigned char *code, size_t n) {
+  return n >= sizeof shortest && code[1] == shortest[1] &&
+         !memcmp(code, shortest, sizeof shortest);
+}
+static bool divide_shortest(Witness *w) {
+  static const Decoded plain = {.op = D_DIV, .a = {.at = AT_REG, .reg = R_CX}};
+  w->reg[R_DX] = t_constant(&w->terms, 0);
+  return divide(w, &plain);
+}
 static bool execute(Witness *w, const Decoded *d) {
   static const unsigned char kinds[] = {
       [D_ADD] = T_ADD, [D_OR] = T_OR,   [D_AND] = T_AND, [D_SUB] = T_SUB,
@@ -225,72 +256,74 @@ static bool execute(Witness *w, const Decoded *d) {
   Term x, y, r;
   switch (d->op) {
   case D_MOV:
-    return write(w, &d->a, read(w, &d->b));
+    return write_operand(w, &d->a, read_operand(w, &d->b));
   case D_LEA:
     return addressed(w, d);
   case D_EXT:
-    return write(w, &d->a, t_extend(t, read(w, &d->b), d->bytes, d->sign));
+    return write_operand(
+        w, &d->a, t_extend(t, read_operand(w, &d->b), d->bytes, d->sign));
   case D_XOR:
     if (d->b.at == AT_REG && d->a.reg == d->b.reg) {
       /* Whatever it held, it now holds 0. */
       r = t_constant(t, 0);
       flags(w, F_LOGIC, 0, 0, r);
-      return write(w, &d->a, r);
+      return write_operand(w, &d->a, r);
     }
     /* fallthrough */
   case D_ADD:
   case D_SUB:
   case D_OR:
   case D_AND:
-    x = read(w, &d->a);
-    y = read(w, &d->b);
+    x = read_operand(w, &d->a);
+    y = read_operand(w, &d->b);
     r = t_make(t, (TermKind)kinds[d->op], x, y);
     flags(w,
           d->op == D_ADD   ? F_ADD
           : d->op == D_SUB ? F_SUB
                            : F_LOGIC,
           x, y, r);
-    return write(w, &d->a, r);
+    return write_operand(w, &d->a, r);
   case D_CMP:
-    x = read(w, &d->a);
-    y = read(w, &d->b);
+    x = read_operand(w, &d->a);
+    y = read_operand(w, &d->b);
     flags(w, F_SUB, x, y, 0);
     return x && y;
   case D_TEST:
-    x = read(w, &d->a);
+    x = read_operand(w, &d->a);
     flags(w, F_LOGIC, 0, 0, x);
     return x;
   case D_IMUL:
-    x = read(w, &d->b);
-    y = read(w, &d->c);
+    x = read_operand(w, &d->b);
+    y = read_operand(w, &d->c);
     flags(w, F_IMUL, x, y, 0);
-    return write(w, &d->a, t_make(t, T_MUL, x, y));
+    return write_operand(w, &d->a, t_make(t, T_MUL, x, y));
   case D_MUL:
-    x = read(w, &ax);
-    y = read(w, &d->a);
+    x = read_operand(w, &ax);
+    y = read_operand(w, &d->a);
     flags(w, F_MUL, x, y, 0);
-    return write(w, &ax, t_make(t, T_MUL, x, y)) &&
-           write(w, &dx, t_make(t, T_HIGH, x, y));
+    return write_operand(w, &ax, t_make(t, T_MUL, x, y)) &&
+           write_operand(w, &dx, t_make(t, T_HIGH, x, y));
   case D_DIV:
   case D_IDIV:
     return divide(w, d);
   case D_NEG:
-    x = read(w, &d->a);
+    x = read_operand(w, &d->a);
     flags(w, F_SUB, t_constant(t, 0), x, 0);
-    return write(w, &d->a, t_make(t, T_NEG, x, 0));
+    return write_operand(w, &d->a, t_make(t, T_NEG, x, 0));
   case D_NOT:
-    return write(w, &d->a, t_make(t, T_NOT, read(w, &d->a), 0));
+    return write_operand(w, &d->a, t_make(t, T_NOT, read_operand(w, &d->a), 0));
   case D_CQO:
-    return write(w, &dx, t_make(t, T_SIGN, read(w, &ax), 0));
+    return write_operand(w, &dx, t_make(t, T_SIGN, read_operand(w, &ax), 0));
   case D_SHL:
   case D_SHR:
   case D_SAR:
-    x = read(w, &d->a);
-    y = read(w, &d->b);
+    x = read_operand(w, &d->a);
+    y = read_operand(w, &d->b);
     flags(w, F_NONE, 0, 0, 0);
-    return write(w, &d->a, t_make(t, (TermKind)kinds[d->op], x, y));
+    return write_operand(w, &d->a, t_make(t, (TermKind)kinds[d->op], x, y));
   case D_SETCC:
-    return write(w, &d->a, t_make(t, T_BYTE, condition(w, d->cc), 0));
+    return write_operand(w, &d->a,
+                         t_make(t, T_BYTE, holds_condition(w, d->cc), 0));
   default:
     return refuse(w, "an instruction stands where none may");
   }
@@ -310,12 +343,20 @@ static unsigned next(Witness *w, Decoded *d) {
 }
 Event step_machine(Witness *w) {
   Decoded d;
+  if (w->arm64)
+    return step_arm64(w);
   while (w->at < w->end) {
     uint32_t start = w->at;
     unsigned bulk = bulk_at(w->c->code + start, w->end - start);
     if (bulk) {
       w->at += bulk;
       return (Event){.kind = E_PUT};
+    }
+    if (shortest_at(w->c->code + start, w->end - start)) {
+      w->at += sizeof shortest;
+      if (!divide_shortest(w))
+        return (Event){.kind = E_REFUSED};
+      continue;
     }
     if (!next(w, &d))
       return (Event){.kind = E_REFUSED};
@@ -324,7 +365,7 @@ Event step_machine(Witness *w) {
     switch (d.op) {
     case D_JCC:
     case D_JMP: {
-      Term when = d.op == D_JCC ? condition(w, d.cc) : 0;
+      Term when = d.op == D_JCC ? holds_condition(w, d.cc) : 0;
       if (to < 0 || to >= w->c->size || (d.op == D_JCC && !when)) {
         refuse(w, "a jump leaves the function");
         return (Event){.kind = E_REFUSED};
@@ -339,6 +380,7 @@ Event step_machine(Witness *w) {
         refuse(w, "a call has no link");
         return (Event){.kind = E_REFUSED};
       }
+      w->linked++;
       return (Event){.kind = E_CALL, .to = w->c->links[w->link++].target};
     default: {
       Event e;
@@ -368,6 +410,8 @@ Event step_machine(Witness *w) {
 bool prologue(Witness *w) {
   enum { PAGE = 4096, WORD = 8 };
   Decoded d = {0};
+  if (w->arm64)
+    return prologue_arm64(w);
   w->depth = w->saved = 0;
   w->end = w->c->block[0];
   if (w->end > w->c->size)
@@ -403,6 +447,8 @@ bool prologue(Witness *w) {
 bool epilogue(Witness *w) {
   Decoded d;
   unsigned held = w->saved;
+  if (w->arm64)
+    return epilogue_arm64(w);
   if (w->depth > w->saved &&
       (!next(w, &d) || d.op != D_ADD || d.a.at != AT_REG || d.a.reg != R_SP ||
        d.b.at != AT_VALUE || d.b.value != 8 * (uint64_t)(w->depth - w->saved)))

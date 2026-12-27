@@ -11,11 +11,14 @@ if(target STREQUAL "x86_64-linux")
 else()
   set(made_program "\"output\":\"program\",")
 endif()
-# The version of a record of native code: 8 for macOS, which has one for every
-# build, and otherwise what it is for Linux.
+# The version of a record of native code: 8 for macOS on x86-64 and 9 on ARM64,
+# which have one for every build, and otherwise what it is for Linux.
 function(record_of kind linux out)
   if(kind STREQUAL "native" AND NOT target STREQUAL "x86_64-linux")
     set(linux 8)
+    if(target STREQUAL "aarch64-macos")
+      set(linux 9)
+    endif()
   endif()
   set(${out} ${linux} PARENT_SCOPE)
 endfunction()

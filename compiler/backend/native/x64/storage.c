@@ -40,8 +40,16 @@ static void at_most(Selection *s, Operand x, Operand y, Span at) {
 }
 /* Traps unless the index is below the length, if that is not known. Returns the
    index as a register or a constant. */
-static Operand checked(Selection *s, const Inst *i, unsigned at,
-                       Operand length) {
+static Operand checked(Selection *s, const Inst *i, unsigned at, Operand length,
+                       uint64_t *more) {
+  const uint32_t v = value_of(s->w, i->arg[1]);
+  *more = 0;
+  if (s->w->role[v] == ROLE_OFFSET) { /* and then no check asks for it */
+    const Inst *sum = &s->p->ins[i->arg[1]];
+    constant_value(s->w, sum->arg[1], more);
+    *more = sum->op == ADD ? *more : 0 - *more;
+    return at_place(s, located(s->w, s->w->same[v]));
+  }
   Operand index = value(s, i->arg[1]);
   if (leaves(s->w, at, OMIT_FIRST))
     return index;
@@ -62,14 +70,14 @@ static Operand checked(Selection *s, const Inst *i, unsigned at,
   }
   return index;
 }
-/* The memory at base + index * bytes in storage of this length. A base in the
-   frame goes to rdx and an index that no instruction can carry to rcx, and so
-   does one past the end of an array in the frame: a check before this has
-   failed, and nothing may name what lies there. */
+/* The memory at base + (index + more) * bytes in storage of this length. A base
+   in the frame goes to rdx and an index that no instruction can carry to rcx,
+   and so does one past the end of an array in the frame: a check before this
+   has failed, and nothing may name what lies there. */
 static Operand element(Selection *s, Operand base, Operand length,
-                       Operand index, unsigned bytes) {
+                       Operand index, uint64_t more, unsigned bytes) {
   Operand m = {MEMORY, {.memory = {.base = RSP}}};
-  uint64_t distance = base.kind == AREA ? base.offset : 0;
+  uint64_t distance = (base.kind == AREA ? base.offset : 0) + more * bytes;
   if (index.kind == NUMBER && index.value <= INT32_MAX / 16 &&
       (base.kind != AREA || index.value <= length.value))
     distance += index.value * bytes;
@@ -84,26 +92,34 @@ static Operand element(Selection *s, Operand base, Operand length,
   if (base.kind == STACK) {
     two(s, M_MOV, reg(RDX), base);
     base = reg(RDX);
+  } else if (base.kind == AREA && more &&
+             (more > length.value || length.kind != NUMBER)) {
+    /* A distance from rsp that lies outside the array would name another part
+       of the frame, whatever the index adds. */
+    two(s, M_LEA, reg(RDX), stack(base.offset));
+    distance -= base.offset;
+    base = reg(RDX);
   }
   if (base.kind == REGISTER)
     m.memory.base = (unsigned char)base.reg;
   else if (!m.memory.scale)
     return stack((uint32_t)distance);
-  m.memory.distance = (int32_t)distance;
+  m.memory.distance = (int32_t)(int64_t)distance;
   return m;
 }
 static void load(Selection *s, const Inst *i, unsigned at) {
   unsigned a = i->arg[0], k = buffer_part(s->w, a, i->target);
   Operand to = result(s, at), r = to.kind == REGISTER ? to : reg(RAX);
-  Operand index = checked(s, i, at, part(s, a, k + 1));
+  uint64_t more;
+  Operand index = checked(s, i, at, part(s, a, k + 1), &more);
   if (leaves(s->w, at, OMIT_ACCESS)) {
     uint32_t v = value_of(s->w, at);
     if (s->w->role[v] == ROLE_PLACE)
       move(s, to, at_place(s, located(s->w, s->w->alias[v])));
     return;
   }
-  Operand m =
-      element(s, part(s, a, k), part(s, a, k + 1), index, type_bytes(i->type));
+  Operand m = element(s, part(s, a, k), part(s, a, k + 1), index, more,
+                      type_bytes(i->type));
   if (type_bytes(i->type) == 8)
     two(s, M_MOV, r, m);
   else
@@ -113,8 +129,9 @@ static void load(Selection *s, const Inst *i, unsigned at) {
 static void store(Selection *s, const Inst *i, unsigned at) {
   unsigned a = i->arg[0], k = buffer_part(s->w, a, i->target),
            bytes = type_bytes(i->elem);
-  Operand index = checked(s, i, at, part(s, a, k + 1));
-  Operand m = element(s, part(s, a, k), part(s, a, k + 1), index, bytes);
+  uint64_t more;
+  Operand index = checked(s, i, at, part(s, a, k + 1), &more);
+  Operand m = element(s, part(s, a, k), part(s, a, k + 1), index, more, bytes);
   Operand v = value(s, i->arg[2]);
   if (v.kind == STACK ||
       (v.kind == NUMBER && bytes == 8 && !encodes(v.value))) {
@@ -131,7 +148,7 @@ static void locate(Selection *s, Operand base, Operand length, Operand low,
   if (!place)
     return;
   Operand to = at_place(s, place), r = to.kind == REGISTER ? to : reg(RDX);
-  Operand m = element(s, base, length, low, bytes);
+  Operand m = element(s, base, length, low, 0, bytes);
   if (m.kind == MEMORY && !m.memory.scale && !m.memory.distance)
     move(s, r, reg(m.memory.base));
   else

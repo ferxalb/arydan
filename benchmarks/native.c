@@ -95,7 +95,7 @@ static void allocations(unsigned rounds) {
       for (unsigned r = 0; r < rounds; r++) {
         double a = now();
         native(&loaded, 0, TIMES, sizes[s]);
-        spent[r] = (now() - a) * 1e6 / TIMES;
+        spent[r] = (now() - a) * 1e6 / (double)TIMES;
       }
       qsort(spent, rounds, sizeof *spent, order);
       printf("  %" PRIu64 " elements %.1f", sizes[s], spent[rounds / 2]);

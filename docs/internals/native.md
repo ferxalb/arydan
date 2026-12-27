@@ -310,13 +310,13 @@ A program for `x86_64-macos` has the functions of the one for Linux, byte for by
 | Program | Runtime with adapters, bytes | Functions of libSystem |
 | --- | --- | --- |
 | allocates nothing | 384 | `write`, `_exit`, `__error`, which has the address of `errno` |
-| with buffers | 1,148 | also `mmap`, `munmap` |
-| streams, without and with buffers | 647, 1,411 | also `read`, `sigaction` |
-| arguments | 1,554 | as with streams and buffers |
-| files | 2,089 | as arguments, and `openat`, `fstat`, `close` |
-| sockets or the clock | 3,643 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `close` |
-| both | 4,146 | all of these |
-| a library | 963 | `mmap`, `munmap` |
+| with buffers | 1,222 | also `mmap`, `munmap` |
+| streams, without and with buffers | 647, 1,485 | also `read`, `sigaction` |
+| arguments | 1,628 | as with streams and buffers |
+| files | 2,163 | as arguments, and `openat`, `fstat`, `close` |
+| sockets or the clock | 3,717 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `close` |
+| both | 4,220 | all of these |
+| a library | 1,037 | `mmap`, `munmap`, `__error` |
 
 **The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls, and no names for functions.
 
@@ -338,7 +338,7 @@ What C sees is stated for [users](../language/library.md). The functions are mad
 4. puts the arguments where the private convention has them, which are the same registers and then the stack, each narrow one extended from its own width and a `bool` from its lowest bit, with 8 bytes more where the stack would not be aligned;
 5. calls the function, puts `rsp` back at the state, stores the result with its own width and jumps to return.
 
-For macOS the global symbols have one more underscore, as every name of C has there, the object is [Mach-O](#macos), and its only undefined symbols are `_mmap` and `_munmap`. These set `errno` where the system refuses, which the calls of the kernel on Linux do not.
+For macOS the global symbols have one more underscore, as every name of C has there, the object is [Mach-O](#macos), and its only undefined symbols are `_mmap`, `_munmap` and `___error`. The first two set `errno` where the system refuses, so their adapters put back what it was, and it stays the caller's as on Linux.
 
 **The runtime** has the routines for buffers of version 2 at other distances, with one change: a mapping that the system does not take back is left. return checks that no buffer or region is left, unmaps everything and gives 0 in `rax` and `rdx`. trap unmaps everything from wherever it is called, drops all frames below the entry and gives the code and start in `rax` and the end and module in `rdx`, as C returns a struct of four 32-bit integers. Both restore the registers of the caller. There is no `syscall` but for `mmap` and `munmap`.
 

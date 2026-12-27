@@ -7,9 +7,9 @@
 #define _GNU_SOURCE
 #include "parts.h"
 #include <dirent.h>
+#include <errno.h>
 #ifdef __APPLE__
 #include <dlfcn.h>
-#include <errno.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
 #endif
@@ -165,8 +165,10 @@ int main(void) {
 #endif
   uint64_t count = 1;
   uint32_t sum = 0;
+  errno = EDOM; /* stays the caller's, also when the system refuses */
   const EryTrap t = ery_primes(100, &count),
                 fine = ery_checksum((const uint8_t *)"a", 1, &sum);
+  REQUIRE(errno == EDOM);
 #ifdef __APPLE__
   refuses = false;
 #else

@@ -21,6 +21,8 @@
      - macOS says of a second connect that there is a connection where it was
        refused. So for one that has begun, which the place at r8 says, the
        adapter asks for the error of the socket.
+     - mmap and munmap set errno. In a library that is the caller's, so both
+       put back what it was, whatever they answer.
      - poll counts in milliseconds. The time is rounded up, and one above
        1000000 ends as if by a signal, after which the runtime looks again.
 
@@ -133,8 +135,20 @@ static const unsigned char map_part[] = {
     0x41, 0x52,                   /* pushq %r10 */
     0x48, 0x8d, 0x64, 0x24, 0xe8, /* leaq -0x18(%rsp), %rsp */
     0x48, 0x83, 0xe4, 0xf0,       /* andq $-0x10, %rsp */
+    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq ___error */
+    0x48, 0x89, 0x45, 0xc8,       /* movq %rax, -0x38(%rbp) */
+    0x8b, 0x00,                   /* movl (%rax), %eax */
+    0x89, 0x45, 0xc0,             /* movl %eax, -0x40(%rbp) */
+    0x48, 0x8b, 0x7d, 0xf8,       /* movq -0x8(%rbp), %rdi */
+    0x48, 0x8b, 0x75, 0xf0,       /* movq -0x10(%rbp), %rsi */
+    0x48, 0x8b, 0x55, 0xe8,       /* movq -0x18(%rbp), %rdx */
     0xb9, 0x02, 0x10, 0x00, 0x00, /* movl $0x1002, %ecx */
+    0x4c, 0x8b, 0x45, 0xe0,       /* movq -0x20(%rbp), %r8 */
+    0x4c, 0x8b, 0x4d, 0xd8,       /* movq -0x28(%rbp), %r9 */
     0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _mmap */
+    0x48, 0x8b, 0x4d, 0xc8,       /* movq -0x38(%rbp), %rcx */
+    0x8b, 0x55, 0xc0,             /* movl -0x40(%rbp), %edx */
+    0x89, 0x11,                   /* movl %edx, (%rcx) */
     0xe9, 0x00, 0x00, 0x00, 0x00  /* jmp out */
 };
 static const unsigned char unmap_part[] = {
@@ -148,8 +162,17 @@ static const unsigned char unmap_part[] = {
     0x41, 0x52,                   /* pushq %r10 */
     0x48, 0x8d, 0x64, 0x24, 0xe8, /* leaq -0x18(%rsp), %rsp */
     0x48, 0x83, 0xe4, 0xf0,       /* andq $-0x10, %rsp */
+    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq ___error */
+    0x48, 0x89, 0x45, 0xc8,       /* movq %rax, -0x38(%rbp) */
+    0x8b, 0x00,                   /* movl (%rax), %eax */
+    0x89, 0x45, 0xc0,             /* movl %eax, -0x40(%rbp) */
+    0x48, 0x8b, 0x7d, 0xf8,       /* movq -0x8(%rbp), %rdi */
+    0x48, 0x8b, 0x75, 0xf0,       /* movq -0x10(%rbp), %rsi */
     0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _munmap */
     0x48, 0x98,                   /* cltq */
+    0x48, 0x8b, 0x4d, 0xc8,       /* movq -0x38(%rbp), %rcx */
+    0x8b, 0x55, 0xc0,             /* movl -0x40(%rbp), %edx */
+    0x89, 0x11,                   /* movl %edx, (%rcx) */
     0xe9, 0x00, 0x00, 0x00, 0x00  /* jmp out */
 };
 static const unsigned char close_part[] = {
@@ -519,10 +542,12 @@ static const struct {
     {PART_READ, 61, PART_OUT},
     {PART_SIGNAL, 23, SYSTEM + EXTERNAL_SIGACTION},
     {PART_SIGNAL, 28, PART_RESULT},
-    {PART_MAP, 28, SYSTEM + EXTERNAL_MMAP},
-    {PART_MAP, 33, PART_OUT},
-    {PART_UNMAP, 23, SYSTEM + EXTERNAL_MUNMAP},
-    {PART_UNMAP, 30, PART_OUT},
+    {PART_MAP, 23, SYSTEM + EXTERNAL_ERRNO},
+    {PART_MAP, 62, SYSTEM + EXTERNAL_MMAP},
+    {PART_MAP, 76, PART_OUT},
+    {PART_UNMAP, 23, SYSTEM + EXTERNAL_ERRNO},
+    {PART_UNMAP, 45, SYSTEM + EXTERNAL_MUNMAP},
+    {PART_UNMAP, 61, PART_OUT},
     {PART_CLOSE, 23, SYSTEM + EXTERNAL_CLOSE},
     {PART_CLOSE, 28, PART_RESULT},
     {PART_OPEN, 55, SYSTEM + EXTERNAL_OPENAT},

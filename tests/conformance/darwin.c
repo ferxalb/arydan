@@ -400,6 +400,13 @@ static void process(void) {
   REQUIRE(!enter(11) && was(0, EXTERNAL_MUNMAP, m, 65536, 0));
   answer(0, -1, 22);
   REQUIRE(enter(11) < 0);
+  /* Neither touches errno, which in a library is that of the caller, whether
+     the system refuses or only leaves a number there. */
+  for (unsigned k = 0; k < 4; k++) {
+    answer(0, k & 1 ? -1 : 0, k & 1 ? 12 : 22);
+    enter(k & 2 ? 11 : 9);
+    REQUIRE(ncalls == 1 && fake_errno == 77);
+  }
 }
 /* What a new descriptor goes through, from the `k`-th call on. */
 static void prepared(unsigned number, unsigned k) {

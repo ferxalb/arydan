@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #endif
 #include "backend/native/native.h"
+#include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -568,7 +569,30 @@ static void noise(void *at, size_t n) {
   for (size_t k = 0; k < n; k++)
     ((unsigned char *)at)[k] = (unsigned char)random64();
 }
-static unsigned long returned, stopped, turned_away;
+static unsigned long returned, stopped, turned_away, starved, kept_back;
+static bool refused_map; /* during this call */
+#ifdef __APPLE__
+/* The system for the library: it always leaves a number in errno, now and then
+   has no memory, and now and then says that it took nothing back. */
+static void *some_memory(void *at, size_t n, int may, int how, int file,
+                         off_t from) {
+  static unsigned turn;
+  void *made = MAP_FAILED;
+  if (++turn % 7)
+    made = mmap(at, n, may, how, file, from);
+  else
+    refused_map = true;
+  errno = ENOMEM;
+  return made;
+}
+static int some_release(void *at, size_t n) {
+  static unsigned turn;
+  REQUIRE(!munmap(at, n));
+  errno = EINVAL;
+  kept_back += !(++turn % 5);
+  return turn % 5 ? 0 : -1;
+}
+#endif
 static void call(const Form *s, unsigned id, const unsigned char *entry) {
   static Elements given[ARGS], want[ARGS];
   uint64_t words[WORDS], kept[6], h = id;
@@ -604,7 +628,10 @@ static void call(const Form *s, unsigned id, const unsigned char *entry) {
   memcpy(kept_result, result, sizeof result);
   words[n] = (uintptr_t)(result + 8);
   Outcome is;
+  refused_map = false;
+  errno = EDOM; /* which is the caller's, however the call ends */
   outside(entry, words, kept, &is);
+  REQUIRE(errno == EDOM);
   REQUIRE(!memcmp(is.after, kept, sizeof kept) && !is.moved);
   if (long_) {
     REQUIRE(is.said[0] == 410 && !is.said[1]);
@@ -615,6 +642,12 @@ static void call(const Form *s, unsigned id, const unsigned char *entry) {
     return;
   }
   REQUIRE(!memcmp(want, given, sizeof want));
+  if (refused_map) {
+    REQUIRE((uint32_t)is.said[0] == 406 &&
+            !memcmp(result, kept_result, sizeof result));
+    starved++;
+    return;
+  }
   if (s->trap < 2) {
     if (h % 2 == 0) { /* index 3009 or 3900 of 3000 */
       const uint32_t start = (uint32_t)(is.said[0] >> 32),
@@ -671,6 +704,12 @@ static void placed(const Program *p, unsigned char *code, uint32_t *entry) {
     const char *name = (const char *)o.bytes + strings +
                        get(o.bytes + symbols + 16 * symbol, 4);
     const void *to = dlsym(RTLD_DEFAULT, name + 1);
+    void *(*const memory)(void *, size_t, int, int, int, off_t) = some_memory;
+    int (*const release_)(void *, size_t) = some_release;
+    if (!strcmp(name, "_mmap"))
+      memcpy(&to, &memory, sizeof to);
+    else if (!strcmp(name, "_munmap"))
+      memcpy(&to, &release_, sizeof to);
     REQUIRE(to && *name == '_');
     memcpy(code + at, &d, sizeof d);
     memcpy(code + jump, "\xff\x25\0\0\0\0", 6); /* jmp *(%rip) */
@@ -728,6 +767,11 @@ static void calls(unsigned programs) {
   printf("library: %lu calls returned, %lu trapped, %lu were refused\n",
          returned, stopped, turned_away);
   REQUIRE(returned > 1000 && stopped > 100 && turned_away > 100);
+#ifdef __APPLE__
+  printf("library: %lu calls had no memory, %lu mappings were kept back\n",
+         starved, kept_back);
+  REQUIRE(starved > 100 && kept_back > 100);
+#endif
 }
 #endif
 int main(void) {

@@ -1,5 +1,61 @@
 # Recorded results
 
+## Native Platform Core
+
+Host and target: macOS 26 x86_64, native execution. Release build of Erydan with Clang, one machine, one session, no other load. The C backend and the handwritten C use `-O2`. The machine was not reserved and no processor was pinned. This is a local profile and qualifies no release.
+
+**Builds** by the driver, median of 11, from the start of the command to the published file. The time of the native ones is nearly all that of the system linker, which includes reading its description of libSystem. The peak is that of the largest process.
+
+| Program | Native, ms | C, ms | Native, KiB | C, KiB | Native file, bytes | C file, bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| primes.ery | 412 | 629 | 32,460 | 33,196 | 8,480 | 8,552 |
+| copy.ery | 400 | 624 | 32,456 | 34,940 | 8,656 | 9,056 |
+| server.ery | 421 | 1,212 | 32,540 | 61,184 | 37,928 | 40,864 |
+| 9,597 lines in 15 modules | 435 | 2,735 | 33,128 | 147,452 | 340,256 | 8,440 |
+
+The C compiler removes most of the last program. In process, without files and the linker, it takes 4.1 ms to compile and 15.0 ms to make and check its native code, 6.4 of them in the witness.
+
+**Runs**, median of 31. Starting and ending any process takes about 50 ms on this host, C included, so only differences between rows mean something. The input has 47,644,320 bytes. The peak was 1,696 to 1,800 KiB for all.
+
+| Program | Native, ms | C backend, ms |
+| --- | --- | --- |
+| hello.ery | 50 and 53 | 53 and 52 |
+| copy.ery | 58 and 58 | 58 and 58 |
+| count.ery | 101 and 104 | 81 and 85 |
+| Collatz lengths below 200,000 | 97 | 104 |
+
+The interpreter takes 66 ms for Collatz lengths below 3,000, where native code takes 53, start included.
+
+**Kernels** as functions in one process, by `bench_native` with 7 rounds, medians in ms. The buffers of the last three come from the runtime's own routines, but its mappings from functions of the benchmark, so the adapters for macOS are not in these numbers.
+
+| Kernel | Native | Emitted C | Handwritten C |
+| --- | --- | --- | --- |
+| mix | 73.9 | 64.4 | 63.9 |
+| gcd | 83.3 | 65.7 | 64.5 |
+| primes | 216.5 | 137.2 | 138.2 |
+| collatz | 35.3 | 38.9 | 39.8 |
+| scan | 25.1 | 24.9 | 24.8 |
+| bytes | 20.5 | 20.5 | 22.5 |
+| stencil | 16.7 | 18.2 | 18.3 |
+| lend | 7.5 | 5.2 | 5.3 |
+| split | 5.4 | 4.3 | 4.4 |
+| churn | 9.5 | 40.6 | 40.0 |
+| relay | 10.8 | 39.2 | 38.2 |
+| parcel | 8.9 | 21.6 | 20.0 |
+
+**The server**, server.ery answering `/health` on loopback, as fast as the client asks. The client has a thread for each connection, shares the machine and is not in the repository. Three rounds of 1.5 s in turns, the range of the three. CPU is that of the server.
+
+| Connections | Build | requests/s | p50, us | p99, us | CPU for each, us | Peak, KiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | native | 34,333 to 45,232 | 21 to 25 | 39 to 69 | 12.2 to 15.6 | 1,716 |
+| | C backend | 40,631 to 44,552 | 22 to 23 | 43 to 54 | 11.7 to 13.0 | 1,744 |
+| 8 | native | 146,111 to 155,455 | 41 to 54 | 79 to 114 | 6.6 to 7.0 | 1,744 |
+| | C backend | 148,732 to 162,640 | 56 to 59 | 73 to 114 | 6.4 to 6.9 | 1,764 |
+| 63 | native | 171,190 to 173,649 | 360 to 364 | 404 to 466 | 6.0 | 1,992 |
+| | C backend | 177,998 to 180,493 | 348 to 349 | 409 to 438 | 5.7 to 5.8 | 1,984 |
+
+With one connection and with eight the ranges overlap. With 63 the native server answers 4% fewer. Many idle connections beside a few active ones, a fixed rate, slow readers and long runs were not measured. Native code asks `poll` there and emitted C a queue, and by the next section that costs more with many idle ones.
+
 ## Waiting on macOS in generated C
 
 Host and target: macOS 26 x86_64. The C backend at `-O2`, Clang, one machine, one session. The server is examples/system/server.ery with 63 places, built by the driver of `34616f9` and by the same with the change. The client has a thread for each active connection, asks for `/health` as fast as it is answered, and shares machine and loopback with the server. The builds took turns in alternating order, and the old one ran twice in each round as a control. Medians, with the smallest and largest of the rounds. Delays are in microseconds, and CPU is that of the server for one request, its start included, read from a clock with steps of 10 ms.

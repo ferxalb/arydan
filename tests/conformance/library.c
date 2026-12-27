@@ -569,9 +569,10 @@ static void noise(void *at, size_t n) {
   for (size_t k = 0; k < n; k++)
     ((unsigned char *)at)[k] = (unsigned char)random64();
 }
-static unsigned long returned, stopped, turned_away, starved, kept_back;
+static unsigned long returned, stopped, turned_away, starved;
 static bool refused_map; /* during this call */
 #ifdef __APPLE__
+static unsigned long kept_back;
 /* The system for the library: it always leaves a number in errno, now and then
    has no memory, and now and then says that it took nothing back. */
 static void *some_memory(void *at, size_t n, int may, int how, int file,

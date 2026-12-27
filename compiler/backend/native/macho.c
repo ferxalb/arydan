@@ -117,7 +117,8 @@ bool write_macho(const Text *t, unsigned char **out, size_t *size) {
   put(&o, relocations ? links_at : 0, 4);
   put(&o, relocations, 4);
   put(&o, 0x80000400, 4); /* nothing but instructions */
-  put(&o, 0, 12);
+  put(&o, 0, 8);
+  put(&o, 0, 4);
   put(&o, 0x32, 4); /* what it is built for */
   put(&o, VERSION, 4);
   put(&o, 1, 4);

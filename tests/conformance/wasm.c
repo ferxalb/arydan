@@ -229,12 +229,12 @@ static void large(void) {
   Object o;
   Error e;
   char want[32];
-  REQUIRE(wide(4, 200, &o, &e));
-  snprintf(want, sizeof want, "%u\n", 4 * 200 * 33);
+  REQUIRE(wide(8, 80, &o, &e));
+  snprintf(want, sizeof want, "%u\n", 8 * 80 * 33);
   put(&o, want);
   printf("largest module: %zu bytes\n", o.size);
   free_object(&o);
-  REQUIRE(!wide(8, 250, &o, &e) && !o.bytes && e.code == 509);
+  REQUIRE(!wide(24, 80, &o, &e) && !o.bytes && e.code == 509);
 }
 static const char sample[] =
     "struct P{a:u8,b:i64}enum E:u8{A=1,B=9}"
@@ -374,6 +374,11 @@ static void changes(void) {
   REQUIRE(passed && passed < tried / 2);
   free_object(&o);
 }
+/* The address of the exchange memory, which is the third global. */
+static uint32_t exchange(const Object *o) {
+  const unsigned char *at = o->bytes + section(o, 6) + 14;
+  return (uint32_t)number(at, at[0] & 128 ? 2 : 1);
+}
 /* Two exports of one name, which the caller of the check even asks for. */
 static void twice(void) {
   Object o = made("pub fn ab()->u64{1}pub fn ac()->u64{2}fn main(){3}");
@@ -381,7 +386,7 @@ static void twice(void) {
   WasmExport want[] = {{(const unsigned char *)"ab", 2, type},
                        {(const unsigned char *)"ac", 2, type},
                        {(const unsigned char *)"main", 4, type}};
-  const uint32_t at = (uint32_t)number(o.bytes + section(&o, 6) + 14, 2);
+  const uint32_t at = exchange(&o);
   REQUIRE(check_wasm(o.bytes, o.size, want, 3, at, WASM_EXCHANGE));
   size_t k = section(&o, 7);
   while (memcmp(o.bytes + k, "ery_ac", 6))
@@ -391,6 +396,25 @@ static void twice(void) {
   REQUIRE(!check_wasm(o.bytes, o.size, want, 3, at, WASM_EXCHANGE));
   free_object(&o);
 }
+/* An `if` that leaves a value has to have an `else`. The one for a trap leaves
+   none. Here it does, and the `local.get` behind it takes that and gives it on
+   as `local.tee`, so that nothing else is wrong with the function. */
+static void half(void) {
+  Object o = made("fn main(){let x=7 x+1}");
+  static const uint32_t type[] = {0, 8};
+  const WasmExport want = {(const unsigned char *)"main", 4, type};
+  const uint32_t at = exchange(&o);
+  REQUIRE(check_wasm(o.bytes, o.size, &want, 1, at, WASM_EXCHANGE));
+  size_t k = section(&o, 11);
+  while (memcmp(o.bytes + k, "\x00\x0b\x20", 3))
+    REQUIRE(--k > 8);
+  o.bytes[k + 2] = 0x22;
+  while (memcmp(o.bytes + k, "\x04\x40", 2))
+    REQUIRE(--k > 8);
+  o.bytes[k + 1] = 0x7e;
+  REQUIRE(!check_wasm(o.bytes, o.size, &want, 1, at, WASM_EXCHANGE));
+  free_object(&o);
+}
 int main(int argc, char **argv) {
   if (argc > 1)
     REQUIRE((out = fopen(argv[1], "wb")));
@@ -398,6 +422,7 @@ int main(int argc, char **argv) {
   results();
   large();
   twice();
+  half();
   changes();
   if (out) {
     REQUIRE(!fclose(out));

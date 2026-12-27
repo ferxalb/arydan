@@ -1,3 +1,56 @@
+# Native Independence and Portable Execution · 2026-12-27
+
+Version 0.16.0, on top of `bd6e58e` (0.15.2). Host and target: `macOS 26 x86_64`, and WebAssembly in Node.js on it.
+
+## What was added
+
+1. **`--backend wasm --target wasm32-core`** makes a core WebAssembly module from validated EryIR, without C, another compiler or a library. The emitter and the check of the finished bytes are written in Erydan ([how](docs/internals/wasm.md), [why](docs/adr/032-portable-modules.md)). New codes: E509 (outside the profile), E510 (refused by the check), E411 (a slice of the host in the wrong place). The record is [build.v11](schemas/build.v11.json).
+2. **A contract with the host, version 1** ([portable modules](docs/language/portable.md)): the exports, the exchange memory, the trap record, and one form for a function that answers a request. The frame of a request is in examples/portable/exchange.ery and no part of the compiler or the library.
+3. **One application in two forms.** `handle` of examples/portable/service.ery runs as native code behind C and as WebAssembly behind examples/portable/host.mjs, which uses the standard interface of WebAssembly alone.
+4. **What a command line means** is tooling/erydan/command.ery. The C for it is gone from the driver and is the reference of the suite `command`.
+5. `driver/part.h` is tooling/erydan/part.h, since the compiler uses parts now.
+
+**Operations.** Supported: arithmetic of every width with its traps, wrapping and bitwise operations, shifts, comparisons, conversions with those to an enum, calls, arrays, copies, slices and loans, the bulk operations on bytes, structs that own nothing, regions and `alloc`. Refused: owned buffers and structs with them, streams, arguments, files, sockets, the clock.
+
+## New production code by language
+
+| | Lines without empty ones |
+| --- | --- |
+| Erydan: the emitter (5 files), the check (3 files), the command line | 1,769 |
+| C: tables of EryIR, choice of functions, memory, calls of the parts | 902, and 47 changed in other files |
+| C removed from driver/main.c | 163 |
+
+What is still C: the frontend, the validator, the interpreter, the C backend, the native backend and its witness, the runtimes, and of the driver files, processes, streams, sockets and the wording of build records. `stage` links the compiler as a whole, so those parts cannot become parts in the way that ADR 031 has.
+
+## Evidence on `macOS 26 x86_64`
+
+Release build without warnings, two jobs, one suite at a time. All passed on the finished sources: `core`, `protocol`, `driver`, `inspect`, `revision`, `archive`, `library`, `tools`, and the new `command`, `wasm`, `wasm_modules` and `wasm_host`. No other suite was run.
+
+* **Generated programs:** 10,000 typed programs beyond those of the suite give the same value, or the same trap at the same place, in their evaluator, the interpreter, native code and WebAssembly: 5,908 values and traps of seven codes. The suite has 2,000 others.
+* **One application:** 958 requests to `handle`, whole, cut, changed and with too little room, give the same bytes as native code and as WebAssembly. 168 calls hold the exports against every wrong window.
+* **The check of modules:** of 32,208 changes of a byte it let 6,692 pass, and a sample of 419 of these was valid for the engine too.
+* **The command line:** 3,424,684 command lines mean the same as with the C that was there before.
+* **By way of C** (`-DERYDAN_C_PARTS=ON`): `command`, `wasm`, `wasm_modules` and the content of `wasm_host` pass, and three modules had the same bytes as with parts of machine code.
+* **Defects:** the 18 of tests/defects_wasm.cmake were planted by hand in a copy. Four were not noticed at first, and `wasm` got a case for each. All 18 are noticed now.
+
+
+## Limits and what remains
+
+* **For CI, and never run:** Linux, macOS on ARM64, ASan and UBSan, the exhaustive campaigns, `tests/defects.cmake` as a whole. The new suites that need an engine exist only where the configure finds `node`. No workflow was changed.
+* **No proof of meaning.** The check of a module is of its form. That it computes what the program does rests on tests, unlike native code with its witness.
+* **One engine.** Modules ran in Node.js only. No other engine or validator was tried.
+* **No WASI, WIT, component or `wasi:http`**, and no streaming of a request. The numbers of methods and the outcomes leave room for an adapter outside the module.
+* **Next for the emitter:** owned buffers, which `std::http` and `std::json` need in part, and imports with a permission for each.
+* **Speed was not measured**, neither of modules nor of the compiler. Every scalar is an `i64` in a local of its own, so modules are larger than they have to be.
+* **For ARM64** the parts are made by way of C, which was built and tested here with `-DERYDAN_C_PARTS=ON`, for this host and not for that one. They will be machine code there once `emit_library` has that target. Nothing in them is for one processor.
+* **Formatting** was not checked, as there was no clang-format.
+
+## File size review (>700 lines)
+
+* `CMakeLists.txt` (861): the build and the list of the suites. The second is the part to move out next.
+* `tests/defects.cmake` (1,133) had 1,126 lines before and no approval is recorded for it. The new defects are in a file of their own. Its other parts should follow, or a maintainer decides.
+* driver/main.c went from 500 to 368.
+
 # Native Memory and Server Performance · 2026-12-27
 
 Version 0.15.2, on top of `b68b371` (0.15.1 and the inspection tooling). Host and target: `macOS 26 x86_64`. Not committed. Numbers are in [benchmarks/results.md](benchmarks/results.md).

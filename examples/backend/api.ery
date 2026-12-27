@@ -10,7 +10,7 @@ import std::web
 fn user_cap() { 64 }
 fn name_cap() { 64 }
 fn email_cap() { 96 }
-fn user_stride() { 168 }
+fn user_stride() { 12 + name_cap() + email_cap() }
 
 fn max_body() { 4096 }
 fn patience_ns() { 5000000000 }

@@ -130,7 +130,7 @@ static void on_the_host(void) {
   memcpy(&run, &start, sizeof run);
   for (unsigned k = 0; k < ROOM; k++)
     from[k] = (unsigned char)(any() >> 40 | 1);
-  for (unsigned n = 0; n <= 300; n++)
+  for (unsigned n = 0; n <= 2100; n += n == 300 ? 700 : 1)
     for (unsigned ends = 0; ends < 4; ends++) {
       unsigned char *t = ends & 1 ? to + ROOM - n : to;
       const unsigned char *f = ends & 2 ? from + ROOM - n : from;
@@ -150,7 +150,8 @@ static void on_the_host(void) {
 }
 #endif
 static void lengths(void) {
-  static const uint64_t longer[] = {127, 128, 129, 255, 256, 257, 4095, 4096},
+  static const uint64_t longer[] = {127,  128,  129,  255,  256,  257,
+                                    1023, 1024, 1025, 4095, 4096},
                         far[] = {UINT64_MAX, UINT64_MAX - 1, UINT64_C(1) << 63,
                                  UINT64_C(1) << 32};
   now = "the copy";
@@ -392,12 +393,15 @@ static void offer(void *context, unsigned function, Claim *made) {
   case MOVED:
     s->found = divert(code, start + (uint32_t)size, made->size, s->at);
     break;
-  case NONE: /* mov eax, 1 as often as it goes, and mov r8d, 1 */
-    for (uint32_t k = 0; k + 6 < size; k += 5)
+  case NONE: { /* mov eax, 1 and, for what 5 does not divide, mov r8d, 1 */
+    const size_t longer = 6 * (size % 5);
+    REQUIRE(longer && longer < size);
+    for (size_t k = 0; k < size - longer; k += 5)
       memcpy(code + start + k, "\xb8\1\0\0", 5);
-    memcpy(code + start + size - 6, "\x41\xb8\1\0\0", 6);
-    REQUIRE(size % 5 == 1);
+    for (size_t k = size - longer; k < size; k += 6)
+      memcpy(code + start + k, "\x41\xb8\1\0\0", 6);
     break;
+  }
   case CHANGED:
     REQUIRE(s->at < size);
     code[start + s->at] ^= (unsigned char)s->by;
@@ -645,8 +649,10 @@ static void bulk_read_guard_pages(void) {
                              p_pfx[3] = {0x45, 0x31, 0xdb};
   static const uint64_t lens[] = {0,  1,  2,  3,  4,  7,   8,   9,   15,
                                   16, 17, 31, 32, 33, 47,  48,  49,  63,
-                                  64, 65, 95, 96, 97, 127, 128, 129, 255,
-                                  256, 257, 4095, 4096, 8160, 8192, 16384};
+                                  64, 65, 95, 96, 97, 111, 112, 113, 127,
+                                  128, 129, 143, 144, 145, 191, 192, 193, 255,
+                                  256, 257, 4095, 4096, 8160, 8192, 8207, 8208, 8209,
+                                  8240, 8255, 16384, 20472};
   typedef uint64_t ScanFn(const unsigned char *, uint64_t, uint64_t, uint64_t);
   typedef uint64_t CmpFn(const unsigned char *, uint64_t, const unsigned char *,
                          uint64_t);
@@ -657,7 +663,7 @@ static void bulk_read_guard_pages(void) {
   REQUIRE(!mprotect(code, PAGE, PROT_READ | PROT_WRITE) &&
           !mprotect(a_page, ROOM, PROT_READ | PROT_WRITE) &&
           !mprotect(b_page, ROOM, PROT_READ | PROT_WRITE));
-  unsigned char s_find[363], s_count[364], s_eq[401], s_pfx[404];
+  unsigned char s_find[415], s_count[364], s_eq[316], s_pfx[322];
   extract_read_op(
       "import std::text fn f(a:u8[],t:u8,fr:u64)->u64{text::find_byte(a,t,fr).index} "
       "fn main()->u64{0}",

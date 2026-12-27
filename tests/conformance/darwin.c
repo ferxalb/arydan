@@ -28,7 +28,7 @@ static unsigned step;
   } while (0)
 
 /* The system. Each call is noted, and gets the next of the answers. */
-enum { CALLS = 8 };
+enum { CALLS = 512 };
 typedef struct {
   unsigned external;
   uint64_t a[6];
@@ -434,26 +434,153 @@ static void process(void) {
   set(1, m, 0, 7, 8, 9);
   single(228, EXTERNAL_CLOCK, 0);
   REQUIRE(was(0, EXTERNAL_CLOCK, 6, m, 0)); /* the one that never goes back */
-  /* Memory: private, without a file. A refusal is below 0. */
-  set(0, 65536, 3, 0x22, N(-1), 0);
-  answer(0, INT64_C(0x123450000), 0);
-  REQUIRE(enter(9) == INT64_C(0x123450000) &&
-          was(0, EXTERNAL_MMAP, 0, 65536, 3) && calls[0].a[3] == 0x1002 &&
-          calls[0].a[4] == N(-1) && !calls[0].a[5]);
-  answer(0, -1, 12);
-  REQUIRE(enter(9) < 0);
-  set(m, 65536, 3, 7, 8, 9);
-  answer(0, 0, 0);
-  REQUIRE(!enter(11) && was(0, EXTERNAL_MUNMAP, m, 65536, 0));
-  answer(0, -1, 22);
-  REQUIRE(enter(11) < 0);
-  /* Neither touches errno, which in a library is that of the caller, whether
-     the system refuses or only leaves a number there. */
-  for (unsigned k = 0; k < 4; k++) {
-    answer(0, k & 1 ? -1 : 0, k & 1 ? 12 : 22);
-    enter(k & 2 ? 11 : 9);
-    REQUIRE(ncalls == 1 && fake_errno == 77);
+}
+/* The mappings that are kept, against a list of its own for each class. What
+   the system is asked for, in which order and size, and what a buffer holds
+   when it is handed out are known before each step. The first word of the state
+   is the address of the arena, as the runtime has it. */
+enum { CLASSES = 7, KEPT = 256 << 10, ARENA = 0x410000, BEHIND = 4096 };
+static unsigned char *kept[CLASSES][64];
+static unsigned held[CLASSES], reused, given_back;
+static unsigned class_of(uint64_t n) {
+  unsigned c = 0;
+  while (c < CLASSES && n > UINT64_C(4096) << c)
+    c++;
+  return c;
+}
+static uint64_t room_of(uint64_t n) {
+  const unsigned c = class_of(n);
+  return c < CLASSES ? UINT64_C(4096) << c : n;
+}
+/* `fresh` is what the system answers, or NULL if it refuses. */
+static unsigned char *ask(uint64_t n, unsigned char *fresh) {
+  const unsigned c = class_of(n);
+  set(0, n, 3, 0x22, N(-1), 0);
+  if (c < CLASSES && held[c]) {
+    unsigned char *want = kept[c][--held[c]];
+    REQUIRE(enter(9) == (int64_t)P(want) && !ncalls && fake_errno == 77);
+    for (uint64_t k = 0; k < n; k++)
+      REQUIRE(!want[k]);
+    reused++;
+    return want;
   }
+  answer(0, fresh ? (int64_t)P(fresh) : -1, 12);
+  const int64_t is = enter(9);
+  REQUIRE(ncalls == 1 && was(0, EXTERNAL_MMAP, 0, room_of(n), 3) &&
+          calls[0].a[3] == 0x1002 && fake_errno == 77 &&
+          (fresh ? is == (int64_t)P(fresh) : is < 0));
+  return fresh;
+}
+static void give(unsigned char *at, uint64_t n) {
+  const unsigned c = class_of(n);
+  memset(at, 0xa5, n);
+  set(P(at), n, 3, 7, 8, 9);
+  if (c < CLASSES && (uint64_t)held[c] * room_of(n) < KEPT) {
+    REQUIRE(!enter(11) && !ncalls && fake_errno == 77);
+    kept[c][held[c]++] = at;
+    return;
+  }
+  answer(0, 0, 22);
+  REQUIRE(!enter(11) && ncalls == 1 && fake_errno == 77 &&
+          was(0, EXTERNAL_MUNMAP, P(at), room_of(n), 0));
+  given_back++;
+}
+/* The arena goes last, after everything that is kept. `fails` is the call that
+   the system refuses, which is told only when all are made. */
+static void end(unsigned char *arena, unsigned fails) {
+  unsigned n = 0;
+  for (unsigned c = 0; c < CLASSES; c++)
+    n += held[c];
+  if (fails <= n)
+    answer(fails, -1, 22);
+  set(P(arena), ARENA, 3, 7, 8, 9);
+  const int64_t is = enter(11);
+  REQUIRE((fails <= n ? is < 0 : !is) && ncalls == n + 1 && fake_errno == 77);
+  n = 0;
+  for (unsigned c = 0; c < CLASSES; c++)
+    while (held[c])
+      REQUIRE(was(n++, EXTERNAL_MUNMAP, P(kept[c][--held[c]]),
+                  UINT64_C(4096) << c, 0));
+  REQUIRE(was(n, EXTERNAL_MUNMAP, P(arena), ARENA + BEHIND, 0));
+  memset(arena + ARENA, 0, BEHIND); /* as a new one is */
+}
+static void mappings(void) {
+  enum { LIVE = 80, PLACE = 1 << 20 };
+  const uint64_t first_word = state[0];
+  unsigned char *arena = mmap(NULL, ARENA + BEHIND, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0),
+                *room = mmap(NULL, (size_t)2 * LIVE * PLACE,
+                             PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  REQUIRE(arena != MAP_FAILED && room != MAP_FAILED);
+  /* The first one is the arena, with the page of the lists. */
+  state[0] = 0;
+  set(0, ARENA, 3, 0x22, N(-1), 0);
+  answer(0, -1, 12);
+  REQUIRE(enter(9) < 0 && fake_errno == 77);
+  answer(0, (int64_t)P(arena), 0);
+  REQUIRE(enter(9) == (int64_t)P(arena) && ncalls == 1 &&
+          was(0, EXTERNAL_MMAP, 0, ARENA + BEHIND, 3));
+  state[0] = P(arena);
+  /* Both sides of each class, one more than it keeps, and all of them back. */
+  for (unsigned c = 0; c <= CLASSES; c++)
+    for (unsigned side = 0; side < 3; side++) {
+      const uint64_t most = UINT64_C(4096) << (c < CLASSES ? c : CLASSES - 1),
+                     n = side == 0   ? most
+                         : side == 1 ? most + 1
+                         : c         ? most / 2 + 1
+                                     : 1040;
+      const unsigned many = 65;
+      unsigned char *at[65];
+      for (unsigned k = 0; k < many; k++)
+        at[k] = ask(n, room + (size_t)k * PLACE);
+      ask(ARENA, NULL); /* a buffer as long as the arena is not the arena */
+      for (unsigned k = 0; k < many; k++)
+        give(at[k], n);
+      end(arena, side == 2 ? held[class_of(n) % CLASSES] / 2 : UINT32_MAX);
+    }
+  /* Any order. A place is in use from the answer of the system until that gets
+     it back. */
+  static uint64_t length[2 * LIVE];
+  static unsigned char *at[2 * LIVE];
+  uint64_t seed = 1;
+  for (unsigned turn = 0; turn < 20000; turn++) {
+    seed = seed * UINT64_C(6364136223846793005) + 1442695040888963407;
+    const unsigned k = (unsigned)(seed >> 40) % LIVE;
+    if (turn % 4000 == 3999) {
+      for (unsigned j = 0; j < LIVE; j++)
+        if (at[j])
+          give(at[j], length[j]), at[j] = NULL;
+      end(arena, turn / 4000);
+    } else if (at[k]) {
+      give(at[k], length[k]);
+      at[k] = NULL;
+    } else {
+      const uint64_t n = 1040 + (seed >> 20) % (UINT64_C(1024)
+                                                << (seed >> 50) % 10);
+      /* a place that is neither live nor kept */
+      unsigned free_ = 0;
+      for (bool used = true; used; free_ += used) {
+        used = false;
+        const unsigned char *p = room + (size_t)free_ * PLACE;
+        for (unsigned j = 0; j < LIVE; j++)
+          used |= at[j] == p;
+        for (unsigned c = 0; c < CLASSES; c++)
+          for (unsigned j = 0; j < held[c]; j++)
+            used |= kept[c][j] == p;
+        if (used && free_ + 1 == 2 * LIVE)
+          break;
+      }
+      if (free_ + 1 < 2 * LIVE || held[class_of(n) % CLASSES]) {
+        length[k] = n;
+        at[k] = ask(n, room + (size_t)free_ * PLACE);
+      }
+    }
+  }
+  REQUIRE(reused > 1000 && given_back > 100);
+  REQUIRE(!munmap(arena, ARENA + BEHIND) &&
+          !munmap(room, (size_t)2 * LIVE * PLACE));
+  state[0] = first_word;
 }
 /* What a new descriptor goes through, from the `k`-th call on. */
 static void prepared(unsigned number, unsigned k) {
@@ -817,6 +944,7 @@ int main(void) {
   find();
   files();
   process();
+  mappings();
   sockets();
   connections();
   waits();

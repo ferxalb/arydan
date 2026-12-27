@@ -1,3 +1,43 @@
+# Native Memory and Server Performance · 2026-12-27
+
+Version 0.15.2, on top of `b68b371` (0.15.1 and the inspection tooling). Host and target: `macOS 26 x86_64`. Not committed. Numbers are in [benchmarks/results.md](benchmarks/results.md).
+
+## What changed
+
+1. **Buffers of more than 1,024 bytes on macOS x86_64.** The adapters of `mmap` and `munmap` in `native/x64/darwin.c` keep released mappings of up to 256 KiB in seven classes, at most 1,792 KiB in all, and clear what is asked for at reuse ([rules](docs/internals/native.md#mappings-that-are-kept)). A buffer of 129 `u64` went from 4,142 to 30 ns. The runtime routines, their distances and their contracts are unchanged. The witness has new digests for the runtimes with buffers. Linux and ARM64 are as before.
+2. **Byte sequences** (`native/x64/bulk.c` and the witness's own copy). `find` reads 64 bytes at a time and asks for AVX2 only from 8,192. `eq` and `prefix` use SSE2 alone and ask nothing: 401 → 316 and 404 → 322 bytes. `put` uses `rep movsb` from 1,024 bytes. `find` grew from 363 to 415 bytes and `put` from 141 to 164.
+3. **`std::netx`.** `send` asks the system how much is queued only when the limit could be reached, in both copies of the runtime. That question was about 11 % of the samples of `api.ery`. The new suite `netx` holds the limit against what the system says.
+4. **`std::http`.** The incremental parser passes over runs of plain characters in targets, names and values without going through its stages for each. The last byte that is there always takes the full way.
+5. **`examples/backend/api.ery` stopped at a valid request.** A record had 168 bytes and needs 172, so an email of 93 to 96 bytes ended the server with E404, or put its last bytes under the next record. Every version with this example has that. `bench_api verify` has the request now and fails with the old example.
+6. **Benchmarks.** `api_cpp.cpp` makes every check of `api.ery`, with its JSON reader in `api_json.hpp`. `bench_api same` compares two servers byte for byte. `bench_bytes` has GB/s where it said GiB/s, no rate for early answers, and a case that walks through memory.
+7. **`tests/defects.cmake` could not configure its copy** since `runtime/` exists, as it did not copy it. It does now. Seven defects are new, of which two replace one whose text is gone.
+
+## What was measured wrongly before
+
+The local `build` directory was configured as Debug. A server is linked with the `libery_netx.a` beside its compiler, so `api.ery` was measured with a runtime without optimization, probably in the 0.15.1 record too. The slowness that 0.15.1 put down to short slices was not found: the sequences hardly appear in a profile, of which about 85 % is the kernel. All numbers of 0.15.2 are from `build-release`.
+
+## Evidence on `macOS 26 x86_64`
+
+Release build without warnings, one suite at a time, all passed: `core`, `protocol`, `facts`, `bulk`, `image`, `macho`, `darwin`, `macho_programs`, `spared`, `inline`, `forged`, `forged_memory`, `forged_network`, `http`, `backend_core`, `netx`, `library`, `revision`, `archive`, `inspect`, `driver`, `native`, `modules_native`, `memory_native`, `resource_native`, `network_programs`, `ready`, `library_programs`, `tools`, `x64_selection`, `x64_native`.
+
+`api.ery` made natively and with the C backend, and `api_cpp.cpp`, each pass `bench_api verify`, and both of the first give the same bytes as the last for 288 requests. Of the new defects the four of the adapters and the one of `netx` were planted by hand, and `darwin` and `netx` noticed them.
+
+## Limits and what remains
+
+* **For CI:** Linux, ARM64, ASan and UBSan, the exhaustive campaigns and `tests/defects.cmake`, whose two new defects of `bulk.c` were never planted. The suite `netx` has never run on Linux.
+* **Slower than 0.15.1:** `eq` and `prefix` of 64 KiB and more by 5 to 11 %; `find`, `eq` and `prefix` of 17 to 65 bytes by up to about 1 ns.
+* **Still behind C++:** `find` 1.8x at 4 KiB and 1.2x at 64 KiB, `put` 1.2x to 1.9x at 4 KiB, one active connection by 5 to 7 % in throughput, and p50 and p99 at 63 connections.
+* **Buffers above 256 KiB**, and all above 1,024 bytes on Linux, still cost a mapping each. Clearing takes most of the time from about 32 KiB.
+* **A choice of the vector unit once per program** was not made: a program without buffers has no writable state for it. Shared routines for the sequences were not either, as `api.ery` has only 14 of them, about 4.4 KB.
+* **`api.ery` is run by no suite of CTest**, only by `bench_api`, by hand.
+* **Formatting** was not checked, as there was no clang-format.
+
+## File size review (>700 lines)
+
+* `tests/conformance/darwin.c` (956): adapters, kept mappings and the queue, all against one made-up system. The queue is the part to move out next.
+* `benchmarks/api_cpp.cpp` (946): one server; its JSON reader was moved out. `benchmarks/bench_api.c` (944): load, TLS and verification; `verify` with `same` is a second responsibility and the part to move out before it grows.
+* `runtime/netx/netx_core.c` (906), `tests/conformance/bulk.c` (806), `compiler/std/http.ery` (790), `compiler/backend/native/x64/darwin.c` (756): one responsibility each.
+
 # Native Performance Engine · 2026-12-27
 
 Version 0.15.1, on top of `fe40f29` (0.15.0, preserving CI fixes). Host and target: `macOS 26 x86_64`.
@@ -34,7 +74,7 @@ Incremental Release build (`--parallel 2`, `-Wall -Wextra -Wpedantic -Werror -Wc
 * `ctest -j 1 -R '^(protocol|macho_programs)$'`: `macho_programs` passed (4.09 s, links real executables via runtime `xcrun`), `protocol` passed (11.48 s, verifies `erydan 0.15.1`).
 * Previously passed before SIMD v2/facts-test update (not re-run after those two edits): `access_test`, `arm64_test`, `native_test` (5,345,682 calls), `spared_test`, `inline_test`, `darwin_test`, `library_test`, `macho_test`.
 * Disassembly verified via `erydan build benchmarks/kernels/{bytes,parcel,stencil,collatz,mix}.ery --host`: `bytes::_ery_f0` omits `fits()` on `c - 32u8`/`c + 32u8`, `mix::_ery_f0` hoists all 4 constants (`%r11`, `%rbx`, `%rbp`, `%r12`), `collatz::_ery_f0` hoists `0x5555555555555555` into `%rbx`.
-* `bench_bytes` (7 alternating rounds vs `clang++ -std=c++20 -O3`, peak RSS 3,536 KiB): `len=65536 early` dropped from ~128 ns (v1) to 3.00–3.20 ns vs C++ 4.20–4.60 ns (0.70x–0.76x); `len=64`/`65` avoided CPUID overhead (4.89–6.84 ns, `count`/`eq`/`prefix` 0.34x–0.96x); `len=31 eq`/`prefix` 3.67 ns vs 12.26/26.16 ns (0.30x/0.14x); `len=65536 miss/eq` `count` 1,030.00 ns (63.63 GiB/s) vs 13,171.20 ns (0.08x), `eq`/`prefix` 0.91x–0.93x, `find` 1,139.40 ns vs 746.20 ns (1.53x).
+* `bench_bytes` (7 alternating rounds vs `clang++ -std=c++20 -O3`, peak RSS 3,536 KiB): `len=65536 early` dropped from ~128 ns (v1) to 3.00–3.20 ns vs C++ 4.20–4.60 ns (0.70x–0.76x); `len=64`/`65` avoided CPUID overhead (4.89–6.84 ns, `count`/`eq`/`prefix` 0.34x–0.96x); `len=31 eq`/`prefix` 3.67 ns vs 12.26/26.16 ns (0.30x/0.14x); `len=65536 miss/eq` `count` 1,030.00 ns (63.63 GB/s) vs 13,171.20 ns (0.08x), `eq`/`prefix` 0.91x–0.93x, `find` 1,139.40 ns vs 746.20 ns (1.53x).
 * `bench_native` (5 alternating rounds vs `cc -O2` and `clang++ -O3`, peak RSS 7,776 KiB): 0 spills on 10 of 12 kernels (`relay` 3/29, `parcel` 14/65); native vs `clang++ -O3` is 0.24x–0.43x on `churn`/`relay`/`parcel`, 0.76x on `primes`, 0.91x–0.92x on `collatz`/`stencil`, 1.02x–1.19x on `split`/`scan`/`bytes`/`mix`/`gcd`/`lend`.
 * `examples/backend/api.ery` (`--host --app --allow-net --allow-files`, object 132,200 B, executable 165 KiB) passed full `bench_api verify`; alternating 1.5 s probe vs `api_cpp` (`-std=c++17 -O3`, executable 35 KiB): 42,303 vs 47,379 req/s (`1/1`), 139,779 vs 173,736 req/s (`63/63`), 36,149 vs 42,739 req/s (`JSON(10)`).
 

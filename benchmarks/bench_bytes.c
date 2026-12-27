@@ -4,6 +4,12 @@
    warmups, alternating order, independent verification, compile/witness time,
    text size, spills and peak RSS.
 
+   Rates are decimal: bytes per nanosecond are GB/s, 10^9 bytes. A call that ends
+   at the third byte moves no such amount, so it has a time and no rate. The
+   cases up to 64 KiB use the same bytes again and stay in the caches. The last
+   one walks through 32 MiB by slices of 1 MiB, the most a buffer of Erydan can
+   hold, which shows what memory gives.
+
    bench_bytes CPP_DYLIB [ROUNDS] */
 #define _DEFAULT_SOURCE
 #include "../tests/differential/run.h"
@@ -17,7 +23,13 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_ROUNDS = 15, MAX_BUF = 65536 + 64 };
+enum {
+  MAX_ROUNDS = 15,
+  MAX_BUF = 65536 + 64,
+  PIECE = 1 << 20,
+  PIECES = 32,
+  FAR = PIECE * PIECES
+};
 
 static void die(const char *what) {
   fprintf(stderr, "bench_bytes: %s\n", what);
@@ -184,9 +196,17 @@ int main(int argc, char **argv) {
     buf_b[i] = buf_a[i];
   }
 
+  uint8_t *far = malloc(3 * (size_t)FAR);
+  if (!far)
+    die("no memory");
+  for (size_t i = 0; i < 2 * (size_t)FAR; i++) /* every slice alike */
+    far[i] = (uint8_t)('a' + (i % PIECE) % 26);
+  memset(far + 2 * (size_t)FAR, 0, FAR);
+
+
   static const struct {
     const char *label;
-    uint64_t len, off, mode; /* mode: 0=miss/eq, 1=early, 2=mid/diff */
+    uint64_t len, off, mode; /* mode: 0=miss/eq, 1=early, 2=sustained */
   } cases[] = {
       {"len=0", 0, 0, 0},
       {"len=15 unalign+3", 15, 3, 0},
@@ -203,19 +223,27 @@ int main(int argc, char **argv) {
       {"len=65536 miss/eq", 65536, 0, 0},
       {"len=65536 unalign+7", 65536, 7, 0},
       {"len=65536 early", 65536, 0, 1},
+      {"32 MiB by 1 MiB", PIECE, 0, 2},
   };
 
   printf("\n%-20s %-6s  %10s %10s  %8s %8s  %s\n", "case", "op", "ery ns",
-         "cpp ns", "ery GiB/s", "cpp GiB/s", "ery/cpp");
+         "cpp ns", "ery GB/s", "cpp GB/s", "ery/cpp");
   for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
     uint64_t n = cases[c].len, off = cases[c].off;
-    uint8_t *a = buf_a + off, *b = buf_b + off, *d = buf_dst + off;
+    const bool sustained = cases[c].mode == 2;
+    const size_t step = sustained ? PIECE : 0;
+    uint8_t *a = sustained ? far : buf_a + off,
+            *b = sustained ? far + FAR : buf_b + off,
+            *d = sustained ? far + 2 * (size_t)FAR : buf_dst + off;
     uint8_t target = cases[c].mode == 1 ? (uint8_t)'!' : (uint8_t)'~';
     if (cases[c].mode == 1 && n > 3) {
       a[3] = '!';
       b[3] = '?';
     }
-    uint64_t iters = n >= 65536 ? 5000 : n >= 4096 ? 40000 : 200000;
+    uint64_t iters = sustained     ? PIECES
+                     : n >= 65536 ? 5000
+                     : n >= 4096  ? 40000
+                                  : 200000;
     uint64_t e_want_find = ref_find(a, n, target, 0),
              e_want_cnt = ref_count(a, n, (uint8_t)'a', 0),
              e_want_eq = ref_eq(a, n, b, n),
@@ -233,36 +261,39 @@ int main(int argc, char **argv) {
         for (unsigned v = 0; v < 2; v++) {
           unsigned side = (r + v) & 1;
           uint64_t got = 0;
+          const uint8_t *x = a, *y = b;
+          uint8_t *z = d;
           double t0 = now_ns();
           if (op == 0) {
             ScanFn fn = side ? cpp_find : ery_find;
-            for (uint64_t k = 0; k < iters; k++)
-              got = fn(a, n, target, 0);
+            for (uint64_t k = 0; k < iters; k++, x += step, y += step, z += step)
+              got = fn(x, n, target, 0);
             if (got != e_want_find)
               die("find mismatch");
           } else if (op == 1) {
             ScanFn fn = side ? cpp_count : ery_count;
-            for (uint64_t k = 0; k < iters; k++)
-              got = fn(a, n, (uint8_t)'a', 0);
+            for (uint64_t k = 0; k < iters; k++, x += step, y += step, z += step)
+              got = fn(x, n, (uint8_t)'a', 0);
             if (got != e_want_cnt)
               die("count mismatch");
           } else if (op == 2) {
             CmpFn fn = side ? cpp_eq : ery_eq;
-            for (uint64_t k = 0; k < iters; k++)
-              got = fn(a, n, b, n);
+            for (uint64_t k = 0; k < iters; k++, x += step, y += step, z += step)
+              got = fn(x, n, y, n);
             if (got != e_want_eq)
               die("eq mismatch");
           } else if (op == 3) {
             CmpFn fn = side ? cpp_prefix : ery_pfx;
-            for (uint64_t k = 0; k < iters; k++)
-              got = fn(a, n, b, n);
+            for (uint64_t k = 0; k < iters; k++, x += step, y += step, z += step)
+              got = fn(x, n, y, n);
             if (got != e_want_pfx)
               die("prefix mismatch");
           } else {
             PutFn fn = side ? cpp_put : ery_put;
-            for (uint64_t k = 0; k < iters; k++)
-              got = fn(d, n, 0, a, n);
-            if (got != 1 || (n && memcmp(d, a, (size_t)n) != 0))
+            for (uint64_t k = 0; k < iters; k++, x += step, y += step, z += step)
+              got = fn(z, n, 0, x, n);
+            if (got != 1 ||
+                (n && memcmp(d, a, (size_t)n * (sustained ? PIECES : 1)) != 0))
               die("put mismatch");
           }
           double dt = (now_ns() - t0) / (double)iters;
@@ -275,9 +306,14 @@ int main(int argc, char **argv) {
       qsort(ts[0], rounds, sizeof *ts[0], cmp_double);
       qsort(ts[1], rounds, sizeof *ts[1], cmp_double);
       double em = ts[0][rounds / 2], cm_ns = ts[1][rounds / 2];
-      double eg = n ? (double)n / em : 0.0, cg = n ? (double)n / cm_ns : 0.0;
-      printf("%-20s %-6s  %10.2f %10.2f  %8.2f %8.2f  %6.2fx\n", cases[c].label,
-             oname, em, cm_ns, eg, cg, cm_ns > 0 ? em / cm_ns : 0.0);
+      const double times = cm_ns > 0 ? em / cm_ns : 0.0;
+      if (!n || (cases[c].mode == 1 && op != 1 && op != 4))
+        printf("%-20s %-6s  %10.2f %10.2f  %8s %8s  %6.2fx\n", cases[c].label,
+               oname, em, cm_ns, "-", "-", times);
+      else
+        printf("%-20s %-6s  %10.2f %10.2f  %8.2f %8.2f  %6.2fx\n",
+               cases[c].label, oname, em, cm_ns, (double)n / em,
+               (double)n / cm_ns, times);
     }
     if (cases[c].mode == 1 && n > 3) {
       a[3] = (uint8_t)('a' + (3 % 26));
@@ -287,7 +323,9 @@ int main(int argc, char **argv) {
   (void)run_call;
   struct rusage ru;
   getrusage(RUSAGE_SELF, &ru);
-  printf("\npeak RSS: %ld KiB\n", ru.ru_maxrss / 1024);
+  printf("\npeak RSS: %ld KiB, of which the buffers are %d\n",
+         ru.ru_maxrss / 1024, 3 * (FAR / 1024));
+  free(far);
   return 0;
 }
 #else

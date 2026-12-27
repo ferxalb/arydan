@@ -554,6 +554,192 @@ static int bench_users_json(const char *label, char *bin, unsigned users_n,
   free(lat);
   return 0;
 }
+/* Everything that two servers answer to the same requests in the same order,
+   each on a connection of its own, has to be the same bytes. */
+typedef struct {
+  char *bin;
+  unsigned port;
+  pid_t pid;
+} Server;
+static size_t whole_answer(unsigned port, const char *request, size_t n,
+                           char *to, size_t room) {
+  int fd = connect_host("127.0.0.1", port);
+  size_t have = 0;
+  ssize_t r;
+  if (fd < 0)
+    return SIZE_MAX;
+  struct timeval limit = {2, 0};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+  if (write(fd, request, n) != (ssize_t)n || shutdown(fd, SHUT_WR) != 0) {
+    close(fd);
+    return SIZE_MAX;
+  }
+  while (have < room && (r = read(fd, to + have, room - have)) != 0) {
+    if (r < 0) {
+      have = SIZE_MAX;
+      break;
+    }
+    have += (size_t)r;
+  }
+  close(fd);
+  return have;
+}
+static unsigned asked;
+static bool answers_alike(const Server s[2], const char *request) {
+  static char got[2][65536];
+  size_t n[2];
+  asked++;
+  for (unsigned k = 0; k < 2; k++)
+    n[k] = whole_answer(s[k].port, request, strlen(request), got[k],
+                        sizeof got[k]);
+  if (n[0] != SIZE_MAX && n[0] == n[1] && !memcmp(got[0], got[1], n[0]))
+    return true;
+  fprintf(stderr, "same: %.300s\n", request);
+  for (unsigned k = 0; k < 2; k++)
+    fprintf(stderr, "--- %s: %.*s\n", s[k].bin,
+            n[k] == SIZE_MAX ? 9 : (int)(n[k] < 600 ? n[k] : 600),
+            n[k] == SIZE_MAX ? "no answer" : got[k]);
+  return false;
+}
+static bool posts_alike(const Server s[2], const char *type, const char *body) {
+  static char request[16384];
+  snprintf(request, sizeof request,
+           "POST /users HTTP/1.1\r\nHost: a\r\n%s%s%sContent-Length: "
+           "%zu\r\n\r\n%s",
+           type ? "Content-Type: " : "", type ? type : "", type ? "\r\n" : "",
+           strlen(body), body);
+  return answers_alike(s, request);
+}
+static int compare_servers(char *a, char *b) {
+  static const char *const plain[] = {
+      "GET /health HTTP/1.1\r\nHost: a\r\n\r\n",
+      "HEAD /health HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /health?x=/users HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /health HTTP/1.0\r\n\r\n",
+      "GET /health HTTP/1.0\r\nConnection: x, Keep-Alive\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a\r\nConnection: x , close\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a\r\n\r\nHEAD /users HTTP/1.1\r\nHost: "
+      "a\r\n\r\nGET /no HTTP/1.1\r\nHost: a\r\n\r\n",
+      "PUT /health HTTP/1.1\r\nHost: a\r\n\r\n",
+      "DELETE /users HTTP/1.1\r\nHost: a\r\n\r\n",
+      "PATCH /users/1 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "PATCH /users/x HTTP/1.1\r\nHost: a\r\n\r\n",
+      "OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET * HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /healthy HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/ HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/1/2 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/1 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "HEAD /users/1 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/001?q HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/0 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/18446744073709551615 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/18446744073709551616 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /users/-1 HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET /health HTTP/1.1\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a,b\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a/b\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost:   a \t \r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost : a\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a\r\nX: \x01\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a\r\nX:\r\n\r\n",
+      "GET /health HTTP/1.1\r\nHost: a\nX: b\r\n\r\n",
+      "GET /health HTTP/2.0\r\nHost: a\r\n\r\n",
+      "GET /health HTTP/1.2\r\nHost: a\r\n\r\n",
+      "GET /health HTTX/1.1\r\nHost: a\r\n\r\n",
+      "GET /hea#lth HTTP/1.1\r\nHost: a\r\n\r\n",
+      "GET  /health HTTP/1.1\r\nHost: a\r\n\r\n",
+      " GET /health HTTP/1.1\r\nHost: a\r\n\r\n",
+      "POST /users HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: "
+      "chunked\r\n\r\n0\r\n\r\n",
+      "POST /users HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: "
+      "chunked\r\nContent-Length: 1\r\n\r\n0",
+      "POST /users HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: "
+      "a\r\nTransfer-Encoding: b\r\n\r\n",
+      "POST /users HTTP/1.1\r\nHost: a\r\nContent-Length: 1x\r\n\r\n",
+      "POST /users HTTP/1.1\r\nHost: a\r\nContent-Length:\r\n\r\n",
+      "POST /users HTTP/1.1\r\nHost: a\r\nContent-Length: "
+      "0000000000000000001\r\n\r\n0",
+      "POST /users HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: "
+      "1\r\n\r\n0",
+      "POST /users HTTP/1.1\r\nHost: a\r\nContent-Length: 4097\r\n\r\n",
+      "GET /users HTTP/1.1\r\nHost: a\r\n\r\n"};
+#define EMAIL(x) "\"email\":\"" x "\""
+#define NAMED(x) "{\"name\":\"" x "\","
+  static const char *const bodies[] = {
+      NAMED("Ada") EMAIL("ada@x.d") "}", NAMED("Ada") EMAIL("ADA@X.D") "}",
+      " { \"email\" : \"b@x.d\" , \"name\" : \"B\" } \r\n",
+      NAMED("q\\\"\\\\\\/\\b\\f\\n\\r\\t") EMAIL("c@x.d") "}",
+      NAMED("\\u0041\\u00e9\\u20ac\\ud83d\\ude00\\u0001") EMAIL("d@x.d") "}",
+      NAMED("\\ud83d") EMAIL("e@x.d") "}",
+      NAMED("\\ude00") EMAIL("e@x.d") "}",
+      NAMED("\\ud83d\\u0041") EMAIL("e@x.d") "}",
+      NAMED("\\u12g4") EMAIL("e@x.d") "}", NAMED("\\x") EMAIL("e@x.d") "}",
+      NAMED("a\nb") EMAIL("e@x.d") "}", NAMED("") EMAIL("e@x.d") "}",
+      NAMED("a") EMAIL("") "}", NAMED("a") EMAIL("@x.d") "}",
+      NAMED("a") EMAIL("a@.dev") "}", NAMED("a") EMAIL("a@x.") "}",
+      NAMED("a") EMAIL("a@xdev") "}", NAMED("a") EMAIL("a@b.c") "}",
+      NAMED("a") EMAIL("a@b") "}", NAMED("a") EMAIL("f@x.d") ",}",
+      NAMED("a") EMAIL("f@x.d") "} x", NAMED("a") EMAIL("f@x.d"),
+      NAMED("a") NAMED("b") EMAIL("g@x.d") "}",
+      NAMED("a") "\"name\":\"b\"," EMAIL("g@x.d") "}",
+      NAMED("a") "\"other\":1," EMAIL("h@x.d") "}",
+      "{\"name\":1}", "{\"email\":null}", "{\"name\":01}", "{\"name\":-}",
+      "{\"name\":1.}", "{\"name\":1e+}", "{\"name\":-0.5E+9}", "{\"name\":tru}",
+      "{\"name\":true}", "{\"name\":[1,{\"a\":[]},\"\\u00e9\"]}",
+      "{\"name\":[1,]}", "{\"name\":{\"a\":1,}}", "{\"name\":{}}",
+      "{\"name\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "{\"name\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+      "}",
+      "{\"n\\u0061me\":\"a\"}", "{\"name\":\"a\"}", "{" EMAIL("i@x.d") "}",
+      "{}", "{,}", "{\"name\"}", "{\"name\":}", "{name:1}", "[]", "", "null",
+      "{bad}"};
+  Server s[2] = {{.bin = a}, {.bin = b}};
+  bool alike = true;
+  for (unsigned k = 0; k < 2; k++) {
+    char *argv[] = {s[k].bin, "0", "::", "128", NULL};
+    s[k].pid = spawn_server(argv, &s[k].port);
+    alike = alike && s[k].pid > 0 && s[k].port;
+  }
+  for (unsigned turn = 0; alike && turn < 2; turn++) {
+    for (size_t k = 0; alike && k < sizeof bodies / sizeof *bodies; k++)
+      alike = posts_alike(s, "application/json", bodies[k]);
+    for (size_t k = 0; alike && k < sizeof plain / sizeof *plain; k++)
+      alike = answers_alike(s, plain[k]);
+  }
+  static const char *const types[] = {
+      NULL, "text/plain", "Application/JSON; charset=utf-8", "application/jso"};
+  for (size_t k = 0; alike && k < sizeof types / sizeof *types; k++)
+    alike = posts_alike(s, types[k], "{}");
+  /* The lengths of both strings, and more users than there may be. */
+  static const unsigned lengths[][2] = {{63, 9}, {64, 9}, {65, 9},
+                                        {1, 95}, {1, 96}, {1, 97}};
+  char body[512], name[128], mail[128];
+  for (unsigned k = 0; alike && k < 6 + 70; k++) {
+    memset(name, 'n', sizeof name);
+    memset(mail, 'm', sizeof mail);
+    const unsigned n = k < 6 ? lengths[k][0] : 3, m = k < 6 ? lengths[k][1] : 12;
+    name[n] = 0;
+    memcpy(mail + m - 4, "@x.d", 5);
+    mail[0] = (char)('a' + k % 26);
+    mail[1] = (char)('a' + k / 26);
+    snprintf(body, sizeof body, "{\"name\":\"%s\",\"email\":\"%s\"}", name, mail);
+    alike = posts_alike(s, "application/json", body) &&
+            (k % 10 || answers_alike(s, plain[sizeof plain / sizeof *plain - 1]));
+  }
+  for (unsigned k = 0; k < 2; k++)
+    if (s[k].pid > 0) {
+      int status = 0;
+      kill(s[k].pid, SIGTERM);
+      waitpid(s[k].pid, &status, 0);
+      alike = alike && WIFEXITED(status) && !WEXITSTATUS(status);
+    }
+  if (alike)
+    printf("same: %u requests, every answer the same bytes\n", asked);
+  return !alike;
+}
 int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
@@ -586,6 +772,8 @@ int main(int argc, char **argv) {
     double secs = argc > 5 ? atof(argv[5]) : 1.5;
     return bench_legacy_server(argv[2], argv[2], conns, active, secs);
   }
+  if (!strcmp(argv[1], "same"))
+    return argc > 3 ? compare_servers(argv[2], argv[3]) : 2;
   if (!strcmp(argv[1], "verify")) {
     char *bin = argv[2];
     char *sargv[] = {bin, "0", "::", "256", NULL};
@@ -641,6 +829,20 @@ int main(int argc, char **argv) {
     n = read_resp(fd, buf, sizeof buf);
     if (n <= 0 || !strstr(buf, "409 Conflict")) {
       fprintf(stderr, "verify: dup email failed: %.200s\n", n > 0 ? buf : "(eof)");
+      kill(pid, SIGKILL);
+      return 1;
+    }
+    /* The longest email there may be is kept whole, next to another user. */
+    char long_body[160], long_post[400];
+    snprintf(long_body, sizeof long_body, "{\"name\":\"n\",\"email\":\"%092d@x.d\"}", 0);
+    snprintf(long_post, sizeof long_post,
+             "POST /users HTTP/1.1\r\nHost: localhost\r\nContent-Type: "
+             "application/json\r\nContent-Length: %zu\r\n\r\n%s",
+             strlen(long_body), long_body);
+    write(fd, long_post, strlen(long_post));
+    n = read_resp(fd, buf, sizeof buf);
+    if (n <= 0 || !strstr(buf, "201 Created") || !strstr(buf, "0@x.d\"}")) {
+      fprintf(stderr, "verify: long email failed: %.200s\n", n > 0 ? buf : "(eof)");
       kill(pid, SIGKILL);
       return 1;
     }

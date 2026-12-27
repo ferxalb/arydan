@@ -308,6 +308,13 @@ fn inc_step(p0: StreamParser, bytes: u8[], allow_chunked: bool) {
     let mut k = cast(u64, p.cursor)
     let form = b"HTTP/d.d\r\n"
     while k < limit {
+        if p.stage == 8 {
+            while k + 1 < limit && is_text(bytes[k]) { k = k + 1 }
+        } else if p.stage == 6 {
+            while k + 1 < limit && is_token(bytes[k]) { k = k + 1 }
+        } else if p.stage == 3 {
+            while k + 1 < limit && bytes[k] > 32 && bytes[k] < 127 && bytes[k] != '#' { k = k + 1 }
+        }
         let c = bytes[k]
         if p.stage == 0 {
             if c == ' ' && k > 0 {

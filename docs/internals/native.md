@@ -167,7 +167,7 @@ A program that takes its buffers at the start and reuses them so makes no reques
 
 ### Memory
 
-The first allocation maps the **arena**: a table of 4,096 records and as many blocks of 1,024 bytes. A buffer of at most 1,024 bytes lies in the block of its record and is cleared when it is handed out. There is a block for every buffer that the budget allows, so blocks cannot run out while the budget has room, and no request is refused because of them. A larger buffer has an anonymous mapping of its own, which comes back to the system when it is released. All mappings are private, readable and writable and never executable.
+The first allocation maps the **arena**: a table of 4,096 records and as many blocks of 1,024 bytes. A buffer of at most 1,024 bytes lies in the block of its record and is cleared when it is handed out. There is a block for every buffer that the budget allows, so blocks cannot run out while the budget has room, and no request is refused because of them. A larger buffer has an anonymous mapping of its own, which comes back to the system when it is released, at once on Linux and [with some kept](#mappings-that-are-kept) on macOS x86_64. All mappings are private, readable and writable and never executable.
 
 Blocks are there because of a measurement: a mapping made and returned costs about 3 microseconds and a block about 25 nanoseconds.
 
@@ -239,7 +239,7 @@ For the ten operations it requires the same: the routine of the operation, the e
 PUT_BYTES is one fixed sequence of 141 bytes, the same at every place. native/x64/bulk.c has it for the generator with a comment for each instruction, and check/bulk.c once more for the witness. It takes the address and length of what is written in `rdi` and `rsi`, the place in `rdx`, and the address and length of what is read in `rcx` and `r8`, and gives 1 or 0 in `rax`.
 
 * The place is compared with the length and then the length of the source with the rest, before any address is formed.
-* 16 bytes and more go 16 at a time through `xmm0`, by `movups`, which needs no alignment. The last 16 go once more as a whole, over bytes that are there already.
+* From 1024 bytes on `rep movsb` copies them all. Fewer, but 16 and more, go 16 at a time through `xmm0`, by `movups`, which needs no alignment. The last 16 go once more as a whole, over bytes that are there already.
 * 8 to 15 bytes are two moves of 8 that overlap, 4 to 7 two of 4, and 1 to 3 the first, the last and the middle one.
 
 So no byte outside of either slice is read or written, whatever the length, and no word of the stack. `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9`, `xmm0` and the flags hold nothing known afterwards, all of which a call may change too. No other generated code or runtime uses an `xmm` register.
@@ -258,7 +258,9 @@ What the 141 bytes do is trusted like the contract of a routine, and tests follo
 
 * Parameters arrive in `rdi`, `rsi`, `rdx` and `rcx`; the result is returned in `rax`.
 * Each sequence preserves `rbx`, `rbp`, `rsp` and `r12`–`r15`, touches no stack word, and reads strictly within `[ptr, ptr + len)` with zero out-of-bounds vector loads (including tails and page boundaries).
-* SSE2 is the baseline, with an SSE2 first-16-byte fast path for `FIND_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` before any feature query, and a branchless scalar tail for `COUNT_BYTE`. For remaining lengths of 8192 bytes or more, each sequence verifies `CPUID(1)` (`OSXSAVE` and `AVX`), `XGETBV(0)` (OS saves XMM and YMM), and `CPUID(7,0)` (`AVX2`) before entering the AVX2 loop (with `rbx` preserved in `r10`), falls back to SSE2 otherwise, and issues `vzeroupper` before exiting the AVX2 path.
+* SSE2 is the baseline. `FIND_BYTE`, `EQUAL_BYTES` and `PREFIX_BYTES` look at the first 16 bytes alone, so an early answer costs no more, and then at 64 at a time from an address that is a multiple of 16. `COUNT_BYTE` has a branchless scalar tail.
+* Only `FIND_BYTE` and `COUNT_BYTE` have an AVX2 loop, for 8192 bytes or more that remain. Each verifies `CPUID(1)` (`OSXSAVE` and `AVX`), `XGETBV(0)` (OS saves XMM and YMM) and `CPUID(7,0)` (`AVX2`) before it, preserves `rbx` in a register, falls back to SSE2 otherwise, and issues `vzeroupper` after it. The question is asked by each such call, because a program without buffers has no writable state that could hold the answer. The comparisons ask nothing.
+* The sizes are 415, 364, 316 and 322 bytes. `PUT_BYTES` has 164 and uses `rep movsb` from 1024 bytes.
 * Each x86_64 sequence begins with a `0x31` opcode form refused by `check/decode.c` and is accepted by the witness only as a complete exact byte match inside one block. None invalidates existing memory windows or known elements.
 
 ### Short functions
@@ -335,13 +337,19 @@ A program for `x86_64-macos` has the functions of the one for Linux, byte for by
 | Program | Runtime with adapters, bytes | Functions of libSystem |
 | --- | --- | --- |
 | allocates nothing | 384 | `write`, `_exit`, `__error`, which has the address of `errno` |
-| with buffers | 1,222 | also `mmap`, `munmap` |
-| streams, without and with buffers | 647, 1,485 | also `read`, `sigaction` |
-| arguments | 1,628 | as with streams and buffers |
-| files | 2,163 | as arguments, and `openat`, `fstat`, `close` |
-| sockets or the clock | 4,341 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `kevent`, `close` |
-| both | 4,844 | all of these |
-| a library | 1,037 | `mmap`, `munmap`, `__error` |
+| with buffers | 1,493 | also `mmap`, `munmap` |
+| streams, without and with buffers | 647, 1,756 | also `read`, `sigaction` |
+| arguments | 1,899 | as with streams and buffers |
+| files | 2,434 | as arguments, and `openat`, `fstat`, `close` |
+| sockets or the clock | 4,612 | as arguments, and `clock_gettime`, `socket`, `fcntl`, `kqueue`, `accept`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `getsockopt`, `poll`, `kevent`, `close` |
+| both | 5,115 | all of these |
+| a library | 1,308 | `mmap`, `munmap`, `__error` |
+
+#### Mappings that are kept
+
+A mapping made and returned costs about 4 microseconds here, so the adapters of `mmap` and `munmap` keep some for the next request. A mapping of up to 256 KiB is made as large as its class, a power of two from 4 KiB, of which there are seven. At its release it goes on the list of its class if that has less than 256 KiB: 64 mappings of the first class and one of the last, so at most 1,792 KiB are kept. The next request of the class takes the one released last and clears every byte that was asked for. A larger mapping goes to the system both ways.
+
+The heads of the lists and their lengths are in a page behind the arena, which is mapped and returned with it. A mapping on a list has the address of the next in its first 8 bytes. When the arena is returned, at the end and before a trap is printed, all that is on the lists is returned first. A mapping that the system refuses is refused to the program as before, and the lists are not emptied for another try. What the runtime asks for is the same as on Linux, so its routines, their distances and their contracts are too. Linux and ARM64 keep nothing.
 
 **The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls. Before these it has a local symbol for the start of each function, `_ery_f0` and on, and of each routine. No name comes from the source but those of exports.
 

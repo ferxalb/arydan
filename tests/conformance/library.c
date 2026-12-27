@@ -816,6 +816,28 @@ static void parts(void) {
           !strstr(c, "main("));
   REQUIRE(part("pub fn f(){7} fn main(){0}", c, sizeof c));
   REQUIRE(strstr(c, "uint64_t erydan_f(void){\nreturn (uint64_t)f0();\n}\n"));
+  /* A helper is written if a function that is written uses it. Any other is an
+     unused function, which a build with warnings as errors does not take. */
+  static const struct {
+    const char *body, *helper;
+  } bulk[] = {{"a[0]=1", NULL},
+              {"if text::put(a,0,b){a[0]=1}", "ery_put("},
+              {"a[0]=cast(u8,text::find_byte(b,1,0).index&1)", "ery_find_byte("},
+              {"a[0]=cast(u8,text::count_byte(b,1,0)&1)", "ery_count_byte("},
+              {"if text::equals(b,b){a[0]=1}", "ery_eq_bytes("},
+              {"if text::starts_with(b,b){a[0]=1}", "ery_prefix_bytes("}};
+  for (unsigned k = 0; k < sizeof bulk / sizeof *bulk; k++) {
+    char source[200];
+    snprintf(source, sizeof source,
+             "import std::text pub fn f(a:mut u8[],b:u8[]){%s} fn main(){0}",
+             bulk[k].body);
+    REQUIRE(part(source, c, sizeof c));
+    for (unsigned j = 1; j < sizeof bulk / sizeof *bulk; j++) {
+      char defined[64];
+      snprintf(defined, sizeof defined, "static uint64_t %s", bulk[j].helper);
+      REQUIRE(!strstr(c, defined) == (j != k));
+    }
+  }
   static const char *const not[] = {
       "fn main(){0}",
       "fn f(){1} fn main(){f()}",

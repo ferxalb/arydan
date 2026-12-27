@@ -129,11 +129,11 @@ struct Selection {
 };
 /* bulk.c. Fixed byte sequences for PUT_BYTES and bulk read operations. */
 enum {
-  BULK_BYTES = 141,
-  BULK_FIND_BYTES = 363,
+  BULK_BYTES = 164,
+  BULK_FIND_BYTES = 415,
   BULK_COUNT_BYTES = 364,
-  BULK_EQ_BYTES = 401,
-  BULK_PREFIX_BYTES = 404
+  BULK_EQ_BYTES = 316,
+  BULK_PREFIX_BYTES = 322
 };
 extern const unsigned char x64_bulk[BULK_BYTES];
 extern const unsigned char x64_find[BULK_FIND_BYTES];

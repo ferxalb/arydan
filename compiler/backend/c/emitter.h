@@ -60,7 +60,7 @@ void owned(const Unit *);
 void allocators(const Unit *, bool words, bool typed);
 void helpers(FILE *);
 void bulk(FILE *);
-void bulk_read_helpers(FILE *);
+void bulk_read_helpers(FILE *, unsigned wanted);
 /* What reaches the operating system beyond the C library. */
 void streams(FILE *, bool reads, bool writes);
 /* access.c */

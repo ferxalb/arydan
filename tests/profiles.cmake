@@ -49,6 +49,7 @@ set(suites
   network:fast:1:all
   http:fast:5:all
   backend_core:fast:2:all
+  netx:fast:2:all
   sockets:pr:6:all
   sockets_1:pr:6:all
   reach:fast:1:all
@@ -148,7 +149,7 @@ set(local_suites
   core protocol control memory resource compose hostile separate
   native_code reciprocal facts bulk image macho darwin macho_programs
   spared inline forged forged_memory forged_streams streams forged_access
-  access forged_network network http backend_core reach heap library revision archive inspect abi
+  access forged_network network http backend_core reach heap library revision archive inspect abi netx
   guard infer context whole types modules flow driver native modules_native
   direct streams_programs access_programs network_programs ready
   library_programs tools x64_selection x64_native streams_probe)

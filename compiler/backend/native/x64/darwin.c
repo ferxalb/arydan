@@ -126,56 +126,143 @@ static const unsigned char signal_part[] = {
     0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _sigaction */
     0xe9, 0x00, 0x00, 0x00, 0x00  /* jmp result */
 };
+/* A buffer of more than 1024 bytes asks for a mapping and gives it back, which
+   costs microseconds here. So these two keep some. One of up to 256 KiB is made
+   as large as the next power of two from 4 KiB, its class, and at its release it
+   goes on the list of that class, by its first 8 bytes, unless that has 256 KiB
+   already: 64 mappings of the first class, 1 of the last, at most 1,792 KiB in
+   all. The next request of that class takes the newest and clears what it asked
+   for. What is larger goes to the system both ways.
+
+   The lists are in a page behind the arena, which is made and given back with
+   it: 7 addresses at 0x410000 and 7 counts of 4 bytes at 0x410040. The runtime
+   asks for the arena while the first word of its state is 0, and returns it last,
+   by the address in that word. Then everything on the lists goes first. */
 static const unsigned char map_part[] = {
-    0x55,                         /* pushq %rbp */
-    0x48, 0x89, 0xe5,             /* movq %rsp, %rbp */
-    0x57,                         /* pushq %rdi */
-    0x56,                         /* pushq %rsi */
-    0x52,                         /* pushq %rdx */
-    0x41, 0x50,                   /* pushq %r8 */
-    0x41, 0x51,                   /* pushq %r9 */
-    0x41, 0x52,                   /* pushq %r10 */
-    0x48, 0x8d, 0x64, 0x24, 0xe8, /* leaq -0x18(%rsp), %rsp */
-    0x48, 0x83, 0xe4, 0xf0,       /* andq $-0x10, %rsp */
-    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq ___error */
-    0x48, 0x89, 0x45, 0xc8,       /* movq %rax, -0x38(%rbp) */
-    0x8b, 0x00,                   /* movl (%rax), %eax */
-    0x89, 0x45, 0xc0,             /* movl %eax, -0x40(%rbp) */
-    0x48, 0x8b, 0x7d, 0xf8,       /* movq -0x8(%rbp), %rdi */
-    0x48, 0x8b, 0x75, 0xf0,       /* movq -0x10(%rbp), %rsi */
-    0x48, 0x8b, 0x55, 0xe8,       /* movq -0x18(%rbp), %rdx */
-    0xb9, 0x02, 0x10, 0x00, 0x00, /* movl $0x1002, %ecx */
-    0x4c, 0x8b, 0x45, 0xe0,       /* movq -0x20(%rbp), %r8 */
-    0x4c, 0x8b, 0x4d, 0xd8,       /* movq -0x28(%rbp), %r9 */
-    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _mmap */
-    0x48, 0x8b, 0x4d, 0xc8,       /* movq -0x38(%rbp), %rcx */
-    0x8b, 0x55, 0xc0,             /* movl -0x40(%rbp), %edx */
-    0x89, 0x11,                   /* movl %edx, (%rcx) */
-    0xe9, 0x00, 0x00, 0x00, 0x00  /* jmp out */
+    0x55,                                           /* pushq %rbp */
+    0x48, 0x89, 0xe5,                               /* movq %rsp, %rbp */
+    0x57,                                           /* pushq %rdi */
+    0x56,                                           /* pushq %rsi */
+    0x52,                                           /* pushq %rdx */
+    0x41, 0x50,                                     /* pushq %r8 */
+    0x41, 0x51,                                     /* pushq %r9 */
+    0x41, 0x52,                                     /* pushq %r10 */
+    0x48, 0x8d, 0x64, 0x24, 0xe8,                   /* leaq -0x18(%rsp), %rsp */
+    0x48, 0x83, 0xe4, 0xf0,                         /* andq $-0x10, %rsp */
+    0xba, 0x00, 0x10, 0x41, 0x00,                   /* movl $0x411000, %edx */
+    0x4d, 0x8b, 0x17,                               /* movq (%r15), %r10 */
+    0x4d, 0x85, 0xd2,                               /* testq %r10, %r10 */
+    0x74, 0x53,                                     /* je <map+0x76> */
+    0x48, 0x89, 0xf2,                               /* movq %rsi, %rdx */
+    0x48, 0x8d, 0x4e, 0xff,                         /* leaq -0x1(%rsi), %rcx */
+    0x48, 0xc1, 0xe9, 0x0b,                         /* shrq $0xb, %rcx */
+    0x83, 0xc9, 0x01,                               /* orl $0x1, %ecx */
+    0x0f, 0xbd, 0xc9,                               /* bsrl %ecx, %ecx */
+    0x83, 0xf9, 0x06,                               /* cmpl $0x6, %ecx */
+    0x77, 0x3d,                                     /* ja <map+0x76> */
+    0xba, 0x00, 0x10, 0x00, 0x00,                   /* movl $0x1000, %edx */
+    0xd3, 0xe2,                                     /* shll %cl, %edx */
+    0x4d, 0x8d, 0x84, 0xca, 0x00, 0x00, 0x41, 0x00, /* leaq 0x410000(%r10,%rcx,8), %r8 */
+    0x49, 0x8b, 0x38,                               /* movq (%r8), %rdi */
+    0x48, 0x85, 0xff,                               /* testq %rdi, %rdi */
+    0x74, 0x26,                                     /* je <map+0x76> */
+    0x48, 0x8b, 0x07,                               /* movq (%rdi), %rax */
+    0x49, 0x89, 0x00,                               /* movq %rax, (%r8) */
+    0x41, 0xff, 0x8c, 0x8a, 0x40, 0x00, 0x41, 0x00, /* decl 0x410040(%r10,%rcx,4) */
+    0x48, 0x89, 0xfa,                               /* movq %rdi, %rdx */
+    0x48, 0x8d, 0x4e, 0x07,                         /* leaq 0x7(%rsi), %rcx */
+    0x48, 0xc1, 0xe9, 0x03,                         /* shrq $0x3, %rcx */
+    0x31, 0xc0,                                     /* xorl %eax, %eax */
+    0xf3, 0x48, 0xab,                               /* rep stosq */
+    0x48, 0x89, 0xd0,                               /* movq %rdx, %rax */
+    0xe9, 0x00, 0x00, 0x00, 0x00,                   /* jmp out */
+    0x48, 0x89, 0x55, 0xb8,                         /* movq %rdx, -0x48(%rbp) */
+    0xe8, 0x00, 0x00, 0x00, 0x00,                   /* callq ___error */
+    0x48, 0x89, 0x45, 0xc8,                         /* movq %rax, -0x38(%rbp) */
+    0x8b, 0x00,                                     /* movl (%rax), %eax */
+    0x89, 0x45, 0xc0,                               /* movl %eax, -0x40(%rbp) */
+    0x48, 0x8b, 0x7d, 0xf8,                         /* movq -0x8(%rbp), %rdi */
+    0x48, 0x8b, 0x75, 0xb8,                         /* movq -0x48(%rbp), %rsi */
+    0x48, 0x8b, 0x55, 0xe8,                         /* movq -0x18(%rbp), %rdx */
+    0xb9, 0x02, 0x10, 0x00, 0x00,                   /* movl $0x1002, %ecx */
+    0x4c, 0x8b, 0x45, 0xe0,                         /* movq -0x20(%rbp), %r8 */
+    0x4c, 0x8b, 0x4d, 0xd8,                         /* movq -0x28(%rbp), %r9 */
+    0xe8, 0x00, 0x00, 0x00, 0x00,                   /* callq _mmap */
+    0x48, 0x8b, 0x4d, 0xc8,                         /* movq -0x38(%rbp), %rcx */
+    0x8b, 0x55, 0xc0,                               /* movl -0x40(%rbp), %edx */
+    0x89, 0x11,                                     /* movl %edx, (%rcx) */
+    0xe9, 0x00, 0x00, 0x00, 0x00,                   /* jmp out */
 };
 static const unsigned char unmap_part[] = {
-    0x55,                         /* pushq %rbp */
-    0x48, 0x89, 0xe5,             /* movq %rsp, %rbp */
-    0x57,                         /* pushq %rdi */
-    0x56,                         /* pushq %rsi */
-    0x52,                         /* pushq %rdx */
-    0x41, 0x50,                   /* pushq %r8 */
-    0x41, 0x51,                   /* pushq %r9 */
-    0x41, 0x52,                   /* pushq %r10 */
-    0x48, 0x8d, 0x64, 0x24, 0xe8, /* leaq -0x18(%rsp), %rsp */
-    0x48, 0x83, 0xe4, 0xf0,       /* andq $-0x10, %rsp */
-    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq ___error */
-    0x48, 0x89, 0x45, 0xc8,       /* movq %rax, -0x38(%rbp) */
-    0x8b, 0x00,                   /* movl (%rax), %eax */
-    0x89, 0x45, 0xc0,             /* movl %eax, -0x40(%rbp) */
-    0x48, 0x8b, 0x7d, 0xf8,       /* movq -0x8(%rbp), %rdi */
-    0x48, 0x8b, 0x75, 0xf0,       /* movq -0x10(%rbp), %rsi */
-    0xe8, 0x00, 0x00, 0x00, 0x00, /* callq _munmap */
-    0x48, 0x98,                   /* cltq */
-    0x48, 0x8b, 0x4d, 0xc8,       /* movq -0x38(%rbp), %rcx */
-    0x8b, 0x55, 0xc0,             /* movl -0x40(%rbp), %edx */
-    0x89, 0x11,                   /* movl %edx, (%rcx) */
-    0xe9, 0x00, 0x00, 0x00, 0x00  /* jmp out */
+    0x55,                                           /* pushq %rbp */
+    0x48, 0x89, 0xe5,                               /* movq %rsp, %rbp */
+    0x57,                                           /* pushq %rdi */
+    0x56,                                           /* pushq %rsi */
+    0x52,                                           /* pushq %rdx */
+    0x41, 0x50,                                     /* pushq %r8 */
+    0x41, 0x51,                                     /* pushq %r9 */
+    0x41, 0x52,                                     /* pushq %r10 */
+    0x48, 0x8d, 0x64, 0x24, 0xe8,                   /* leaq -0x18(%rsp), %rsp */
+    0x48, 0x83, 0xe4, 0xf0,                         /* andq $-0x10, %rsp */
+    0x4d, 0x8b, 0x17,                               /* movq (%r15), %r10 */
+    0xc7, 0x45, 0xc4, 0x00, 0x00, 0x00, 0x00,       /* movl $0x0, -0x3c(%rbp) */
+    0x49, 0x39, 0xfa,                               /* cmpq %rdi, %r10 */
+    0x74, 0x4e,                                     /* je <unmap+0x73> */
+    0x48, 0x89, 0xf2,                               /* movq %rsi, %rdx */
+    0x48, 0x8d, 0x4e, 0xff,                         /* leaq -0x1(%rsi), %rcx */
+    0x48, 0xc1, 0xe9, 0x0b,                         /* shrq $0xb, %rcx */
+    0x83, 0xc9, 0x01,                               /* orl $0x1, %ecx */
+    0x0f, 0xbd, 0xc9,                               /* bsrl %ecx, %ecx */
+    0x83, 0xf9, 0x06,                               /* cmpl $0x6, %ecx */
+    0x77, 0x38,                                     /* ja <unmap+0x73> */
+    0xba, 0x00, 0x10, 0x00, 0x00,                   /* movl $0x1000, %edx */
+    0xd3, 0xe2,                                     /* shll %cl, %edx */
+    0xb8, 0x40, 0x00, 0x00, 0x00,                   /* movl $0x40, %eax */
+    0xd3, 0xe8,                                     /* shrl %cl, %eax */
+    0x41, 0x39, 0x84, 0x8a, 0x40, 0x00, 0x41, 0x00, /* cmpl %eax, 0x410040(%r10,%rcx,4) */
+    0x73, 0x20,                                     /* jae <unmap+0x73> */
+    0x41, 0xff, 0x84, 0x8a, 0x40, 0x00, 0x41, 0x00, /* incl 0x410040(%r10,%rcx,4) */
+    0x49, 0x8d, 0x94, 0xca, 0x00, 0x00, 0x41, 0x00, /* leaq 0x410000(%r10,%rcx,8), %rdx */
+    0x48, 0x8b, 0x02,                               /* movq (%rdx), %rax */
+    0x48, 0x89, 0x07,                               /* movq %rax, (%rdi) */
+    0x48, 0x89, 0x3a,                               /* movq %rdi, (%rdx) */
+    0x31, 0xc0,                                     /* xorl %eax, %eax */
+    0xe9, 0x00, 0x00, 0x00, 0x00,                   /* jmp out */
+    0x48, 0x89, 0x55, 0xb8,                         /* movq %rdx, -0x48(%rbp) */
+    0xe8, 0x00, 0x00, 0x00, 0x00,                   /* callq ___error */
+    0x48, 0x89, 0x45, 0xc8,                         /* movq %rax, -0x38(%rbp) */
+    0x8b, 0x00,                                     /* movl (%rax), %eax */
+    0x89, 0x45, 0xc0,                               /* movl %eax, -0x40(%rbp) */
+    0x48, 0x8b, 0x7d, 0xf8,                         /* movq -0x8(%rbp), %rdi */
+    0x48, 0x8b, 0x75, 0xb8,                         /* movq -0x48(%rbp), %rsi */
+    0x49, 0x8b, 0x07,                               /* movq (%r15), %rax */
+    0x48, 0x39, 0xf8,                               /* cmpq %rdi, %rax */
+    0x75, 0x3f,                                     /* jne <unmap+0xd4> */
+    0x31, 0xc9,                                     /* xorl %ecx, %ecx */
+    0x48, 0x8b, 0xbc, 0xc8, 0x00, 0x00, 0x41, 0x00, /* movq 0x410000(%rax,%rcx,8), %rdi */
+    0x48, 0x85, 0xff,                               /* testq %rdi, %rdi */
+    0x75, 0x11,                                     /* jne <unmap+0xb5> */
+    0xff, 0xc1,                                     /* incl %ecx */
+    0x83, 0xf9, 0x07,                               /* cmpl $0x7, %ecx */
+    0x72, 0xec,                                     /* jb <unmap+0x97> */
+    0x48, 0x89, 0xc7,                               /* movq %rax, %rdi */
+    0xbe, 0x00, 0x10, 0x41, 0x00,                   /* movl $0x411000, %esi */
+    0xeb, 0x1f,                                     /* jmp <unmap+0xd4> */
+    0x48, 0x8b, 0x17,                               /* movq (%rdi), %rdx */
+    0x48, 0x89, 0x94, 0xc8, 0x00, 0x00, 0x41, 0x00, /* movq %rdx, 0x410000(%rax,%rcx,8) */
+    0xbe, 0x00, 0x10, 0x00, 0x00,                   /* movl $0x1000, %esi */
+    0xd3, 0xe6,                                     /* shll %cl, %esi */
+    0xe8, 0x00, 0x00, 0x00, 0x00,                   /* callq _munmap */
+    0x09, 0x45, 0xc4,                               /* orl %eax, -0x3c(%rbp) */
+    0x49, 0x8b, 0x07,                               /* movq (%r15), %rax */
+    0xeb, 0xc1,                                     /* jmp <unmap+0x95> */
+    0xe8, 0x00, 0x00, 0x00, 0x00,                   /* callq _munmap */
+    0x0b, 0x45, 0xc4,                               /* orl -0x3c(%rbp), %eax */
+    0x48, 0x98,                                     /* cltq */
+    0x48, 0x8b, 0x4d, 0xc8,                         /* movq -0x38(%rbp), %rcx */
+    0x8b, 0x55, 0xc0,                               /* movl -0x40(%rbp), %edx */
+    0x89, 0x11,                                     /* movl %edx, (%rcx) */
+    0xe9, 0x00, 0x00, 0x00, 0x00,                   /* jmp out */
 };
 static const unsigned char close_part[] = {
     0x55,                         /* pushq %rbp */
@@ -480,12 +567,15 @@ static const struct {
     {PART_READ, PART_OUT, 61},
     {PART_SIGNAL, SYSTEM + EXTERNAL_SIGACTION, 23},
     {PART_SIGNAL, PART_RESULT, 28},
-    {PART_MAP, SYSTEM + EXTERNAL_ERRNO, 23},
-    {PART_MAP, SYSTEM + EXTERNAL_MMAP, 62},
-    {PART_MAP, PART_OUT, 76},
-    {PART_UNMAP, SYSTEM + EXTERNAL_ERRNO, 23},
-    {PART_UNMAP, SYSTEM + EXTERNAL_MUNMAP, 45},
-    {PART_UNMAP, PART_OUT, 61},
+    {PART_MAP, PART_OUT, 114},
+    {PART_MAP, SYSTEM + EXTERNAL_ERRNO, 123},
+    {PART_MAP, SYSTEM + EXTERNAL_MMAP, 162},
+    {PART_MAP, PART_OUT, 176},
+    {PART_UNMAP, PART_OUT, 111},
+    {PART_UNMAP, SYSTEM + EXTERNAL_ERRNO, 120},
+    {PART_UNMAP, SYSTEM + EXTERNAL_MUNMAP, 200},
+    {PART_UNMAP, SYSTEM + EXTERNAL_MUNMAP, 213},
+    {PART_UNMAP, PART_OUT, 232},
     {PART_CLOSE, SYSTEM + EXTERNAL_CLOSE, 23},
     {PART_CLOSE, PART_RESULT, 28},
     {PART_SHUT, PART_CLOSE, 32},

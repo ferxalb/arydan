@@ -32,7 +32,7 @@ if(NOT parts)
   set(part 0)
   set(parts 1)
 endif()
-foreach(entry CMakeLists.txt tooling compiler interpreter include driver tests examples benchmarks schemas)
+foreach(entry CMakeLists.txt tooling compiler interpreter include runtime driver tests examples benchmarks schemas)
   file(COPY "${root}/${entry}" DESTINATION "${work}/src")
 endforeach()
 set(build "${work}/build")
@@ -42,12 +42,13 @@ set(direct context whole compose hostile separate flow modules streams access ne
 set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness witness_1 witness_2 native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0 runtime_4
   forged_network network_generated library library_programs)
 set(served http network_programs)
+set(netx netx)
 set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
-  library_test bulk_test spared_test image_test http_test network_client)
+  library_test bulk_test spared_test image_test http_test network_client netx_test)
 list(PREPEND code macho darwin arm64 inline) # they take a second or two
 list(APPEND targets macho_test darwin_test arm64_test inline_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
@@ -949,7 +950,8 @@ plant(${f} "if (next_event(w).kind != want)" "if (next_event(w).kind == E_REFUSE
 set(f compiler/backend/check/meaning.c)
 plant(${f} "if (!narrow_fits(w, i->op, i->type, a, b))" "if (false)")
 set(f compiler/backend/native/x64/bulk.c)
-plant(${f} "0x72, 0x7d,                         /*     jb end */" "0x76, 0x7d,                         /*     jbe end */")
+plant(${f} "0x0f, 0x82, 0x90," "0x0f, 0x86, 0x90,")
+plant(${f} "0xf3, 0xa4," "0xf3, 0xa5,")
 set(f compiler/backend/native/facts.c)
 plant(${f} "  case PUT_BYTES:
 " "")
@@ -1007,6 +1009,15 @@ set(f compiler/backend/native/x64/darwin.c)
 plant(${f} "PART_WRITE, PART_RESULT, 28" "PART_WRITE, PART_OUT, 28")
 plant(${f} "{PART_ACCEPT, SYSTEM + EXTERNAL_CLOSE, 56}" "{PART_ACCEPT, SYSTEM + EXTERNAL_LISTEN, 56}")
 plant(${f} "        site[k].part = PART_SHUT;" "        site[k].part = PART_CLOSE;")
+# The mappings that are kept: the last list at the end, the bytes that are
+# cleared, how many there may be and an error on the way.
+plant(${f} "0x83, 0xf9, 0x07," "0x83, 0xf9, 0x06,")
+plant(${f} "0x48, 0x8d, 0x4e, 0x07," "0x48, 0x8d, 0x4e, 0x00,")
+plant(${f} "0xb8, 0x40, 0x00, 0x00, 0x00," "0xb8, 0x80, 0x00, 0x00, 0x00,")
+plant(${f} "0x09, 0x45, 0xc4," "0x89, 0x45, 0xc4,")
+# How much a socket of std::netx may have queued.
+set(f runtime/netx/netx_core.c)
+plant(${f} "    s->unsettled += (uint64_t)r;" "    s->unsettled += 0;")
 set(f compiler/backend/native/x64/queue.c)
 plant(${f} "0x8d, 0x48, 0x18," "0x8d, 0x48, 0x17,")
 set(f compiler/backend/check/runtimes.c)

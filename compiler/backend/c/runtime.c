@@ -198,17 +198,21 @@ void bulk(FILE *out) {
         "}\n",
         out);
 }
-/* Read-only bulk byte search, count, equality and prefix helpers. */
-void bulk_read_helpers(FILE *out) {
-  fputs("static uint64_t ery_find_byte(const void *p,uint64_t n,uint64_t "
+/* Read-only bulk byte search, count, equality and prefix, each if its bit is
+   set, counted from FIND_BYTE. */
+void bulk_read_helpers(FILE *out, unsigned wanted) {
+  if (wanted & 1)
+    fputs("static uint64_t ery_find_byte(const void *p,uint64_t n,uint64_t "
         "t,uint64_t from){\n"
         "if(from>=n)return n;\n"
         "const unsigned char *b=(const unsigned char *)p+from;\n"
         "const unsigned char *hit=(const unsigned char *)memchr(b,(int)(t&255u),"
         "(size_t)(n-from));\n"
         "return hit?from+(uint64_t)(hit-b):n;\n"
-        "}\n"
-        "static uint64_t ery_count_byte(const void *p,uint64_t n,uint64_t "
+        "}\n",
+        out);
+  if (wanted >> (COUNT_BYTE - FIND_BYTE) & 1)
+    fputs("static uint64_t ery_count_byte(const void *p,uint64_t n,uint64_t "
         "t,uint64_t from){\n"
         "if(from>=n)return 0;\n"
         "const unsigned char *b=(const unsigned char *)p+from,c=(unsigned "
@@ -216,13 +220,17 @@ void bulk_read_helpers(FILE *out) {
         "uint64_t rem=n-from,count=0,k=0;\n"
         "loop:if(k<rem){count+=(b[k]==c);k++;goto loop;}\n"
         "return count;\n"
-        "}\n"
-        "static uint64_t ery_eq_bytes(const void *a,uint64_t an,const void "
+        "}\n",
+        out);
+  if (wanted >> (EQUAL_BYTES - FIND_BYTE) & 1)
+    fputs("static uint64_t ery_eq_bytes(const void *a,uint64_t an,const void "
         "*b,uint64_t bn){\n"
         "if(an!=bn)return 0;\n"
         "return !an||memcmp(a,b,(size_t)an)==0;\n"
-        "}\n"
-        "static uint64_t ery_prefix_bytes(const void *a,uint64_t an,const void "
+        "}\n",
+        out);
+  if (wanted >> (PREFIX_BYTES - FIND_BYTE) & 1)
+    fputs("static uint64_t ery_prefix_bytes(const void *a,uint64_t an,const void "
         "*b,uint64_t bn){\n"
         "if(bn>an)return 0;\n"
         "return !bn||memcmp(a,b,(size_t)bn)==0;\n"

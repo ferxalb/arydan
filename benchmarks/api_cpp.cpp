@@ -3,6 +3,7 @@
 // incremental HTTP/1.1 parser, GET /health, GET /users, GET /users/:id,
 // POST /users with JSON validation/encoding, X-Request-Id middleware,
 // graceful shutdown on SIGINT/SIGTERM, and optional Security.framework HTTPS.
+#include "api_json.hpp"
 #include <arpa/inet.h>
 #include <cerrno>
 #include <csignal>
@@ -29,6 +30,7 @@
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
 
+static constexpr uint64_t PATIENCE = 5000000000, DRAIN = 250000000;
 static uint64_t now_ns() {
   timespec t{};
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -66,6 +68,21 @@ static bool ci_eq(std::string_view a, std::string_view b) {
   }
   return true;
 }
+/* Whether a list with commas between its parts has this one. */
+static bool has_option(std::string_view v, std::string_view lower) {
+  for (size_t from = 0; from <= v.size();) {
+    size_t end = v.find(',', from), high = end == v.npos ? v.size() : end,
+           low = from;
+    from = high + 1;
+    while (low < high && (v[low] == ' ' || v[low] == '\t'))
+      low++;
+    while (high > low && (v[high - 1] == ' ' || v[high - 1] == '\t'))
+      high--;
+    if (ci_eq(v.substr(low, high - low), lower))
+      return true;
+  }
+  return false;
+}
 static void parse_step(Parser &p, const char *b, size_t n) {
   static constexpr char form[] = "HTTP/d.d\r\n";
   if (p.status != 1)
@@ -80,7 +97,8 @@ static void parse_step(Parser &p, const char *b, size_t n) {
         p.method = m == "GET"    ? 1
                    : m == "HEAD" ? 2
                    : m == "POST" ? 3
-                                 : 0;
+                   : m == "OPTIONS" ? 4
+                                    : 0;
         p.target = p.cursor + 1;
         p.stage = 1;
       } else if (!is_tok(c) || p.cursor == 32) {
@@ -89,18 +107,19 @@ static void parse_step(Parser &p, const char *b, size_t n) {
       }
       break;
     case 1:
-      if (c != '/') {
+      if (c != '/' && !(c == '*' && p.method == 4)) {
         p.status = 2;
         return;
       }
-      p.stage = 3;
+      p.stage = c == '*' ? 2 : 3;
       break;
+    case 2:
     case 3:
       if (c == ' ') {
         p.target_end = p.cursor;
         p.mark = p.cursor + 1;
         p.stage = 4;
-      } else if (c < 33 || c > 126 || c == '#') {
+      } else if (p.stage == 2 || c < 33 || c > 126 || c == '#') {
         p.status = 2;
         return;
       }
@@ -152,6 +171,10 @@ static void parse_step(Parser &p, const char *b, size_t n) {
       break;
     case 7:
       p.mark = p.cursor;
+      if ((c < 32 && c != '\t' && c != '\r') || c == 127) {
+        p.status = 2;
+        return;
+      }
       if (c != ' ' && c != '\t')
         p.stage = (c == '\r') ? 9 : 8;
       break;
@@ -173,9 +196,14 @@ static void parse_step(Parser &p, const char *b, size_t n) {
         hi--;
       std::string_view name(b + p.ns, p.ne - p.ns);
       std::string_view val(b + p.mark, hi - p.mark);
-      if (ci_eq(name, "host"))
+      if (ci_eq(name, "host")) {
         p.hosts++;
-      else if (ci_eq(name, "content-length")) {
+        for (unsigned char ch : val)
+          if (ch <= 32 || ch >= 127 || ch == ',' || ch == '/') {
+            p.status = 2;
+            return;
+          }
+      } else if (ci_eq(name, "content-length")) {
         if (val.empty() || val.size() > 18 || p.lengths++) {
           p.status = 2;
           return;
@@ -192,10 +220,8 @@ static void parse_step(Parser &p, const char *b, size_t n) {
       } else if (ci_eq(name, "transfer-encoding"))
         p.codings++;
       else if (ci_eq(name, "connection")) {
-        if (ci_eq(val, "close"))
-          p.close = true;
-        if (ci_eq(val, "keep-alive"))
-          p.keep = true;
+        p.close = p.close || has_option(val, "close");
+        p.keep = p.keep || has_option(val, "keep-alive");
       }
       p.stage = 5;
       break;
@@ -206,7 +232,7 @@ static void parse_step(Parser &p, const char *b, size_t n) {
         return;
       }
       if (p.codings) {
-        p.status = (p.lengths || !p.minor) ? 2 : 4;
+        p.status = (p.lengths || !p.minor || p.codings > 1) ? 2 : 4;
         return;
       }
       p.head = p.cursor + 1;
@@ -221,16 +247,38 @@ static void parse_step(Parser &p, const char *b, size_t n) {
     p.status = 3;
 }
 
-static size_t respond_json(char *out, size_t cap, int code, const char *reason,
-                           uint64_t req_id, std::string_view body, bool head,
-                           bool close) {
+static const char *reason_of(int code) {
+  switch (code) {
+  case 200: return "OK";
+  case 201: return "Created";
+  case 400: return "Bad Request";
+  case 404: return "Not Found";
+  case 405: return "Method Not Allowed";
+  case 409: return "Conflict";
+  case 413: return "Content Too Large";
+  case 415: return "Unsupported Media Type";
+  case 422: return "Unprocessable Content";
+  case 431: return "Request Header Fields Too Large";
+  case 500: return "Internal Server Error";
+  case 501: return "Not Implemented";
+  case 503: return "Service Unavailable";
+  case 505: return "HTTP Version Not Supported";
+  }
+  return "";
+}
+/* 0 if the response does not fit. `allow` is the value of that field. */
+static size_t respond_json(char *out, size_t cap, int code, uint64_t req_id,
+                           std::string_view body, bool head, bool close,
+                           const char *allow = nullptr) {
   int n = std::snprintf(
       out, cap,
       "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nX-Request-Id: "
-      "%llu\r\nX-Content-Type-Options: nosniff\r\nContent-Length: %zu\r\n%s\r\n",
-      code, reason, (unsigned long long)req_id, body.size(),
+      "%llu\r\nX-Content-Type-Options: nosniff\r\n%s%s%sContent-Length: "
+      "%zu\r\n%s\r\n",
+      code, reason_of(code), (unsigned long long)req_id, allow ? "Allow: " : "",
+      allow ? allow : "", allow ? "\r\n" : "", body.size(),
       close ? "Connection: close\r\n" : "");
-  if (n < 0 || size_t(n) > cap)
+  if (n < 0 || size_t(n) >= cap)
     return 0;
   size_t at = size_t(n);
   if (!head) {
@@ -241,20 +289,59 @@ static size_t respond_json(char *out, size_t cap, int code, const char *reason,
   }
   return at;
 }
+static size_t respond_error(char *out, size_t cap, int code, uint64_t req_id,
+                            const char *what, bool head, bool close) {
+  char body[256];
+  int n = std::snprintf(body, sizeof body, "{\"error\":\"%s\",\"status\":%d}",
+                        what, code);
+  return respond_json(out, cap, code, req_id,
+                      std::string_view(body, size_t(n)), head, close);
+}
+/* What is no request has no number, and its connection ends. */
+static size_t respond_unparsed(char *out, size_t cap, int status) {
+  const int code = status == 3   ? 431
+                   : status == 4 ? 501
+                   : status == 5 ? 505
+                                 : 400;
+  char body[64];
+  int m = std::snprintf(body, sizeof body,
+                        "{\"error\":\"bad request\",\"status\":%d}", code);
+  int n = std::snprintf(out, cap,
+                        "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n"
+                        "Content-Length: %d\r\nConnection: close\r\n\r\n%s",
+                        code, reason_of(code), m, body);
+  return n < 0 || size_t(n) >= cap ? 0 : size_t(n);
+}
 
 static void json_escape(std::string &dst, std::string_view s) {
+  static constexpr char hex[] = "0123456789abcdef";
   dst.push_back('"');
   for (unsigned char c : s) {
-    if (c == '"')
-      dst += "\\\"";
-    else if (c == '\\')
-      dst += "\\\\";
-    else if (c == '\n')
-      dst += "\\n";
-    else
-      dst.push_back(char(c));
+    switch (c) {
+    case '"': dst += "\\\""; break;
+    case '\\': dst += "\\\\"; break;
+    case '\n': dst += "\\n"; break;
+    case '\r': dst += "\\r"; break;
+    case '\t': dst += "\\t"; break;
+    case '\b': dst += "\\b"; break;
+    case '\f': dst += "\\f"; break;
+    default:
+      if (c < 32) {
+        dst += "\\u00";
+        dst.push_back(hex[c >> 4]);
+        dst.push_back(hex[c & 15]);
+      } else
+        dst.push_back(char(c));
+    }
   }
   dst.push_back('"');
+}
+static void json_user(std::string &dst, const User &u) {
+  dst += "{\"id\":" + std::to_string(u.id) + ",\"name\":";
+  json_escape(dst, u.name);
+  dst += ",\"email\":";
+  json_escape(dst, u.email);
+  dst.push_back('}');
 }
 
 struct Conn {
@@ -262,6 +349,9 @@ struct Conn {
   uint32_t watch = 0;
   size_t have = 0, olen = 0, osent = 0;
   bool active = false, ending = false, tls_done = false;
+  bool refused = false; /* it ends with this answer */
+  bool leaving = false; /* what still comes is read and dropped */
+  size_t dropped = 0;
   uint64_t until = 0;
   Parser p;
 #ifdef __APPLE__
@@ -334,67 +424,103 @@ static void sync_w(int kq, Conn &c, uint32_t idx, uint32_t want) {
   c.watch = want;
 }
 
-static bool parse_user_json(std::string_view raw, std::string &name,
-                            std::string &email) {
-  auto ws = [&](size_t &i) {
-    while (i < raw.size() && (raw[i] == ' ' || raw[i] == '\t' ||
-                              raw[i] == '\r' || raw[i] == '\n'))
-      i++;
-  };
-  auto str = [&](size_t &i, std::string &out) -> bool {
-    if (i >= raw.size() || raw[i] != '"')
-      return false;
-    i++;
-    out.clear();
-    while (i < raw.size() && raw[i] != '"') {
-      if (raw[i] == '\\' && i + 1 < raw.size()) {
-        i++;
-        out.push_back(raw[i++]);
-      } else
-        out.push_back(raw[i++]);
-    }
-    if (i >= raw.size())
-      return false;
-    i++;
-    return true;
-  };
-  size_t i = 0;
-  ws(i);
-  if (i >= raw.size() || raw[i++] != '{')
+static bool email_ok(std::string_view e) {
+  const size_t at = e.find('@');
+  if (at == e.npos || at == 0 || at + 3 >= e.size())
     return false;
-  bool hn = false, he = false, first = true;
-  while (true) {
-    ws(i);
-    if (i >= raw.size())
+  const size_t dot = e.find('.', at + 2);
+  return dot != e.npos && dot + 1 < e.size();
+}
+static bool same_email(std::string_view a, std::string_view b) {
+  auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); i++)
+    if (low(a[i]) != low(b[i]))
       return false;
-    if (raw[i] == '}') {
-      i++;
-      ws(i);
-      return i == raw.size() && hn && he && !name.empty() &&
-             email.find('@') != std::string::npos;
+  return true;
+}
+enum { USERS = 64, NAME = 64, EMAIL = 96, BODY = 4096, LIST = 8192 };
+/* 0 and the new user, or the status and what is wrong. */
+static int parse_user(std::string_view raw, const std::vector<User> &users,
+                      User &u, const char *&what) {
+  Json j{raw};
+  bool has_name = false, has_email = false, first = true;
+  j.ws();
+  if (!j.is('{'))
+    return what = "invalid json object", 400;
+  j.i++;
+  for (;; first = false) {
+    j.ws();
+    if (j.is('}')) {
+      j.i++;
+      j.ws();
+      if (j.i != raw.size())
+        return what = "trailing json", 400;
+      break;
     }
-    if (!first && raw[i++] != ',')
-      return false;
-    first = false;
-    ws(i);
-    std::string k, v;
-    if (!str(i, k))
-      return false;
-    ws(i);
-    if (i >= raw.size() || raw[i++] != ':')
-      return false;
-    ws(i);
-    if (!str(i, v))
-      return false;
-    if (k == "name") {
-      name = v;
-      hn = true;
-    } else if (k == "email") {
-      email = v;
-      he = true;
+    what = "malformed json";
+    if (!first) {
+      if (!j.is(','))
+        return 400;
+      j.i++;
+      j.ws();
+    }
+    std::string_view key, value;
+    if (!j.string(key))
+      return 400;
+    j.ws();
+    if (!j.is(':'))
+      return 400;
+    j.i++;
+    j.ws();
+    const bool text = j.is('"');
+    if (!(text ? j.string(value) : j.value(1)))
+      return 400;
+    if (key == "name") {
+      if (!text)
+        return what = "name must be string", 422;
+      if (!decoded(value, NAME, u.name))
+        return what = "invalid name", 422;
+      has_name = true;
+    } else if (key == "email") {
+      if (!text)
+        return what = "email must be string", 422;
+      if (!decoded(value, EMAIL, u.email))
+        return what = "invalid email", 422;
+      has_email = true;
     } else
-      return false;
+      return what = "unknown field", 422;
   }
+  if (!has_name || !has_email)
+    return what = "name and email required", 422;
+  if (u.name.empty())
+    return what = "name must not be empty", 422;
+  if (!email_ok(u.email))
+    return what = "invalid email", 422;
+  for (const User &other : users)
+    if (same_email(other.email, u.email))
+      return what = "email already exists", 409;
+  if (users.size() >= USERS)
+    return what = "user store full", 503;
+  return 0;
+}
+/* Whether the first field of that name says that the body is JSON. */
+static bool is_json(std::string_view head) {
+  size_t i = head.find("\r\n") + 2;
+  while (i + 1 < head.size() && head[i] != '\r') {
+    const size_t colon = head.find(':', i), end = head.find("\r\n", i);
+    if (ci_eq(head.substr(i, colon - i), "content-type")) {
+      size_t from = colon + 1;
+      while (head[from] == ' ' || head[from] == '\t')
+        from++;
+      const std::string_view want = "application/json";
+      return end - from >= want.size() &&
+             ci_eq(head.substr(from, want.size()), want);
+    }
+    i = end + 2;
+  }
+  return false;
 }
 
 int main(int argc, char **argv) {
@@ -487,14 +613,19 @@ int main(int argc, char **argv) {
   std::vector<Conn> conns(places);
   std::vector<uint32_t> free_q;
   for (size_t i = 0; i < places; i++) {
-    conns[i].in.resize(places > 256 ? 512 : 4096);
-    conns[i].out.resize(places > 256 ? 512 : 1536);
+    conns[i].in.resize(places > 1024  ? 256
+                       : places > 512 ? 512
+                       : places > 256 ? 1024
+                       : places > 128 ? 2048
+                                      : 4096);
+    conns[i].out.resize(places > 1024 ? 256 : places > 256 ? 512 : 1536);
     free_q.push_back(uint32_t(places - 1 - i));
   }
   std::vector<User> users;
   uint64_t next_id = 1, req_id = 1, accepted = 0;
   size_t open = 0;
   bool draining = false;
+  uint64_t now = now_ns(), last_sweep = now;
 
   auto close_conn = [&](uint32_t idx) {
     Conn &c = conns[idx];
@@ -512,7 +643,8 @@ int main(int argc, char **argv) {
     c.active = false;
     c.watch = 0;
     c.have = c.olen = c.osent = 0;
-    c.ending = c.tls_done = false;
+    c.ending = c.tls_done = c.refused = c.leaving = false;
+    c.dropped = 0;
     c.p.reset();
     free_q.push_back(idx);
     open--;
@@ -564,6 +696,13 @@ int main(int argc, char **argv) {
           c.osent += size_t(r);
         }
         c.olen = c.osent = 0;
+        if (c.refused) {
+          c.leaving = true;
+          c.have = 0;
+          c.until = now + DRAIN;
+          sync_w(kq, c, idx, 1);
+          return true;
+        }
         if (c.ending || draining)
           return false;
       }
@@ -577,62 +716,118 @@ int main(int argc, char **argv) {
         return true;
       }
       if (c.p.status != 0) {
-        c.olen = respond_json(c.out.data(), c.out.size(), 400, "Bad Request",
-                              req_id++, "{\"error\":\"bad request\"}", false,
-                              true);
-        c.ending = true;
-        c.p.reset();
+        c.olen = respond_unparsed(c.out.data(), c.out.size(), c.p.status);
+        c.refused = true;
+        continue;
+      }
+      const bool head = c.p.method == 2, get = c.p.method == 1 || head;
+      const uint64_t id = req_id;
+      auto json = [&](int code, std::string_view b) {
+        c.olen = respond_json(c.out.data(), c.out.size(), code, id, b, head,
+                              c.p.close);
+      };
+      auto error = [&](int code, const char *what) {
+        c.olen = respond_error(c.out.data(), c.out.size(), code, id, what, head,
+                               c.p.close);
+      };
+      auto allow = [&](const char *methods) {
+        c.olen = respond_json(c.out.data(), c.out.size(), 405, id,
+                              "{\"error\":\"method not allowed\",\"status\":405}",
+                              head, c.p.close, methods);
+      };
+      if (c.p.body > BODY) {
+        req_id++;
+        error(413, "payload too large");
+        c.refused = true;
         continue;
       }
       if (c.have < c.p.head + c.p.body) {
         sync_w(kq, c, idx, 1);
         return true;
       }
-      std::string_view tgt(c.in.data() + c.p.target,
-                           c.p.target_end - c.p.target);
-      bool head = c.p.method == 2;
-      if (tgt == "/health") {
-        c.olen = respond_json(c.out.data(), c.out.size(), 200, "OK", req_id++,
-                              "{\"status\":\"ok\"}", head, c.p.close);
-      } else if (tgt == "/users" && (c.p.method == 1 || head)) {
+      req_id++;
+      std::string_view path(c.in.data() + c.p.target,
+                            c.p.target_end - c.p.target);
+      path = path.substr(0, path.find('?'));
+      if (path == "/health") {
+        if (get)
+          json(200, "{\"status\":\"ok\"}");
+        else
+          allow("GET, HEAD");
+      } else if (path == "/users" && get) {
         std::string b = "{\"users\":[";
         for (size_t i = 0; i < users.size(); i++) {
           if (i)
             b.push_back(',');
-          b += "{\"id\":" + std::to_string(users[i].id) + ",\"name\":";
-          json_escape(b, users[i].name);
-          b += ",\"email\":";
-          json_escape(b, users[i].email);
-          b.push_back('}');
+          json_user(b, users[i]);
         }
         b += "]}";
-        c.olen = respond_json(c.out.data(), c.out.size(), 200, "OK", req_id++,
-                              b, head, c.p.close);
-      } else if (tgt == "/users" && c.p.method == 3) {
-        std::string name, email;
-        std::string_view raw(c.in.data() + c.p.head, c.p.body);
-        if (!parse_user_json(raw, name, email)) {
-          c.olen = respond_json(c.out.data(), c.out.size(), 422,
-                                "Unprocessable Content", req_id++,
-                                "{\"error\":\"invalid user\",\"status\":422}",
-                                false, c.p.close);
-        } else {
-          User u{next_id++, name, email};
-          users.push_back(u);
-          std::string b = "{\"id\":" + std::to_string(u.id) + ",\"name\":";
-          json_escape(b, u.name);
-          b += ",\"email\":";
-          json_escape(b, u.email);
-          b.push_back('}');
-          c.olen = respond_json(c.out.data(), c.out.size(), 201, "Created",
-                                req_id++, b, false, c.p.close);
+        if (b.size() > LIST)
+          error(500, "response too large");
+        else
+          json(200, b);
+      } else if (path == "/users" && c.p.method == 3) {
+        User u;
+        const char *what = "";
+        if (!is_json(std::string_view(c.in.data(), c.p.head)))
+          error(415, "expected application/json");
+        else if (int code = parse_user(
+                     std::string_view(c.in.data() + c.p.head, c.p.body), users,
+                     u, what))
+          error(code, what);
+        else {
+          u.id = next_id;
+          std::string b;
+          json_user(b, u);
+          if (b.size() > 384)
+            error(500, "internal error");
+          else {
+            json(201, b);
+            if (c.olen) {
+              next_id++;
+              users.push_back(std::move(u));
+            }
+          }
         }
-      } else {
-        c.olen = respond_json(c.out.data(), c.out.size(), 404, "Not Found",
-                              req_id++,
-                              "{\"error\":\"not found\",\"status\":404}", head,
-                              c.p.close);
-      }
+      } else if (path == "/users")
+        allow("GET, HEAD, POST");
+      else if (path.size() > 7 && path.substr(0, 7) == "/users/" &&
+               path.find('/', 7) == path.npos) {
+        uint64_t want = 0;
+        bool number = true;
+        for (char ch : path.substr(7)) {
+          const uint64_t d = uint64_t(static_cast<unsigned char>(ch)) - '0';
+          if (d > 9 || want > (UINT64_MAX - d) / 10) {
+            number = false;
+            break;
+          }
+          want = want * 10 + d;
+        }
+        const User *found = nullptr;
+        for (const User &u : users)
+          if (u.id == want) {
+            found = &u;
+            break;
+          }
+        if (!get)
+          allow("GET, HEAD");
+        else if (!number)
+          error(400, "invalid user id");
+        else if (!found)
+          error(404, "user not found");
+        else {
+          std::string b;
+          json_user(b, *found);
+          if (b.size() > 384)
+            error(500, "internal error");
+          else
+            json(200, b);
+        }
+      } else
+        error(404, "not found");
+      if (!c.olen)
+        return false;
+      c.until = now + PATIENCE;
       size_t used = c.p.head + c.p.body;
       c.have -= used;
       if (c.have)
@@ -646,6 +841,7 @@ int main(int argc, char **argv) {
   while ((!draining && accepted < limit_conns) || open > 0) {
     timespec ts{0, 200000000};
     int n = kevent(kq, nullptr, 0, evs, 128, &ts);
+    now = now_ns();
     for (int i = 0; i < n; i++) {
       if (evs[i].filter == EVFILT_SIGNAL) {
         draining = true;
@@ -668,7 +864,7 @@ int main(int argc, char **argv) {
           c.fd = fd;
           c.active = true;
           c.watch = 0;
-          c.until = now_ns() + 5000000000ULL;
+          c.until = now + PATIENCE;
           c.p.reset();
 #ifdef __APPLE__
           if (use_tls) {
@@ -722,11 +918,21 @@ int main(int argc, char **argv) {
             }
           }
         }
-        if (stays)
+        if (stays && c.leaving) {
+          c.dropped += c.have;
+          c.have = 0;
+          stays = c.dropped < 1048576;
+        } else if (stays)
           stays = drive(idx);
         if (!stays)
           close_conn(idx);
       }
+    }
+    if (open > 0 && now >= last_sweep + 250000000) {
+      last_sweep = now;
+      for (uint32_t i = 0; i < places; i++)
+        if (conns[i].active && now >= conns[i].until)
+          close_conn(i);
     }
   }
   close(lfd);

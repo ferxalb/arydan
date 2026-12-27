@@ -6,6 +6,7 @@
 typedef struct {
   int fd;
   uint32_t gen, handle, high_water;
+  uint64_t unsettled; /* at most this much of what was written may be queued */
   unsigned char active, begun, is_v6, watch, cancelled, is_tls, tls_server,
       tls_insecure, tls_done, tls_dir, tls_blocked, listen_tls, hw_explicit;
   void *ssl;

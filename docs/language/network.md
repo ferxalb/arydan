@@ -243,7 +243,7 @@ erydan build program.ery --backend c --app --allow-net --out program
 * **Events.** A new socket is watched for reading, and one that is connecting for writing. An event takes 8 bytes of the buffer, and one wait gives at most 128. `Again` from a wait means to wait again.
 * **`Again` from a transfer** has in `count` what to watch for, where the socket knows it. With TLS a `recv` may have to write first.
 * **The end.** After `enable_signals()` SIGINT and SIGTERM do not end the program. A wait gives `ev_shutdown()` instead, with the handle 0. `cancel_all()` wakes a wait with `ev_cancel()`, `cancel(handle)` makes every later transfer of that socket `Closed`, and `shutdown_requested()` asks without waiting.
-* **Backpressure.** `set_high_water(handle, bytes)` (clamped to `[4096, 16777216]`) limits writes using `pending_bytes` (`SO_NWRITE` on macOS, `TIOCOUTQ` on Linux), returning `Again` with write-readiness (`2`) when queued bytes reach the limit, preserving in-flight TLS record flushes, and setting `SO_SNDBUF` to align kernel readiness.
+* **Backpressure.** `set_high_water(handle, bytes)` (clamped to `[4096, 16777216]`) limits writes using `pending_bytes` (`SO_NWRITE` on macOS, `TIOCOUTQ` on Linux), returning `Again` with write-readiness (`2`) when queued bytes reach the limit. The system is asked only when what was written since the last answer could reach it, and before every write with TLS. The limit holds either way, preserving in-flight TLS record flushes, and setting `SO_SNDBUF` to align kernel readiness.
 
 The statuses are those of `std::net` by name, with the same meaning. Their numbers differ, so compare them by name.
 

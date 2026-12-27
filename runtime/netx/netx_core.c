@@ -255,6 +255,7 @@ static NxSock *nx_alloc_slot(void) {
       s->active = 1;
       s->high_water = 65536;
       s->hw_explicit = 0;
+      s->unsettled = 0;
       nx_live++;
       return s;
     }
@@ -567,10 +568,15 @@ NetAnswer nx_send(void *ctx, uint64_t h, const unsigned char *p, size_t n) {
   if (!n)
     return (NetAnswer){NET_OK, 0};
   if (s->high_water > 0 && !(s->is_tls && s->tls_blocked)) {
-    uint64_t pending = nx_pending_bytes(s);
-    if (pending >= s->high_water)
+    /* The system is asked only if the answer can matter. What is queued is at
+       most what it said last and all that was written since. TLS writes more
+       than it is given, so there it is asked each time. */
+    if (s->is_tls || s->unsettled >= s->high_water ||
+        n > s->high_water - s->unsettled)
+      s->unsettled = nx_pending_bytes(s);
+    if (s->unsettled >= s->high_water)
       return (NetAnswer){NET_AGAIN, 2};
-    uint64_t budget = (uint64_t)s->high_water - pending;
+    uint64_t budget = s->high_water - s->unsettled;
     if (n > budget)
       n = (size_t)budget;
   }
@@ -580,6 +586,8 @@ NetAnswer nx_send(void *ctx, uint64_t h, const unsigned char *p, size_t n) {
   do
     r = write(s->fd, p, n);
   while (r < 0 && errno == EINTR);
+  if (r > 0)
+    s->unsettled += (uint64_t)r;
   return r < 0 ? nx_err(errno, 2) : (NetAnswer){NET_OK, (uint64_t)r};
 }
 NetAnswer nx_wait(void *ctx, uint64_t deadline, unsigned char *ev, size_t n) {

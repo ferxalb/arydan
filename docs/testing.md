@@ -114,6 +114,8 @@ tests/conformance/inline.c states which calls go and which stay, at each limit a
 
 tests/differential/tools.cmake compares the tools in tooling/erydan, which are written in Erydan, with those of others, with the interpreter, the C backend and native code. tests/conformance/revision.c holds the digest that the driver has from them against values of the standard and of another tool, past 1,048,576 bytes too. tests/conformance/archive.c puts the archives of libraries for both systems together by itself, with objects of every length modulo 8, and requires the same bytes. tests/conformance/library.c has the form of `emit_c_part` and what it refuses.
 
-tests/conformance/darwin.c calls each adapter with a system made up in the test, which looks at every argument and at the stack and gives each result and each error number up to 109. It finds the adapters by comparing the runtimes of both systems, which may differ nowhere else. It runs on Linux too.
+tests/conformance/darwin.c calls each adapter with a system made up in the test, which looks at every argument and at the stack and gives each result and each error number up to 109. For the mappings that are kept it walks a model of the lists through 20,000 requests and releases, across the limits of each class, and requires cleared bytes, the order in which they are reused and returned, and the answer to every refusal. It finds the adapters by comparing the runtimes of both systems, which may differ nowhere else. It runs on Linux too.
+
+tests/conformance/netx.c fills sockets of `std::netx` whose peer does not read, asks the system after each write, and requires that no more than the limit is queued and that all of it arrives.
 
 The witness and these suites check structure and sample behavior. Neither is a proof that native code means what its source does. Native code runs on Linux x86_64 and, since version 0.12.0, on macOS x86_64. HANDOFF.md says what ran where for each version.

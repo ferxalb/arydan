@@ -132,3 +132,24 @@ resolved or explicitly reviewed and documented by a maintainer.
 | Bulk operations | Instructions per byte and code size | Zero, vector width plus or minus one, alignment and guarded ends |
 | Socket wait | Work per wait and per ready socket | One and 63 connections, sparse slots, backpressure, expiry and reuse |
 | Verification | Time and peak memory per suite | Same inputs, mutations, rejection reasons and deadlines |
+
+## Byte operations and servers on macOS
+
+`bench_bytes C++_LIBRARY [ROUNDS]` calls `find`, `count`, `eq`, `prefix` and `put` of the native backend and the same in C++ from `bytes_cpp.cpp`, in alternating order, and checks each answer. The time of a call comes first. Rates are decimal, GB/s, and left out where an answer comes before the end. Lengths up to 65,536 bytes stay in the caches; `32 MiB by 1 MiB` shows what memory gives.
+
+```sh
+clang++ -std=c++20 -O3 -shared -fPIC benchmarks/bytes_cpp.cpp -o build/bytes_cpp.dylib
+build/bench_bytes build/bytes_cpp.dylib 5
+```
+
+`bench_api.c` drives `examples/backend/api.ery` and its equal in C++, `api_cpp.cpp`. `verify SERVER` checks one alone. `same SERVER SERVER` sends both the same requests, valid and not, and requires the same bytes from both, which is what makes a comparison of their speed fair. `bench SERVER HOST OPEN ACTIVE SECONDS` and `users SERVER RECORDS SECONDS` measure. A server is linked with the `libery_netx.a` beside the compiler that made it, so that has to be a Release build: check `CMAKE_BUILD_TYPE` in its `CMakeCache.txt`.
+
+```sh
+apple="-framework CoreFoundation -framework Security"
+clang -std=c17 -O2 benchmarks/bench_api.c $apple -o build/bench_api
+clang++ -std=c++17 -O3 benchmarks/api_cpp.cpp $apple -o build/api_cpp
+build/erydan build examples/backend/api.ery --host --app --allow-net --allow-files --out build/api
+build/bench_api verify build/api && build/bench_api verify build/api_cpp
+build/bench_api same build/api build/api_cpp
+build/bench_api bench build/api 127.0.0.1 63 63 1.5
+```

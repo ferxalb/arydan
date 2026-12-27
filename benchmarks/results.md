@@ -1,5 +1,129 @@
 # Recorded results
 
+## Native Memory and Server Performance (0.15.2)
+
+Host and target: `macOS 26 x86_64`, native execution, Release builds (`-O3` for the runtime of `std::netx` that a server is linked with), one workload at a time. The baseline is unchanged 0.15.1, built in the same way from its commit. C++ is `clang++ -O3`, `-std=c++20` for `bytes_cpp.cpp` and `-std=c++17` for `api_cpp.cpp`. Short local runs; they qualify no release. Rates are decimal, 1 GB/s = 10^9 bytes in a second.
+
+**Buffers.** A loop that takes, writes and releases one `u64` buffer, ns for one turn, best of 5:
+
+| Elements | 0.15.1 | 0.15.2 | | Elements | 0.15.1 | 0.15.2 |
+| ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 0 | 78.2 | 61.8 | | 4,096 | 5,312.7 | 281.1 |
+| 8 | 69.9 | 56.2 | | 8,190 | 5,303.6 | 1,125.4 |
+| 128 | 74.4 | 60.9 | | 16,382 | 5,327.0 | 2,218.6 |
+| 129 | 4,141.8 | 29.8 | | 32,766 | 5,736.5 | 4,328.0 |
+| 510 | 3,975.0 | 51.2 | | 32,767 | 5,694.0 | 5,826.0 |
+| 511 | 5,250.4 | 54.8 | | 65,536 | 5,414.0 | 5,918.0 |
+| 1,023 | 5,162.1 | 86.2 | | | | |
+
+32,766 elements are the last that fit in 256 KiB with their header. What is larger takes the same way as before, and its differences are those of the runs, as are those up to 128. Whole program: `mmap` calls 645,002 → 10,008, `munmap` calls 645,001 → 10,007, mappings at once at most 3 → 9, page reclaims 1,094,735 → 24,852, peak RSS 9,288 → 9,640 KiB. The one mapping left at the end is not of the program's buffers in either.
+
+**Servers.** `bench_api`, three rounds in different orders, 0.5 to 0.7 s each, medians. `api.ery` is native with `--host`. All three run the same requests; 0.15.2 and C++ give the same bytes for the 288 requests of `bench_api same`.
+
+| Workload (active/open) | Server | req/s | p50, us | p99, us | CPU, us/req | Peak, KiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `GET /health` 63/63 | 0.15.1 | 128,486 | 480 | 918 | 11.25 | 9,696 |
+| | 0.15.2 | 149,287 | 385 | 818 | 9.69 | 9,704 |
+| | C++ | 145,843 | 342 | 747 | 9.88 | 9,604 |
+| `GET /health` 1/1 | 0.15.1 | 38,836 | 21 | 38 | 22.42 | 9,304 |
+| | 0.15.2 | 40,352 | 20 | 37 | 20.42 | 9,368 |
+| | C++ | 43,586 | 17 | 39 | 18.69 | 9,288 |
+| `GET /health` 1/63 | 0.15.1 | 40,250 | 20 | 32 | 21.64 | 9,356 |
+| | 0.15.2 | 40,866 | 19 | 34 | 20.07 | 9,364 |
+| | C++ | 43,238 | 17 | 34 | 18.43 | 9,604 |
+| `GET /users` JSON(10) | 0.15.1 | 35,858 | 26 | 44 | 25.23 | 9,336 |
+| | 0.15.2 | 38,532 | 25 | 45 | 22.93 | 9,344 |
+| | C++ | 37,254 | 25 | 45 | 23.18 | 9,548 |
+
+Rounds of one server differ by up to 12 % at 63/63 (124,324–139,119, 147,329–158,983 and 145,451–160,874 req/s) and by up to 24 % with one connection; one JSON round of 0.15.1 had 21,720. So 0.15.2 is faster than 0.15.1 at 63/63, where no round overlaps, and its CPU per request is lower in each workload by the median. Against C++ throughput at 63/63 and JSON(10) is not distinguishable. C++ is ahead with one active connection, and at 63/63 in p50 and p99.
+
+**Bulk byte operations.** `bench_bytes`, 3 alternating rounds in each of 4 runs of each build, in both orders, best of all. The time of one call is what counts; the last column has GB/s of 0.15.2 and C++ where the whole length is read. Lengths up to 65,536 use the same bytes again and stay in the caches. `32 MiB by 1 MiB` walks through memory.
+
+| Case | Op | 0.15.1, ns | 0.15.2, ns | new/old | C++, ns | new/C++ | GB/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `len=0` | `count` | 2.69 | 3.10 | 1.15x | 1.71 | 1.81x | – |
+| `len=0` | `eq` | 3.42 | 3.42 | 1.00x | 1.47 | 2.33x | – |
+| `len=0` | `find` | 3.17 | 3.10 | 0.98x | 1.71 | 1.81x | – |
+| `len=0` | `prefix` | 3.54 | 3.18 | 0.90x | 1.71 | 1.86x | – |
+| `len=0` | `put` | 3.18 | 3.92 | 1.23x | 2.44 | 1.61x | – |
+| `len=15 unalign+3` | `count` | 10.19 | 11.97 | 1.17x | 5.87 | 2.04x | 1.25 / 2.56 |
+| `len=15 unalign+3` | `eq` | 3.67 | 3.18 | 0.87x | 7.84 | 0.41x | 4.72 / 1.91 |
+| `len=15 unalign+3` | `find` | 7.60 | 7.84 | 1.03x | 4.64 | 1.69x | 1.91 / 3.23 |
+| `len=15 unalign+3` | `prefix` | 3.67 | 3.18 | 0.87x | 7.59 | 0.42x | 4.72 / 1.98 |
+| `len=15 unalign+3` | `put` | 3.06 | 3.67 | 1.20x | 4.16 | 0.88x | 4.09 / 3.61 |
+| `len=16 align+0` | `count` | 4.96 | 4.66 | 0.94x | 5.38 | 0.87x | 3.43 / 2.97 |
+| `len=16 align+0` | `eq` | 3.67 | 3.42 | 0.93x | 8.12 | 0.42x | 4.68 / 1.97 |
+| `len=16 align+0` | `find` | 3.51 | 4.40 | 1.25x | 4.64 | 0.95x | 3.64 / 3.45 |
+| `len=16 align+0` | `prefix` | 3.18 | 3.25 | 1.02x | 7.81 | 0.42x | 4.92 / 2.05 |
+| `len=16 align+0` | `put` | 3.18 | 3.10 | 0.97x | 4.06 | 0.76x | 5.16 / 3.94 |
+| `len=17 unalign+1` | `count` | 4.89 | 5.50 | 1.12x | 6.12 | 0.90x | 3.09 / 2.78 |
+| `len=17 unalign+1` | `eq` | 4.17 | 5.05 | 1.21x | 8.52 | 0.59x | 3.37 / 2.00 |
+| `len=17 unalign+1` | `find` | 4.00 | 4.43 | 1.11x | 4.74 | 0.93x | 3.84 / 3.59 |
+| `len=17 unalign+1` | `prefix` | 3.83 | 4.33 | 1.13x | 8.11 | 0.53x | 3.93 / 2.10 |
+| `len=17 unalign+1` | `put` | 3.25 | 3.53 | 1.09x | 4.37 | 0.81x | 4.82 / 3.89 |
+| `len=31 unalign+7` | `count` | 12.35 | 13.85 | 1.12x | 10.04 | 1.38x | 2.24 / 3.09 |
+| `len=31 unalign+7` | `eq` | 4.16 | 5.16 | 1.24x | 12.65 | 0.41x | 6.01 / 2.45 |
+| `len=31 unalign+7` | `find` | 4.12 | 5.03 | 1.22x | 4.93 | 1.02x | 6.16 / 6.29 |
+| `len=31 unalign+7` | `prefix` | 4.21 | 4.24 | 1.01x | 21.16 | 0.20x | 7.31 / 1.47 |
+| `len=31 unalign+7` | `put` | 3.35 | 3.44 | 1.03x | 4.46 | 0.77x | 9.01 / 6.95 |
+| `len=32 align+0` | `count` | 6.39 | 5.62 | 0.88x | 8.05 | 0.70x | 5.69 / 3.98 |
+| `len=32 align+0` | `eq` | 4.38 | 4.89 | 1.12x | 5.13 | 0.95x | 6.54 / 6.24 |
+| `len=32 align+0` | `find` | 4.49 | 4.72 | 1.05x | 4.64 | 1.02x | 6.78 / 6.90 |
+| `len=32 align+0` | `prefix` | 4.16 | 4.01 | 0.96x | 4.79 | 0.84x | 7.98 / 6.68 |
+| `len=32 align+0` | `put` | 3.18 | 3.26 | 1.03x | 4.37 | 0.75x | 9.82 / 7.32 |
+| `len=33 unalign+15` | `count` | 6.21 | 6.39 | 1.03x | 8.55 | 0.75x | 5.16 / 3.86 |
+| `len=33 unalign+15` | `eq` | 4.16 | 5.14 | 1.24x | 5.45 | 0.94x | 6.42 / 6.06 |
+| `len=33 unalign+15` | `find` | 4.40 | 5.74 | 1.30x | 4.64 | 1.24x | 5.75 / 7.11 |
+| `len=33 unalign+15` | `prefix` | 4.16 | 4.52 | 1.09x | 5.41 | 0.84x | 7.30 / 6.10 |
+| `len=33 unalign+15` | `put` | 3.42 | 3.67 | 1.07x | 4.40 | 0.83x | 8.99 / 7.50 |
+| `len=64 align+0` | `count` | 7.09 | 6.61 | 0.93x | 14.38 | 0.46x | 9.68 / 4.45 |
+| `len=64 align+0` | `eq` | 5.86 | 6.18 | 1.05x | 6.12 | 1.01x | 10.36 / 10.46 |
+| `len=64 align+0` | `find` | 5.62 | 6.54 | 1.16x | 4.66 | 1.40x | 9.79 / 13.73 |
+| `len=64 align+0` | `prefix` | 5.21 | 5.62 | 1.08x | 5.68 | 0.99x | 11.39 / 11.27 |
+| `len=64 align+0` | `put` | 3.90 | 4.50 | 1.15x | 4.46 | 1.01x | 14.22 / 14.35 |
+| `len=65 unalign+1` | `count` | 7.29 | 7.52 | 1.03x | 15.10 | 0.50x | 8.64 / 4.30 |
+| `len=65 unalign+1` | `eq` | 5.63 | 6.93 | 1.23x | 14.38 | 0.48x | 9.38 / 4.52 |
+| `len=65 unalign+1` | `find` | 5.38 | 6.69 | 1.24x | 5.13 | 1.30x | 9.72 / 12.67 |
+| `len=65 unalign+1` | `prefix` | 5.38 | 6.67 | 1.24x | 14.30 | 0.47x | 9.75 / 4.55 |
+| `len=65 unalign+1` | `put` | 3.92 | 5.78 | 1.47x | 4.40 | 1.31x | 11.25 / 14.77 |
+| `len=4096 early` | `count` | 137.60 | 138.93 | 1.01x | 822.98 | 0.17x | 29.48 / 4.98 |
+| `len=4096 early` | `eq` | 3.67 | 2.92 | 0.80x | 4.60 | 0.63x | – |
+| `len=4096 early` | `find` | 3.42 | 3.77 | 1.10x | 4.40 | 0.86x | – |
+| `len=4096 early` | `prefix` | 3.42 | 3.00 | 0.88x | 4.45 | 0.67x | – |
+| `len=4096 early` | `put` | 79.40 | 45.00 | 0.57x | 39.25 | 1.15x | 91.02 / 104.36 |
+| `len=4096 miss/eq` | `count` | 135.22 | 138.15 | 1.02x | 824.50 | 0.17x | 29.65 / 4.97 |
+| `len=4096 miss/eq` | `eq` | 197.40 | 71.90 | 0.36x | 137.15 | 0.52x | 56.97 / 29.87 |
+| `len=4096 miss/eq` | `find` | 142.78 | 64.92 | 0.45x | 35.45 | 1.83x | 63.09 / 115.54 |
+| `len=4096 miss/eq` | `prefix` | 140.47 | 68.67 | 0.49x | 138.70 | 0.50x | 59.65 / 29.53 |
+| `len=4096 miss/eq` | `put` | 80.80 | 45.65 | 0.56x | 36.80 | 1.24x | 89.73 / 111.30 |
+| `len=4096 unalign+13` | `count` | 135.25 | 136.32 | 1.01x | 822.15 | 0.17x | 30.05 / 4.98 |
+| `len=4096 unalign+13` | `eq` | 196.78 | 73.58 | 0.37x | 135.53 | 0.54x | 55.67 / 30.22 |
+| `len=4096 unalign+13` | `find` | 138.00 | 66.58 | 0.48x | 36.88 | 1.81x | 61.52 / 111.06 |
+| `len=4096 unalign+13` | `prefix` | 135.35 | 73.47 | 0.54x | 140.85 | 0.52x | 55.75 / 29.08 |
+| `len=4096 unalign+13` | `put` | 106.30 | 71.42 | 0.67x | 38.15 | 1.87x | 57.35 / 107.37 |
+| `len=65536 early` | `count` | 1022.00 | 1177.80 | 1.15x | 13164.00 | 0.09x | 55.64 / 4.98 |
+| `len=65536 early` | `eq` | 3.60 | 3.00 | 0.83x | 4.60 | 0.65x | – |
+| `len=65536 early` | `find` | 3.40 | 3.60 | 1.06x | 4.40 | 0.82x | – |
+| `len=65536 early` | `prefix` | 3.40 | 3.00 | 0.88x | 4.40 | 0.68x | – |
+| `len=65536 early` | `put` | 1772.20 | 1257.20 | 0.71x | 1175.00 | 1.07x | 52.13 / 55.78 |
+| `len=65536 miss/eq` | `count` | 992.80 | 1198.00 | 1.21x | 13258.00 | 0.09x | 54.70 / 4.94 |
+| `len=65536 miss/eq` | `eq` | 1996.40 | 2132.00 | 1.07x | 2109.20 | 1.01x | 30.74 / 31.07 |
+| `len=65536 miss/eq` | `find` | 1071.00 | 781.60 | 0.73x | 650.80 | 1.20x | 83.85 / 100.70 |
+| `len=65536 miss/eq` | `prefix` | 1980.20 | 2141.60 | 1.08x | 2121.00 | 1.01x | 30.60 / 30.90 |
+| `len=65536 miss/eq` | `put` | 1758.40 | 1253.40 | 0.71x | 1229.00 | 1.02x | 52.29 / 53.32 |
+| `len=65536 unalign+7` | `count` | 1007.80 | 1184.60 | 1.18x | 13250.00 | 0.09x | 55.32 / 4.95 |
+| `len=65536 unalign+7` | `eq` | 2073.20 | 2178.40 | 1.05x | 2151.80 | 1.01x | 30.08 / 30.46 |
+| `len=65536 unalign+7` | `find` | 1079.00 | 799.00 | 0.74x | 649.60 | 1.23x | 82.02 / 100.89 |
+| `len=65536 unalign+7` | `prefix` | 1963.20 | 2176.40 | 1.11x | 2101.40 | 1.04x | 30.11 / 31.19 |
+| `len=65536 unalign+7` | `put` | 2090.80 | 1426.60 | 0.68x | 1427.40 | 1.00x | 45.94 / 45.91 |
+| `32 MiB by 1 MiB` | `count` | 48718.75 | 50187.50 | 1.03x | 233468.75 | 0.21x | 20.89 / 4.49 |
+| `32 MiB by 1 MiB` | `eq` | 91593.75 | 96843.75 | 1.06x | 100093.75 | 0.97x | 10.83 / 10.48 |
+| `32 MiB by 1 MiB` | `find` | 52343.75 | 50843.75 | 0.97x | 48218.75 | 1.05x | 20.62 / 21.75 |
+| `32 MiB by 1 MiB` | `prefix` | 92562.50 | 98875.00 | 1.07x | 101125.00 | 0.98x | 10.61 / 10.37 |
+| `32 MiB by 1 MiB` | `put` | 214250.00 | 200937.50 | 0.94x | 195125.00 | 1.03x | 5.22 / 5.37 |
+
+Slower than 0.15.1: `eq` and `prefix` at 65,536 bytes by 5 to 11 % and through memory by about 6 %, as SSE2 took the place of AVX2; `find`, `eq` and `prefix` from 17 to 65 bytes by up to 30 %, about 1 ns; `put` of 65 bytes by 2 ns. `count` has the same bytes of code as before and still differs by about 20 % at 65,536, so differences of that size can come from where the code lies. Alone in a loop of their own, `put` old and new differ by less than 0.5 ns up to 65 bytes. Peak RSS of `bench_bytes` is 101,892 KiB, of which its buffers are 98,304.
+
 ## Native Performance Engine (0.15.1)
 
 Host and target: `macOS 26 x86_64`, incremental Release build, single workload at a time, no overlapping builds/tests. Reference compilers: system `cc` (`-std=c17 -O0`/`-O2`) and `clang++` (`-std=c++20 -O0`/`-O3` for handwritten C++ kernels and `bytes_cpp.cpp`; `-std=c++17 -O3` for `benchmarks/api_cpp.cpp`). Local profile; qualifies no release.
@@ -16,7 +140,7 @@ SSE2 first-16-byte fast path for `find`, `eq` and `prefix`, branchless scalar ta
 | `prefix` | 0.733 | 0.147 | 3 | 5,295 |
 | `put` | 0.736 | 0.148 | 3 | 5,311 |
 
-| Case | Op | Erydan, ns | C++ `-O3`, ns | Erydan GiB/s | C++ GiB/s | Erydan/C++ |
+| Case | Op | Erydan, ns | C++ `-O3`, ns | Erydan GB/s | C++ GB/s | Erydan/C++ |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `len=0` | `find` / `count` / `eq` / `prefix` / `put` | 3.10 / 2.60 / 3.02 / 2.83 / 3.48 | 1.75 / 1.75 / 1.75 / 1.75 / 2.00 | 0.00 | 0.00 | 1.48x–1.76x |
 | `len=15 unalign+3` | `find` | 7.79 | 4.56 | 1.93 | 3.29 | 1.71x |
@@ -61,6 +185,8 @@ SSE2 first-16-byte fast path for `find`, `eq` and `prefix`, branchless scalar ta
 | `parcel` | 8.28 | 19.38 | 19.23 | 0.43x | 1,988 | 0.73 | 0.05 | 14/65 |
 
 Allocation microbenchmark (ns each): loop alone 0.3; region and buffer 0/8/128/129/65536 elements 29.8 / 18.1 / 24.6 / 4,500.3 / 4,660.6; owned buffer 20.1 / 14.6 / 20.2 / 4,539.3 / 4,676.0.
+
+Correction in 0.15.2: the rates above were headed GiB/s and are GB/s. The build directory that such servers took `libery_netx.a` from was found to be configured as Debug, so the numbers of `api.ery` below are probably those of a runtime without optimization, next to C++ with `-O3`. And `api_cpp.cpp` then left out checks that `api.ery` makes. The section above has both corrected.
 
 **`examples/backend/api.ery` (`--host` native + `libery_netx.a`) vs `benchmarks/api_cpp.cpp` (`clang++ -std=c++17 -O3`), `benchmarks/bench_api.c` (1.5 s measured after 0.20–0.25 s warmup):**
 

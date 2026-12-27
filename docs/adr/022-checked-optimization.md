@@ -28,7 +28,7 @@ Three costs separated native code from optimized C with the same checks: the div
 
 **The runtime is run by the tests, in a processor of their own.** The witness still names the runtimes by digest and does not follow them. But the suite `runtime` now runs their bytes in an emulator in which every byte of memory and every system call has to be allowed, beside a model, and does so again after each change of one instruction. Each change that nothing notices has to be on a list, with the reason. The list is exact in both directions.
 
-**No other allocator.** A mapping of its own for each buffer above 1,024 bytes still costs about 3 microseconds. None of the kernels spends its time there, so nothing was changed.
+**No other allocator.** A mapping of its own for each buffer above 1,024 bytes still costs about 3 microseconds. None of the kernels spends its time there, so nothing was changed. Since version 0.15.2 the adapters of macOS x86_64 keep a bounded number of mappings ([rules](../internals/native.md#mappings-that-are-kept)).
 
 ## Consequences
 

@@ -63,4 +63,4 @@ fn main() {
 }
 ```
 
-`put` takes every `at`: one past the end does not fit, and nothing fits at the end but no bytes. The buffer is exclusive, so `bytes` may come from the same storage only as a range [shown to be disjoint](memory.md#disjoint-ranges), as in `text::put(a[..n], 0, a[n..])`. It is the way to copy many bytes: native code moves 16 at a time where a loop moves one and checks two indexes. On x86_64, `equals`, `starts_with`, `find_byte` and `count_byte` likewise lower to verified SSE2 sequences with runtime-checked AVX2 dispatch for buffers of 8192 bytes or more.
+`put` takes every `at`: one past the end does not fit, and nothing fits at the end but no bytes. The buffer is exclusive, so `bytes` may come from the same storage only as a range [shown to be disjoint](memory.md#disjoint-ranges), as in `text::put(a[..n], 0, a[n..])`. It is the way to copy many bytes: native code moves 16 at a time where a loop moves one and checks two indexes. On x86_64, `equals`, `starts_with`, `find_byte` and `count_byte` likewise lower to verified SSE2 sequences, and `find_byte` and `count_byte` use AVX2 from 8192 bytes where the processor and the system have it.

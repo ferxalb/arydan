@@ -45,7 +45,8 @@ static int constant_bytes(unsigned op, unsigned extension, unsigned word,
     return (op & 7) == 5 ? z : of[op & 7];
   }
   if ((op >= 0x50 && op < 0x60) || op == 0x63 || (op >= 0x84 && op <= 0x8b) ||
-      op == 0x8d || (op >= 0x90 && op <= 0x99) || op == 0xaa || op == 0xab ||
+      op == 0x8d || (op >= 0x90 && op <= 0x99) || op == 0xa4 || op == 0xaa ||
+      op == 0xab ||
       op == 0xc3 || (op >= 0xd0 && op <= 0xd3))
     return 0;
   if ((op >= 0x70 && op < 0x80) || op == 0x80 || op == 0x83 || op == 0xa8 ||
@@ -194,7 +195,7 @@ static void plain_form(Instruction *i) {
                (op >= 0x1c8 && op < 0x1d0) || (op >= 0xb0 && op < 0xc0);
   unsigned low = named ? i->rex & 1 : 0;
   i->rex = wide | low | (bytes && i->rex ? 16u : 0u);
-  if (op != 0xaa && op != 0xab)
+  if (op != 0xa4 && op != 0xaa && op != 0xab)
     i->repeat = false;
   if (op == 0xc0 || op == 0xc1) /* the bits of a count that are looked at */
     i->value &= wide ? 63 : 31;
@@ -441,6 +442,19 @@ static Ran fill(Emulated *m, const Instruction *i, unsigned bytes) {
   }
   return RAN;
 }
+/* movsb. */
+static Ran carry_bytes(Emulated *m, const Instruction *i) {
+  uint64_t n = i->repeat ? m->reg[CX] : 1;
+  for (; n; n--) {
+    const unsigned char *from = m->reach(m->context, m->reg[SI], false);
+    if (!from || !store(m, m->reg[DI], 1, *from))
+      return BAD_MEMORY;
+    m->reg[SI]++, m->reg[DI]++;
+    if (i->repeat)
+      m->reg[CX]--;
+  }
+  return RAN;
+}
 /* movups, either way. */
 static Ran sixteen(Emulated *m, const Instruction *i) {
   if (i->wide16 || i->repeat || !m->vector)
@@ -634,6 +648,8 @@ static Ran follow(Emulated *m, const Instruction *i) {
   case 0xa9:
     calculate(m, 4, get(m, i, AX, bytes), i->value & mask(bytes), bytes, &bad);
     return RAN;
+  case 0xa4:
+    return i->wide16 ? UNKNOWN : carry_bytes(m, i);
   case 0xaa:
   case 0xab:
     return fill(m, i, bytes);

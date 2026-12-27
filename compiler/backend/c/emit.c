@@ -330,7 +330,9 @@ static bool emit(const Program *program, Mode mode, const Source *part,
             .netx = uses_netx(program),
             .modules = module_count(p),
             .mode = mode};
-  bool reads = false, writes = false, puts = false, bulk_reads = false;
+  bool reads = false, writes = false, puts = false;
+  bool written = true, used[PROGRAM_FUNCS];
+  unsigned bulk_reads = 0; /* a bit for each that is written */
   Reach reach = {false, false, false};
   bool structs = false, words = false, typed = false, signs = false;
   for (unsigned k = 0; k < p->nt; k++)
@@ -347,8 +349,6 @@ static bool emit(const Program *program, Mode mode, const Source *part,
     if (i->type == HEAP || (u.handles && owned_by(&u, i->type)))
       u.owners += owned_by(&u, i->type);
     reads |= i->op == READ_IN;
-    puts |= i->op == PUT_BYTES;
-    bulk_reads |= is_bulk_read(i->op);
     writes |= i->op == WRITE_OUT || i->op == WRITE_ERR;
     reach.arguments |= i->op == ARG_COUNT || i->op == ARG_GET;
     reach.reads |= i->op == READ_FILE;
@@ -358,6 +358,14 @@ static bool emit(const Program *program, Mode mode, const Source *part,
     signs |=
         is_signed(i->type) && (i->op == MUL || i->op == DIV || i->op == REM);
   }
+  if (part)
+    part_reach(program, used);
+  for (unsigned k = 0; k < p->nf; k++)
+    for (unsigned j = p->f[k].first; (!part || used[k]) && j < p->f[k].end; j++) {
+      const unsigned op = p->ins[j].op;
+      puts |= op == PUT_BYTES;
+      bulk_reads |= is_bulk_read(op) ? 1u << (op - FIND_BYTE) : 0;
+    }
   uint32_t *root = NULL;
   if (u.owners) {
     root = malloc((size_t)p->count * sizeof *root);
@@ -416,7 +424,7 @@ static bool emit(const Program *program, Mode mode, const Source *part,
   if (puts)
     bulk(out);
   if (bulk_reads)
-    bulk_read_helpers(out);
+    bulk_read_helpers(out, bulk_reads);
   if (host)
     streams(out, reads, writes);
   access_functions(out, reach);
@@ -425,9 +433,6 @@ static bool emit(const Program *program, Mode mode, const Source *part,
   if (u.netx)
     netx_functions(out);
   declared_types(&u);
-  bool written = true, used[PROGRAM_FUNCS];
-  if (part)
-    part_reach(program, used);
   for (unsigned k = 0; written && k < p->nf; k++) {
     if (part && !used[k])
       continue;

@@ -118,6 +118,20 @@ if(built AND native_runs AND os STREQUAL "macOS")
       set(good TRUE)
     endif()
     shown("HTTP" ${good} "bench_api verify")
+    # The same from an installed compiler, which finds the runtime in its tree.
+    set(good FALSE)
+    try(got rc "${CMAKE_COMMAND}" --install "${release}" --prefix "${scratch}/installed")
+    if(rc STREQUAL "0")
+      try(got rc "${scratch}/installed/bin/erydan" build "${root}/examples/backend/api.ery" --host
+        --app --allow-net --allow-files --out "${scratch}/api-installed")
+    endif()
+    if(rc STREQUAL "0")
+      try(got rc "${scratch}/bench_api" verify "${scratch}/api-installed")
+    endif()
+    if(rc STREQUAL "0")
+      set(good TRUE)
+    endif()
+    shown("HTTP, by the installed erydan" ${good} "cmake --install, then bench_api verify")
     # A certificate of this run alone, for the address 127.0.0.1.
     file(WRITE "${scratch}/leaf.cnf" "[req]\ndistinguished_name=n\nprompt=no\n[n]\nCN=127.0.0.1
 [e]\nsubjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")

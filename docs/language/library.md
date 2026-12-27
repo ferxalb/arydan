@@ -28,7 +28,22 @@ if (trap.code)
   return complain(trap); /* n is as it was */
 ```
 
-[examples/library](../../examples/library/) has a library with a client in C and C++, one in Rust and one in Zig. `--native` is for Linux. For macOS write `--backend native --target x86_64-macos` in its place, on any host with files. No linker, C compiler or assembler takes part in the build. `--backend c` refuses both options with E012.
+[examples/library](../../examples/library/) has a library with a client in C and C++, one in Rust, one in Zig and one in Swift. `--native` is for Linux. For macOS write `--backend native --target x86_64-macos` in its place, on any host with files. No linker, C compiler or assembler takes part in the build. `--backend c` refuses both options with E012.
+
+## A library that is loaded
+
+On macOS x86_64, and for that host only, the driver can also have the system linker make a dynamic library:
+
+```sh
+erydan build parts.ery --host --dynamic --out libparts.dylib --header parts.h
+cc client.c libparts.dylib -Wl,-rpath,. -o client
+```
+
+Its name is `@rpath/` and the name of the file. It is published only after the [check](../internals/native.md#libraries) has compared it with the object: the same code, exactly the same exports, no initializer and no other library than libSystem. Elsewhere `--dynamic` is E503.
+
+## The version of the contract
+
+The header defines `ERY_ABI_VERSION`, now 1. It stands for the C types of the table below, the names, the order of parameters, `EryTrap` and the meaning of its codes, and it changes if one of them does. The library returns no address and keeps none, so every buffer belongs to the caller, before, during and after a call, and nothing has to be freed through the library. A trap is a value: C++, Swift, Rust and Zig see it as the struct and nothing is thrown or unwound.
 
 ## What is exported
 

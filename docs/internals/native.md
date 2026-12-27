@@ -372,6 +372,8 @@ For macOS the global symbols have one more underscore, as every name of C has th
 
 An entry goes down 368 bytes with its return address and the registers, and the pushes for arguments write each word, so the rule for the [guard](#the-stack-and-its-guard) holds from the caller's frame on.
 
+**A dynamic library** of macOS is compared with the object as an executable is ([above](#macos)), with these differences: it has no zero page, loader or entry, it has a name, its export trie offers exactly the global symbols at their code, and one whose code calls nothing of the system has no pointers and no jumps. Only check/macho.c decides.
+
 ## The stack and its guard
 
 No path writes below a guard page of 4,096 bytes without a fault in it. Every write to a frame is one aligned word of 8 bytes, or lies in an area of the frame that the function has taken already. A write that lies at most 4,096 bytes below the lowest word written before cannot land under a page that lies between them. So it is enough that no first write to a new depth goes further than that, and the witness checks it for each function:

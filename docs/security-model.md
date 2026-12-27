@@ -66,6 +66,8 @@ A [library](language/library.md) runs in the process of somebody else, with all 
 
 A program with an operation on its host is refused (E507), so the only calls of the system in a library are `mmap` and `munmap`. It leaves signals, descriptors, the environment and `errno` alone and does not end the process for a trap. It does for a state of its runtime that contradicts itself, at `ud2`: going on would be worse, and no accepted function reaches it. A mapping that the system does not take back is left. On macOS it calls the two functions of libSystem, puts `errno` back after each, and a process can put functions of its own in their place.
 
+**A dynamic library** (macOS x86_64) is made by the system linker, which is not trusted. The witness reads it back: a `MH_DYLIB` with the expected name, the code of the accepted object byte for byte but for its calls of the system, jumps and pointers bound only to the functions of libSystem that the object names, an export trie with exactly the object's global symbols at their addresses, no section or load command that runs something as it loads, and libSystem alone. The driver publishes its own copy of the bytes that passed. Whoever loads it trusts it as they trust any library in their process.
+
 A call has no limit of time. Memory is bounded for each call and not for all threads together.
 
 ## Memory

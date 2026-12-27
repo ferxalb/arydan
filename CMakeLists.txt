@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.14.1 LANGUAGES C)
+project(erydan VERSION 0.15.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -672,8 +672,11 @@ if(BUILD_TESTING)
     set_tests_properties(tools PROPERTIES TIMEOUT 170)
     add_test(NAME library_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dcc=${CMAKE_C_COMPILER} -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
-      -Ddirect=${links_all} -Dtarget=${host_target} -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)
+      -Ddirect=${links_all} -Dtarget=${host_target} -Ddylib=$<TARGET_FILE:dylib_test>
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)
     set_tests_properties(library_programs PROPERTIES TIMEOUT 170)
+    add_executable(dylib_test tests/conformance/dylib.c)
+    target_link_libraries(dylib_test PRIVATE ery)
   endif()
   if(UNIX)
     # The deadline that the benchmarks share, under inherited signal settings.

@@ -435,7 +435,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.14.1");
+    puts("erydan 0.15.0");
     return 0;
   }
   Request how;

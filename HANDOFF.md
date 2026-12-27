@@ -1,3 +1,30 @@
+# Native Self-Hosting and Interoperability · 2026-12-27
+
+Version 0.15.0, on top of `1e56ac0`. Host and target: `macOS 26 x86_64`.
+
+**Written in Erydan:** the standard library (compiler/std), the tool `digest`, and of the driver SHA-256 and the archive of a library (tooling/erydan/sha256.ery, revision.ery, archive.ery). No further utility was moved in this version.
+
+**Compiled directly to verified machine code:** revision.ery with sha256.ery, and archive.ery, on x86_64 macOS (run here) and x86_64 Linux (configured, not run). `stage --native` uses `emit_library`. Other hosts and `-DERYDAN_C_PARTS=ON` use `emit_c_part`.
+
+**Still in C:** the frontend, validator, interpreter, both backends, the witness, the driver, `stage`, runtime/netx, and beside the parts the chunk loop of SHA-256 and the copy of the object into its archive.
+
+What else was added:
+
+* `--dynamic` on macOS x86_64, checked by `witness_macho_dylib` (check/macho.c), record [build.v10](schemas/build.v10.json), tamper test tests/conformance/dylib.c.
+* `ERY_ABI_VERSION` in generated headers, a Swift client, `cmake --install`, and discovery of `libery_netx.a` from the place of the compiler.
+* tests/defects.cmake follows the changed lines of check/macho.c and has four more defects. One of its older ones, of the jump through a pointer, no longer matched the source before this change and was corrected.
+
+Verified here (incremental Release, 2 jobs, one suite at a time): `revision`, `archive`, `library`, `library_programs` (C, C++, Rust, Zig, Swift, dynamic library), `darwin`, `macho`, `driver`, `protocol`; `revision` and `archive` also with `ERYDAN_C_PARTS=ON`; an installed copy built examples/backend/api.ery.
+
+**Not verified:** every other suite, Linux, ARM64, sanitizers, exhaustive campaigns, performance, and the planted defects (none was run). CI has to run them.
+
+**Not done:**
+
+* Native libraries for ARM64 are still refused (E503). They need ARM64 entries and their own check.
+* No work on the speed or size of machine code, and no claim about them. The parts that moved from C to machine code were not measured.
+* A packaged compiler still depends on the linker and SDK paths of the machine that configured it, and on macOS `--dynamic` and `--host` need them.
+* check/macho.c is past 700 lines. It was reviewed: it still has one responsibility, the files around the code on macOS.
+
 # Native Network Core · 2026-12-27
 
 Version 0.14.1, on top of `78fddff` (0.14.0). Primary target: `macOS 26 x86_64`, preserving Linux and Apple Silicon compatibility.

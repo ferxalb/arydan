@@ -16,10 +16,10 @@ Erydan is moving into Erydan, one part after another, and C is what it moves awa
 | --- | --- |
 | the standard library, compiler/std | Erydan, over a few operations of EryIR that only the library can name |
 | tools of the repository, tooling/erydan | Erydan. The first is SHA-256, and a test compares it with the tools of others |
-| of the driver, SHA-256 (tooling/erydan/revision.ery) and the archive of a library (archive.ery) | Erydan. The build makes C of them ([ADR 031](adr/031-erydan-in-erydan.md)) |
+| of the driver, SHA-256 (tooling/erydan/revision.ery) and the archive of a library (archive.ery) | Erydan. The build makes verified machine code of them on x86_64 Linux and macOS, and C elsewhere ([ADR 031](adr/031-erydan-in-erydan.md)) |
 | compiler, interpreter and the rest of the driver | C17 |
 
-The build turns the library into bytes of the compiler, and a program compiles the modules that it imports like its own. So the library passes the same validator and witness as any program. A C17 compiler is still all that a fresh clone needs, and nothing depends on an Erydan that was built before: `stage` (tooling/stage.c), which is the compiler as a library, makes C of the parts of the driver while it is built.
+The build turns the library into bytes of the compiler, and a program compiles the modules that it imports like its own. So the library passes the same validator and witness as any program. A C17 compiler is still all that a fresh clone needs, and nothing depends on an Erydan that was built before: `stage` (tooling/stage.c), which is the compiler as a library, makes the parts of the driver while it is built: an object and a header, or C.
 
 ## Subsystems
 

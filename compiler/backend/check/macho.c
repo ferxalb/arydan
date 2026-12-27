@@ -710,8 +710,9 @@ static bool uleb(const File *f, uint64_t *at, uint64_t end, uint64_t *v) {
   return false;
 }
 /* A walk of the trie in [from, end). With a name it looks for that one and
-   gives its address, and without it counts the names there are. A child lies
-   behind its parent, and no walk takes more nodes than `left`. */
+   gives its address, and without it counts the names there are. The linker may
+   put a child before its parent, so what ends every walk, a circle too, is
+   that it takes no more nodes than `left`. */
 typedef struct {
   const File *f;
   uint64_t from, end;
@@ -743,7 +744,7 @@ static bool walk(Trie *t, uint64_t node, const char *name, uint64_t *address) {
     const size_t n = (size_t)(past - at - 1);
     const bool follows = name && !strncmp(name, (const char *)t->f->at + at, n);
     at = past;
-    if (!uleb(t->f, &at, t->end, &child) || child <= node)
+    if (!uleb(t->f, &at, t->end, &child))
       return false;
     if (name ? follows && walk(t, child, name + n, address)
              : !walk(t, child, NULL, NULL))
@@ -754,7 +755,7 @@ static bool walk(Trie *t, uint64_t node, const char *name, uint64_t *address) {
   return !name;
 }
 static bool offers(const Executable *x, const Relocatable *o, uint64_t text) {
-  enum { NODES = 4 * FUNCS * 64 };
+  enum { NODES = 4 * FUNCS };
   const uint64_t c = x->command[EXPORTS], from = get(&x->f, c + 8, 4),
                  n = get(&x->f, c + 12, 4);
   if (x->length[EXPORTS] != 16 || !linking(x, from, n) || !n)
@@ -774,8 +775,6 @@ static bool offers(const Executable *x, const Relocatable *o, uint64_t text) {
   }
   return true;
 }
-#include <stdio.h>
-#define P(x) ((x) ? true : (fprintf(stderr, "refused: %s\n", #x), false))
 bool witness_macho_dylib(const unsigned char *object, size_t object_size,
                          const unsigned char *bytes, size_t size,
                          const char *install) {
@@ -784,14 +783,12 @@ bool witness_macho_dylib(const unsigned char *object, size_t object_size,
   Extent text, stubs = {0}, pointers = {0};
   uint64_t import[EXTERNALS];
   uint32_t count = 0;
-  if (!P(open_object(&o, object, object_size)) || o.arm64) return false;
+  if (!open_object(&o, object, object_size) || o.arm64)
     return false;
   for (uint32_t k = 0; k < o.undefined; k++)
     if (is_external_netx(o.external[k]))
       return false;
   const bool calls = o.undefined;
-  P(open_executable(&x, false, true, calls, bytes, size)); P(segments(&x)); P(section(&x, CODE, 0, "__text", ONLY_CODE, 4, 0, &text));
-  if (calls) { P(section(&x, CODE, 1, "__stubs", ONLY_CODE | 8, 1, x.stub, &stubs)); P(section(&x, POINTERS, 0, "__got", 6, 3, 0, &pointers)); P(bound(&x, pointers, import, &count)); P(listed(&x)); P(offers(&x, &o, text.at)); P(linked(&o, &x, object, text, stubs, pointers, import, count)); }
   if (!open_executable(&x, false, true, calls, bytes, size) || !segments(&x) ||
       !section(&x, CODE, 0, "__text", ONLY_CODE, 4, 0, &text) ||
       (calls && (!section(&x, CODE, 1, "__stubs", ONLY_CODE | 8, 1, x.stub,
@@ -807,7 +804,6 @@ bool witness_macho_dylib(const unsigned char *object, size_t object_size,
       x.length[NAME] < 24 || !path(&x, NAME, 24, install) ||
       x.length[VERSION] < 24 || more != 8 * get(f, version + 20, 4) ||
       !FIELDS(f, version, {8, 4, 1}, {12, 4, LEAST_SYSTEM}) ||
-      (fprintf(stderr,"lib %d name %d more %d %d ver %d list %d offers %d n=%u\n", path(&x, LIBRARY, 24, "/usr/lib/libSystem.B.dylib"), path(&x, NAME, 24, install), (int)more, (int)get(f, version + 20, 4), (int)x.length[VERSION], listed(&x), offers(&x, &o, text.at), o.defined), 0) ||
       !listed(&x) || !offers(&x, &o, text.at))
     return false;
   /* Without calls there is no chain, so nothing is changed as it loads. */

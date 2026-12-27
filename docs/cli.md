@@ -7,7 +7,7 @@ erydan inspect FILE --json [--schema 2..8]
 erydan run FILE --json
 erydan run FILE --app [--allow-files] [--allow-net] [-- ARGUMENTS]
 erydan build FILE BACKEND [--app] --out PROGRAM [OPTIONS]
-erydan build FILE BACKEND (--library | --object) --out OUT --header HEADER [--json]
+erydan build FILE BACKEND (--library | --object | --dynamic) --out OUT --header HEADER [--json]
 ```
 
 FILE is the root module. Its [imports](language/modules.md#files) are read from its directory. Options stand in the order shown, and anything else is E012.
@@ -81,8 +81,13 @@ The version of a build record follows from what was built. The first row that fi
 | native, for macOS on x86_64 | [build.v8](../schemas/build.v8.json) |
 | `--no-linker` | [build.v7](../schemas/build.v7.json) |
 | `--library` or `--object` | [build.v6](../schemas/build.v6.json) |
+| `--dynamic`, on macOS x86_64 | [build.v10](../schemas/build.v10.json) |
 | with `--allow-net` | [build.v5](../schemas/build.v5.json) |
 | with `--allow-files` | [build.v4](../schemas/build.v4.json) |
 | with `--app` | [build.v3](../schemas/build.v3.json) |
 | any other native program | [build.v2](../schemas/build.v2.json) |
 | any other program through C | [build.v1](../schemas/build.v1.json) |
+
+## Installing
+
+`cmake --install build --prefix DIR` puts `erydan` in `DIR/bin` and the runtime of `std::netx` in `DIR/lib/erydan`. The compiler looks for that runtime beside itself and then in `../lib/erydan`, so the directory can be moved. A direct native build needs no CMake and no C compiler. On macOS it still needs the linker and SDK of the developer tools at the paths that were found when Erydan was configured, and `--backend c` needs the C compiler of that time.

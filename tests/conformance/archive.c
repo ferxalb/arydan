@@ -3,6 +3,7 @@
    and the object. The bytes of the index are written out in the order of each
    system and not computed as in tooling/erydan/archive.ery. */
 #include "../../driver/archive.h"
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,12 +15,20 @@
       exit(1);                                                                 \
     }                                                                          \
   } while (0)
-static unsigned char want[1 << 20];
+static unsigned char small[1 << 20], *want = small;
+static size_t room = sizeof small;
 static size_t size;
 static void add(const void *bytes, size_t n) {
-  REQUIRE(n <= sizeof want - size);
+  REQUIRE(n <= room - size);
   memcpy(want + size, bytes, n);
   size += n;
+}
+static unsigned char *want_more(size_t n) {
+  want = malloc(n);
+  room = n;
+  if (!want)
+    exit(1);
+  return want;
 }
 static void big(size_t v) {
   const unsigned char b[] = {(unsigned char)(v >> 24), (unsigned char)(v >> 16),
@@ -129,10 +138,55 @@ static void library(size_t count, size_t longer, bool mac) {
   free(longest);
   free_object(&o);
 }
+/* An object of more than the most elements that an entry takes, so that the
+   archive is made from its two ends: a Mach-O and an ELF object of one symbol,
+   put together by hand, with the tables at their end. */
+static void set(unsigned char *at, uint64_t v, unsigned bytes) {
+  for (unsigned k = 0; k < bytes; k++)
+    at[k] = (unsigned char)(v >> (8 * k));
+}
+static void longer_than_a_piece(bool mac) {
+  enum { SIZE = (3 << 20) + 5, AT = SIZE - 512 };
+  unsigned char *bytes = calloc(1, SIZE);
+  REQUIRE(bytes);
+  if (mac) {
+    set(bytes, 0xfeedfacf, 4);
+    set(bytes + 208 + 8, AT, 4);      /* symbols */
+    set(bytes + 208 + 16, AT + 64, 4); /* names */
+    set(bytes + 232 + 20, 1, 4);      /* one global, and no local */
+    set(bytes + AT, 1, 4);
+  } else {
+    set(bytes + 40, AT, 8); /* sections */
+    set(bytes + 60, 3, 2);
+    set(bytes + AT + 64 + 4, 2, 4);        /* the symbol table */
+    set(bytes + AT + 64 + 24, AT + 256, 8);
+    set(bytes + AT + 64 + 32, 24, 8);
+    set(bytes + AT + 64 + 40, 2, 4);
+    set(bytes + AT + 128 + 24, AT + 64 + 256, 8); /* its names */
+    set(bytes + AT + 256, 1, 4);
+  }
+  memcpy(bytes + AT + (mac ? 64 : 320) + 1, mac ? "_ery_a" : "ery_a",
+         mac ? 7 : 6);
+  static char names[1][40] = {"ery_a"};
+  const Object o = {bytes, SIZE};
+  const unsigned char *kept;
+  kept = want_more(SIZE + 4096);
+  size_t got;
+  unsigned char *made = archive(&o, &got);
+  REQUIRE(made && global_symbol(&o, 0) && !strcmp(global_symbol(&o, 0), "ery_a"));
+  expect(&o, names, 1, mac);
+  REQUIRE(got == size && !memcmp(made, kept, size));
+  free(made);
+  free(bytes);
+}
 int main(void) {
   for (unsigned mac = 0; mac < 2; mac++)
     for (size_t count = 1; count < FUNCS; count += count < 10 ? 1 : 53)
       for (size_t longer = 0; longer < 9; longer++)
         library(count, longer, mac);
+  for (unsigned mac = 0; mac < 2; mac++) {
+    longer_than_a_piece(mac);
+    free(want);
+  }
   return 0;
 }

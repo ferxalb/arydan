@@ -116,6 +116,19 @@ does("^$" "${cc}" ${flags} "${clients}/client.c" "${work}/libparts.so"
   "-Wl,-rpath,${work}" -o "${work}/shared")
 does("^ok\n$" "${work}/shared")
 set(with "C")
+# A library that is loaded, which only the linker of macOS can make here.
+if(target STREQUAL "x86_64-macos")
+  expect(0 "output\":\"dynamic\",\"target\":\"x86_64-macos\",\"version\":10}\n$"
+    build "${source}" ${direct_to} --dynamic --out "${work}/libparts.dylib"
+    --header "${work}/dynamic.h" --json)
+  expect(1 E503 build "${source}" --native --dynamic
+    --out "${work}/other.so" --header "${work}/other.h")
+  does("^$" "${cc}" ${flags} "${clients}/client.c" "${work}/libparts.dylib"
+    "-Wl,-rpath,${work}" -o "${work}/loaded")
+  does("^ok\n$" "${work}/loaded")
+  does("^ok\n$" "${dylib}" "${work}/parts.o" "${work}/libparts.dylib" "@rpath/libparts.dylib")
+  string(APPEND with ", a dynamic library")
+endif()
 # Other languages are no requirement. What was there is said.
 find_program(cxx NAMES c++ g++ clang++)
 if(cxx)

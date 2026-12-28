@@ -4,9 +4,24 @@ pub fn equal(a: u8[], b: u8[]) { bulk_eq(a, b) }
 
 pub fn starts(bytes: u8[], prefix: u8[]) { bulk_prefix(bytes, prefix) }
 
+pub fn find_from(bytes: u8[], byte: u8, from: u64) { bulk_find(bytes, byte, from) }
+
+pub fn put_at(buffer: mut u8[], at: u64, bytes: u8[]) { bulk_put(buffer, at, bytes) }
+
+pub fn room(size: u64) -> own u8[] {
+    let made = own(u8, size)
+    move(made)
+}
+
+pub fn copied(bytes: u8[]) -> own u8[] {
+    let mut made = own(u8, len(bytes))
+    let put = put_at(made, 0, bytes)
+    move(made)
+}
+
 pub fn ends(bytes: u8[], suffix: u8[]) {
     if len(suffix) > len(bytes) { return false }
-    bulk_prefix(bytes[len(bytes) - len(suffix)..], suffix)
+    starts(bytes[len(bytes) - len(suffix)..], suffix)
 }
 
 pub fn count_byte(bytes: u8[], byte: u8) { bulk_count(bytes, byte, 0) }
@@ -24,9 +39,9 @@ pub fn find(bytes: u8[], part: u8[]) {
     let last = len(bytes) - len(part)
     let mut i = 0
     while i <= last {
-        let hit = bulk_find(bytes, part[0], i)
+        let hit = find_from(bytes, part[0], i)
         if hit > last { return Found { index: len(bytes), ok: false } }
-        if bulk_prefix(bytes[hit..], part) { return Found { index: hit, ok: true } }
+        if starts(bytes[hit..], part) { return Found { index: hit, ok: true } }
         i = hit + 1
     }
     Found { index: len(bytes), ok: false }
@@ -156,7 +171,7 @@ pub fn put_i64(buffer: mut u8[], at: u64, value: i64) {
 }
 
 pub fn put_text(buffer: mut u8[], at: u64, text: u8[]) {
-    if !bulk_put(buffer, at, text) { return len(buffer) + 1 }
+    if !put_at(buffer, at, text) { return len(buffer) + 1 }
     at + len(text)
 }
 

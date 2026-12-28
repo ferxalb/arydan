@@ -36,8 +36,8 @@ pub fn info_of(req: http::Request, bytes: u8[], pattern: u64) {
 pub fn made(req: http::Request, bytes: u8[], pattern: u8[]) {
     let end = req.head + req.body
     let mut data = own(u8, end + len(pattern))
-    let a = bulk_put(data, 0, bytes[..end])
-    let b = bulk_put(data, end, pattern)
+    let a = core::put_at(data, 0, bytes[..end])
+    let b = core::put_at(data, end, pattern)
     Request { info: info_of(req, bytes, len(pattern)), data: move(data) }
 }
 
@@ -61,18 +61,18 @@ fn decoded(raw: u8[], plus: bool) -> Text {
         i = i + 1
         if plus && c == '+' { c = ' ' }
         if c == '%' {
-            if len(raw) - i < 2 { return own(u8, 0) }
+            if len(raw) - i < 2 { return core::room(0) }
             let high = nibble(raw[i])
             let low = nibble(raw[i + 1])
-            if high > 15 || low > 15 { return own(u8, 0) }
+            if high > 15 || low > 15 { return core::room(0) }
             c = high * 16 + low
             i = i + 2
         }
         out[n] = c
         n = n + 1
     }
-    if core::not_text(out[..n]) != 0 { return own(u8, 0) }
-    copy(out[..n])
+    if core::not_text(out[..n]) != 0 { return core::room(0) }
+    core::copied(out[..n])
 }
 
 pub fn path(info: Info, data: u8[]) -> Text {
@@ -80,8 +80,8 @@ pub fn path(info: Info, data: u8[]) -> Text {
 }
 
 pub fn method(info: Info, data: u8[]) -> Text {
-    let end = bulk_find(data, ' ', 0)
-    copy(data[..end])
+    let end = core::find_from(data, ' ', 0)
+    core::copied(data[..end])
 }
 
 pub fn param(info: Info, data: u8[], name: Text) -> Text {
@@ -93,10 +93,10 @@ pub fn param(info: Info, data: u8[], name: Text) -> Text {
         if pattern[i] == ':' {
             let from = i + 1
             while i < len(pattern) && pattern[i] != '/' { i = i + 1 }
-            if bulk_eq(pattern[from..i], name) {
+            if core::equal(pattern[from..i], name) {
                 let raw = data[cast(u64, info.target)..cast(u64, info.path_end)]
                 let at = http::route_param(raw, pattern, index)
-                if !at.ok { return own(u8, 0) }
+                if !at.ok { return core::room(0) }
                 return decoded(raw[at.start..at.end], false)
             }
             index = index + 1
@@ -104,7 +104,7 @@ pub fn param(info: Info, data: u8[], name: Text) -> Text {
             i = i + 1
         }
     }
-    own(u8, 0)
+    core::room(0)
 }
 
 fn asked(info: Info, data: u8[], name: u8[]) {
@@ -123,7 +123,7 @@ pub fn query(info: Info, data: u8[], name: Text) -> Text {
 }
 
 fn field(info: Info, data: u8[], name: u8[]) {
-    let mut lower = copy(name)
+    let mut lower = core::copied(name)
     let mut i = 0
     while i < len(lower) {
         if lower[i] >= 'A' && lower[i] <= 'Z' { lower[i] = lower[i] + 32 }
@@ -136,12 +136,12 @@ pub fn has_header(info: Info, data: u8[], name: Text) { field(info, data, name).
 
 pub fn request_header(info: Info, data: u8[], name: Text) -> Text {
     let at = field(info, data, name)
-    if !at.ok || core::not_text(data[at.start..at.end]) != 0 { return own(u8, 0) }
-    copy(data[at.start..at.end])
+    if !at.ok || core::not_text(data[at.start..at.end]) != 0 { return core::room(0) }
+    core::copied(data[at.start..at.end])
 }
 
 pub fn body(info: Info, data: u8[]) -> Bytes {
-    copy(data[cast(u64, info.fields)..cast(u64, info.body_end)])
+    core::copied(data[cast(u64, info.fields)..cast(u64, info.body_end)])
 }
 
 pub fn is_text(info: Info, data: u8[]) {
@@ -149,12 +149,12 @@ pub fn is_text(info: Info, data: u8[]) {
 }
 
 pub fn request_text(info: Info, data: u8[]) -> Text {
-    if !is_text(info, data) { return own(u8, 0) }
-    copy(data[cast(u64, info.fields)..cast(u64, info.body_end)])
+    if !is_text(info, data) { return core::room(0) }
+    core::copied(data[cast(u64, info.fields)..cast(u64, info.body_end)])
 }
 
 fn response(code: u64, kind: Kind, content: u8[]) {
-    Response { code: code, kind: kind, content: copy(content), extra: own(u8, 0) }
+    Response { code: code, kind: kind, content: core::copied(content), extra: core::room(0) }
 }
 
 pub fn text(content: Text) { response(200, Kind::Text, content) }
@@ -168,7 +168,7 @@ pub fn status(code: u64) { response(code, Kind::None, b"") }
 pub fn next() { response(0, Kind::None, b"") }
 
 pub fn json_body(code: u64, content: own Text) {
-    Response { code: code, kind: Kind::Json, content: move(content), extra: own(u8, 0) }
+    Response { code: code, kind: Kind::Json, content: move(content), extra: core::room(0) }
 }
 
 pub fn error(code: u64, message: Text) {
@@ -182,10 +182,6 @@ pub fn error(code: u64, message: Text) {
     response(code, Kind::Json, content[..w.at])
 }
 
-pub fn redirect(location: Text) {
-    let r = response(303, Kind::None, b"")
-    response_header(move(r), b"Location", location)
-}
 
 pub fn response_code(res: Response, code: u64) -> Response {
     let mut r = move(res)
@@ -193,7 +189,7 @@ pub fn response_code(res: Response, code: u64) -> Response {
     move(r)
 }
 
-pub fn content(code: u64, kind: Kind, content: u8[], extra: u8[]) -> Bytes { copy(content) }
+pub fn content(code: u64, kind: Kind, content: u8[], extra: u8[]) -> Bytes { core::copied(content) }
 
 fn named(c: u8) {
     c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
@@ -229,12 +225,17 @@ pub fn response_header(res: Response, name: Text, value: Text) -> Response {
     move(r)
 }
 
+pub fn redirect(location: Text) {
+    let r = response(303, Kind::None, b"")
+    response_header(move(r), b"Location", location)
+}
+
 fn type_of(kind: Kind) -> Text {
-    if kind == Kind::Text { return copy(b"Content-Type: text/plain; charset=utf-8\r\n") }
-    if kind == Kind::Json { return copy(b"Content-Type: application/json\r\n") }
-    if kind == Kind::Html { return copy(b"Content-Type: text/html; charset=utf-8\r\n") }
-    if kind == Kind::Bytes { return copy(b"Content-Type: application/octet-stream\r\n") }
-    own(u8, 0)
+    if kind == Kind::Text { return core::copied(b"Content-Type: text/plain; charset=utf-8\r\n") }
+    if kind == Kind::Json { return core::copied(b"Content-Type: application/json\r\n") }
+    if kind == Kind::Html { return core::copied(b"Content-Type: text/html; charset=utf-8\r\n") }
+    if kind == Kind::Bytes { return core::copied(b"Content-Type: application/octet-stream\r\n") }
+    core::room(0)
 }
 
 pub fn write(out: mut u8[], res: Response, head: bool, close: bool) {
@@ -257,7 +258,7 @@ fn built(method: u8[], target: u8[], content: u8[]) -> Bytes {
     at = core::put_u64(raw, at, len(content))
     at = core::put_text(raw, at, b"\r\n\r\n")
     at = core::put_text(raw, at, content)
-    copy(raw[..at])
+    core::copied(raw[..at])
 }
 
 pub fn request_for(pattern: Text, method: Text, target: Text, content: Bytes) {

@@ -98,6 +98,16 @@ static bool module(Loaded *l, Identity *seen, int directory, const char *name) {
   close(fd);
   return ok;
 }
+static void choose_edition(Loaded *l, unsigned k) {
+  const Source *s = &l->source[k];
+  Edition e = l->choose == BY_CONTENT ? detect_edition(s->text, s->bytes)
+              : l->choose == ALL_2026 ? EDITION_2026
+                                      : EDITION_CLASSIC;
+  for (unsigned c = 0; k && c < l->nclassic; c++)
+    if (!strcmp(l->classic[c], s->name))
+      e = EDITION_CLASSIC;
+  l->edition[k] = (unsigned char)e;
+}
 static bool loaded(const Loaded *l, const unsigned char *at, size_t n) {
   for (unsigned k = 1; k < l->count; k++)
     if (strlen(l->source[k].name) == n && !memcmp(l->source[k].name, at, n))
@@ -126,9 +136,14 @@ static int root_directory(const char *root, Identity *self) {
 bool load_modules(Loaded *l, const char *root, Error *e) {
   Identity seen[MODULES];
   int directory = root_directory(root, &seen[0]);
+  int beside = l->beside ? open(l->beside, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                         : -1;
   *e = (Error){14, {0, 0}, "module file unavailable or ambiguous", 0};
-  if (directory < 0)
+  if (directory < 0) {
+    if (beside >= 0)
+      close(beside);
     return false;
+  }
   bool ok = true;
   /* Each source in turn, including those this loop appends. A name is read
      once, so the loop ends; cycles are the compiler's to reject. */
@@ -141,7 +156,9 @@ bool load_modules(Loaded *l, const char *root, Error *e) {
       ok = false;
       break;
     }
-    if (!imports(s->text, s->bytes, at, &count, e)) {
+    choose_edition(l, k);
+    if (!imports_as((Edition)l->edition[k], s->text, s->bytes, at, &count,
+                    e)) {
       e->source = k;
       ok = false;
       break;
@@ -161,14 +178,37 @@ bool load_modules(Loaded *l, const char *root, Error *e) {
       else {
         memcpy(name, spelling, n);
         name[n] = 0;
+        const unsigned here = l->count;
         ok = module(l, seen, directory, name);
+        if (beside >= 0) {
+          const bool there = module(l, seen, beside, name);
+          l->aside[here] = there && !ok;
+          ok = ok != there;
+        }
       }
     }
   }
   close(directory);
+  if (beside >= 0)
+    close(beside);
   if (ok)
     *e = (Error){0};
   return ok;
+}
+bool load_program(Loaded *l, const char *root, Error *e) {
+  *e = (Error){10, {0, 0}, "cannot read file", 0};
+  int fd = open(root, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0)
+    return false;
+  struct stat st;
+  Source *s = &l->source[0];
+  if (!fstat(fd, &st) && S_ISREG(st.st_mode))
+    s->text = contents(fd, &s->bytes);
+  close(fd);
+  if (!s->text)
+    return false;
+  l->count = 1;
+  return load_modules(l, root, e);
 }
 void unload(Loaded *l) {
   for (unsigned k = 0; k < l->count; k++) {

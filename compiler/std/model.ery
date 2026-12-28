@@ -64,9 +64,9 @@ pub fn has_text(source: u8[], key: u8[]) {
 }
 
 pub fn text(source: u8[], key: u8[]) -> Text {
-    if has_text(source, key) == 0 { return own(u8, 0) }
+    if has_text(source, key) == 0 { return core::room(0) }
     let f = member(source, key)
     let mut room = own(u8, f.val_end - f.val_start)
     let made = json::decode_string(source, f.val_start, f.val_end, room)
-    copy(room[..made.count])
+    core::copied(room[..made.count])
 }

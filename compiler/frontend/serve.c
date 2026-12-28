@@ -75,12 +75,28 @@ static bool wrong(Parser *p, Span at, const char *why) {
   return fail(p, 245, at, why);
 }
 /* The function that a registration names. */
-static bool handler(Parser *p, unsigned takes_, Item *out) {
-  const Span at = p->tok;
+static bool handler(Parser *p, unsigned takes_, Handler *out) {
+  Span at = p->tok;
   unsigned id;
+  const bool imported_ = names_module(p);
   if (!name(p, &id))
     return false;
-  const Item *i = here(p, id, 1u << ITEM_FUNCTION);
+  const Item *i;
+  out->module = p->module;
+  if (imported_) {
+    out->module = here(p, id, 1u << ITEM_IMPORT)->index;
+    advance(p);
+    at = p->tok;
+    unsigned global;
+    if (!name(p, &id))
+      return false;
+    global = p->global[id];
+    const Scope *s = &p->front->scope[out->module];
+    i = find_item(s, s->count, global, 1u << ITEM_FUNCTION);
+    if (i && !i->shared)
+      return fail(p, 231, at, "private to its module");
+  } else
+    i = here(p, id, 1u << ITEM_FUNCTION);
   if (!i)
     return fail(p, 205, at, "expected earlier function");
   const Function *g = &p->ir->f[i->index];
@@ -90,7 +106,7 @@ static bool handler(Parser *p, unsigned takes_, Item *out) {
                                       : term_of(i->ordinal, RESULT)},
           (uint16_t)site_type(p, "Response")))
     return wrong(p, at, "a handler takes a request and returns a response");
-  *out = *i;
+  out->item = *i;
   return true;
 }
 /* A pattern is a path, in which :name stands for one part of it. */
@@ -139,12 +155,12 @@ static bool back(Parser *p, const Loop *l, bool opens) {
 }
 static bool answer(Parser *p, const Loop *l, Value *response) {
   Value args[4], none;
-  if (p->hook[HOOK_AFTER].kind) {
+  if (p->hook[HOOK_AFTER].item.kind) {
     Inst i = {.op = CALL, .at = l->at, .n = 1};
     i.arg[0] = response->reg;
     Value stamped = {.at = l->at};
-    if (!finish_call(p, &p->hook[HOOK_AFTER], p->module, &i, response, p->nheld,
-                     &stamped))
+    if (!finish_call(p, &p->hook[HOOK_AFTER].item, p->hook[HOOK_AFTER].module,
+                     &i, response, p->nheld, &stamped))
       return false;
     *response = stamped;
   }
@@ -153,7 +169,7 @@ static bool answer(Parser *p, const Loop *l, Value *response) {
   args[3] = *response;
   return library_call(p, USE_SERVE, "reply", args, 4, l->at, &none);
 }
-static bool handled(Parser *p, const Loop *l, const Item *by,
+static bool handled(Parser *p, const Loop *l, const Handler *by,
                     const Value *pattern_, Value *response) {
   Value args[3], request;
   if (!lent(p, l, 2, args))
@@ -164,7 +180,8 @@ static bool handled(Parser *p, const Loop *l, const Item *by,
   Inst i = {.op = CALL, .at = l->at, .n = 1};
   i.arg[0] = request.reg;
   *response = (Value){.at = l->at};
-  return finish_call(p, by, p->module, &i, &request, p->nheld, response);
+  return finish_call(p, &by->item, by->module, &i, &request, p->nheld,
+                     response);
 }
 static bool constant(Parser *p, unsigned char t, uint64_t n, Span at,
                      Value *out) {
@@ -263,12 +280,12 @@ static bool listen(Parser *p, Value *app, Span at, bool tls, Value *out,
   if (!open_block(p, at))
     return false;
   p->ir->blocks[head].to = p->block;
-  if (p->hook[HOOK_BEFORE].kind && !guarded(p, &l, &paths[p->nroutes]))
+  if (p->hook[HOOK_BEFORE].item.kind && !guarded(p, &l, &paths[p->nroutes]))
     return false;
   for (unsigned k = 0; k < p->nroutes; k++)
     if (!routed(p, &l, &p->route[k], &paths[k]))
       return false;
-  if (p->hook[HOOK_MISSING].kind) {
+  if (p->hook[HOOK_MISSING].item.kind) {
     if (!handled(p, &l, &p->hook[HOOK_MISSING], &paths[p->nroutes], &response))
       return false;
   } else if (!lent(p, &l, 1, all) ||
@@ -299,7 +316,8 @@ bool server_method(Parser *p, Value *out, unsigned depth) {
   Span name_ = app.at;
   while (name_.end < at.start && p->src[name_.end] != '.')
     name_.end++;
-  if ((p->nroutes || p->hook[0].kind || p->hook[1].kind || p->hook[2].kind) &&
+  if ((p->nroutes || p->hook[0].item.kind || p->hook[1].item.kind ||
+       p->hook[2].item.kind) &&
       !same_text(p, p->app, name_))
     return wrong(p, at, "a function has the routes of one server");
   p->app = name_;
@@ -311,7 +329,7 @@ bool server_method(Parser *p, Value *out, unsigned depth) {
   if (listens)
     return listen(p, &app, at, tls, out, depth);
   if (hooks) {
-    if (p->hook[hook].kind)
+    if (p->hook[hook].item.kind)
       return wrong(p, at, "this is registered already");
     if (!handler(p, site_type(p, hook == HOOK_AFTER ? "Response" : "Request"),
                  &p->hook[hook]))

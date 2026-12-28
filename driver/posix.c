@@ -222,6 +222,12 @@ bool publish_library(const Program *p, const Source *root,
   scratch_close(&s);
   return ok;
 }
+#if !(defined(HOST_MACOS_TOOLCHAIN) && defined(HOST_NETX))
+bool netx_runtime(char out[4096]) {
+  out[0] = 0; /* nothing is linked: the C that is generated has it */
+  return false;
+}
+#endif
 #if defined(HOST_LD) || defined(HOST_MACOS_TOOLCHAIN)
 /* A regular file of at most `most` bytes, or NULL. */
 static unsigned char *load(const char *path, size_t most, size_t *n) {
@@ -256,7 +262,7 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
 /* The runtime of std::netx: beside the driver as it was built, or in
    ../lib/erydan from where it was installed. No path of a build tree is in the
    driver. */
-static bool netx_runtime(char out[4096]) {
+bool netx_runtime(char out[4096]) {
   char self[4096], real[PATH_MAX];
   uint32_t n = sizeof self;
   if (_NSGetExecutablePath(self, &n) || !realpath(self, real))
@@ -275,6 +281,7 @@ static bool netx_runtime(char out[4096]) {
   return false;
 }
 #endif
+
 #ifdef HOST_MACOS_TOOLCHAIN
 /* Resolves the active Apple linker or SDK path on the destination host via
    /usr/bin/xcrun without baking build-machine paths into the compiler. */

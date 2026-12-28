@@ -1,0 +1,292 @@
+import std::text
+
+enum Kind: u8 {
+    None = 0, Word = 1, Value = 2, Comment = 3, Open = 4, Close = 5, Comma = 6,
+    Binary = 7, Minus = 8, Tight = 9, Colon = 10, Other = 11, Unary = 12
+}
+
+struct Token { kind: Kind, end: u64 }
+
+struct Lines { blocks: u64, brackets: u64, added: u64, continued: bool, blank: bool, any: bool }
+
+struct Shape { closes: bool, opens: bool }
+
+fn is_word(c: u8) {
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c > 127
+}
+
+fn is_blank(c: u8) { c == ' ' || c == '\t' || c == '\r' || c == 12 }
+
+fn at_or(source: u8[], i: u64) {
+    if i < len(source) { return source[i] }
+    0u8
+}
+
+fn word_end(source: u8[], from: u64) {
+    let mut i = from
+    while i < len(source) && is_word(source[i]) { i = i + 1 }
+    i
+}
+
+fn quoted_end(source: u8[], from: u64, holes: bool) {
+    let quote = source[from]
+    let mut open = 0
+    let mut i = from + 1
+    while i < len(source) && source[i] != '\n' {
+        let c = source[i]
+        if c == '\\' && open == 0 { i = i + 2 }
+        else if holes && c == '{' {
+            open = open + 1
+            i = i + 1
+        } else if open > 0 && c == '}' {
+            open = open - 1
+            i = i + 1
+        } else if open > 0 && c == '"' {
+            i = i + 1
+            let mut inner = 0
+            while i < len(source) && source[i] != '\n' && (source[i] != '"' || inner > 0) {
+                if source[i] == '{' { inner = inner + 1 }
+                if source[i] == '}' && inner > 0 { inner = inner - 1 }
+                if source[i] == '\\' { i = i + 1 }
+                i = i + 1
+            }
+            i = i + 1
+        } else if c == quote && open == 0 { return i + 1 }
+        else { i = i + 1 }
+    }
+    if i > len(source) { return len(source) }
+    i
+}
+
+fn token(k: Kind, end: u64) { Token { kind: k, end: end } }
+
+fn operator(source: u8[], i: u64) {
+    let c = source[i]
+    let d = at_or(source, i + 1)
+    if c == ':' && d == ':' { return token(Kind::Tight, i + 2) }
+    if c == ':' { return token(Kind::Colon, i + 1) }
+    if c == '.' && d == '.' { return token(Kind::Tight, i + 2) }
+    if c == '.' { return token(Kind::Tight, i + 1) }
+    if (c == '<' || c == '>') && d == c {
+        if at_or(source, i + 2) == '=' { return token(Kind::Binary, i + 3) }
+        return token(Kind::Other, i + 2)
+    }
+    if c == '-' && d == '>' { return token(Kind::Binary, i + 2) }
+    if c == '&' && d == '&' || c == '|' && d == '|' { return token(Kind::Binary, i + 2) }
+    if d == '=' && text::find_byte(b"=!<>+-*/%&|^", c, 0).ok { return token(Kind::Binary, i + 2) }
+    if c == '-' { return token(Kind::Minus, i + 1) }
+    if c == '!' { return token(Kind::Unary, i + 1) }
+    if c == '=' || c == '+' || c == '*' || c == '/' || c == '%' { return token(Kind::Binary, i + 1) }
+    token(Kind::Other, i + 1)
+}
+
+fn next(source: u8[], i: u64, modern: bool) {
+    let c = source[i]
+    if c == '"' { return token(Kind::Value, quoted_end(source, i, modern)) }
+    if c == '\'' { return token(Kind::Value, quoted_end(source, i, false)) }
+    if is_word(c) {
+        let end = word_end(source, i)
+        if at_or(source, end) == '"' && end == i + 1 && c == 'b' {
+            return token(Kind::Value, quoted_end(source, end, false))
+        }
+        return token(Kind::Word, end)
+    }
+    if modern && c == '#' || c == '/' && at_or(source, i + 1) == '/' {
+        return token(Kind::Comment, text::find_byte(source, '\n', i).index)
+    }
+    if c == '(' || c == '[' || c == '{' { return token(Kind::Open, i + 1) }
+    if c == ')' || c == ']' || c == '}' { return token(Kind::Close, i + 1) }
+    if c == ',' { return token(Kind::Comma, i + 1) }
+    operator(source, i)
+}
+
+fn one_of(word: u8[], words: u8[]) {
+    let mut i = 0
+    while i < len(words) {
+        let mut end = text::find_byte(words, ' ', i).index
+        if text::equals(words[i..end], word) { return true }
+        i = end + 1
+    }
+    false
+}
+
+fn before_value(kind: Kind, word: u8[]) {
+    if kind == Kind::Word {
+        return one_of(word, b"return in if while and or not else const try assert")
+    }
+    kind != Kind::Value && kind != Kind::Close
+}
+
+fn spaced(source: u8[], last: Kind, start: u64, end: u64, unary: bool, kind: Kind, now: u64, had: bool) {
+    let word = source[start..end]
+    let c = source[now]
+    if kind == Kind::Comment { return true }
+    if last == Kind::Open && word[0] != '{' { return false }
+    if kind == Kind::Close && c != '}' { return false }
+    if kind == Kind::Comma || kind == Kind::Colon { return false }
+    if last == Kind::Comma || last == Kind::Colon { return true }
+    if unary || last == Kind::Unary { return false }
+    if kind == Kind::Tight || last == Kind::Tight {
+        return had && last == Kind::Word && one_of(word, b"return in if while and or not else")
+    }
+    if kind == Kind::Minus {
+        if before_value(last, word) { return had || last == Kind::Binary || last == Kind::Word }
+        return true
+    }
+    if kind == Kind::Binary || last == Kind::Binary || last == Kind::Minus { return true }
+    had
+}
+
+fn first_word(source: u8[], from: u64, to: u64) {
+    let end = word_end(source, from)
+    if end > to { return text::Range { start: from, end: to } }
+    text::Range { start: from, end: end }
+}
+
+fn has_def(source: u8[], from: u64, to: u64) {
+    let mut i = from
+    while i < to {
+        let end = word_end(source, i)
+        if text::equals(source[i..end], b"def") { return true }
+        if source[i] == '#' { return false }
+        if end > i { i = end } else { i = i + 1 }
+    }
+    false
+}
+
+fn shape(source: u8[], from: u64, to: u64) {
+    let mut w = first_word(source, from, to)
+    let word = source[w.start..w.end]
+    if text::equals(word, b"end") { return Shape { closes: true, opens: false } }
+    if text::equals(word, b"else") { return Shape { closes: true, opens: true } }
+    if one_of(word, b"if while for region def") { return Shape { closes: false, opens: true } }
+    let mut at = w.end
+    while at < to && is_blank(source[at]) { at = at + 1 }
+    if text::equals(word, b"test") {
+        return Shape { closes: false, opens: at > w.end && at_or(source, at) == '"' }
+    }
+    if text::equals(word, b"pub") && at > w.end {
+        w = first_word(source, at, to)
+        at = w.end
+        while at < to && is_blank(source[at]) { at = at + 1 }
+    }
+    let second = source[w.start..w.end]
+    if text::equals(second, b"def") { return Shape { closes: false, opens: true } }
+    let named = at > w.end && at < to && is_word(source[at])
+    if one_of(second, b"struct enum") { return Shape { closes: false, opens: named } }
+    let generic_ = text::equals(second, b"generic") && has_def(source, at, to)
+    Shape { closes: false, opens: generic_ }
+}
+
+fn put(out: mut u8[], at: u64, bytes: u8[]) {
+    if at > len(out) || !text::put(out, at, bytes) { return len(out) + 1 }
+    at + len(bytes)
+}
+
+fn indent(out: mut u8[], at: u64, levels: u64) {
+    let mut to = at
+    let mut i = 0
+    while i < levels {
+        to = put(out, to, b"    ")
+        i = i + 1
+    }
+    to
+}
+
+fn leading_closers(source: u8[], from: u64) {
+    let mut n = 0
+    let mut i = from
+    while i < len(source) && (source[i] == ')' || source[i] == ']' || source[i] == '}' || is_blank(source[i])) {
+        if !is_blank(source[i]) { n = n + 1 }
+        i = i + 1
+    }
+    n
+}
+
+fn goes_on(source: u8[], i: u64) {
+    let c = source[i]
+    let d = at_or(source, i + 1)
+    c == '.' && d != '.' || c == '|' || c == '&' || (c == '+' || c == '*' || c == '=' || c == '<' || c == '>') && d == ' '
+}
+
+pub fn format_run(source: u8[], edition: u64, out: mut u8[], levels: mut u8[]) -> u64 {
+    let modern = edition == 1
+    let mut lines = Lines { blocks: 0, brackets: 0, added: 0, continued: false, blank: false, any: false }
+    let mut to = 0
+    let mut i = 0
+    while i < len(source) {
+        while i < len(source) && is_blank(source[i]) { i = i + 1 }
+        if i == len(source) || source[i] == '\n' {
+            lines.blank = lines.any
+            i = i + 1
+        } else {
+            let end = text::find_byte(source, '\n', i).index
+            let mut s = Shape { closes: false, opens: false }
+            if modern && lines.brackets == 0 && !lines.continued { s = shape(source, i, end) }
+            if s.closes && lines.blocks > 0 { lines.blocks = lines.blocks - 1 }
+            let mut hidden = 0
+            let closers = leading_closers(source, i)
+            let mut k = 0
+            while k < closers && k < lines.brackets {
+                hidden = hidden + cast(u64, levels[lines.brackets - 1 - k])
+                k = k + 1
+            }
+            let mut depth = lines.blocks + lines.added - hidden
+            let comment = modern && source[i] == '#' || source[i] == '/' && at_or(source, i + 1) == '/'
+            if closers == 0 && !comment && (lines.continued || goes_on(source, i)) { depth = depth + 1 }
+            if lines.blank && !(modern && s.closes) { to = put(out, to, b"\n") }
+            lines.blank = false
+            lines.any = true
+            to = indent(out, to, depth)
+            if s.opens { lines.blocks = lines.blocks + 1 }
+            let base = lines.brackets
+            let mut last = Kind::None
+            let mut last_start = i
+            let mut last_end = i
+            let mut unary = false
+            let mut had = false
+            while i < end {
+                let t = next(source, i, modern)
+                let is_unary = t.kind == Kind::Minus && before_value(last, source[last_start..last_end])
+                if last != Kind::None && spaced(source, last, last_start, last_end, unary, t.kind, i, had) {
+                    to = put(out, to, b" ")
+                }
+                let mut stop = t.end
+                if t.kind == Kind::Comment {
+                    while is_blank(source[stop - 1]) { stop = stop - 1 }
+                }
+                to = put(out, to, source[i..stop])
+                if to > len(out) { return 0xffffffff }
+                if t.kind == Kind::Open {
+                    if lines.brackets >= len(levels) { return 0xffffffff }
+                    let mut adds = 1u8
+                    if lines.brackets > base && levels[lines.brackets - 1] == 1 { adds = 0 }
+                    levels[lines.brackets] = adds
+                    lines.brackets = lines.brackets + 1
+                    lines.added = lines.added + cast(u64, adds)
+                }
+                if t.kind == Kind::Close && lines.brackets > 0 {
+                    lines.brackets = lines.brackets - 1
+                    lines.added = lines.added - cast(u64, levels[lines.brackets])
+                }
+                if t.kind != Kind::Comment {
+                    lines.continued = t.kind == Kind::Binary || t.kind == Kind::Minus || t.kind == Kind::Other
+                        || t.kind == Kind::Word && modern && one_of(source[i..t.end], b"and or not")
+                    last = t.kind
+                    last_start = i
+                    last_end = t.end
+                    unary = is_unary
+                }
+                i = t.end
+                had = i < end && is_blank(source[i])
+                while i < end && is_blank(source[i]) { i = i + 1 }
+            }
+            to = put(out, to, b"\n")
+            i = end + 1
+        }
+        if to > len(out) { return 0xffffffff }
+    }
+    to
+}
+
+fn main() { 0 }

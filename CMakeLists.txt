@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.16.1 LANGUAGES C)
+project(erydan VERSION 0.17.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -140,10 +140,13 @@ erydan_part(driver/sha256.c revision sha256)
 erydan_part(driver/archive.c archive)
 erydan_part(driver/inspect.c inspect)
 erydan_part(driver/command.c command)
+erydan_part(driver/project.c manifest)
+erydan_part(driver/format.c format)
 erydan_part(compiler/backend/wasm/emit.c wasm_module wasm_function wasm_code wasm_flow wasm_bytes)
 erydan_part(compiler/backend/wasm/check.c wasm_check wasm_body wasm_read)
 if(parts_target)
   set_property(SOURCE driver/sha256.c driver/archive.c driver/inspect.c driver/command.c
+    driver/project.c driver/format.c
     compiler/backend/wasm/emit.c compiler/backend/wasm/check.c APPEND PROPERTY
     COMPILE_DEFINITIONS ERYDAN_NATIVE_PARTS)
 endif()
@@ -155,7 +158,7 @@ add_library(ery_wasm STATIC compiler/backend/wasm/lower.c
 target_include_directories(ery_wasm PRIVATE compiler)
 target_link_libraries(ery_wasm PUBLIC ery ${wasm_module_object} ${wasm_check_object})
 add_dependencies(ery_wasm made)
-add_executable(erydan driver/main.c driver/command.c driver/inspect.c driver/sha256.c)
+add_executable(erydan driver/main.c driver/act.c driver/command.c driver/inspect.c driver/sha256.c)
 add_dependencies(erydan made)
 target_link_libraries(erydan PRIVATE ery_wasm ery ${revision_object} ${inspect_object}
   ${command_object})
@@ -197,8 +200,9 @@ if(UNIX)
   endif()
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
-  target_sources(erydan PRIVATE driver/posix.c driver/archive.c)
-  target_link_libraries(erydan PRIVATE ${archive_object})
+  target_sources(erydan PRIVATE driver/posix.c driver/archive.c driver/develop.c
+    driver/project.c driver/cache.c driver/start.c driver/human.c driver/format.c)
+  target_link_libraries(erydan PRIVATE ${archive_object} ${manifest_object} ${format_object})
   target_compile_definitions(erydan PRIVATE HOST_CC="${CMAKE_C_COMPILER}")
   # The native backend needs only a linker, and only for the target that is here.
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_LINKER AND
@@ -894,5 +898,8 @@ endif()
 if(UNIX)
   include(GNUInstallDirs)
   install(TARGETS erydan RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  # The short name, for everyday use.
+  install(CODE "file(CREATE_LINK erydan$<TARGET_FILE_SUFFIX:erydan>
+    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/ery\" SYMBOLIC)")
   install(TARGETS ery_netx ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
 endif()

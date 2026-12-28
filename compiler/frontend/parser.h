@@ -90,9 +90,13 @@ typedef struct {
 } Value;
 /* The 2026 edition: what app.get and its like say before app.listen. */
 typedef struct {
+  Item item; /* without a kind if there is none */
+  unsigned module;
+} Handler;
+typedef struct {
   unsigned char method; /* a http::Method */
   Span pattern;         /* the literal */
-  Item handler;
+  Handler handler;
 } Route;
 enum { HOOK_BEFORE, HOOK_AFTER, HOOK_MISSING, HOOKS };
 /* Where the reading of a token stream can be taken up again. */
@@ -175,7 +179,7 @@ typedef struct {
   Span app;        /* the name of the server that has the routes */
   unsigned nroutes;
   Route route[ROUTES];
-  Item hook[HOOKS]; /* without a kind if there is none */
+  Handler hook[HOOKS];
   /* Functions that this source registers as handlers, by symbol: 1 takes a
      request and 2 a response. */
   unsigned char handler[SYMS];

@@ -46,7 +46,7 @@ fn unopened(code: u64, message: u8[]) {
     console::err(message)
     let mut state = own(u64, 32)
     state[s_code()] = code
-    Host { state: move(state), input: own(u8, 0), output: own(u8, 0), events: own(u8, 0) }
+    Host { state: move(state), input: core::room(0), output: core::room(0), events: core::room(0) }
 }
 
 fn announce(port: u64, tls: bool, public: bool) {
@@ -69,8 +69,8 @@ fn opened(server: site::Server, port: u64, flags: u64) {
         return unopened(2, b"the limits of the server do not fit\n")
     }
     let signals = netx::enable_signals()
-    let mut address = copy(b"127.0.0.1")
-    if server.public { address = copy(b"0.0.0.0") }
+    let mut address = core::copied(b"127.0.0.1")
+    if server.public { address = core::copied(b"0.0.0.0") }
     let bound = netx::listen(address, cast(u16, port), flags)
     if bound.status != netx::Status::Ok { return unopened(3, b"the port cannot be opened\n") }
     let actual = netx::port(bound.count)
@@ -82,8 +82,8 @@ fn opened(server: site::Server, port: u64, flags: u64) {
     if flags != 0 { state[s_tls()] = 1 }
     announce(actual.count, flags != 0, server.public)
     Host {
-        state: move(state), input: own(u8, server.connections * server.input),
-        output: own(u8, server.connections * server.output), events: own(u8, 1024)
+        state: move(state), input: core::room(server.connections * server.input),
+        output: core::room(server.connections * server.output), events: core::room(1024)
     }
 }
 

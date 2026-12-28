@@ -20,6 +20,8 @@ Linked link_shared(const Object *, const char *out, unsigned char **image,
                    size_t *size);
 /* A program that is complete, as a new file that can run. No tool is needed. */
 bool publish_program(const Object *image, const char *out);
+/* The archive that programs with std::netx link, or false. */
+bool netx_runtime(char out[4096]);
 /* Any other bytes, as a new file that cannot run by itself. */
 bool publish_bytes(const Object *, const char *out);
 /* The bytes of a library and its header, both or neither. No tool is needed.

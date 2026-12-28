@@ -1,0 +1,195 @@
+pub struct Found { index: u64, ok: bool }
+
+pub fn equal(a: u8[], b: u8[]) { bulk_eq(a, b) }
+
+pub fn starts(bytes: u8[], prefix: u8[]) { bulk_prefix(bytes, prefix) }
+
+pub fn ends(bytes: u8[], suffix: u8[]) {
+    if len(suffix) > len(bytes) { return false }
+    bulk_prefix(bytes[len(bytes) - len(suffix)..], suffix)
+}
+
+pub fn count_byte(bytes: u8[], byte: u8) { bulk_count(bytes, byte, 0) }
+
+pub fn has_byte(bytes: u8[], byte: u8) { bulk_find(bytes, byte, 0) < len(bytes) }
+
+pub fn find_byte(bytes: u8[], byte: u8) {
+    let i = bulk_find(bytes, byte, 0)
+    Found { index: i, ok: i < len(bytes) }
+}
+
+pub fn find(bytes: u8[], part: u8[]) {
+    if len(part) == 0 { return Found { index: 0, ok: true } }
+    if len(part) > len(bytes) { return Found { index: len(bytes), ok: false } }
+    let last = len(bytes) - len(part)
+    let mut i = 0
+    while i <= last {
+        let hit = bulk_find(bytes, part[0], i)
+        if hit > last { return Found { index: len(bytes), ok: false } }
+        if bulk_prefix(bytes[hit..], part) { return Found { index: hit, ok: true } }
+        i = hit + 1
+    }
+    Found { index: len(bytes), ok: false }
+}
+
+pub fn contains(bytes: u8[], part: u8[]) { find(bytes, part).ok }
+
+pub fn characters(text: u8[]) {
+    let mut n = 0
+    let mut i = 0
+    while i < len(text) {
+        if text[i] & 192 != 128 { n = n + 1 }
+        i = i + 1
+    }
+    n
+}
+
+fn follows(bytes: u8[], at: u64, low: u8, high: u8) {
+    at < len(bytes) && bytes[at] >= low && bytes[at] <= high
+}
+
+pub fn not_text(bytes: u8[]) {
+    let mut i = 0
+    while i < len(bytes) {
+        let c = bytes[i]
+        if c < 128 {
+            i = i + 1
+        } else if c >= 194 && c <= 223 {
+            if !follows(bytes, i + 1, 128, 191) { return 256 }
+            i = i + 2
+        } else if c >= 224 && c <= 239 {
+            let mut low = 128u8
+            let mut high = 191u8
+            if c == 224 { low = 160 }
+            if c == 237 { high = 159 }
+            if !follows(bytes, i + 1, low, high) || !follows(bytes, i + 2, 128, 191) { return 256 }
+            i = i + 3
+        } else if c >= 240 && c <= 244 {
+            let mut low = 128u8
+            let mut high = 191u8
+            if c == 240 { low = 144 }
+            if c == 244 { high = 143 }
+            if !follows(bytes, i + 1, low, high) || !follows(bytes, i + 2, 128, 191)
+                || !follows(bytes, i + 3, 128, 191) { return 256 }
+            i = i + 4
+        } else {
+            return 256
+        }
+    }
+    0
+}
+
+pub fn width_u64(value: u64) {
+    let mut n = 1
+    let mut rest = value / 10
+    while rest > 0 {
+        n = n + 1
+        rest = rest / 10
+    }
+    n
+}
+
+fn magnitude(value: i64) {
+    if value >= 0 { return cast(u64, value) }
+    cast(u64, -(value + 1)) + 1
+}
+
+pub fn width_i64(value: i64) {
+    if value < 0 { return width_u64(magnitude(value)) + 1 }
+    width_u64(cast(u64, value))
+}
+
+pub fn width_bool(value: bool) {
+    if value { return 4 }
+    5
+}
+
+pub fn width_text(text: u8[]) { len(text) }
+
+fn short(c: u8) {
+    if c == '"' || c == '\\' { return c }
+    if c == '\n' { return 'n' }
+    if c == '\r' { return 'r' }
+    if c == '\t' { return 't' }
+    0u8
+}
+
+pub fn width_json(text: u8[]) {
+    let mut n = 0
+    let mut i = 0
+    while i < len(text) {
+        if short(text[i]) != 0 { n = n + 2 }
+        else if text[i] < 32 { n = n + 6 }
+        else { n = n + 1 }
+        i = i + 1
+    }
+    n
+}
+
+pub fn put_word(buffer: mut u8[], at: u64, word: u64, count: u64) {
+    let mut rest = word
+    let mut i = 0
+    while i < count {
+        buffer[at + i] = cast(u8, rest & 255)
+        rest = rest >> 8
+        i = i + 1
+    }
+    at + count
+}
+
+pub fn put_u64(buffer: mut u8[], at: u64, value: u64) {
+    let end = at + width_u64(value)
+    let mut i = end
+    let mut rest = value
+    while i > at {
+        i = i - 1
+        buffer[i] = cast(u8, rest % 10) + '0'
+        rest = rest / 10
+    }
+    end
+}
+
+pub fn put_i64(buffer: mut u8[], at: u64, value: i64) {
+    if value >= 0 { return put_u64(buffer, at, cast(u64, value)) }
+    buffer[at] = '-'
+    put_u64(buffer, at + 1, magnitude(value))
+}
+
+pub fn put_text(buffer: mut u8[], at: u64, text: u8[]) {
+    if !bulk_put(buffer, at, text) { return len(buffer) + 1 }
+    at + len(text)
+}
+
+pub fn put_bool(buffer: mut u8[], at: u64, value: bool) {
+    if value { return put_text(buffer, at, b"true") }
+    put_text(buffer, at, b"false")
+}
+
+fn hex(digit: u8) {
+    if digit < 10 { return '0' + digit }
+    'a' + (digit - 10)
+}
+
+pub fn put_json(buffer: mut u8[], at: u64, text: u8[]) {
+    let mut out = at
+    let mut i = 0
+    while i < len(text) {
+        let c = text[i]
+        let named = short(c)
+        if named != 0 {
+            buffer[out] = '\\'
+            buffer[out + 1] = named
+            out = out + 2
+        } else if c < 32 {
+            out = put_text(buffer, out, b"\\u00")
+            buffer[out] = hex(c >> 4)
+            buffer[out + 1] = hex(c & 15)
+            out = out + 2
+        } else {
+            buffer[out] = c
+            out = out + 1
+        }
+        i = i + 1
+    }
+    out
+}

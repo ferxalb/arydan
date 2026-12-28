@@ -50,7 +50,7 @@ static bool parameter(Parser *p) {
     bool own = own_word(p);
     b.lend = !own && take(p, TK_MUT);
     Span where = p->tok;
-    const unsigned words = p->modern ? byte_type(p) : 0;
+    const unsigned words = byte_type(p);
     if (words) {
       advance(p);
       b.text = words == 1;
@@ -137,7 +137,7 @@ static bool definition(Parser *p, bool main_name) {
   if (take(p, TK_ARROW)) {
     Span returns = p->tok;
     bool own = own_word(p);
-    const unsigned words = p->modern ? byte_type(p) : 0;
+    const unsigned words = byte_type(p);
     if (words) {
       /* What a function returns is never lent, so this is owned. */
       own = true;

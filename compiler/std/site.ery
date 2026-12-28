@@ -1,0 +1,270 @@
+import std::core
+import std::http
+import std::json
+import std::text
+
+pub struct Info {
+    method: http::Method, head: bool,
+    target: u32, path_end: u32, target_end: u32, fields: u32, body_end: u32, pattern: u32
+}
+
+pub struct Request { info: Info, data: own u8[] }
+
+pub enum Kind: u8 { None = 0, Text = 1, Json = 2, Html = 3, Bytes = 4 }
+
+pub struct Response { code: u64, kind: Kind, content: own u8[], extra: own u8[] }
+
+pub struct Server { public: bool, connections: u64, input: u64, output: u64 }
+
+pub fn server() { Server { public: false, connections: 48, input: 8192, output: 8192 } }
+
+pub fn public_server() { Server { public: true, connections: 48, input: 8192, output: 8192 } }
+
+pub fn server_with(public: bool, connections: u64, input: u64, output: u64) {
+    Server { public: public, connections: connections, input: input, output: output }
+}
+
+pub fn info_of(req: http::Request, bytes: u8[], pattern: u64) {
+    let p = http::path_of(req, bytes)
+    Info {
+        method: req.method, head: req.method == http::Method::Head,
+        target: cast(u32, req.target), path_end: cast(u32, p.end), target_end: cast(u32, req.target_end),
+        fields: cast(u32, req.head), body_end: cast(u32, req.head + req.body), pattern: cast(u32, pattern)
+    }
+}
+
+pub fn made(req: http::Request, bytes: u8[], pattern: u8[]) {
+    let end = req.head + req.body
+    let mut data = own(u8, end + len(pattern))
+    let a = bulk_put(data, 0, bytes[..end])
+    let b = bulk_put(data, end, pattern)
+    Request { info: info_of(req, bytes, len(pattern)), data: move(data) }
+}
+
+pub fn body_start(info: Info) { cast(u64, info.fields) }
+
+pub fn body_end(info: Info) { cast(u64, info.body_end) }
+
+fn nibble(c: u8) {
+    if c >= '0' && c <= '9' { return c - '0' }
+    if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+    if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+    255u8
+}
+
+fn decoded(raw: u8[], plus: bool) -> Text {
+    let mut out = own(u8, len(raw))
+    let mut n = 0
+    let mut i = 0
+    while i < len(raw) {
+        let mut c = raw[i]
+        i = i + 1
+        if plus && c == '+' { c = ' ' }
+        if c == '%' {
+            if len(raw) - i < 2 { return own(u8, 0) }
+            let high = nibble(raw[i])
+            let low = nibble(raw[i + 1])
+            if high > 15 || low > 15 { return own(u8, 0) }
+            c = high * 16 + low
+            i = i + 2
+        }
+        out[n] = c
+        n = n + 1
+    }
+    if core::not_text(out[..n]) != 0 { return own(u8, 0) }
+    copy(out[..n])
+}
+
+pub fn path(info: Info, data: u8[]) -> Text {
+    decoded(data[cast(u64, info.target)..cast(u64, info.path_end)], false)
+}
+
+pub fn method(info: Info, data: u8[]) -> Text {
+    let end = bulk_find(data, ' ', 0)
+    copy(data[..end])
+}
+
+pub fn param(info: Info, data: u8[], name: Text) -> Text {
+    let first = cast(u64, info.body_end)
+    let pattern = data[first..first + cast(u64, info.pattern)]
+    let mut i = 0
+    let mut index = 0
+    while i < len(pattern) {
+        if pattern[i] == ':' {
+            let from = i + 1
+            while i < len(pattern) && pattern[i] != '/' { i = i + 1 }
+            if bulk_eq(pattern[from..i], name) {
+                let raw = data[cast(u64, info.target)..cast(u64, info.path_end)]
+                let at = http::route_param(raw, pattern, index)
+                if !at.ok { return own(u8, 0) }
+                return decoded(raw[at.start..at.end], false)
+            }
+            index = index + 1
+        } else {
+            i = i + 1
+        }
+    }
+    own(u8, 0)
+}
+
+fn asked(info: Info, data: u8[], name: u8[]) {
+    let mut start = cast(u64, info.path_end)
+    let end = cast(u64, info.target_end)
+    let any = start < end
+    if any { start = start + 1 }
+    http::query_param(data, http::Span { start: start, end: end, ok: any }, name)
+}
+
+pub fn has_query(info: Info, data: u8[], name: Text) { asked(info, data, name).ok }
+
+pub fn query(info: Info, data: u8[], name: Text) -> Text {
+    let at = asked(info, data, name)
+    decoded(data[at.start..at.end], true)
+}
+
+fn field(info: Info, data: u8[], name: u8[]) {
+    let mut lower = copy(name)
+    let mut i = 0
+    while i < len(lower) {
+        if lower[i] >= 'A' && lower[i] <= 'Z' { lower[i] = lower[i] + 32 }
+        i = i + 1
+    }
+    http::find_header(data, cast(u64, info.fields), lower)
+}
+
+pub fn has_header(info: Info, data: u8[], name: Text) { field(info, data, name).ok }
+
+pub fn request_header(info: Info, data: u8[], name: Text) -> Text {
+    let at = field(info, data, name)
+    if !at.ok || core::not_text(data[at.start..at.end]) != 0 { return own(u8, 0) }
+    copy(data[at.start..at.end])
+}
+
+pub fn body(info: Info, data: u8[]) -> Bytes {
+    copy(data[cast(u64, info.fields)..cast(u64, info.body_end)])
+}
+
+pub fn is_text(info: Info, data: u8[]) {
+    core::not_text(data[cast(u64, info.fields)..cast(u64, info.body_end)]) == 0
+}
+
+pub fn request_text(info: Info, data: u8[]) -> Text {
+    if !is_text(info, data) { return own(u8, 0) }
+    copy(data[cast(u64, info.fields)..cast(u64, info.body_end)])
+}
+
+fn response(code: u64, kind: Kind, content: u8[]) {
+    Response { code: code, kind: kind, content: copy(content), extra: own(u8, 0) }
+}
+
+pub fn text(content: Text) { response(200, Kind::Text, content) }
+
+pub fn html(content: Text) { response(200, Kind::Html, content) }
+
+pub fn bytes(content: Bytes) { response(200, Kind::Bytes, content) }
+
+pub fn status(code: u64) { response(code, Kind::None, b"") }
+
+pub fn next() { response(0, Kind::None, b"") }
+
+pub fn json_body(code: u64, content: own Text) {
+    Response { code: code, kind: Kind::Json, content: move(content), extra: own(u8, 0) }
+}
+
+pub fn error(code: u64, message: Text) {
+    let room = core::width_json(message) + 40
+    let mut content = own(u8, room)
+    let mut w = json::writer_new()
+    w = json::begin_obj(content, w)
+    w = json::field_string(content, w, b"error", message)
+    w = json::field_u64(content, w, b"status", code)
+    w = json::end_obj(content, w)
+    response(code, Kind::Json, content[..w.at])
+}
+
+pub fn redirect(location: Text) {
+    let r = response(303, Kind::None, b"")
+    response_header(move(r), b"Location", location)
+}
+
+pub fn response_code(res: Response, code: u64) -> Response {
+    let mut r = move(res)
+    r.code = code
+    move(r)
+}
+
+pub fn content(code: u64, kind: Kind, content: u8[], extra: u8[]) -> Bytes { copy(content) }
+
+fn named(c: u8) {
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+}
+
+fn fits(name: u8[], value: u8[]) {
+    let mut i = 0
+    if len(name) == 0 { return false }
+    while i < len(name) {
+        if !named(name[i]) { return false }
+        i = i + 1
+    }
+    i = 0
+    while i < len(value) {
+        if value[i] < 32 && value[i] != '\t' || value[i] == 127 { return false }
+        i = i + 1
+    }
+    let owned = text::equals_ascii_ci(name, b"content-length") || text::equals_ascii_ci(name, b"transfer-encoding")
+    !owned && !text::equals_ascii_ci(name, b"connection")
+}
+
+pub fn response_header(res: Response, name: Text, value: Text) -> Response {
+    let mut r = move(res)
+    if !fits(name, value) { return error(500, b"invalid response header") }
+    let had = len(r.extra)
+    let mut extra = own(u8, had + len(name) + len(value) + 4)
+    let mut at = core::put_text(extra, 0, r.extra)
+    at = core::put_text(extra, at, name)
+    at = core::put_text(extra, at, b": ")
+    at = core::put_text(extra, at, value)
+    at = core::put_text(extra, at, b"\r\n")
+    r.extra = move(extra)
+    move(r)
+}
+
+fn type_of(kind: Kind) -> Text {
+    if kind == Kind::Text { return copy(b"Content-Type: text/plain; charset=utf-8\r\n") }
+    if kind == Kind::Json { return copy(b"Content-Type: application/json\r\n") }
+    if kind == Kind::Html { return copy(b"Content-Type: text/html; charset=utf-8\r\n") }
+    if kind == Kind::Bytes { return copy(b"Content-Type: application/octet-stream\r\n") }
+    own(u8, 0)
+}
+
+pub fn write(out: mut u8[], res: Response, head: bool, close: bool) {
+    let kind = type_of(res.kind)
+    let safe = b"X-Content-Type-Options: nosniff\r\n"
+    let mut extra = own(u8, len(res.extra) + len(kind) + len(safe))
+    let mut at = core::put_text(extra, 0, kind)
+    at = core::put_text(extra, at, safe)
+    at = core::put_text(extra, at, res.extra)
+    http::respond(out, res.code, extra, res.content, head, close)
+}
+
+fn built(method: u8[], target: u8[], content: u8[]) -> Bytes {
+    let room = len(method) + len(target) + len(content) + 64
+    let mut raw = own(u8, room)
+    let mut at = core::put_text(raw, 0, method)
+    at = core::put_text(raw, at, b" ")
+    at = core::put_text(raw, at, target)
+    at = core::put_text(raw, at, b" HTTP/1.1\r\nHost: test\r\nContent-Length: ")
+    at = core::put_u64(raw, at, len(content))
+    at = core::put_text(raw, at, b"\r\n\r\n")
+    at = core::put_text(raw, at, content)
+    copy(raw[..at])
+}
+
+pub fn request_for(pattern: Text, method: Text, target: Text, content: Bytes) {
+    let raw = built(method, target, content)
+    made(http::parse(raw), raw, pattern)
+}
+
+pub fn request(method: Text, target: Text, content: Bytes) {
+    request_for(b"", method, target, content)
+}

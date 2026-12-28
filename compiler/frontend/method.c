@@ -267,7 +267,10 @@ static bool struct_method(Parser *p, Value *out, unsigned depth) {
   if (out->implied || out->owner) {
     const Function *g =
         item.kind == ITEM_FUNCTION ? &p->ir->f[item.index] : NULL;
-    if (g && g->arity && p->ir->ins[g->first].type == t && !out->implied) {
+    if (g && g->arity && p->ir->ins[g->first].type == t) {
+      /* It takes the struct, so its owner is given to it. */
+      if (out->implied && !give(p, out))
+        return false;
       args[0] = *out;
       i.arg[i.n++] = out->reg;
     } else if (!members_lent(p, out, t, &i, args))
@@ -350,7 +353,7 @@ bool edition_call(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
     return checked_text(p, at, out, depth);
   }
   /* A type in the place of a function converts to it. */
-  const Place now = here_now(p);
+  const Spot now = here_now(p);
   p->tok = at;
   p->kind = TK_ID;
   const unsigned t = type_here(p);

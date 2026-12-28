@@ -78,8 +78,8 @@ typedef enum { EDITION_CLASSIC, EDITION_2026 } Edition;
 typedef struct {
   const unsigned char *edition; /* an Edition for each source, or NULL */
   unsigned test; /* the test of the root, from 1, that is main, or 0 */
-} Reading;
-Program *compile_as(const Source *, unsigned count, const Reading *, Error *);
+} Dialect;
+Program *compile_as(const Source *, unsigned count, const Dialect *, Error *);
 /* The edition of a source that says nothing: 2026 only if no source of Classic
    could begin its items like this one. */
 Edition detect_edition(const unsigned char *, size_t);

@@ -4,9 +4,9 @@ Program *compile(const unsigned char *s, size_t n, Error *e) {
   return compile_modules(&(Source){.text = s, .bytes = n}, 1, e);
 }
 Program *compile_modules(const Source *source, unsigned count, Error *e) {
-  return compile_as(source, count, &(Reading){0}, e);
+  return compile_as(source, count, &(Dialect){0}, e);
 }
-Program *compile_as(const Source *source, unsigned count, const Reading *how,
+Program *compile_as(const Source *source, unsigned count, const Dialect *how,
                     Error *e) {
   *e = (Error){0};
   IR *built = calloc(1, sizeof *built);

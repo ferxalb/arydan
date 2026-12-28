@@ -237,7 +237,7 @@ static bool program(Frontend *f) {
   }
   return members_fit(f);
 }
-bool parse(IR *ir, const Source *source, unsigned count, const Reading *how,
+bool parse(IR *ir, const Source *source, unsigned count, const Dialect *how,
            Error *err) {
   ir->nf = ir->count = ir->nb = ir->ns = ir->nr = ir->main_id = ir->terms = 0;
   ir->nt = ir->nfields = ir->nvariants = ir->noperands = ir->nm = 0;

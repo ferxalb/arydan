@@ -9,6 +9,12 @@ static const unsigned char http[] = {@http_BYTES@};
 static const unsigned char json[] = {@json_BYTES@};
 static const unsigned char netx[] = {@netx_BYTES@};
 static const unsigned char web[] = {@web_BYTES@};
+/* What the 2026 edition stands on. */
+static const unsigned char core[] = {@core_BYTES@};
+static const unsigned char console[] = {@console_BYTES@};
+static const unsigned char model[] = {@model_BYTES@};
+static const unsigned char site[] = {@site_BYTES@};
+static const unsigned char serve[] = {@serve_BYTES@};
 const Source library[LIBRARY] = {{"std::io", io, sizeof io},
                                  {"std::args", args, sizeof args},
                                  {"std::fs", fs, sizeof fs},
@@ -17,4 +23,9 @@ const Source library[LIBRARY] = {{"std::io", io, sizeof io},
                                  {"std::http", http, sizeof http},
                                  {"std::json", json, sizeof json},
                                  {"std::netx", netx, sizeof netx},
-                                 {"std::web", web, sizeof web}};
+                                 {"std::web", web, sizeof web},
+                                 {"std::core", core, sizeof core},
+                                 {"std::console", console, sizeof console},
+                                 {"std::model", model, sizeof model},
+                                 {"std::site", site, sizeof site},
+                                 {"std::serve", serve, sizeof serve}};

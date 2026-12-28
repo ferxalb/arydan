@@ -1,0 +1,424 @@
+import std::console
+import std::core
+import std::http
+import std::netx
+import std::site
+
+pub struct Host { state: own u64[], input: own u8[], output: own u8[], events: own u8[] }
+
+struct Flow { done: bool, stays: bool }
+
+fn s_code() { 0 }
+fn s_listener() { 1 }
+fn s_places() { 2 }
+fn s_input() { 3 }
+fn s_output() { 4 }
+fn s_current() { 5 }
+fn s_event() { 6 }
+fn s_events() { 7 }
+fn s_open() { 8 }
+fn s_draining() { 9 }
+fn s_swept() { 10 }
+fn s_allowed() { 11 }
+fn s_tls() { 12 }
+fn s_again() { 13 }
+fn s_now() { 14 }
+fn s_request() { 16 }
+fn s_handles() { 32 }
+fn s_table() { 4128 }
+
+fn c_handle() { 0 }
+fn c_phase() { 1 }
+fn c_have() { 2 }
+fn c_size() { 3 }
+fn c_sent() { 4 }
+fn c_until() { 5 }
+fn c_ending() { 6 }
+fn c_watch() { 7 }
+fn c_words() { 8 }
+
+fn patience() { 5000000000 }
+fn linger() { 250000000 }
+
+fn slot(place: u64) { s_table() + place * c_words() }
+
+fn unopened(code: u64, message: u8[]) {
+    console::err(message)
+    let mut state = own(u64, 32)
+    state[s_code()] = code
+    Host { state: move(state), input: own(u8, 0), output: own(u8, 0), events: own(u8, 0) }
+}
+
+fn announce(port: u64, tls: bool, public: bool) {
+    let mut line = array(u8, 80)
+    let mut at = core::put_text(line, 0, b"listening on http")
+    if tls { at = core::put_text(line, at, b"s") }
+    at = core::put_text(line, at, b"://")
+    if public { at = core::put_text(line, at, b"0.0.0.0:") }
+    else { at = core::put_text(line, at, b"127.0.0.1:") }
+    at = core::put_u64(line, at, port)
+    at = core::put_text(line, at, b"\n")
+    console::out(line[..at])
+}
+
+fn opened(server: site::Server, port: u64, flags: u64) {
+    if port > 65535 { return unopened(2, b"a port is at most 65535\n") }
+    if server.connections == 0 || server.connections > 1024 || server.input < 1024 || server.input > 262144
+        || server.output < 1024 || server.output > 262144
+        || server.connections * (server.input + server.output) > 1000000 {
+        return unopened(2, b"the limits of the server do not fit\n")
+    }
+    let signals = netx::enable_signals()
+    let mut address = copy(b"127.0.0.1")
+    if server.public { address = copy(b"0.0.0.0") }
+    let bound = netx::listen(address, cast(u16, port), flags)
+    if bound.status != netx::Status::Ok { return unopened(3, b"the port cannot be opened\n") }
+    let actual = netx::port(bound.count)
+    let mut state = own(u64, slot(server.connections))
+    state[s_listener()] = bound.count
+    state[s_places()] = server.connections
+    state[s_input()] = server.input
+    state[s_output()] = server.output
+    if flags != 0 { state[s_tls()] = 1 }
+    announce(actual.count, flags != 0, server.public)
+    Host {
+        state: move(state), input: own(u8, server.connections * server.input),
+        output: own(u8, server.connections * server.output), events: own(u8, 1024)
+    }
+}
+
+pub fn open(server: site::Server, port: u64) { opened(server, port, 0) }
+
+pub fn open_tls(server: site::Server, port: u64, identity: u8[], password: u8[]) {
+    let known = netx::tls_set_identity(identity, password)
+    if known.status != netx::Status::Ok { return unopened(3, b"the identity of the server is not valid\n") }
+    opened(server, port, netx::flag_tls())
+}
+
+fn watch(c: mut u64[], want: u64) {
+    if c[c_watch()] != want {
+        let ignored = netx::watch(c[c_handle()], want)
+        c[c_watch()] = want
+    }
+}
+
+fn wants(c: mut u64[], asked: u64, usual: u64) {
+    if asked & 3 == 0 { watch(c, usual) } else { watch(c, asked & 3) }
+}
+
+fn waits() { Flow { done: false, stays: true } }
+
+fn ends() { Flow { done: false, stays: false } }
+
+fn flush(c: mut u64[], out: u8[]) {
+    while c[c_sent()] < c[c_size()] {
+        let part = netx::send(c[c_handle()], out[c[c_sent()]..c[c_size()]])
+        if part.status == netx::Status::Again {
+            wants(c, part.count, netx::watch_write())
+            return waits()
+        }
+        if part.status != netx::Status::Ok || part.count == 0 { return ends() }
+        c[c_sent()] = c[c_sent()] + part.count
+    }
+    c[c_sent()] = 0
+    c[c_size()] = 0
+    Flow { done: true, stays: true }
+}
+
+fn method_bits(m: http::Method) { 1 << cast(u64, cast(u8, m)) }
+
+fn keep(r: mut u64[], req: http::Request) {
+    r[0] = cast(u64, cast(u8, req.method))
+    r[1] = req.target
+    r[2] = req.target_end
+    r[3] = req.head
+    r[4] = req.body
+    r[5] = 0
+    if req.close { r[5] = 1 }
+}
+
+fn kept(r: u64[]) {
+    http::Request {
+        status: http::Status::Ok, method: cast(http::Method, cast(u8, r[0])), minor: 1, close: r[5] != 0,
+        target: r[1], target_end: r[2], head: r[3], body: r[4]
+    }
+}
+
+fn refuse(c: mut u64[], out: mut u8[], code: u64) {
+    let made = site::write(out, site::error(code, b"the request cannot be read"), false, true)
+    c[c_size()] = made.count
+    c[c_sent()] = 0
+    c[c_ending()] = 2
+}
+
+fn advance(c: mut u64[], input: mut u8[], out: mut u8[], r: mut u64[], draining: bool, now: u64) {
+    if c[c_phase()] == 1 {
+        let shake = netx::tls_handshake(c[c_handle()])
+        if shake.status == netx::Status::Again {
+            wants(c, shake.count, netx::watch_read())
+            return waits()
+        }
+        if shake.status != netx::Status::Ok { return ends() }
+        c[c_phase()] = 2
+    }
+    while true {
+        if c[c_size()] > 0 {
+            let sent = flush(c, out)
+            if !sent.done { return sent }
+            if c[c_ending()] == 1 || draining && c[c_ending()] == 0 {
+                if netx::is_tls(c[c_handle()]) { let a = netx::tls_shutdown(c[c_handle()]) }
+                let b = netx::shutdown_write(c[c_handle()])
+                return ends()
+            }
+            if c[c_ending()] == 2 {
+                let b = netx::shutdown_write(c[c_handle()])
+                c[c_phase()] = 3
+                c[c_have()] = 0
+                c[c_until()] = now + linger()
+                watch(c, netx::watch_read())
+                return waits()
+            }
+        }
+        if c[c_have()] == 0 {
+            if draining { return ends() }
+            watch(c, netx::watch_read())
+            return waits()
+        }
+        let req = http::parse(input[..c[c_have()]])
+        if req.status == http::Status::Partial {
+            if c[c_have()] == len(input) { refuse(c, out, 431) }
+            else {
+                watch(c, netx::watch_read())
+                return waits()
+            }
+        } else if req.status != http::Status::Ok {
+            refuse(c, out, http::code_of(req.status))
+        } else if req.body > len(input) - req.head {
+            refuse(c, out, 413)
+        } else if c[c_have()] < req.head + req.body {
+            watch(c, netx::watch_read())
+            return waits()
+        } else {
+            keep(r, req)
+            return Flow { done: true, stays: true }
+        }
+    }
+    ends()
+}
+
+fn receive(c: mut u64[], input: mut u8[]) {
+    if c[c_phase()] == 1 || c[c_size()] > 0 { return Flow { done: true, stays: true } }
+    if c[c_phase()] == 3 { c[c_have()] = 0 }
+    if c[c_have()] >= len(input) { return ends() }
+    let got = netx::recv(c[c_handle()], input[c[c_have()]..])
+    if got.status == netx::Status::Again {
+        wants(c, got.count, netx::watch_read())
+        return waits()
+    }
+    if got.status != netx::Status::Ok { return ends() }
+    if c[c_phase()] == 3 { return waits() }
+    c[c_have()] = c[c_have()] + got.count
+    Flow { done: true, stays: true }
+}
+
+fn drop_place(state: mut u64[], place: u64) {
+    let at = slot(place)
+    let handle = state[at]
+    state[s_handles() + (handle & 4095)] = 0
+    let ignored = netx::close(handle)
+    let mut i = 0
+    while i < c_words() {
+        state[at + i] = 0
+        i = i + 1
+    }
+    state[s_open()] = state[s_open()] - 1
+}
+
+fn free_place(state: u64[]) {
+    let mut place = 0
+    while place < state[s_places()] {
+        if state[slot(place)] == 0 { return place }
+        place = place + 1
+    }
+    place
+}
+
+fn proceed(state: mut u64[], input: mut u8[], output: mut u8[], place: u64, reads: bool) {
+    let mut c = array(u64, 8)
+    let mut r = array(u64, 6)
+    let at = slot(place)
+    let ok = copy_words(c, state[at..at + c_words()])
+    let from = place * state[s_input()]
+    let to = place * state[s_output()]
+    let own_input = from + state[s_input()]
+    let mut flow = Flow { done: true, stays: true }
+    if reads { flow = receive(c, input[from..own_input]) }
+    if flow.done {
+        flow = advance(c, input[from..own_input], output[to..to + state[s_output()]], r,
+            state[s_draining()] != 0, state[s_now()])
+    }
+    let back = copy_words(state[at..at + c_words()], c)
+    if !flow.stays { drop_place(state, place) }
+    if flow.done {
+        let kept_words = copy_words(state[s_request()..s_request() + 6], r)
+        state[s_current()] = place
+        state[s_allowed()] = 0
+    }
+    flow.done
+}
+
+fn copy_words(to: mut u64[], from: u64[]) {
+    let mut i = 0
+    while i < len(from) {
+        to[i] = from[i]
+        i = i + 1
+    }
+    i
+}
+
+fn welcome(state: mut u64[], input: mut u8[], output: mut u8[]) {
+    while state[s_open()] < state[s_places()] {
+        let came = netx::accept(state[s_listener()], 0)
+        if came.status != netx::Status::Ok { return }
+        let place = free_place(state)
+        let at = slot(place)
+        state[at + c_handle()] = came.count
+        state[at + c_phase()] = 2 - state[s_tls()]
+        state[at + c_until()] = state[s_now()] + patience()
+        state[at + c_watch()] = netx::watch_read()
+        state[s_handles() + (came.count & 4095)] = place + 1
+        state[s_open()] = state[s_open()] + 1
+        if state[s_tls()] != 0 { let begun = proceed(state, input, output, place, false) }
+    }
+}
+
+fn drain(state: mut u64[]) {
+    state[s_draining()] = 1
+    let ignored = netx::watch(state[s_listener()], netx::watch_none())
+}
+
+fn sweep(state: mut u64[]) {
+    state[s_swept()] = state[s_now()]
+    let mut place = 0
+    while place < state[s_places()] {
+        let at = slot(place)
+        let idle = state[at + c_have()] == 0 && state[at + c_size()] == 0
+        if state[at] != 0 && (state[s_now()] >= state[at + c_until()] || state[s_draining()] != 0 && idle) {
+            drop_place(state, place)
+        }
+        place = place + 1
+    }
+}
+
+pub fn next(state: mut u64[], input: mut u8[], output: mut u8[], events: mut u8[]) {
+    if state[s_code()] != 0 { return false }
+    while state[s_draining()] == 0 || state[s_open()] > 0 {
+        if state[s_again()] != 0 {
+            let place = state[s_again()] - 1
+            state[s_again()] = 0
+            if proceed(state, input, output, place, false) { return true }
+        } else if state[s_event()] < state[s_events()] {
+            let k = state[s_event()]
+            state[s_event()] = k + 1
+            let handle = netx::event_handle(events, k)
+            let mask = netx::event_mask(events, k)
+            if mask & (netx::ev_shutdown() | netx::ev_cancel()) != 0 {
+                drain(state)
+            } else if handle == state[s_listener()] {
+                if state[s_draining()] == 0 { welcome(state, input, output) }
+            } else {
+                let place = state[s_handles() + (handle & 4095)]
+                if place != 0 && state[slot(place - 1)] == handle {
+                    if proceed(state, input, output, place - 1, true) { return true }
+                }
+            }
+        } else {
+            if netx::shutdown_requested() && state[s_draining()] == 0 { drain(state) }
+            state[s_now()] = netx::now()
+            if state[s_draining()] != 0 || state[s_now()] >= state[s_swept()] + linger() { sweep(state) }
+            if state[s_draining()] == 0 && state[s_open()] < state[s_places()] {
+                welcome(state, input, output)
+            }
+            if state[s_draining()] == 0 || state[s_open()] > 0 {
+                let came = netx::wait(state[s_now()] + 200000000, events)
+                state[s_now()] = netx::now()
+                state[s_event()] = 0
+                state[s_events()] = 0
+                if came.status == netx::Status::Ok { state[s_events()] = came.count }
+            }
+        }
+    }
+    false
+}
+
+fn current(state: u64[], input: u8[]) {
+    let from = state[s_current()] * state[s_input()]
+    http::Span { start: from, end: from + state[s_request() + 3] + state[s_request() + 4], ok: true }
+}
+
+pub fn matches(state: mut u64[], input: u8[], method: u64, pattern: u8[]) {
+    let at = current(state, input)
+    let req = kept(state[s_request()..s_request() + 6])
+    let bytes = input[at.start..at.end]
+    let path = http::path_of(req, bytes)
+    if !http::route_match(bytes[path.start..path.end], pattern) { return false }
+    if state[s_request()] == method || state[s_request()] == 2 && method == 1 { return true }
+    state[s_allowed()] = state[s_allowed()] | (1 << method)
+    false
+}
+
+pub fn request(state: u64[], input: u8[], pattern: u8[]) {
+    let at = current(state, input)
+    site::made(kept(state[s_request()..s_request() + 6]), input[at.start..at.end], pattern)
+}
+
+fn named(out: mut u8[], at: u64, mask: u64, method: u64, name: u8[]) {
+    if mask & (1 << method) == 0 { return at }
+    let mut to = at
+    if to > 0 { to = core::put_text(out, to, b", ") }
+    core::put_text(out, to, name)
+}
+
+pub fn missing(state: u64[]) {
+    let mask = state[s_allowed()]
+    if mask == 0 { return site::error(404, b"not found") }
+    let mut names = array(u8, 64)
+    let mut n = named(names, 0, mask, 1, b"GET, HEAD")
+    n = named(names, n, mask, 3, b"POST")
+    n = named(names, n, mask, 4, b"PUT")
+    n = named(names, n, mask, 5, b"DELETE")
+    n = named(names, n, mask, 7, b"PATCH")
+    site::response_header(site::error(405, b"method not allowed"), b"Allow", names[..n])
+}
+
+pub fn reply(state: mut u64[], input: mut u8[], output: mut u8[], res: site::Response) {
+    let place = state[s_current()]
+    let at = slot(place)
+    let from = place * state[s_input()]
+    let to = place * state[s_output()]
+    let head = state[s_request()] == 2
+    let close = state[s_request() + 5] != 0 || state[s_draining()] != 0
+    let mut made = site::write(output[to..to + state[s_output()]], move(res), head, close)
+    if made.status != http::Status::Ok {
+        made = site::write(output[to..to + state[s_output()]], site::error(500, b"the response does not fit"), head, close)
+    }
+    state[at + c_size()] = made.count
+    state[at + c_sent()] = 0
+    if close { state[at + c_ending()] = 1 }
+    let used = state[s_request() + 3] + state[s_request() + 4]
+    let have = state[at + c_have()]
+    let mut i = used
+    while i < have {
+        input[from + i - used] = input[from + i]
+        i = i + 1
+    }
+    state[at + c_have()] = have - used
+    state[at + c_until()] = state[s_now()] + patience()
+    state[s_again()] = place + 1
+}
+
+pub fn close(state: mut u64[]) {
+    if state[s_code()] != 0 { return state[s_code()] }
+    let ignored = netx::close(state[s_listener()])
+    0
+}

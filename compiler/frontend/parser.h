@@ -100,7 +100,7 @@ typedef struct {
   Span tok;
   unsigned kind, brackets;
   bool failed;
-} Place;
+} Spot;
 typedef struct {
   IR *ir;
   Frontend *front;
@@ -455,8 +455,8 @@ static inline bool closes(const Parser *p) {
   return p->modern ? !p->kind || p->kind == TK_END || p->kind == TK_ELSE
                    : p->kind == '}';
 }
-Place here_now(const Parser *);
-void back_to(Parser *, Place);
+Spot here_now(const Parser *);
+void back_to(Parser *, Spot);
 /* Text or Bytes as a type: 1 and 2, or 0. Consumes nothing. */
 unsigned byte_type(const Parser *);
 /* What `name` stands for if it is a constant of this module. */

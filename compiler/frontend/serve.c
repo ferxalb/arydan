@@ -38,7 +38,7 @@ static bool hook_word(const Parser *p, unsigned *hook) {
 bool find_handlers(Parser *p) {
   if (!p->front->implied[USE_SITE] || !site_type(p, "Request"))
     return true;
-  const Place start = here_now(p);
+  const Spot start = here_now(p);
   while (p->kind && p->kind != TK_BAD) {
     if (!take(p, '.'))
       advance(p);
@@ -457,7 +457,7 @@ bool web_call(Parser *p, unsigned module, Value *out, unsigned depth,
     advance(p);
     advance(p);
     /* decode(Type, bytes), whose bytes come first when it runs. */
-    const Place type_ = here_now(p);
+    const Spot type_ = here_now(p);
     unsigned char unused;
     const unsigned outer = p->nheld, temps = p->ntemps;
     Value bytes;
@@ -468,7 +468,7 @@ bool web_call(Parser *p, unsigned module, Value *out, unsigned depth,
       return false;
     if (!unify(&p->types, bytes.elem, U8) || p->kind != ')')
       return fail(p, 208, bytes.at, "type mismatch");
-    const Place end = here_now(p);
+    const Spot end = here_now(p);
     /* Only the name of the type is read again. */
     p->tok = type_.tok;
     p->kind = type_.kind;

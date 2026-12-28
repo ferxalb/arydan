@@ -1,0 +1,14 @@
+import std::io
+
+pub fn out(text: u8[]) {
+    let ignored = io::write_all(text)
+}
+
+pub fn err(text: u8[]) {
+    let mut done = 0
+    while done < len(text) {
+        let part = io::write_err(text[done..])
+        if part.status != io::Status::Ok || part.count == 0 { return }
+        done = done + part.count
+    }
+}

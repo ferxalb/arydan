@@ -500,7 +500,7 @@ bool result(Parser *p, Value *v, Span at) {
   if (v->implied && !give(p, v))
     return false;
   /* What a function returns is Text only if all that it returns is. */
-  if (p->fn->text >> RESULT & 1 && !v->text) {
+  if (p->fn->text >> RESULT & 1 && !v->text && !p->library) {
     if (!(p->fn->inferred >> RESULT & 1))
       return fail(p, 242, v->at, "expected Text");
     p->fn->text &= (uint16_t) ~(1u << RESULT);

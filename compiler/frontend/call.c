@@ -253,7 +253,7 @@ bool finish_call(Parser *p, const Item *callee, unsigned module, Inst *call,
   for (unsigned x = 0; x < i.n; x++) {
     if (!fits(p, &args[x], k, item.ordinal, x))
       return fail(p, 208, args[x].at, "type mismatch");
-    if (g->text >> x & 1 && !args[x].text)
+    if (g->text >> x & 1 && !args[x].text && !p->library)
       return fail(p, 242, args[x].at, "expected Text");
     lends |= p->ir->ins[g->first + x].type == LOAN;
   }

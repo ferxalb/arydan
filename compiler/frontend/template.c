@@ -193,7 +193,7 @@ static bool parts(Parser *p, Pieces *t, Span at, bool json, unsigned depth) {
     }
     if (hole == at.end - 1)
       return true;
-    const Place outside = here_now(p);
+    const Spot outside = here_now(p);
     p->tok = (Span){hole, hole + 1};
     p->kind = '(';
     p->brackets = 1;
@@ -355,7 +355,7 @@ bool text_value(Parser *p, Value *out, unsigned depth) {
 static bool alone(Parser *p) {
   if (p->kind != TK_TEXT)
     return false;
-  const Place at = here_now(p);
+  const Spot at = here_now(p);
   advance(p);
   const bool all = p->kind == ')' || p->kind == ',';
   back_to(p, at);

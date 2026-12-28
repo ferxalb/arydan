@@ -33,6 +33,8 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/apart.c
   compiler/frontend/owner.c compiler/frontend/storage.c
   compiler/frontend/types.c compiler/frontend/statement.c compiler/frontend/function.c
+  compiler/frontend/head.c compiler/frontend/edition.c compiler/frontend/method.c
+  compiler/frontend/template.c compiler/frontend/serve.c
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
@@ -82,7 +84,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/native.c)
 target_include_directories(ery PUBLIC include PRIVATE compiler)
 # The standard library is Erydan text that the compiler holds as bytes.
-foreach(name io args fs text net http json netx web)
+foreach(name io args fs text net http json netx web core console model site serve)
   set(library_source ${PROJECT_SOURCE_DIR}/compiler/std/${name}.ery)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${library_source})
   file(READ ${library_source} ${name}_BYTES HEX)

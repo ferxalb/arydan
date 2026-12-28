@@ -3,11 +3,11 @@
    one set of rules for types, owners and loans, and nothing of a second
    language reaches EryIR. */
 #include "frontend/parser.h"
-Place here_now(const Parser *p) {
-  return (Place){p->tok, p->kind, p->brackets, p->err->code != 0};
+Spot here_now(const Parser *p) {
+  return (Spot){p->tok, p->kind, p->brackets, p->err->code != 0};
 }
 /* What reading ahead reported does not count: it is read again. */
-void back_to(Parser *p, Place at) {
+void back_to(Parser *p, Spot at) {
   p->tok = at.tok;
   p->kind = at.kind;
   p->brackets = at.brackets;
@@ -21,7 +21,7 @@ bool ended(Parser *p) {
          fail(p, 102, p->tok, "expected the end of the line");
 }
 unsigned byte_type(const Parser *p) {
-  if (p->kind != TK_ID)
+  if (p->kind != TK_ID || !(p->modern || p->library))
     return 0;
   return word(p, "Text") ? 1 : word(p, "Bytes") ? 2 : 0;
 }
@@ -35,7 +35,7 @@ const Constant *constant_of(const Parser *p, unsigned id) {
   return NULL;
 }
 bool constant_value(Parser *p, const Constant *c, Value *out) {
-  const Place at = here_now(p);
+  const Spot at = here_now(p);
   p->tok = (Span){c->literal.start, c->literal.start};
   p->kind = p->brackets = 0;
   advance(p);
@@ -47,7 +47,7 @@ bool constant_value(Parser *p, const Constant *c, Value *out) {
 /* const NAME = literal, on a line of its own. Anything else that begins like
    this is a statement. */
 static bool constant_item(Parser *p, bool *found) {
-  const Place start = here_now(p);
+  const Spot start = here_now(p);
   advance(p);
   const Span at = p->tok;
   Constant c = {.module = p->module};
@@ -169,7 +169,7 @@ bool suite(Parser *p) {
 /* Whether the statement here stores something: an assignment sign stands in it
    outside of brackets. */
 static bool stores(Parser *p) {
-  const Place at = here_now(p);
+  const Spot at = here_now(p);
   const unsigned outside = p->brackets;
   bool found = false;
   while (!closes(p) && p->kind != TK_LINE && p->kind != TK_BAD && !found) {
@@ -182,7 +182,7 @@ static bool stores(Parser *p) {
 }
 /* Whether the function ends where the `if` here does. */
 static bool ends_function(Parser *p) {
-  const Place at = here_now(p);
+  const Spot at = here_now(p);
   unsigned depth = 0, before = 0;
   do {
     depth += (p->kind == TK_IF && before != TK_ELSE) || p->kind == TK_WHILE ||
@@ -509,7 +509,7 @@ static bool outcome(Parser *p, Value *v) {
   if (p->kind == TK_TRY)
     return attempt(p, v);
   if (p->kind == TK_TEXT) {
-    const Place at = here_now(p);
+    const Spot at = here_now(p);
     advance(p);
     const bool alone = closes(p) || p->kind == TK_LINE;
     back_to(p, at);

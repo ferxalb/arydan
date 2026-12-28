@@ -908,6 +908,16 @@ if(BUILD_TESTING AND UNIX AND NOT CMAKE_CROSSCOMPILING)
   # Each looks for programs that the other may be running.
   set_tests_properties(serve project PROPERTIES RESOURCE_LOCK running_program)
   set_tests_properties(serve PROPERTIES TIMEOUT 90)
+  # Where the runtime has TLS and the clients of the test are there.
+  find_program(openssl_for_tls openssl PATHS /usr/bin NO_DEFAULT_PATH)
+  find_program(curl_for_tls curl PATHS /usr/bin NO_DEFAULT_PATH)
+  if(openssl_for_tls AND curl_for_tls AND (APPLE OR OpenSSL_FOUND))
+    set(tls_clients ON)
+    add_executable(serve_tls_test tests/differential/serve_tls.c)
+    add_test(NAME serve_tls COMMAND serve_tls_test $<TARGET_FILE:erydan>
+      ${openssl_for_tls} ${curl_for_tls})
+    set_tests_properties(serve_tls PROPERTIES TIMEOUT 90 RESOURCE_LOCK running_program)
+  endif()
   add_executable(format_test tests/conformance/format.c driver/format.c)
   add_dependencies(format_test made)
   target_link_libraries(format_test PRIVATE ery ${format_object})
@@ -930,5 +940,9 @@ if(UNIX)
   # The short name, for everyday use.
   install(CODE "file(CREATE_LINK erydan$<TARGET_FILE_SUFFIX:erydan>
     \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/ery\" SYMBOLIC)")
-  install(TARGETS ery_netx ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
+  if(SANITIZE) # programs get the runtime without instruments here too
+    install(TARGETS ery_netx_plain ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
+  else()
+    install(TARGETS ery_netx ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
+  endif()
 endif()

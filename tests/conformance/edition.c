@@ -302,10 +302,10 @@ static void tests(void) {
           e.code == 207);
   static char many[ASSERTIONS * 16 + 200];
   for (unsigned extra = 0; extra < 2; extra++) {
-    size_t n = (size_t)sprintf(many, "test \"many\"\n");
+    size_t n = (size_t)snprintf(many, sizeof many, "test \"many\"\n");
     for (unsigned k = 0; k < ASSERTIONS + extra; k++)
-      n += (size_t)sprintf(many + n, "assert true\n");
-    n += (size_t)sprintf(many + n, "end\n");
+      n += (size_t)snprintf(many + n, sizeof many - n, "assert true\n");
+    n += (size_t)snprintf(many + n, sizeof many - n, "end\n");
     const Source m = {NULL, (const unsigned char *)many, n};
     Program *p = compile_as(&m, 1, &(Dialect){&modern, 1}, &e);
     REQUIRE(extra ? !p && e.code == 2 : p != NULL);

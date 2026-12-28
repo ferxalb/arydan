@@ -23,6 +23,7 @@ set(suites
   format:fast:2:native
   project:pr:10:native
   serve:pr:20:native
+  serve_tls:pr:6:tls
   control:fast:1:all
   memory:fast:1:all
   resource:fast:1:all
@@ -132,6 +133,10 @@ set(need_direct FALSE)
 set(need_x64 FALSE)
 set(need_macos FALSE)
 set(need_engine FALSE)
+set(need_tls FALSE)
+if(tls_clients) # programs of the host that no build needs
+  set(need_tls TRUE)
+endif()
 if(NODE AND native) # which no build needs, so only the host can say
   set(need_engine TRUE)
 endif()
@@ -159,7 +164,7 @@ endif()
 # Host-relevant local development profile (excludes arm64, Linux-only suites,
 # cross-target checks, exhaustive campaigns and large generated workloads).
 set(local_suites
-  core edition format project serve protocol control memory resource compose hostile separate
+  core edition format project serve serve_tls protocol control memory resource compose hostile separate
   native_code reciprocal facts bulk image macho darwin macho_programs macho_netx
   spared inline forged forged_memory forged_streams streams forged_access
   access forged_network network http backend_core reach heap library revision archive wasm wasm_modules wasm_host inspect command abi netx

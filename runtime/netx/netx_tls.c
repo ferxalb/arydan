@@ -18,6 +18,7 @@
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include <dlfcn.h>
 #endif
 
 #if defined(__APPLE__)
@@ -146,7 +147,7 @@ NetAnswer nx_tls_cfg(void *ctx, uint64_t mode, const unsigned char *data,
     CFStringRef pw = CFStringCreateWithBytes(
         kCFAllocatorDefault, pass, (CFIndex)pn, kCFStringEncodingUTF8, false);
     CFMutableDictionaryRef opts = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 1, &kCFTypeDictionaryKeyCallBacks,
+        kCFAllocatorDefault, 2, &kCFTypeDictionaryKeyCallBacks,
         &kCFTypeDictionaryValueCallBacks);
     if (!pw || !opts) {
       if (pw)
@@ -158,6 +159,12 @@ NetAnswer nx_tls_cfg(void *ctx, uint64_t mode, const unsigned char *data,
     }
     CFDictionarySetValue(opts, kSecImportExportPassphrase, pw);
     CFRelease(pw);
+    /* The key stays in this process. Otherwise it would go to the keychain of
+       the user, which also needs the file of the program to be there still.
+       Systems before macOS 15 have no such option, so it is looked up. */
+    const CFStringRef *memory = dlsym(RTLD_DEFAULT, "kSecImportToMemoryOnly");
+    if (memory)
+      CFDictionarySetValue(opts, *memory, kCFBooleanTrue);
     CFArrayRef items = NULL;
     OSStatus st = SecPKCS12Import(p12, opts, &items);
     CFRelease(opts);

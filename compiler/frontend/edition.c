@@ -404,12 +404,15 @@ static bool assertion(Parser *p) {
          finish(p, reg, at) && fork_back(p, at, &f);
 }
 /* The member of a result type that says whether it holds: `ok`, a bool, or
-   `status`, an enum with a variant Ok. */
+   `status`, an enum with a variant Ok. Both results always have a value, and
+   mean something if it returns true. */
 static bool holds(Parser *p, const Value *v, unsigned t, unsigned *verdict,
                   uint32_t *reg, Span at) {
   const IR *r = p->ir;
   const Type *d = &r->types[t - TYPE_FIRST];
   unsigned ok, status, good;
+  *verdict = 0;
+  *reg = 0;
   if (!known_name(p, "ok", &ok) || !known_name(p, "status", &status) ||
       !known_name(p, "Ok", &good))
     return false;

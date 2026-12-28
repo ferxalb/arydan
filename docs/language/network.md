@@ -253,7 +253,7 @@ TLS is that of the system. On macOS it is always there. On Linux it is only in p
 
 * A client requires TLS 1.2, a certificate that the system trusts and the name of the host in it. `insecure`, or `flag_insecure()`, turns both checks off and is for tests only.
 * `netx::tls_set_ca(certificate)` trusts one certificate, as PEM or DER, for the connections after it. `netx::tls_reset_ca()` goes back to the system's.
-* `netx::tls_set_identity(bytes, password)` gives a server its certificate and key as PKCS#12. It comes before the listener, which is `Invalid` without it.
+* `netx::tls_set_identity(bytes, password)` gives a server its certificate and key as PKCS#12. It comes before the listener, which is `Invalid` without it. From macOS 15 on, the key stays in the memory of the program. Before that, macOS puts it into the keychain of the user, and refuses it for a program whose file is gone, as `ery run FILE` leaves it.
 * After a connection is made or accepted, `netx::tls_handshake(handle)` goes on with the handshake until it is no longer `Again`. `netx::tls_shutdown(handle)` ends TLS before `close`.
 
 All of these take bytes and read no file. What the checks are and who is trusted is in the [security model](../security-model.md#scalable-sockets-and-tls-stdnetx).

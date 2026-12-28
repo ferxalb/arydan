@@ -220,7 +220,7 @@ static void loans(const char *dir) {
     say(" t = w(a[..], t)\n");
   say(" t }\n");
 }
-static void lend(const char *dir) {
+static void lending(const char *dir) {
   kernel(dir, "benchmarks/kernels/lend.ery", 20, 7);
 }
 /* Owned buffers that pass through a call on one side of many branches. */
@@ -322,7 +322,7 @@ static const struct {
     {"stencil", stencil, "eval"},
     {"churn", churn, "eval"},
     {"copies", copies, "eval"},
-    {"lend", lend, "eval"},
+    {"lend", lending, "eval"},
     {"owners", owners, "parse validate compile emit eval"},
     {"relay", relay, "eval"},
     {"parts", parts, "parse validate compile emit eval"},
@@ -401,7 +401,7 @@ static uint64_t operation(void) {
     memset(&ir, 0, sizeof ir);
     ir.bytes = (unsigned)length;
     Source source = {.text = (const unsigned char *)text, .bytes = length};
-    bool ok = parse(&ir, &source, 1, &e);
+    bool ok = parse(&ir, &source, 1, &(Dialect){0}, &e);
     return mix(mix(mix(h, ok), ir.count), ir.nb);
   }
   if (!strcmp(stage, "validate"))
@@ -456,7 +456,7 @@ int main(int argc, char **argv) {
     memset(&ir, 0, sizeof ir);
     ir.bytes = (unsigned)length;
     Source source = {.text = (const unsigned char *)text, .bytes = length};
-    if (!parse(&ir, &source, 1, &e))
+    if (!parse(&ir, &source, 1, &(Dialect){0}, &e))
       die("rejected source");
   } else if (!strcmp(stage, "emit") || !strcmp(stage, "eval")) {
     program = compile((const unsigned char *)text, length, &e);

@@ -72,7 +72,7 @@ tests/conformance/format.c has layouts written out, and lays out every example, 
 
 tests/differential/project.cmake uses the commands as a person does: new, check, run, test, fmt, build, clean and init, with what they print and leave behind. It changes a module and a kept build, puts files of somebody else and links in their way, gives manifests that are wrong, runs one program in the interpreter, as machine code and through C against [one expected output](../examples/edition/tour.txt), a module in an engine where there is one, and an installed compiler away from the repository. It also compiles every program in README.md and in the documents of the edition.
 
-tests/differential/serve.c starts examples/edition/api.ery and is its clients: routes, JSON that is right and wrong, requests that are malformed, in pieces, many at once or left in the middle, more silent clients than there are places, and a signal during a request.
+tests/differential/serve.c starts examples/edition/api.ery and is its clients: routes, JSON that is right and wrong, requests that are malformed, in pieces, many at once or left in the middle, more silent clients than there are places, and a signal during a request. tests/differential/serve_tls.c does the same for `listen_tls`, natively and by way of C, with certificates made for the run: a client that trusts the server, those that must not because of the authority or the name, one without TLS, and a signal during a request. It needs `openssl` and `curl` of the host.
 
 ## Native backend
 

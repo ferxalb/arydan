@@ -50,6 +50,7 @@ typedef struct {
   const IR *ir; /* for the declared types */
   const Layout *layout;
   bool used;
+  bool minus_is_i64; /* a negative number that nothing decides, as Int */
   /* A representative holds its candidates above CANDIDATES. Any other cell is a
      term: the type it was decided to be, or a variable nearer to its
      representative. The array belongs to whoever reads the source and has

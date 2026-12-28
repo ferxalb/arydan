@@ -24,8 +24,13 @@ static bool parameter(Parser *p) {
     return false;
   if (p->bind[id].type || p->bind[id].nominal)
     return fail(p, 207, at, "duplicate binding");
+  const unsigned handled = p->modern ? handler_type(p, position) : 0;
   if ((p->kind == ',' || p->kind == ')') && p->preset >> position & 1)
     preset(p, position, &i, &b);
+  else if (handled && (p->kind == ',' || p->kind == ')')) {
+    b.type = i.type = (unsigned char)handled;
+    b.owner = b.lend = true;
+  }
   else if (p->kind == ',' || p->kind == ')') {
     b.owner = p->owned >> position & 1;
     if (b.owner && !p->owning)
@@ -45,7 +50,18 @@ static bool parameter(Parser *p) {
     bool own = own_word(p);
     b.lend = !own && take(p, TK_MUT);
     Span where = p->tok;
-    if (own) {
+    const unsigned words = p->modern ? byte_type(p) : 0;
+    if (words) {
+      advance(p);
+      b.text = words == 1;
+      if (b.text && b.lend)
+        return fail(p, 242, where, "bytes of Text cannot be changed");
+      if (b.text)
+        p->fn->text |= (uint16_t)(1u << position);
+      b.elem = i.elem = U8;
+      i.type = own ? HEAP : b.lend ? LOAN : VIEW;
+      b.lend |= own;
+    } else if (own) {
       if (!elements(p, &i.elem))
         return false;
       b.elem = i.elem;
@@ -83,8 +99,11 @@ static void access_modes(Parser *p) {
 /* The parameters, the result type and the body, from just after the name. */
 static bool definition(Parser *p, bool main_name) {
   Function *f = p->fn;
-  if (!need(p, '('))
+  if (!p->script && !p->testing && !need(p, '('))
     return false;
+  p->main = main_name;
+  p->ntemps = p->asserts = p->nroutes = p->iterated = p->within = 0;
+  memset(p->hook, 0, sizeof p->hook);
   while (p->nscope)
     p->bind[p->scope[--p->nscope]].type = 0;
   memset(&p->init, 0, sizeof p->init);
@@ -94,6 +113,13 @@ static bool definition(Parser *p, bool main_name) {
   p->live = true;
   if (!open_block(p, f->name))
     return false;
+  if (p->script || p->testing) {
+    p->exclusive = 0;
+    p->result = A_VALUE;
+    p->returns = f->returns = U64;
+    f->inferred |= 1u << RESULT;
+    return body(p);
+  }
   if (!take(p, ')')) {
     do {
       if (f->arity == ARGS)
@@ -111,7 +137,14 @@ static bool definition(Parser *p, bool main_name) {
   if (take(p, TK_ARROW)) {
     Span returns = p->tok;
     bool own = own_word(p);
-    if (own ? !elements(p, &f->elem) : !annotation(p, &f->returns))
+    const unsigned words = p->modern ? byte_type(p) : 0;
+    if (words) {
+      /* What a function returns is never lent, so this is owned. */
+      own = true;
+      f->elem = U8;
+      f->text |= (uint16_t)((words == 1) << RESULT);
+      advance(p);
+    } else if (own ? !elements(p, &f->elem) : !annotation(p, &f->returns))
       return false;
     if (own)
       f->returns = HEAP;
@@ -173,7 +206,7 @@ static bool place(Parser *p, const Function *proto) {
    and an earlier function's variable never names a later one's. */
 static bool settled(Parser *p, const Function *proto, bool main_name) {
   const Span tok = p->tok;
-  const unsigned kind = p->kind;
+  const unsigned kind = p->kind, brackets = p->brackets;
   p->owned = 0;
   for (;;) {
     if (!place(p, proto))
@@ -192,6 +225,8 @@ static bool settled(Parser *p, const Function *proto, bool main_name) {
     *p->err = (Error){0};
     p->tok = tok;
     p->kind = kind;
+    p->brackets = brackets;
+    p->lends = p->tail = false;
     rewind_to(p->front, p->module, &start);
     p->types.numerals = numerals;
     p->nheld = 0;
@@ -220,7 +255,7 @@ bool function(Parser *p, bool shared) {
   if (p->declared == FUNCS)
     return fail(p, 2, p->tok, "function limit");
   Span start = p->tok;
-  if (!need(p, TK_FN))
+  if (!need(p, p->modern ? TK_DEF : TK_FN))
     return false;
   if (p->declared && !p->kind)
     return fail(p, 102, start, "incomplete declaration");
@@ -234,13 +269,14 @@ bool function(Parser *p, bool shared) {
   if (here(p, id, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC) ||
       p->bind[id].nominal)
     return fail(p, 207, f.name, "duplicate function");
-  if (main_name && p->module + 1 != module_count(r))
+  const bool root = p->module + 1 == module_count(r);
+  if (main_name && !root && !p->modern)
     return fail(p, 230, f.name, "main belongs to the root module");
   f.symbol = p->global[id];
   if (!add(p, &f, main_name))
     return false;
   unsigned k = r->nf - 1;
-  if (main_name)
+  if (main_name && root)
     r->main_id = k;
   Item item = {.at = f.name,
                .index = k,
@@ -250,6 +286,45 @@ bool function(Parser *p, bool shared) {
   p->functions[p->ordinal++] = k;
   p->declared++;
   return declare_item(p, item, id);
+}
+/* What stands outside of all functions, which is main, or the block of a test,
+   which is main if it is the one that was asked for. The span is its name. */
+bool nameless(Parser *p, Span at, bool test) {
+  IR *r = p->ir;
+  Function f = {.name = at, .module = (uint16_t)p->module};
+  unsigned id;
+  if (p->declared == FUNCS)
+    return fail(p, 2, at, "function limit");
+  if (!known_name(p, test ? "test" : "main", &id))
+    return false;
+  if (!test && find_item(&p->front->scope[p->module], p->limit, id,
+                         1u << ITEM_FUNCTION | 1u << ITEM_GENERIC))
+    return fail(p, 207, at, "duplicate function");
+  f.symbol = id;
+  p->script = !test;
+  p->testing = test;
+  const bool ok = add(p, &f, true);
+  p->script = p->testing = false;
+  if (!ok)
+    return false;
+  const unsigned k = r->nf - 1;
+  p->functions[p->ordinal++] = k;
+  p->declared++;
+  if (test) {
+    if (++p->front->tests == p->front->test)
+      r->main_id = k;
+    return true;
+  }
+  r->main_id = k;
+  Scope *s = &p->front->scope[p->module];
+  if (s->count == ITEMS)
+    return fail(p, 2, at, "module item limit");
+  s->item[s->count++] = (Item){.at = at,
+                               .index = k,
+                               .name = (uint16_t)id,
+                               .kind = ITEM_FUNCTION,
+                               .ordinal = (unsigned char)(p->ordinal - 1)};
+  return true;
 }
 /* The one function that an instance adds, after any it needs in turn. */
 bool instance_body(Parser *p, const Generic *g) {

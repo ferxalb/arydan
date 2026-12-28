@@ -48,6 +48,8 @@ Mark mark(const Frontend *f, unsigned module) {
                 .ngeneric = f->ngeneric,
                 .ninstance = f->ninstance,
                 .members = f->members,
+                .nconstant = f->nconstant,
+                .tests = f->tests,
                 .cells = f->cells};
 }
 void rewind_to(Frontend *f, unsigned module, const Mark *m) {
@@ -67,6 +69,8 @@ void rewind_to(Frontend *f, unsigned module, const Mark *m) {
   f->ngeneric = m->ngeneric;
   f->ninstance = m->ninstance;
   f->members = m->members;
+  f->nconstant = m->nconstant;
+  f->tests = m->tests;
   f->cells = m->cells;
 }
 bool read_again(const Parser *p) {
@@ -100,6 +104,7 @@ Parser *new_parser(Frontend *f, unsigned module, unsigned numbers) {
   unsigned source = f->scope[module].source;
   p->src = f->source[source].text;
   p->library = source >= f->given;
+  p->modern = p->types.minus_is_i64 = modern_source(f, source);
   p->length = (unsigned)f->source[source].bytes;
   p->err = f->err;
   layout_all(f->ir, &p->layout);
@@ -138,6 +143,8 @@ static bool interface(Parser *p) {
   return true;
 }
 static bool has_main(Frontend *f) {
+  if (f->test && f->tests >= f->test)
+    return true;
   unsigned root = module_count(f->ir) - 1;
   const Scope *s = &f->scope[root];
   unsigned function = UINT32_MAX, type = UINT32_MAX;
@@ -176,6 +183,11 @@ static bool module_body(Parser *p) {
   if (!utf8(p))
     return false;
   advance(p);
+  if (p->modern) {
+    if (!edition_body(p))
+      return false;
+    goto read;
+  }
   /* The imports were read when the modules were ordered. */
   const Scope *s = &p->front->scope[p->module];
   for (unsigned k = 0, n = s->count; k < n; k++) {
@@ -194,6 +206,7 @@ static bool module_body(Parser *p) {
     if (!item(p))
       return false;
   } while (p->kind);
+read:
   /* A missing main is reported before what is left open. */
   if (p->module + 1 == module_count(p->ir) && !has_main(p->front))
     return false;
@@ -224,15 +237,21 @@ static bool program(Frontend *f) {
   }
   return members_fit(f);
 }
-bool parse(IR *ir, const Source *source, unsigned count, Error *err) {
+bool parse(IR *ir, const Source *source, unsigned count, const Reading *how,
+           Error *err) {
   ir->nf = ir->count = ir->nb = ir->ns = ir->nr = ir->main_id = ir->terms = 0;
   ir->nt = ir->nfields = ir->nvariants = ir->noperands = ir->nm = 0;
-  Frontend f = {.ir = ir, .source = source, .err = err};
+  Frontend f = {.ir = ir,
+                .source = source,
+                .edition = how->edition,
+                .test = how->test,
+                .err = err};
   bool ok = link_modules(&f, count) && program(&f) && !err->code;
   forget_names(&f.names);
   free(f.scope);
   free(f.joined);
   free(f.generic);
+  free(f.constant);
   free(f.instance);
   return ok;
 }

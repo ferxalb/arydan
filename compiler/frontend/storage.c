@@ -16,6 +16,12 @@ static bool literal(Parser *p, uint32_t *out, uint16_t *elem) {
   Span at = p->tok;
   advance(p);
   *elem = U64;
+  /* bytes[1, 2]: the numbers are bytes, whatever they are written like. */
+  const bool byte = p->kind == '[';
+  if (byte) {
+    advance(p);
+    *elem = U8;
+  }
   if (!cells(p, 0, at) ||
       !push(p, (Inst){.op = ARRAY, .type = OWN, .elem = U64, .at = at}, out))
     return false;
@@ -28,9 +34,27 @@ static bool literal(Parser *p, uint32_t *out, uint16_t *elem) {
     i.arg[0] = *out;
     if (!cells(p, 1, at) || !constant(p, n, at, &i.arg[1]))
       return false;
-    if (!expression(p, &v, 0))
+    if (byte && p->kind == TK_NUM) {
+      uint64_t value = 0;
+      unsigned char suffix = 0;
+      const bool fits = number_value(p, p->tok, &value, &suffix);
+      if (suffix && suffix != U8)
+        return fail(p, 208, p->tok, "type mismatch");
+      if (!fits || value > 255)
+        return fail(p, 203, p->tok, "literal outside its type");
+      v = (Value){.at = p->tok};
+      if (!emit(p,
+                (Inst){.op = CONSTANT, .type = U8, .at = p->tok, .value = value},
+                &v))
+        return false;
+      advance(p);
+    } else if (!expression(p, &v, 0))
       return false;
-    if (!n) {
+    if (!n && byte) {
+      if (!is(p, &v, U8))
+        return fail(p, 208, v.at, "type mismatch");
+      p->ir->ins[*out].elem = U8;
+    } else if (!n) {
       if (declared(p->ir, settle(&p->types, v.type)))
         return fail(p, 221, v.at, "unsupported element type");
       if (!within(p, &v, PRIMITIVE))
@@ -45,7 +69,7 @@ static bool literal(Parser *p, uint32_t *out, uint16_t *elem) {
       return false;
     p->ir->ins[*out].value = ++n;
     p->front->cells++;
-  } while (take(p, ','));
+  } while (take(p, ',') && !(p->modern && p->kind == ']'));
   return need(p, ']');
 }
 /* b"...": the array that a literal of its bytes would make. */
@@ -73,6 +97,24 @@ static bool bytes(Parser *p, uint32_t *out, uint16_t *elem) {
   advance(p);
   return true;
 }
+bool named_array(Parser *p, const unsigned char *text, unsigned n, Span at,
+                 uint32_t *out) {
+  if (!cells(p, n, at) ||
+      !push(p,
+            (Inst){.op = ARRAY, .type = OWN, .elem = U8, .at = at, .value = n},
+            out))
+    return false;
+  p->front->cells += n;
+  for (unsigned k = 0; k < n; k++) {
+    Inst i = {.op = SET, .elem = U8, .at = at, .n = 3},
+         byte = {.op = CONSTANT, .type = U8, .at = at, .value = text[k]};
+    i.arg[0] = *out;
+    if (!constant(p, k, at, &i.arg[1]) || !push(p, byte, &i.arg[2]) ||
+        !push(p, i, NULL))
+      return false;
+  }
+  return true;
+}
 bool byte_argument(Parser *p, Value *out) {
   Access a = {.at = p->tok};
   Span at = p->tok;
@@ -80,6 +122,50 @@ bool byte_argument(Parser *p, Value *out) {
     return false;
   a.root = a.base;
   return all_of(p, &a, at, out);
+}
+bool text_array(Parser *p, Span at, uint32_t *out) {
+  if (!push(p, (Inst){.op = ARRAY, .type = OWN, .elem = U8, .at = at}, out))
+    return false;
+  uint64_t n = 0;
+  for (unsigned s = at.start + 1; s < at.end - 1;) {
+    unsigned char spelled[4];
+    const unsigned from = s, w = text_byte(p, &s, spelled);
+    for (unsigned k = 0; k < w; k++) {
+      Inst i = {.op = SET, .elem = U8, .at = at, .n = 3},
+           byte = {.op = CONSTANT, .type = U8, .at = {from, s}};
+      byte.value = spelled[k];
+      i.arg[0] = *out;
+      if (!cells(p, 1, at) || !constant(p, n, at, &i.arg[1]) ||
+          !push(p, byte, &i.arg[2]) || !push(p, i, NULL))
+        return false;
+      p->ir->ins[*out].value = ++n;
+      p->front->cells++;
+    }
+  }
+  return true;
+}
+bool starts_bytes(const Parser *p) {
+  return p->modern && p->kind == TK_ID && word(p, "bytes") &&
+         p->tok.end < p->length && p->src[p->tok.end] == '[';
+}
+bool literal_value(Parser *p, Value *out) {
+  Access a = {.at = p->tok};
+  Span at = p->tok;
+  const bool text = p->kind == TK_TEXT;
+  if (text) {
+    a.elem = U8;
+    if (!text_array(p, at, &a.base))
+      return false;
+    advance(p);
+  } else if (!(p->kind == TK_BYTES ? bytes(p, &a.base, &a.elem)
+                                   : literal(p, &a.base, &a.elem)))
+    return false;
+  a.root = a.base;
+  a.lend = !text;
+  if (!all_of(p, &a, at, out))
+    return false;
+  out->text = text;
+  return true;
 }
 /* The optional `T,` of array(T, n) and alloc(T, n). A name that spells a type
    is an element type only when a comma follows, so alloc(n) keeps its meaning.
@@ -178,6 +264,17 @@ bool new_storage(Parser *p, unsigned id, bool mut, unsigned char declared_) {
     return fail(p, 208, p->tok, "type mismatch");
   if (!counted(p, p->tok))
     return false;
+  if (p->kind == TK_TEXT) {
+    /* The bytes of Text never change, so its name is one for good. */
+    b.elem = U8;
+    b.text = true;
+    b.mut = false;
+    if (!text_array(p, p->tok, &b.index))
+      return false;
+    advance(p);
+    declare(p, id, b);
+    return true;
+  }
   bool ok = p->kind == TK_ALLOC   ? allocation(p, &b.index, &b.elem)
             : p->kind == TK_ARRAY ? zeroed(p, &b.index, &b.elem)
             : p->kind == TK_COPY  ? copied(p, &b.index, &b.elem)

@@ -34,7 +34,8 @@ static bool same_text(const Parser *p, Span a, Span b) {
 static bool fields(Parser *p, Type *t, bool shared) {
   IR *r = p->ir;
   t->first = (uint16_t)r->nfields;
-  while (p->kind != '}') {
+  const unsigned closer = p->modern ? TK_END : '}';
+  while (p->kind != closer) {
     Span where = p->tok;
     unsigned id;
     if (!name(p, &id))
@@ -47,7 +48,12 @@ static bool fields(Parser *p, Type *t, bool shared) {
     if (p->kind == TK_ID && same_text(p, p->tok, t->name))
       return fail(p, 221, p->tok, "recursive type");
     unsigned char ft;
-    if (own_word(p)) {
+    const unsigned words = p->modern ? byte_type(p) : 0;
+    if (words) {
+      /* A struct cannot hold a loan, so its bytes are its own. */
+      ft = BUFFER + U8;
+      advance(p);
+    } else if (own_word(p)) {
       if (!elements(p, &ft))
         return false;
       ft = (unsigned char)(BUFFER + ft);
@@ -62,19 +68,23 @@ static bool fields(Parser *p, Type *t, bool shared) {
       return fail(p, 221, p->tok, "unsupported field type");
     if (t->count == MEMBERS || r->nfields == FIELDS)
       return fail(p, 2, where, "field limit");
+    const uint64_t bit = UINT64_C(1) << (r->nfields % 64);
+    uint64_t *text = &p->front->text_field[r->nfields / 64];
+    *text = words == 1 ? *text | bit : *text & ~bit;
     r->field_type[r->nfields] = ft;
     r->field_name[r->nfields++] = p->global[id];
     t->count++;
-    if (!take(p, ','))
+    if (!take(p, ',') && !(p->modern && take(p, TK_LINE)))
       break;
   }
-  return need(p, '}');
+  return need(p, closer);
 }
 /* Variant = discriminant, ... } of an enum. */
 static bool variants(Parser *p, Type *t) {
   IR *r = p->ir;
   t->first = (uint16_t)r->nvariants;
-  while (p->kind != '}') {
+  const unsigned closer = p->modern ? TK_END : '}';
+  while (p->kind != closer) {
     Span where = p->tok;
     unsigned id;
     if (!name(p, &id))
@@ -103,10 +113,10 @@ static bool variants(Parser *p, Type *t) {
     r->variant_name[r->nvariants] = p->global[id];
     r->variant_value[r->nvariants++] = value;
     t->count++;
-    if (!take(p, ','))
+    if (!take(p, ',') && !(p->modern && take(p, TK_LINE)))
       break;
   }
-  return need(p, '}');
+  return need(p, closer);
 }
 /* struct Name { ... } or enum Name: backing { ... } */
 bool declaration(Parser *p, bool shared) {
@@ -138,7 +148,7 @@ bool declaration(Parser *p, bool shared) {
     if (!is_integer(t->backing) || is_signed(t->backing))
       return fail(p, 221, at, "enum backing type must be unsigned");
   }
-  if (!need(p, '{') || !(record ? fields(p, t, shared) : variants(p, t)))
+  if (!need(p, p->modern ? TK_LINE : '{') || !(record ? fields(p, t, shared) : variants(p, t)))
     return false;
   if (!t->count)
     return fail(p, 221, where, "empty type");

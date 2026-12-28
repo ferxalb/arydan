@@ -44,6 +44,14 @@ static bool utf8_bytes(const unsigned char *src, unsigned length, Error *err) {
   }
   return true;
 }
+bool utf8_source(const unsigned char *s, size_t n, Error *e) {
+  *e = (Error){0};
+  if (n > BYTES) {
+    *e = (Error){1, {0, 0}, "source too large", 0};
+    return false;
+  }
+  return utf8_bytes(s, (unsigned)n, e);
+}
 bool utf8(Parser *p) {
   bool ok = utf8_bytes(p->src, p->length, p->err);
   if (!ok && p->front)
@@ -54,7 +62,7 @@ static bool letter(unsigned c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 static bool digit(unsigned c) { return c >= '0' && c <= '9'; }
-bool word(Parser *p, const char *s) {
+bool word(const Parser *p, const char *s) {
   return strlen(s) == p->tok.end - p->tok.start &&
          !memcmp(p->src + p->tok.start, s, strlen(s));
 }
@@ -74,7 +82,29 @@ static unsigned keyword_id(const unsigned char *s, unsigned n) {
       return words[i].kind;
   return TK_ID;
 }
+/* The words of the 2026 edition. `len`, `fn` and `let` are none of them. */
+static unsigned modern_keyword(const unsigned char *s, unsigned n) {
+  static const struct {
+    char text[7];
+    unsigned char length;
+    unsigned short kind;
+  } words[] = {
+      {"def", 3, TK_DEF},       {"end", 3, TK_END},     {"if", 2, TK_IF},
+      {"else", 4, TK_ELSE},     {"while", 5, TK_WHILE}, {"for", 3, TK_FOR},
+      {"in", 2, TK_IN},         {"return", 6, TK_RETURN},
+      {"const", 5, TK_CONST},   {"use", 3, TK_USE},     {"try", 3, TK_TRY},
+      {"and", 3, TK_AND},       {"or", 2, TK_OR},       {"not", 3, TK_NOT},
+      {"true", 4, TK_TRUE},     {"false", 5, TK_FALSE}, {"mut", 3, TK_MUT},
+      {"region", 6, TK_REGION}, {"alloc", 5, TK_ALLOC}, {"array", 5, TK_ARRAY},
+      {"copy", 4, TK_COPY}};
+  for (unsigned i = 0; i < sizeof words / sizeof *words; i++)
+    if (words[i].length == n && !memcmp(s, words[i].text, n))
+      return words[i].kind;
+  return TK_ID;
+}
 static unsigned keyword(const Parser *p) {
+  if (p->modern)
+    return modern_keyword(p->src + p->tok.start, p->tok.end - p->tok.start);
   return keyword_id(p->src + p->tok.start, p->tok.end - p->tok.start);
 }
 static unsigned pair(unsigned a, unsigned b) {
@@ -325,7 +355,7 @@ static unsigned scan_numeral(const unsigned char *s, unsigned n, unsigned a,
    number at s[a], whose leading digits stop at the letter s[b].
  */
 unsigned numeral(Parser *p, unsigned a, unsigned b) {
-  if (separate(p, b))
+  if (!p->modern && separate(p, b))
     return b;
   bool bad;
   b = scan_numeral(p->src, p->length, a, b, &bad);
@@ -394,9 +424,61 @@ bool number_value(const Parser *p, Span at, uint64_t *out,
   *out = value;
   return true;
 }
+/* The operator with "=" behind it that the 2026 edition has, or 0. */
+static unsigned compound(const unsigned char *s, unsigned left,
+                         unsigned *length) {
+  static const char operators[] = "+-*/%&|^";
+  if (left > 1 && s[1] == '=' && strchr(operators, s[0]) && s[0]) {
+    *length = 2;
+    return TK_SET + s[0];
+  }
+  if (left > 2 && s[2] == '=' && s[0] == s[1] && (s[0] == '<' || s[0] == '>')) {
+    *length = 3;
+    return TK_SET + s[0];
+  }
+  return 0;
+}
+/* Whether a line may end behind this token without ending the statement. */
+static bool carries(unsigned kind) {
+  switch (kind) {
+  case ',': case '=': case '+': case '-': case '*': case '/': case '%':
+  case '<': case '>': case '!': case '&': case '|': case '^': case '~':
+  case '.': case ':': case TK_ARROW: case TK_DOTS: case TK_EQ: case TK_NE:
+  case TK_LE: case TK_GE: case TK_AND: case TK_OR: case TK_SHL: case TK_SHR:
+  case TK_NOT:
+    return true;
+  default:
+    return kind >= TK_SET;
+  }
+}
+/* What the 2026 edition has before a token: comments, and lines that end a
+   statement outside of brackets. True if a line does. */
+static bool line_ends(const Parser *p, unsigned *at) {
+  const unsigned char *s = p->src;
+  unsigned n = p->length, a = *at;
+  bool ended = false;
+  for (; a < n; a++) {
+    if (s[a] == '#')
+      while (a + 1 < n && s[a + 1] != '\n')
+        a++;
+    else if (s[a] == '\n')
+      ended = true;
+    else if (s[a] != ' ' && s[a] != '\t' && s[a] != '\r' && s[a] != '\f')
+      break;
+  }
+  *at = a;
+  /* A line that begins with a dot goes on with the one before. */
+  return ended && !p->brackets && !carries(p->kind) && a < n &&
+         !(s[a] == '.' && a + 1 < n && s[a + 1] != '.');
+}
 void advance(Parser *p) {
   const unsigned char *s = p->src;
   unsigned n = p->length, a = p->tok.end;
+  if (p->modern && line_ends(p, &a)) {
+    p->tok = (Span){a, a};
+    p->kind = TK_LINE;
+    return;
+  }
   while (a < n && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' ||
                    s[a] == '\r' || s[a] == '\f'))
     a++;
@@ -424,12 +506,22 @@ void advance(Parser *p) {
   } else if (c == '\'') {
     char_token(p, a);
     return;
+  } else if (p->modern && c == '"') {
+    text_token(p, a);
+    return;
+  } else if (p->modern && (two = compound(s + a, n - a, &b)) != 0) {
+    b += a;
+    p->kind = two;
   } else if (b < n && (two = pair(c, s[b])) != 0) {
     b++;
     p->kind = two;
-  } else if (single(c))
+  } else if (single(c)) {
     p->kind = c;
-  else {
+    if (p->modern && (c == '(' || c == '['))
+      p->brackets++;
+    else if ((c == ')' || c == ']') && p->brackets)
+      p->brackets--;
+  } else {
     b = a + width(c);
     p->kind = TK_BAD;
     fail(p, 101, (Span){a, b}, "unsupported character");
@@ -488,6 +580,15 @@ unsigned type_here(Parser *p) {
   for (unsigned i = 0; i < sizeof names / sizeof *names; i++)
     if (word(p, names[i].text))
       return names[i].type;
+  if (p->modern) {
+    const unsigned known = word(p, "Byte")   ? U8
+                           : word(p, "Int")  ? I64
+                           : word(p, "UInt") ? U64
+                           : word(p, "Bool") ? BOOL
+                                             : 0;
+    if (known)
+      return known;
+  }
   /* A declared name is already interned, so this adds nothing for one. */
   unsigned id = interned(p, p->tok.start, p->tok.end - p->tok.start);
   return id ? p->bind[id - 1].nominal : 0;
@@ -519,12 +620,21 @@ bool names_whole(const Parser *p) {
   }
   return a < n && (s[a] == ',' || s[a] == ')');
 }
+bool names_module(const Parser *p) {
+  unsigned a = p->tok.end,
+           id = interned(p, p->tok.start, p->tok.end - p->tok.start);
+  return p->kind == TK_ID && a < p->length && p->src[a] == '.' &&
+         (!id || !p->bind[id - 1].type) &&
+         (id ? here(p, id - 1, 1u << ITEM_IMPORT) != NULL : false);
+}
 /* module::Name, if that is what stands here. Sets *found if so. */
 static bool imported_type(Parser *p, unsigned char *out, bool *found) {
   *found = false;
+  if (p->modern && !names_module(p))
+    return true;
   unsigned known = interned(p, p->tok.start, p->tok.end - p->tok.start);
   const Item *m = known ? here(p, known - 1, 1u << ITEM_IMPORT) : NULL;
-  if (!path_follows(p))
+  if (!p->modern && !path_follows(p))
     return true;
   *found = true;
   if (!m)
@@ -615,7 +725,8 @@ static bool head_token(const unsigned char *s, unsigned n, unsigned *pos,
    after "std::". "import" is a word only there, so it remains an ordinary name
    everywhere else, and so does "std" where no "::" follows. */
 bool head_imports(const unsigned char *source, size_t bytes,
-                  Span names[MODULES], bool standard[MODULES], unsigned *count,
+                  Span names[MODULES], unsigned char standard[MODULES],
+                  unsigned *count,
                   Error *error) {
   *error = (Error){0};
   *count = 0;
@@ -660,17 +771,22 @@ bool head_imports(const unsigned char *source, size_t bytes,
       *error = (Error){2, id, "module limit", 0};
       return false;
     }
-    standard[*count] = standard_;
+    standard[*count] = standard_ ? LIBRARY_NAME : 0;
     names[(*count)++] = id;
   }
   return true;
 }
 bool imports(const unsigned char *source, size_t bytes, Span names[MODULES],
              unsigned *count, Error *error) {
-  bool standard[MODULES];
+  return imports_as(EDITION_CLASSIC, source, bytes, names, count, error);
+}
+bool imports_as(Edition edition, const unsigned char *source, size_t bytes,
+                Span names[MODULES], unsigned *count, Error *error) {
+  unsigned char standard[MODULES];
   unsigned all;
   *count = 0;
-  if (!head_imports(source, bytes, names, standard, &all, error))
+  if (!(edition == EDITION_2026 ? edition_imports : head_imports)(
+          source, bytes, names, standard, &all, error))
     return false;
   for (unsigned k = 0; k < all; k++)
     if (!standard[k])

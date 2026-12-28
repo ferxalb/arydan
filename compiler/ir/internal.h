@@ -189,6 +189,8 @@ typedef struct {
   unsigned char returns, elem; /* elem: of a HEAP result, otherwise 0 */
   uint16_t inferred; /* one bit per parameter, then the result at bit ARGS */
   uint16_t module;
+  uint16_t text;    /* parameters and result (bit ARGS) that are Text. Only the
+                       frontend reads it */
   bool shared;      /* public: modules that import this one may call it */
   bool specialized; /* an instance of a generic function */
 } Function;
@@ -358,7 +360,7 @@ Verdict check_ir(const IR *);
 bool validate(const IR *);
 /* Lowers the sources into empty tables that grow as needed. The caller checks
    the result, compacts it and discards the tables, also after a failure. */
-bool parse(IR *, const Source *, unsigned count, Error *);
+bool parse(IR *, const Source *, unsigned count, const Reading *, Error *);
 bool evaluate_fuel(const Program *, uint64_t fuel, uint64_t *, Error *);
 /* Test seam: fail one host allocation and count allocations and releases. */
 typedef struct {

@@ -104,7 +104,8 @@ bool numeral_variable(Types *t, unsigned at, bool negative, uint16_t *term) {
   t->numeral[k] = at << 1 | negative;
   *term = (uint16_t)(OPEN + VARIABLES + k);
   t->cell[VARIABLES + k] =
-      CANDIDATES | (negative ? (uint32_t)SIGNED : PREFERS | INTEGER);
+      CANDIDATES | (negative ? (uint32_t)SIGNED : PREFERS | INTEGER) |
+      (t->minus_is_i64 ? PREFERS : 0);
   t->used = true;
   return true;
 }
@@ -113,6 +114,11 @@ unsigned char preferred(Types *t, uint16_t term) {
   if (term < OPEN)
     return (unsigned char)term;
   uint32_t *cell = &t->cell[term - OPEN];
+  if (t->minus_is_i64 && *cell & PREFERS && !(*cell & 1u << U64) &&
+      *cell & 1u << I64) {
+    *cell = I64;
+    return I64;
+  }
   if (!(*cell & PREFERS) || !(*cell & 1u << U64))
     return 0;
   *cell = U64;

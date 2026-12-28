@@ -33,7 +33,19 @@ enum {
   TK_PATH,  /* :: */
   TK_BYTES, /* b"..." */
   TK_CHAR,  /* 'a', '\n', '\xHH' */
+  /* Of the 2026 edition alone. */
+  TK_TEXT, /* "...", with what stands in its braces */
+  TK_LINE, /* the end of a line that ends a statement */
+  TK_DEF,
+  TK_END,
+  TK_FOR,
+  TK_IN,
+  TK_CONST,
+  TK_USE,
+  TK_TRY,
+  TK_NOT,
   TK_BAD,
+  TK_SET = 512, /* plus an operator: `+=` and the others */
   SYMS = 2048,
   INDEXED = 2 * SYMS, /* a power of two, so the index is at most half full */
   /* Owned buffers visible at once. Every one but a parameter costs an atom. */
@@ -48,6 +60,7 @@ typedef struct {
   uint32_t root;  /* for a slice, the origin it reads. For an owner, its
                      position among the owners */
   unsigned char nominal;
+  bool text : 1; /* its bytes are Text */
   bool mut : 1;
   bool lend : 1;  /* a parameter that may be lent exclusively or written */
   bool owner : 1; /* an owned buffer, or a struct that has some */
@@ -68,8 +81,26 @@ typedef struct {
   bool lend, fresh; /* for a slice: of writable storage, made here. For an
                        owner: no binding held it */
   bool owner;       /* whoever receives it has to keep or release it */
-  Span at;          /* first token of the expression */
+  bool text;        /* bytes that are known to be UTF-8, made as Text */
+  /* The 2026 edition: a storage or an owner that was only named, by its symbol
+     plus one. Nothing has been made for it yet. Whoever takes the value lends
+     all of it, moves it out of the function or refuses. */
+  unsigned implied;
+  Span at; /* first token of the expression */
 } Value;
+/* The 2026 edition: what app.get and its like say before app.listen. */
+typedef struct {
+  unsigned char method; /* a http::Method */
+  Span pattern;         /* the literal */
+  Item handler;
+} Route;
+enum { HOOK_BEFORE, HOOK_AFTER, HOOK_MISSING, HOOKS };
+/* Where the reading of a token stream can be taken up again. */
+typedef struct {
+  Span tok;
+  unsigned kind, brackets;
+  bool failed;
+} Place;
 typedef struct {
   IR *ir;
   Frontend *front;
@@ -126,6 +157,28 @@ typedef struct {
   uint16_t returns; /* result of the current function, which may be open */
   uint16_t returns_elem;
   unsigned nopen;
+  /* The 2026 edition. */
+  bool modern;       /* the source has it */
+  bool script;       /* the function is what stands outside of all others */
+  bool main;         /* the function is main, or a test */
+  bool testing;      /* the function is a test, which can assert */
+  bool lends;        /* the next expression may be a storage that is named */
+  bool tail;         /* the end of the current block is that of the function */
+  unsigned brackets; /* open ones, in which a line ends nothing */
+  unsigned asserts;
+  /* Owners without a name that are lent to what is being parsed. */
+  unsigned ntemps;
+  uint32_t temp[(NEST + 2) * ARGS];
+  /* The first of `held` are of loops, which read them to their end. */
+  unsigned iterated;
+  unsigned within; /* blocks around the current point */
+  Span app;        /* the name of the server that has the routes */
+  unsigned nroutes;
+  Route route[ROUTES];
+  Item hook[HOOKS]; /* without a kind if there is none */
+  /* Functions that this source registers as handlers, by symbol: 1 takes a
+     request and 2 a response. */
+  unsigned char handler[SYMS];
   /* Large arrays last: parse clears only what precedes them. names and bind
      are written when a name is first seen, before any read, and a layout when
      its type is declared. */
@@ -146,6 +199,7 @@ typedef struct {
   bool slice, lend; /* lend: the storage is writable */
   uint16_t elem;
   uint16_t part; /* which buffer of an owning struct, otherwise 0 */
+  bool text;     /* the storage is Text */
   uint32_t root; /* the origin */
   Span at;       /* '[' for an index, '..' for a slice */
 } Access;
@@ -172,7 +226,7 @@ static inline unsigned origin_part(unsigned origin) {
 }
 bool fail(Parser *, unsigned code, Span, const char *);
 bool utf8(Parser *);
-bool word(Parser *, const char *);
+bool word(const Parser *, const char *);
 void advance(Parser *);
 unsigned numeral(Parser *, unsigned start, unsigned letter);
 bool take(Parser *, unsigned);
@@ -207,6 +261,8 @@ bool member_value(Parser *, unsigned id, Span, const Path *, Value *,
 bool whole(Parser *, unsigned id, Span, const Path *, Value *);
 /* A path to a buffer, with '[' the current token. */
 bool path_opens(const Parser *, const Path *);
+/* Whether it names a field that is Text. */
+bool path_text(const Parser *, const Path *);
 /* The first leaf and the first buffer of the member that a path names. */
 void locate(const Parser *, const Path *, unsigned *leaf, unsigned *part);
 bool push(Parser *, Inst, uint32_t *);
@@ -252,6 +308,12 @@ static inline bool keeps_more(const Parser *p, const Kept *other) {
     more |= p->kept.bits[w] & ~other->bits[w];
   return more;
 }
+/* Lends all of what a value names or owns, which makes it a slice. An owner
+   without a name is released by drop_temps. */
+bool lend(Parser *, Value *);
+bool drop_temps(Parser *, unsigned from, Span);
+/* Moves what a value only names out of its binding. */
+bool give(Parser *, Value *);
 uint16_t enroll(Parser *, uint32_t reg);
 bool take_owner(Parser *, const Value *, uint32_t *reg);
 bool refill(Parser *, const Bind *, Span, const Value *);
@@ -306,6 +368,12 @@ static inline bool counted(Parser *p, Span at) {
   p->ir->terms++;
   return terms_fit(p, 0) || fail(p, 2, at, "too many terms");
 }
+/* The operator applied to two values. The result is in `left`. */
+bool combine(Parser *, unsigned op, Span at, Value *left, Value *right);
+/* cast(t, v) as `at` has it. */
+bool convert(Parser *, unsigned char t, Span at, Value *v, Value *out);
+/* A name that a comparison reads is held until it is made. */
+void hold(Parser *, const Value *);
 /* expr.c: what a name stands for, with the name already consumed. */
 bool named(Parser *, unsigned id, Span, Value *, unsigned depth);
 /* access.c */
@@ -317,6 +385,13 @@ bool new_owner(Parser *, Inst, uint16_t type, uint16_t elem, Value *);
 /* A call of a function or generic function, with '(' consumed. */
 bool call_function(Parser *, const Item *callee, unsigned module, Span, Value *,
                    unsigned depth);
+/* The same with the arguments read: `args` has call->n of them, and those of
+   enclosing calls hold the first `outer`. */
+bool finish_call(Parser *, const Item *callee, unsigned module, Inst *call,
+                 Value *args, unsigned outer, Value *);
+/* The arguments after the `i->n` there are, to the ')'. */
+bool arguments(Parser *, const Item *callee, unsigned module, Span at, Inst *i,
+               Value *args, unsigned depth);
 /* types.c */
 bool annotation(Parser *, unsigned char *);
 bool own_word(Parser *);
@@ -327,11 +402,104 @@ bool new_storage(Parser *, unsigned id, bool mut, unsigned char declared_);
 /* A byte literal as an argument: an array that no name holds, and a read-only
    slice of all of it. */
 bool byte_argument(Parser *, Value *);
+/* An array of these bytes, which have no place in the source. */
+bool named_array(Parser *, const unsigned char *, unsigned n, Span,
+                 uint32_t *reg);
+/* expr.c: a struct from a register for each member. */
+bool make_struct(Parser *, unsigned t, Span, const uint32_t *value, Value *);
+/* A new array from a literal of the 2026 edition, and a slice of all of it. */
+bool literal_value(Parser *, Value *);
+/* The bytes of this text literal, which has no braces, as an array. */
+bool text_array(Parser *, Span, uint32_t *reg);
+bool starts_bytes(const Parser *);
 /* statement.c */
 void declare(Parser *, unsigned id, Bind);
 bool body(Parser *);
+bool block(Parser *, unsigned depth);
+bool statement(Parser *, unsigned depth);
+/* What a name is given at first, with '=' the current token or not there. */
+bool initial(Parser *, unsigned id, Span at, bool mut, unsigned char declared_);
+bool adopt(Parser *, unsigned id, bool mut, const Value *);
+/* `op` is 0 or the operator of a compound assignment, which reads the place
+   once and before the value. */
+bool assignment(Parser *, unsigned id, Span at, unsigned op);
+bool field_store(Parser *, unsigned id, Span at, const Path *, unsigned op);
+bool element_store(Parser *, unsigned id, Span at, const Access *, unsigned op);
+bool conditional(Parser *, unsigned depth);
+bool region(Parser *, unsigned depth);
+bool result(Parser *, Value *, Span at);
+bool nothing(Parser *, Span at);
+bool finish(Parser *, unsigned value, Span at);
+/* The control of `for`: numbers from a slot up to a register, or the elements
+   that they count. */
+typedef struct {
+  unsigned id; /* the name */
+  Span at;     /* where it is */
+  uint32_t slot, high;
+  uint16_t type;
+  bool items;
+  uint32_t base;
+  uint16_t elem, part;
+} Each;
+/* `while`, or `for` with its control. */
+bool loop(Parser *, unsigned depth, const Each *);
+/* edition.c: the statements and items of the 2026 edition. */
+bool edition_body(Parser *);
+bool edition_statement(Parser *, unsigned depth);
+/* `try value`, with an `else` behind it or not. */
+bool attempt(Parser *, Value *);
+bool suite(Parser *);
+bool ended(Parser *);
+/* Whether the current token ends a block. */
+static inline bool closes(const Parser *p) {
+  return p->modern ? !p->kind || p->kind == TK_END || p->kind == TK_ELSE
+                   : p->kind == '}';
+}
+Place here_now(const Parser *);
+void back_to(Parser *, Place);
+/* Text or Bytes as a type: 1 and 2, or 0. Consumes nothing. */
+unsigned byte_type(const Parser *);
+/* What `name` stands for if it is a constant of this module. */
+const Constant *constant_of(const Parser *, unsigned id);
+bool constant_value(Parser *, const Constant *, Value *);
+/* method.c: what comes after a value of the 2026 edition. */
+bool chained(Parser *, Value *, unsigned depth);
+bool method_follows(const Parser *);
+/* A call that only the 2026 edition has, with '(' the current token. */
+bool edition_call(Parser *, unsigned id, Span at, Value *, unsigned depth,
+                  bool *known);
+/* The place of the parameter that a named argument means, or -1. */
+int parameter_named(const Parser *, const Item *callee, unsigned module);
+/* A function of a module that the edition implies. */
+bool library_call(Parser *, unsigned use, const char *name, Value *args,
+                  unsigned n, Span at, Value *);
+bool same_bytes(Parser *, unsigned op, Span at, Value *left, Value *right);
+/* template.c: text literals. */
+void text_token(Parser *, unsigned at);
+bool has_holes(const Parser *, Span);
+/* The literal that is the current token, as text that is owned. `line` adds the
+   end of one. */
+bool text_value(Parser *, Value *, unsigned depth);
+bool printed(Parser *, Span at, bool failure, Value *, unsigned depth);
+/* name: value, ... ) as an object of JSON, in owned text. */
+bool json_object(Parser *, Span at, Value *, unsigned depth);
+/* The next byte of a text literal at *at, from its escape. */
+unsigned text_byte(const Parser *, unsigned *at, unsigned char out[4]);
+/* serve.c: requests, routes and the server that `web` stands for. */
+bool find_handlers(Parser *);
+unsigned handler_type(Parser *, unsigned position);
+bool is_server(Parser *, const Value *);
+bool server_method(Parser *, Value *, unsigned depth);
+/* A call into `web` or `json` that takes names or a type. */
+bool web_call(Parser *, unsigned module, Value *, unsigned depth, bool *known);
+/* Type ')': that struct from the bytes of a JSON object. */
+bool decoded(Parser *, Span at, Value *bytes, Value *);
+unsigned site_type(Parser *, const char *name);
+/* lexer.c */
+bool utf8_source(const unsigned char *, size_t, Error *);
 /* function.c */
 bool function(Parser *, bool shared);
+bool nameless(Parser *, Span, bool test);
 bool instance_body(Parser *, const Generic *);
 /* generic.c */
 bool generic_declaration(Parser *, bool shared);
@@ -355,4 +523,8 @@ bool add_name(Parser *, Span, unsigned *id);
 const Item *qualified(Parser *, const Item *import, unsigned kinds,
                       unsigned missing, Span *where);
 bool sees_type(const Parser *, unsigned k);
+/* Whether the current name is a module's, with a dot behind it. */
+bool names_module(const Parser *);
+/* A name that no source has to spell, such as that of a library's function. */
+bool known_name(Parser *, const char *, unsigned *global);
 #endif

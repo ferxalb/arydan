@@ -23,9 +23,23 @@ typedef struct {
   unsigned char type[ARGS], elem[ARGS];
   unsigned function;
 } Instance;
+/* A constant of a module of the 2026 edition: a literal, which every use of the
+   name stands for. */
+typedef struct {
+  unsigned module, name; /* identity */
+  Span literal;          /* a minus belongs to it */
+} Constant;
+/* Modules that a source of the 2026 edition reaches without naming them. */
+enum { USE_CORE, USE_CONSOLE, USE_MODEL, USE_SITE, USE_SERVE, IMPLIED };
 typedef struct {
   IR *ir;
   const Source *source;
+  const unsigned char *edition;
+  unsigned test, tests; /* the one that is main, and those read so far */
+  unsigned implied[IMPLIED]; /* the modules of the library, plus one */
+  Constant *constant;
+  unsigned nconstant, cconstant;
+  uint64_t text_field[FIELDS / 64]; /* fields that are Text */
   unsigned given; /* sources of the caller, which the library follows */
   Source *joined; /* both, if a module imports any of it */
   Error *err;
@@ -49,6 +63,7 @@ typedef struct {
   unsigned nt, nfields, nvariants, noperands;
   unsigned items; /* of the module being read */
   unsigned ngeneric, ninstance, members;
+  unsigned nconstant, tests;
   uint64_t cells;
 } Mark;
 Mark mark(const Frontend *, unsigned module);
@@ -60,5 +75,15 @@ bool hidden(const Frontend *, unsigned type, unsigned module);
 bool link_modules(Frontend *, unsigned count);
 /* lexer.c: what imports() reads, with the modules of the library. */
 bool head_imports(const unsigned char *, size_t, Span names[MODULES],
-                  bool standard[MODULES], unsigned *count, Error *);
+                  unsigned char standard[MODULES], unsigned *count, Error *);
+/* edition.c: the same for the 2026 edition, where a name is `standard` if it is
+   one of the library: LIBRARY_NAME after "std.", EDITION_NAME alone. */
+enum { LIBRARY_NAME = 1, EDITION_NAME };
+bool edition_imports(const unsigned char *, size_t, Span names[MODULES],
+                     unsigned char standard[MODULES], unsigned *count, Error *);
+/* Whether the source has something that needs this implied module. */
+bool edition_implies(const unsigned char *, size_t, unsigned use);
+static inline bool modern_source(const Frontend *f, unsigned source) {
+  return source < f->given && f->edition && f->edition[source] == EDITION_2026;
+}
 #endif

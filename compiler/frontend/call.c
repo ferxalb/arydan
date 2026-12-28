@@ -12,6 +12,9 @@ bool viewed(Parser *p, unsigned origin) {
   return viewed_parts(p, origin_reg(origin), origin_part(origin), 1);
 }
 bool viewed_parts(Parser *p, unsigned reg, unsigned first, unsigned n) {
+  for (unsigned h = 0; h < p->iterated; h++)
+    if (origin_reg(p->held[h]) == reg && origin_part(p->held[h]) - first < n)
+      return true;
   for (unsigned s = 0; s < p->nscope; s++) {
     const Bind *held = &p->bind[p->scope[s]];
     if (origin_reg(held->root) == reg && origin_part(held->root) - first < n &&
@@ -48,6 +51,8 @@ static bool loans(Parser *p, const Function *g, const Inst *call,
       shared = p->held[h] == a->root;
     if (shared)
       return fail(p, 223, a->at, "exclusive loan of storage in use");
+    if (a->text)
+      return fail(p, 242, a->at, "bytes of Text cannot be changed");
     written(p, a->root);
     if (a->fresh) {
       p->ir->ins[a->reg].op = BORROW;
@@ -102,8 +107,34 @@ static bool window(Parser *p, const Item *callee, unsigned x) {
 /* One argument. Where a slice is wanted, storage named without a range stands
    for all of itself, and a byte literal for a slice of new read-only storage.
  */
+void hold(Parser *p, const Value *v) {
+  if (p->nheld < sizeof p->held / sizeof *p->held)
+    p->held[p->nheld++] = v->root;
+}
+/* The same in the 2026 edition, where text can also be made for a parameter
+   that takes it, and an owner without a name is lent until the call ends. */
+static bool edition_argument(Parser *p, const Item *callee, unsigned x,
+                             Value *out, unsigned depth) {
+  const Function *g =
+      callee->kind == ITEM_FUNCTION ? &p->ir->f[callee->index] : NULL;
+  const bool lent = window(p, callee, x);
+  if (p->kind == TK_TEXT && !lent && g && x < g->arity &&
+      p->ir->ins[g->first + x].type == HEAP)
+    return text_value(p, out, depth + 1);
+  p->lends = true;
+  if (!expression(p, out, depth + 1))
+    return false;
+  if (lent && (out->implied || (out->owner && possible(&p->types, out->type,
+                                                       BUFFERED))) &&
+      !lend(p, out))
+    return false;
+  return !out->implied ||
+         fail(p, 213, out->at, "owning storage cannot be copied or passed");
+}
 static bool argument(Parser *p, const Item *callee, unsigned x, Value *out,
                      unsigned depth) {
+  if (p->modern)
+    return edition_argument(p, callee, x, out, depth);
   if (p->kind == TK_BYTES && window(p, callee, x))
     return byte_argument(p, out);
   p->whole = p->kind == TK_ID && window(p, callee, x) && names_whole(p);
@@ -113,21 +144,40 @@ static bool argument(Parser *p, const Item *callee, unsigned x, Value *out,
   return true;
 }
 /* The arguments, to the ')'. Storage they read is held until the call. */
-static bool arguments(Parser *p, const Item *callee, Span at, Inst *i,
-                      Value *args, unsigned depth) {
+bool arguments(Parser *p, const Item *callee, unsigned module, Span at, Inst *i,
+               Value *args, unsigned depth) {
+  unsigned given = (1u << i->n) - 1;
+  bool by_name = false;
   if (take(p, ')'))
     return true;
   do {
-    Value *arg = &args[i->n];
-    if (i->n == ARGS)
+    if (p->modern && i->n && p->kind == ')')
+      break;
+    unsigned x = i->n;
+    if (x == ARGS)
       return fail(p, 206, at, "argument limit");
-    if (!argument(p, callee, i->n, arg, depth))
+    int named_ = p->modern ? parameter_named(p, callee, module) : -1;
+    if (named_ >= 0) {
+      x = (unsigned)named_;
+      if (given >> x & 1)
+        return fail(p, 207, p->tok, "duplicate argument");
+      by_name = true;
+      advance(p);
+      advance(p);
+    } else if (by_name)
+      return fail(p, 247, p->tok, "no parameter has this name");
+    given |= 1u << x;
+    Value *arg = &args[x];
+    if (!argument(p, callee, x, arg, depth))
       return false;
-    i->arg[i->n++] = arg->reg;
+    i->n++;
+    i->arg[x] = arg->reg;
     if (arg->type == VIEW ||
         (arg->type >= OPEN && possible(&p->types, arg->type, WINDOW)))
       p->held[p->nheld++] = arg->root;
   } while (take(p, ','));
+  if (given & (given + 1))
+    return fail(p, 206, at, "wrong argument count");
   return need(p, ')');
 }
 /* The instance of a generic for the types of these arguments. If there is none
@@ -176,9 +226,17 @@ bool call_function(Parser *p, const Item *callee, unsigned module, Span at,
   const Item item = *callee;
   Inst i = {.op = CALL, .at = at};
   Value args[ARGS];
-  unsigned outer = p->nheld, k = item.index;
-  if (!arguments(p, &item, at, &i, args, depth))
-    return false;
+  const unsigned outer = p->nheld, temps = p->ntemps;
+  return arguments(p, &item, module, at, &i, args, depth) &&
+         finish_call(p, &item, module, &i, args, outer, out) &&
+         drop_temps(p, temps, at);
+}
+bool finish_call(Parser *p, const Item *callee, unsigned module, Inst *call,
+                 Value *args, unsigned outer, Value *out) {
+  const Item item = *callee;
+  Inst i = *call;
+  const Span at = i.at;
+  unsigned k = item.index;
   if (item.kind == ITEM_GENERIC) {
     if (i.n != p->front->generic[k].arity)
       return fail(p, 206, at, "wrong argument count");
@@ -195,6 +253,8 @@ bool call_function(Parser *p, const Item *callee, unsigned module, Span at,
   for (unsigned x = 0; x < i.n; x++) {
     if (!fits(p, &args[x], k, item.ordinal, x))
       return fail(p, 208, args[x].at, "type mismatch");
+    if (g->text >> x & 1 && !args[x].text)
+      return fail(p, 242, args[x].at, "expected Text");
     lends |= p->ir->ins[g->first + x].type == LOAN;
   }
   /* An instance may have a type of its module that only that module names. */
@@ -206,6 +266,7 @@ bool call_function(Parser *p, const Item *callee, unsigned module, Span at,
   if (lends && !loans(p, g, &i, args, outer))
     return false;
   p->nheld = outer;
+  const bool text = g->text >> RESULT & 1;
   uint16_t returns = g->returns ? g->returns : term_of(item.ordinal, RESULT);
   if (g->returns != HEAP && !(p->owning && owns(&p->types, returns)))
     return emit_open(p, i, returns, out);
@@ -213,7 +274,10 @@ bool call_function(Parser *p, const Item *callee, unsigned module, Span at,
                   : g->returns >= TYPE_FIRST ? 0
                                              : term_of(item.ordinal,
                                                        RESULT_ELEMENT);
-  return new_owner(p, i, returns, elem, out);
+  if (!new_owner(p, i, returns, elem, out))
+    return false;
+  out->text = text;
+  return true;
 }
 /* A call, or a qualified one, as a statement, with '(' or '::' the current
    token. Only a function without a result can be called for its effect alone,

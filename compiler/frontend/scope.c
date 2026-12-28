@@ -30,6 +30,13 @@ const Item *qualified(Parser *p, const Item *import, unsigned kinds,
   }
   return found;
 }
+bool known_name(Parser *p, const char *text, unsigned *global) {
+  bool full;
+  return intern(&p->front->names, (const unsigned char *)text,
+                (unsigned)strlen(text), global, &full) ||
+         fail(p, full ? 2 : 4, p->tok,
+              full ? "symbol limit" : "allocation failed");
+}
 bool sees_type(const Parser *p, unsigned k) {
   unsigned module = p->ir->types[k].module;
   const Scope *s = &p->front->scope[module];

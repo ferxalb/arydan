@@ -4,7 +4,19 @@ static bool spelled(const Parser *p, unsigned id, const char *s) {
   size_t n = a.end - a.start;
   return strlen(s) == n && !memcmp(p->src + a.start, s, n);
 }
-/* Name { field: value, ... }. Values are evaluated in written order. */
+/* The value of a field. In the 2026 edition a literal can be owned text, and an
+   owner that is only named does not change hands. */
+static bool member_given(Parser *p, unsigned type_, unsigned k, Value *v,
+                         unsigned depth) {
+  const bool literal_ =
+      p->modern && p->kind == TK_TEXT && type_ == BUFFER + U8;
+  if (!(literal_ ? text_value(p, v, depth + 1) : expression(p, v, depth + 1)))
+    return false;
+  return !(p->front->text_field[k / 64] >> (k % 64) & 1) || v->text ||
+         fail(p, 242, v->at, "expected Text");
+}
+/* Name { field: value, ... }, or Name(field: value, ...) in the 2026 edition.
+   Values are evaluated in written order. */
 static bool construction(Parser *p, unsigned t, Span at, Value *out,
                          unsigned depth) {
   const Type *d = declared(p->ir, t);
@@ -12,8 +24,9 @@ static bool construction(Parser *p, unsigned t, Span at, Value *out,
     return fail(p, 208, at, "type mismatch");
   uint32_t value[MEMBERS];
   bool given[MEMBERS] = {false};
+  const unsigned closer = p->modern ? ')' : '}';
   advance(p);
-  while (p->kind != '}') {
+  while (p->kind != closer) {
     Span where = p->tok;
     unsigned id;
     if (!name(p, &id))
@@ -24,7 +37,9 @@ static bool construction(Parser *p, unsigned t, Span at, Value *out,
     if (given[k])
       return fail(p, 207, where, "duplicate field");
     Value v;
-    if (!need(p, ':') || !expression(p, &v, depth + 1))
+    if (!need(p, ':') ||
+        !member_given(p, p->ir->field_type[d->first + (unsigned)k],
+                      d->first + (unsigned)k, &v, depth))
       return false;
     if (!receives(p, &v, p->ir->field_type[d->first + (unsigned)k]))
       return fail(p, 208, v.at, "type mismatch");
@@ -33,11 +48,16 @@ static bool construction(Parser *p, unsigned t, Span at, Value *out,
     if (!take(p, ','))
       break;
   }
-  if (!need(p, '}'))
+  if (!need(p, closer))
     return false;
   for (unsigned k = 0; k < d->count; k++)
     if (!given[k])
       return fail(p, 220, at, "missing field");
+  return make_struct(p, t, at, value, out);
+}
+bool make_struct(Parser *p, unsigned t, Span at, const uint32_t *value,
+                 Value *out) {
+  const Type *d = declared(p->ir, t);
   if (p->ir->noperands - p->operands_base + d->count > OPERANDS)
     return fail(p, 2, at, "operand limit");
   Inst i = {.op = MAKE,
@@ -81,6 +101,13 @@ static unsigned convertible(const IR *ir, unsigned to) {
   if (is_integer(to))
     return INTEGER | backed_by(to);
   return is_enum(ir, to) ? 1u << ir->types[to - TYPE_FIRST].backing : 0;
+}
+bool convert(Parser *p, unsigned char t, Span at, Value *v, Value *out) {
+  if (!within(p, v, convertible(p->ir, t)))
+    return fail(p, 208, at, "type mismatch");
+  Inst i = {.op = CAST, .type = t, .at = at, .n = 1, .elem = fixed(p, v->type)};
+  i.arg[0] = v->reg;
+  return emit(p, i, out);
 }
 /* A transfer between a standard stream and a parameter that is a slice of u8.
    Reading writes to its elements, as any store does. */
@@ -344,12 +371,7 @@ static bool builtin(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
     if (!type(p, &t) || !need(p, ',') || !expression(p, &v, depth + 1) ||
         !need(p, ')'))
       return false;
-    if (!within(p, &v, convertible(p->ir, t)))
-      return fail(p, 208, at, "type mismatch");
-    Inst i = {
-        .op = CAST, .type = t, .at = at, .n = 1, .elem = fixed(p, v.type)};
-    i.arg[0] = v.reg;
-    return emit(p, i, out);
+    return convert(p, t, at, &v, out);
   }
   Value left, right;
   if (!expression(p, &left, depth + 1) || !need(p, ',') ||
@@ -367,6 +389,12 @@ static bool imported_value(Parser *p, const Item *import, Value *out,
                            unsigned depth) {
   unsigned module = import->index;
   Span at;
+  if (p->modern) {
+    bool known = false;
+    const bool ok = web_call(p, module, out, depth, &known);
+    if (known)
+      return ok;
+  }
   const Item *found = qualified(
       p, import, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC | 1u << ITEM_TYPE,
       205, &at);
@@ -375,12 +403,30 @@ static bool imported_value(Parser *p, const Item *import, Value *out,
   if (found->kind != ITEM_TYPE)
     return need(p, '(') && call_function(p, found, module, at, out, depth);
   unsigned t = found->index;
-  if (p->kind == '{')
+  if (p->modern && p->kind == '.')
+    p->kind = TK_PATH;
+  if (p->kind == (p->modern ? '(' : '{'))
     return construction(p, t, at, out, depth);
   return p->kind == TK_PATH ? variant(p, t, at, out)
                             : fail(p, 208, at, "type mismatch");
 }
 bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
+  if (p->modern && !p->bind[id].type) {
+    const Constant *c = constant_of(p, id);
+    if (c)
+      return constant_value(p, c, out);
+    if (p->kind == '.' &&
+        (p->bind[id].nominal || here(p, id, 1u << ITEM_IMPORT)))
+      p->kind = TK_PATH;
+    else if (p->kind == '(') {
+      if (p->bind[id].nominal && is_struct(p->ir, p->bind[id].nominal))
+        return construction(p, p->bind[id].nominal, at, out, depth);
+      bool known = false;
+      const bool ok = edition_call(p, id, at, out, depth, &known);
+      if (known)
+        return ok;
+    }
+  }
   if (take(p, '(')) {
     const Item *f = here(p, id, 1u << ITEM_FUNCTION | 1u << ITEM_GENERIC);
     if (!f) {
@@ -411,7 +457,8 @@ bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
   }
   if (!b.type)
     return fail(p, 204, at, "unknown local");
-  if (b.owner && b.type != HEAP && p->kind == '.') {
+  if (b.owner && b.type != HEAP && p->kind == '.' &&
+      !(p->modern && method_follows(p))) {
     Path path_;
     if (!path(p, id, at, &path_))
       return false;
@@ -419,6 +466,18 @@ bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
     if (!terms_fit(p, 0))
       return fail(p, 2, at, "too many terms");
     return member_value(p, id, at, &path_, out, depth);
+  }
+  if (p->modern && (b.type == OWN || b.owner)) {
+    if (moved_away(p, &b, at))
+      return false;
+    *out = (Value){.reg = b.index,
+                   .type = b.type,
+                   .elem = b.elem,
+                   .root = b.index,
+                   .text = b.text,
+                   .implied = id + 1,
+                   .at = at};
+    return true;
   }
   if (b.type == OWN || b.owner)
     return p->whole && (b.type == OWN || b.type == HEAP)
@@ -430,6 +489,7 @@ bool named(Parser *p, unsigned id, Span at, Value *out, unsigned depth) {
                    .elem = b.elem,
                    .root = b.root,
                    .lend = b.lend,
+                   .text = b.text,
                    .at = out->at};
     return true;
   }
@@ -524,6 +584,11 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
   }
   if (p->kind == TK_LEN)
     return length_of(p, out, depth);
+  if (p->modern && p->kind == TK_TEXT && has_holes(p, at))
+    return text_value(p, out, depth);
+  if (p->modern && (p->kind == '[' || p->kind == TK_BYTES ||
+                    p->kind == TK_TEXT || starts_bytes(p)))
+    return literal_value(p, out);
   if (p->kind == TK_ALLOC || p->kind == TK_ARRAY || p->kind == TK_COPY ||
       p->kind == '[' || p->kind == TK_BYTES)
     return fail(p, 213, at, "new storage must be bound by let");
@@ -534,7 +599,9 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
 }
 /* A primary followed by any number of field reads. */
 static inline bool postfix(Parser *p, Value *out, unsigned depth) {
-  return primary(p, out, depth) && (p->kind != '.' || reads(p, out));
+  return primary(p, out, depth) &&
+         (p->kind != '.' ||
+          (p->modern ? chained(p, out, depth) : reads(p, out)));
 }
 /* A plain decimal that is certain to fit, the most common atom. Returns false,
    having done nothing, for any other number. */
@@ -637,6 +704,27 @@ static unsigned level(unsigned kind, unsigned *op) {
   }
 }
 static bool arithmetic(Parser *, Value *, unsigned min, unsigned depth);
+bool combine(Parser *p, unsigned op, Span at, Value *left, Value *right) {
+  bool compares = op >= EQ && op <= GE, shifts = op == SHL || op == SHR;
+  if (!within(p, left, op == EQ || op == NE ? INTEGER | ENUMS : INTEGER) ||
+      !is(p, right, shifts ? U64 : left->type))
+    return fail(p, 208, at, "type mismatch");
+  unsigned char type = fixed(p, left->type);
+  Inst i = {.op = (unsigned char)op,
+            .type = compares ? BOOL : type,
+            .elem = compares ? type : 0,
+            .at = at,
+            .n = 2,
+            .arg = {left->reg, right->reg}};
+  made(left, compares ? BOOL : left->type, 0);
+  return push(p, i, &left->reg);
+}
+/* Whether two values are compared as sequences of bytes. */
+static bool sequences(Parser *p, unsigned op, const Value *left) {
+  const uint16_t t = settle(&p->types, left->type);
+  return p->modern && (op == EQ || op == NE) &&
+         (t == VIEW || t == OWN || t == HEAP);
+}
 /* The operator is the current token. Parses the right side and applies it. The
    right side binds tighter than `min`; comparisons pass 1. */
 static bool binary(Parser *p, unsigned op, Value *left, unsigned min,
@@ -646,21 +734,19 @@ static bool binary(Parser *p, unsigned op, Value *left, unsigned min,
     return fail(p, 2, at, "too many terms");
   advance(p);
   Value right;
-  if (!arithmetic(p, &right, min, depth))
-    return false;
-  bool compares = op >= EQ && op <= GE, shifts = op == SHL || op == SHR;
-  if (!within(p, left, op == EQ || op == NE ? INTEGER | ENUMS : INTEGER) ||
-      !is(p, &right, shifts ? U64 : left->type))
-    return fail(p, 208, at, "type mismatch");
-  unsigned char type = fixed(p, left->type);
-  Inst i = {.op = (unsigned char)op,
-            .type = compares ? BOOL : type,
-            .elem = compares ? type : 0,
-            .at = at,
-            .n = 2,
-            .arg = {left->reg, right.reg}};
-  made(left, compares ? BOOL : left->type, 0);
-  return push(p, i, &left->reg);
+  if (sequences(p, op, left)) {
+    const unsigned outer = p->nheld, temps = p->ntemps;
+    if (!lend(p, left))
+      return false;
+    hold(p, left);
+    if (!arithmetic(p, &right, min, depth) ||
+        !same_bytes(p, op, at, left, &right))
+      return false;
+    p->nheld = outer;
+    return drop_temps(p, temps, at);
+  }
+  return arithmetic(p, &right, min, depth) &&
+         combine(p, op, at, left, &right);
 }
 /* Every operator of level `min` or tighter, associating to the left. */
 static bool arithmetic(Parser *p, Value *out, unsigned min, unsigned depth) {
@@ -750,21 +836,41 @@ static bool logical(Parser *p, bool conjunction, Value *left,
     b[skip].to = p->block;
   return load_slot(p, slot, BOOL, at, left);
 }
+/* `not`, which binds less tightly than a comparison. */
+static bool negated(Parser *p, Value *out, unsigned depth) {
+  if (p->kind != TK_NOT)
+    return compare(p, out, depth);
+  const Span at = p->tok;
+  if (depth >= NEST)
+    return fail(p, 2, at, "nesting limit");
+  advance(p);
+  Value v;
+  if (!negated(p, &v, depth + 1) || !require(p, &v, BOOL, at))
+    return false;
+  Inst i = {.op = NOT, .type = BOOL, .at = at, .n = 1};
+  i.arg[0] = v.reg;
+  out->at = at;
+  return emit(p, i, out);
+}
 static bool conjunct(Parser *p, Value *out, unsigned depth) {
-  if (!compare(p, out, depth))
+  if (!negated(p, out, depth))
     return false;
   while (p->kind == TK_AND)
-    if (!logical(p, true, out, compare, depth))
+    if (!logical(p, true, out, negated, depth))
       return false;
   return true;
 }
 bool expression(Parser *p, Value *out, unsigned depth) {
+  const bool lends = p->lends;
+  p->lends = false;
   if (depth > NEST)
     return fail(p, 2, p->tok, "nesting limit");
+  out->implied = 0;
   if (!conjunct(p, out, depth))
     return false;
   while (p->kind == TK_OR)
     if (!logical(p, false, out, conjunct, depth))
       return false;
-  return true;
+  return !out->implied || lends ||
+         fail(p, 213, out->at, "owning storage cannot be copied or passed");
 }

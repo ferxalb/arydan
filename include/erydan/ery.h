@@ -44,7 +44,9 @@ enum {
   SOCKETS = 64,           /* connections and listeners at once (std::net) */
   NETX_SOCKETS = 4096,    /* scalable socket table (std::netx) */
   SOCKET_BYTES = 1024,    /* the most of a buffer that can hold sockets */
-  STANDARD_MODULES = 9    /* of the standard library */
+  STANDARD_MODULES = 14,  /* of the standard library */
+  ROUTES = 48,            /* that one server registers (2026 edition) */
+  ASSERTIONS = 100        /* of one test */
 };
 typedef struct {
   unsigned start, end;
@@ -69,6 +71,23 @@ typedef struct {
 } Source;
 /* Compiles the root and what it imports. Nothing is read from anywhere else. */
 Program *compile_modules(const Source *, unsigned count, Error *);
+/* How the sources of a program are written. Classic is the language with braces,
+   and every source without an edition has it. EDITION_2026 is the one with
+   `def` and `end`. Both are read by one frontend and mean the same EryIR. */
+typedef enum { EDITION_CLASSIC, EDITION_2026 } Edition;
+typedef struct {
+  const unsigned char *edition; /* an Edition for each source, or NULL */
+  unsigned test; /* the test of the root, from 1, that is main, or 0 */
+} Reading;
+Program *compile_as(const Source *, unsigned count, const Reading *, Error *);
+/* The edition of a source that says nothing: 2026 only if no source of Classic
+   could begin its items like this one. */
+Edition detect_edition(const unsigned char *, size_t);
+/* The k-th `test "name"` of a source of the 2026 edition, from 1. */
+bool find_test(const unsigned char *, size_t, unsigned k, Span *name);
+/* What imports() gives, for a source of that edition. */
+bool imports_as(Edition, const unsigned char *, size_t, Span names[MODULES],
+                unsigned *count, Error *);
 /* The names that a source imports, in written order, so that a caller can
    gather the sources. Reads only the import lines and leaves out the standard
    library, which the compiler has. False with a diagnostic. */

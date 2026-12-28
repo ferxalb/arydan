@@ -20,6 +20,8 @@ static bool skip(Parser *p, unsigned *arity, unsigned *open,
         return false;
       if (take(p, ':')) {
         bool own = word(p, "own");
+        if (p->modern && !own && (byte_type(p) || p->kind == TK_MUT))
+          *windows |= 1u << *arity;
         while (p->kind && p->kind != ',' && p->kind != ')') {
           if (p->kind == '[' && !own)
             *windows |= 1u << *arity;
@@ -31,6 +33,17 @@ static bool skip(Parser *p, unsigned *arity, unsigned *open,
     } while (take(p, ','));
     if (!need(p, ')'))
       return false;
+  }
+  if (p->modern) {
+    /* `else if` has no `end` of its own. */
+    for (unsigned depth = 1, before = 0; depth; before = p->kind, advance(p)) {
+      if (!p->kind)
+        return fail(p, 102, p->tok, "missing end");
+      depth += (p->kind == TK_IF && before != TK_ELSE) || p->kind == TK_WHILE ||
+               p->kind == TK_FOR || p->kind == TK_REGION;
+      depth -= p->kind == TK_END;
+    }
+    return true;
   }
   while (p->kind && p->kind != '{')
     advance(p);
@@ -61,7 +74,7 @@ bool generic_declaration(Parser *p, bool shared) {
   Frontend *f = p->front;
   if (p->declared == FUNCS)
     return fail(p, 2, p->tok, "function limit");
-  if (!need(p, TK_FN))
+  if (!need(p, p->modern ? TK_DEF : TK_FN))
     return false;
   Span at = p->tok;
   bool main_name = word(p, "main");

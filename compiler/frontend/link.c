@@ -9,7 +9,8 @@ typedef struct {
   unsigned source;
   unsigned count;
   Span at[MODULES];
-  bool standard[MODULES]; /* of the library */
+  unsigned char standard[MODULES]; /* of the library */
+  bool implied[IMPLIED]; /* and those that the 2026 edition needs here */
   unsigned to[MODULES];
 } Links;
 static bool reject(Frontend *f, unsigned code, Span at, unsigned source,
@@ -34,10 +35,28 @@ static bool named_by(const Source *s, const Source *from, Span at) {
 }
 /* The same for a module of the library, where the import has what comes after
    "std::". */
-static bool standard_name(const Source *s, const Source *from, Span at) {
-  const Source rest = {.name = s->name + sizeof "std::" - 1};
+static bool standard_name(const Source *s, const Source *from, Span at,
+                          unsigned how) {
+  Source rest = {.name = s->name + sizeof "std::" - 1};
+  /* `use web` is the module for whole applications. */
+  if (how == EDITION_NAME && !strcmp(rest.name, "site"))
+    rest.name = "web";
+  else if (how == EDITION_NAME && !strcmp(rest.name, "web"))
+    return false;
   return named_by(&rest, from, at);
 }
+static unsigned library_place(const char *name) {
+  unsigned m = 0;
+  while (strcmp(library[m].name, name) != 0)
+    m++;
+  return m;
+}
+static const char *const implied_name[IMPLIED] = {
+    [USE_CORE] = "std::core",
+    [USE_CONSOLE] = "std::console",
+    [USE_MODEL] = "std::model",
+    [USE_SITE] = "std::site",
+    [USE_SERVE] = "std::serve"};
 /* Two imports of one source under one name: a module and one of the library. */
 static bool same_word(const unsigned char *s, Span a, Span b) {
   return a.end - a.start == b.end - b.start &&
@@ -51,8 +70,26 @@ static bool join_library(Frontend *f, const Links *l, unsigned *n,
   bool any = false;
   for (unsigned k = 0; k < l->count; k++)
     for (unsigned m = 0; l->standard[k] && m < LIBRARY; m++)
-      if (standard_name(&library[m], &f->source[l->source], l->at[k]))
+      if (standard_name(&library[m], &f->source[l->source], l->at[k],
+                        l->standard[k]))
         any = wanted[m] = true;
+  for (unsigned u = 0; u < IMPLIED; u++)
+    if (l->implied[u])
+      any = wanted[library_place(implied_name[u])] = true;
+  /* A module of the library imports only those before it. */
+  for (unsigned m = LIBRARY; m-- > 0;)
+    for (unsigned low = 0; wanted[m] && low < m; low++)
+      for (unsigned k = 0; !wanted[low] && k < MODULES; k++) {
+        Span at[MODULES];
+        unsigned char how[MODULES];
+        unsigned count;
+        Error e;
+        if (!head_imports(library[m].text, library[m].bytes, at, how, &count,
+                          &e) ||
+            k >= count)
+          break;
+        wanted[low] = standard_name(&library[low], &library[m], at[k], how[k]);
+      }
   unsigned all = f->given;
   for (unsigned m = 0; m < LIBRARY; m++)
     all += wanted[m];
@@ -84,11 +121,16 @@ static bool read_links(Frontend *f, Links *links, unsigned *count,
         return reject(f, 236, (Span){0, 0}, i, "ambiguous module name");
     Links *l = &links[i];
     l->source = i;
-    if (!head_imports(s->text, s->bytes, l->at, l->standard, &l->count,
-                      f->err)) {
+    memset(l->implied, 0, sizeof l->implied);
+    const bool modern = modern_source(f, i);
+    if (!(modern ? edition_imports
+                 : head_imports)(s->text, s->bytes, l->at, l->standard,
+                                 &l->count, f->err)) {
       f->err->source = i;
       return false;
     }
+    for (unsigned u = 0; modern && u < IMPLIED; u++)
+      l->implied[u] = edition_implies(s->text, s->bytes, u);
     if ((i < f->given || wanted[i - f->given]) &&
         !join_library(f, l, count, wanted))
       return false;
@@ -99,8 +141,10 @@ static bool read_links(Frontend *f, Links *links, unsigned *count,
       Span at = links[i].at[k];
       unsigned end = links[i].standard[k] ? n : f->given,
                j = links[i].standard[k] ? f->given : 1;
-      while (j < end && !(j < f->given ? named_by : standard_name)(
-                            &f->source[j], &f->source[i], at))
+      while (j < end &&
+             !(j < f->given ? named_by(&f->source[j], &f->source[i], at)
+                            : standard_name(&f->source[j], &f->source[i], at,
+                                            links[i].standard[k])))
         j++;
       if (j == end)
         return reject(f, 234, at, i, "unknown module");
@@ -178,6 +222,13 @@ static bool scopes(Frontend *f, const Links *links, unsigned n,
           .at = at, .index = to, .name = (uint16_t)id, .kind = ITEM_IMPORT};
       r->mod[m].imports[to / 64] |= UINT64_C(1) << (to % 64);
     }
+    for (unsigned u = 0; u < IMPLIED; u++)
+      if (links[i].implied[u]) {
+        const unsigned to =
+            number[f->given + library_place(implied_name[u])];
+        f->implied[u] = to + 1;
+        r->mod[m].imports[to / 64] |= UINT64_C(1) << (to % 64);
+      }
   }
   return true;
 }
@@ -203,7 +254,7 @@ bool link_modules(Frontend *f, unsigned n) {
     return reject(f, 4, (Span){0, 0}, 0, "allocation failed");
   bool wanted[LIBRARY] = {false};
   bool ok = read_links(f, links, &n, wanted);
-  if (ok && n == 1)
+  if (ok && n == 1) /* so nothing is implied either */
     ok = alone(f);
   else if (ok) {
     unsigned number[SOURCES], modules = 0;

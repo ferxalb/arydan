@@ -75,6 +75,7 @@ static Access reach(const Parser *p, const Bind *b, const Path *path_,
     a.root = origin_of(b->index, part);
     a.part = (uint16_t)part;
   }
+  a.text = path_ ? path_text(p, path_) : b->text;
   return a;
 }
 static bool bound_low(Parser *p, Access *a) {
@@ -147,6 +148,10 @@ bool element(Parser *p, const Access *a, Span at, Value *out) {
   out->fresh = true;
   return true;
 }
+/* Whether what follows the '.' is no field: a method, or `len` of a buffer. */
+static bool path_ends(const Parser *p, const Path *path_, unsigned type_) {
+  return path_->n && (type_ >= BUFFER || method_follows(p));
+}
 /* '.' is the current token. */
 bool path(Parser *p, unsigned id, Span at, Path *path_) {
   Bind b = p->bind[id];
@@ -156,7 +161,7 @@ bool path(Parser *p, unsigned id, Span at, Path *path_) {
     return false;
   path_->n = 0;
   uint16_t next = b.type;
-  while (p->kind == '.') {
+  while (p->kind == '.' && !(p->modern && path_ends(p, path_, next))) {
     unsigned t, k;
     Span where;
     if (!chosen(p, next, &t, &k, &where))
@@ -171,6 +176,15 @@ bool path(Parser *p, unsigned id, Span at, Path *path_) {
   /* A field has shown that this is an owner, so the function is read again. */
   return b.owner || !p->owning || !owns(&p->types, b.type) ||
          fail(p, 208, at, "type mismatch");
+}
+static bool text_field(const Parser *p, unsigned k) {
+  return p->front->text_field[k / 64] >> (k % 64) & 1;
+}
+bool path_text(const Parser *p, const Path *path_) {
+  return path_->n &&
+         text_field(p, p->ir->types[path_->type[path_->n - 1] - TYPE_FIRST]
+                               .first +
+                           path_->member[path_->n - 1]);
 }
 bool path_opens(const Parser *p, const Path *path_) {
   return p->kind == '[' && path_->type[path_->n] >= BUFFER;
@@ -204,8 +218,12 @@ bool path_value(Parser *p, unsigned id, Span at, const Path *path_,
   if (b.owner) {
     unsigned leaf, part;
     unsigned char member_ = path_->type[path_->n];
-    if (member_ >= BUFFER && p->whole)
-      return whole(p, id, at, path_, out);
+    if (member_ >= BUFFER && (p->whole || p->modern)) {
+      if (!whole(p, id, at, path_, out))
+        return false;
+      out->text = path_text(p, path_);
+      return true;
+    }
     if (member_ >= BUFFER || owns(&p->types, member_))
       return fail(p, 213, at, "owning storage cannot be copied or passed");
     locate(p, path_, &leaf, &part);
@@ -285,7 +303,7 @@ bool length_of(Parser *p, Value *out, unsigned depth) {
 }
 /* The field reads that follow a primary. */
 bool reads(Parser *p, Value *out) {
-  while (p->kind == '.') {
+  while (p->kind == '.' && !(p->modern && method_follows(p))) {
     Span at = out->at, where;
     unsigned t, k;
     Span dot = p->tok;

@@ -4,6 +4,10 @@ Program *compile(const unsigned char *s, size_t n, Error *e) {
   return compile_modules(&(Source){.text = s, .bytes = n}, 1, e);
 }
 Program *compile_modules(const Source *source, unsigned count, Error *e) {
+  return compile_as(source, count, &(Reading){0}, e);
+}
+Program *compile_as(const Source *source, unsigned count, const Reading *how,
+                    Error *e) {
   *e = (Error){0};
   IR *built = calloc(1, sizeof *built);
   if (!built) {
@@ -13,7 +17,7 @@ Program *compile_modules(const Source *source, unsigned count, Error *e) {
   Program *p = NULL;
   Error rejected = {301, {0, 0}, "invalid EryIR or expanded work exceeds limit",
                     0};
-  if (parse(built, source, count, e)) {
+  if (parse(built, source, count, how, e)) {
     p = ir_compact(built);
     Verdict verdict = p ? check_ir(&p->ir) : IR_NO_MEMORY;
     if (verdict != IR_VALID) {

@@ -102,6 +102,61 @@ bool drop_except(Parser *p, const Kept *other, Span at) {
 bool moved_away(Parser *p, const Bind *b, Span at) {
   return b->owner && !keeps(p, b->root) && !fail(p, 226, at, "use after move");
 }
+bool drop_temps(Parser *p, unsigned from, Span at) {
+  while (p->ntemps > from) {
+    Inst i = {.op = DROP, .at = at, .n = 1};
+    i.arg[0] = p->temp[--p->ntemps];
+    if (!push(p, i, NULL))
+      return false;
+  }
+  return true;
+}
+bool lend(Parser *p, Value *v) {
+  const bool text = v->text;
+  const Span at = v->at;
+  if (v->implied) {
+    if (settle(&p->types, v->type) >= TYPE_FIRST)
+      return fail(p, 213, at, "owning storage cannot be copied or passed");
+    if (!whole(p, v->implied - 1, at, NULL, v))
+      return false;
+  } else if (v->owner) {
+    if (!constrain(&p->types, v->type, BUFFERED))
+      return fail(p, 208, at, "type mismatch");
+    if (p->ntemps == sizeof p->temp / sizeof *p->temp)
+      return fail(p, 2, at, "nesting limit");
+    p->temp[p->ntemps++] = v->reg;
+    Access a = {.base = v->reg,
+                .at = at,
+                .elem = v->elem,
+                .root = v->reg,
+                .lend = true};
+    if (!all_of(p, &a, at, v))
+      return false;
+  } else if (!constrain(&p->types, v->type, WINDOW))
+    return fail(p, 208, at, "type mismatch");
+  v->text = text;
+  v->at = at;
+  return true;
+}
+bool give(Parser *p, Value *v) {
+  Bind b = p->bind[v->implied - 1];
+  if (!b.owner)
+    return fail(p, 213, v->at, "owning storage cannot be copied or passed");
+  if (moved_away(p, &b, v->at))
+    return false;
+  if (viewed_parts(p, b.index, 0, HANDLES))
+    return fail(p, 228, v->at, "buffer is in use");
+  lose(p, b.root);
+  p->moved[b.root] = (uint16_t)v->at.start;
+  *v = (Value){.reg = b.index,
+               .type = b.type,
+               .owner = true,
+               .elem = b.elem,
+               .root = b.index,
+               .text = b.text,
+               .at = v->at};
+  return true;
+}
 /* move(name), with the '(' consumed. A parameter without a type that is moved
    is an owner. Its earlier uses were read as uses of a slice, so the function
    is read again with that known. */
@@ -151,6 +206,7 @@ bool transfer(Parser *p, Span at, Value *out) {
                  .owner = true,
                  .elem = b.elem,
                  .root = b.index,
+                 .text = b.text,
                  .at = out->at};
   return need(p, ')');
 }

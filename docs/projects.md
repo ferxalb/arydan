@@ -22,7 +22,7 @@ ery test
 | `ery clean` | removes what was built |
 | `ery doctor`, `ery targets` | what this host has, and what can be built on it |
 
-Commands work from every directory of the project. `run`, `check` and `fmt` also take a file by itself, which needs no project. A build without `--release` goes by way of C too on a host that has no native backend.
+Commands work from every directory of the project. `run`, `check` and `fmt` also take a file by itself, which needs no project. `run` takes a Classic one with `--edition classic`, and without it only in the [form for tools](cli.md), with `--app` or `--json`. A build without `--release` goes by way of C too on a host that has no native backend.
 
 | Status | Means |
 | --- | --- |

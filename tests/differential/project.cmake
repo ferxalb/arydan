@@ -268,6 +268,18 @@ if(programs LESS 10)
   message(FATAL_ERROR "only ${programs} programs in the documents")
 endif()
 
+# A Classic file by itself runs as it always did, or when its edition is said.
+file(WRITE ${at}/classic.ery "fn main() { 7 }\n")
+foreach(more "" --allow-net --release)
+  ery(run classic.ery ${more})
+  expect(2 "not a form of the protocol")
+  says("E012")
+endforeach()
+ery(run classic.ery --app)
+expect(7 "the protocol")
+ery(run classic.ery --edition classic)
+expect(7 "the edition is said")
+
 # Pure functions as a WebAssembly module.
 ery(new pure)
 set(at ${work}/pure)

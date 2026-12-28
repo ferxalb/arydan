@@ -12,6 +12,7 @@
 #include "start.h"
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -579,6 +580,21 @@ static bool sensible(const char *c, const Options *o) {
          !(o->release && o->wasm) && (!o->check || formats) &&
          (!o->arguments || runs) && (!(o->files || o->net) || runs || tests);
 }
+/* A file that shows by itself that it is Classic. The protocol has its own way
+   to run one, and answers any other with E012. */
+static bool shows_classic(const char *path) {
+  static unsigned char s[BYTES];
+  const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  struct stat st;
+  size_t n = 0;
+  ssize_t got = -1;
+  if (fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode))
+    while (n < sizeof s && (got = read(fd, s + n, sizeof s - n)) > 0)
+      n += (size_t)got;
+  if (fd >= 0)
+    close(fd);
+  return got >= 0 && detect_edition(s, n) == EDITION_CLASSIC;
+}
 bool develop(int argc, char **argv, int *status) {
   static const char *const commands[] = {
       "new",   "init",   "run",     "check",   "build", "test",
@@ -593,7 +609,9 @@ bool develop(int argc, char **argv, int *status) {
   /* The protocol has its own form of these, which begins with a file. */
   Work w = {0};
   if (k == sizeof commands / sizeof *commands || !options(argc, argv, &w.how) ||
-      !sensible(c, &w.how))
+      !sensible(c, &w.how) ||
+      (!strcmp(c, "run") && w.how.file && !w.how.edition &&
+       shows_classic(w.how.file)))
     return false;
   w.path = w.how.file;
   *status = 0;

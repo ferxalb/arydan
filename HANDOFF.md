@@ -8,7 +8,7 @@ Version 0.17.0, on top of `927ed2f` (0.16.1). Host and target: `macOS 26 x86_64`
 2. **[Projects](docs/projects.md)**: `new`, `init`, `run`, `check`, `build`, `test`, `fmt`, `clean`, `doctor`, `targets`, `version` and `help`, the short name `ery`, ery.toml, and builds kept by the digest of all that they depend on.
 3. **[Web applications](docs/language/web.md)**: `use web`, with routes and JSON models read when the program is compiled, hooks, responses, and a server on `std::netx` that ends in order.
 4. **A formatter** for both editions, whose result the driver compares with the source by itself. **Errors for people**, with the line, an explanation and a way out, and [diagnostic.v4](schemas/diagnostic.v4.json) for tools.
-5. The suites `edition`, `format`, `project`, `serve` and `serve_tls`.
+5. The suites `edition`, `edition_web`, `format`, `project`, `serve` and `serve_tls`.
 
 New production code: about 1,500 lines of Erydan (five modules of the library, the reader of ery.toml, the formatter), 3,300 of C in the frontend and 2,200 of C in the driver, of which about 290 replaced or moved others.
 
@@ -18,14 +18,14 @@ Release build without warnings, two jobs, one suite at a time. Passed: the four 
 
 That suite found a write past the table of arguments, by a named argument that no parameter has. It was in no version before this one.
 
-**After the first run in CI** four things were repaired. GCC could not see that `holds` in edition.c sets its results, so it always does now. benchmarks/core.c, which only Linux builds, did not follow the interface of `parse`. The suite `edition` used `sprintf`, which macOS refuses in a build with sanitizers. Such a build also installed the runtime of `std::netx` under a name that nobody looks for.
+**After the first runs in CI** six things were repaired. The suite `edition` passed its limit with GCC and sanitizers, so its two programs are two suites now, with the limit that others have there. `run FILE` without `--app` ran a Classic file where the protocol answers E012, which `streams_programs`, `access_programs` and `network_programs` noticed. It is E012 again. GCC could not see that `holds` in edition.c sets its results, so it always does now. benchmarks/core.c, which only Linux builds, did not follow the interface of `parse`. The suite `edition` used `sprintf`, which macOS refuses in a build with sanitizers. Such a build also installed the runtime of `std::netx` under a name that nobody looks for.
 
 **`listen_tls` did not work with `ery run FILE` on macOS.** The import of a PKCS #12 identity put the key into the keychain of the user, and failed for a program whose file is gone. From macOS 15 on it stays in memory, in both copies of the runtime. Earlier versions of Erydan left the key of every server with TLS in that keychain. The suite `serve_tls` holds this path now.
 
 ## Limits and what remains
 
 * **For CI, and not run:** Linux, macOS on ARM64, the full gates with sanitizers, the exhaustive campaigns and `tests/defects.cmake`. No rule of the validator, of ownership or of loans was changed, so no defect was added.
-* **`listen_tls` before macOS 15** still uses the keychain, so `ery run FILE` cannot serve TLS there. A project can. It was not run on Linux.
+* **`listen_tls` before macOS 15** still uses the keychain, so `ery run FILE` cannot serve TLS there. A project can.
 * **A trap in a handler ends the server**, and one request is answered at a time.
 * **Models of JSON** have numbers, `Bool` and `Text`. Nested objects, arrays and optional fields have none.
 * **WebAssembly has no owned buffers**, so a program that makes `Text` or uses `use web` is refused there (E509).

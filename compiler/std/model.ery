@@ -37,7 +37,7 @@ fn decoded_key(source: u8[], start: u64, end: u64, dst: mut u8[]) {
 }
 
 fn key_matches(source: u8[], f: json::Field, key: u8[]) {
-    let mut buf = array(u8, 256)
+    let mut buf = own(u8, 256)
     let n = decoded_key(source, f.key_start, f.key_end, buf)
     if n == none() { return false }
     core::equal(buf[..n], key)
@@ -52,11 +52,12 @@ pub fn check_object(source: u8[], from: u64, to: u64, depth: u64) {
     if whole.status != json::Status::Ok || whole.kind != json::Kind::Object { return none() }
     if json::skip_ws(slice, whole.next) != len(slice) { return none() }
     let mut keys_buf = own(u8, 4096)
-    let mut offs = array(u32, 65)
+    let mut offs = own(u32, 65)
     let mut used = 0
     let mut n = 0
-    let mut tmp = array(u8, 256)
+    let mut tmp = own(u8, 256)
     let mut field = json::next_field(slice, whole.start + 1, true, depth)
+    offs[0] = 0u32
     while field.status == json::Status::Ok {
         if n >= max_keys() { return none() }
         let kn = decoded_key(slice, field.key_start, field.key_end, tmp)
@@ -92,11 +93,12 @@ pub fn object_fault(source: u8[], from: u64, to: u64, depth: u64) {
     if whole.kind != json::Kind::Object { return 7u8 }
     if json::skip_ws(slice, whole.next) != len(slice) { return 1u8 }
     let mut keys_buf = own(u8, 4096)
-    let mut offs = array(u32, 65)
+    let mut offs = own(u32, 65)
     let mut used = 0
     let mut n = 0
-    let mut tmp = array(u8, 256)
+    let mut tmp = own(u8, 256)
     let mut field = json::next_field(slice, whole.start + 1, true, depth)
+    offs[0] = 0u32
     while field.status == json::Status::Ok {
         if n >= max_keys() { return 9u8 }
         let ds = json::decode_string(slice, field.key_start, field.key_end, tmp)

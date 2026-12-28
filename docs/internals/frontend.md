@@ -31,6 +31,9 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E020 | `build` was not made by Erydan, is a link or cannot be used |
 | E021 / E022 | an `assert` of a test that does not hold, a test that took too long, trapped or ended early |
 | E023 | a file that the formatter leaves as it is, since its layout would not be the same program or cannot be written |
+| E024 / E025 | a compiler that cannot replace itself, a release that cannot be fetched or does not exist |
+| E026 / E027 | a release that no key of this compiler signed or that is not what was signed, one that has nothing for this host or is older without `--allow-downgrade` |
+| E028 | a release that does not run on this host or could not be installed |
 | E241 | a value of the 2026 edition that nothing uses |
 | E242 / E243 | bytes where `Text` is wanted or a store into one, a value that has no text in an interpolation |
 | E244 | `try` on a result without `ok` or `status`, in a function that cannot return it, or inside of an expression |

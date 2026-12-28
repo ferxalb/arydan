@@ -1,3 +1,37 @@
+# Signed Updates · 2026-12-28
+
+Version 0.19.0, on top of `25ec0b8` (0.18.0). Host and target tested locally: `macOS 26 x86_64`. EryIR, its validator, the interpreter, the backends, the witness and `ERY_ABI_VERSION` are unchanged.
+
+## What was added
+
+1. **`ery update`** replaces an installed compiler with a release that is signed in the format of minisign ([why](docs/adr/034-signed-updates.md), [how to use it](docs/installation.md#updates)): `--check`, `--version`, `--allow-downgrade`, `--from` and `--json` ([update.v1](schemas/update.v1.json)), with the errors E024 to E028. `ery doctor` names the keys. No other command fetches anything.
+2. **The check is in the driver**, by driver/minisign.c, ed25519.c and digest64.c, without a library or a tool. The keys come from tooling/release.pub when the compiler is built.
+3. **One signed index** for each release ([form](docs/internals/artifact-format.md#release-index)). tooling/release.cmake makes it, signs it and the archives on the machine of a maintainer, and checks the signatures by the public key ([steps](DEVELOPMENT.md#publishing-a-release)).
+4. **tooling/install.sh** puts everything back after a signal too, removes files that the new release does not have, and replaces the compiler last and by one rename. In 0.18.0 a signal at the wrong moment left no compiler.
+5. **Signing and notarization by Apple were removed** from release-package.yml, and `signed` from the manifest of an archive. What 0.18.0 says of them below no longer holds.
+6. `std::model` keeps its working memory in owned buffers, and the first offset of its keys is set.
+7. The suites `minisign`, `release`, `update` and `installer`.
+
+## Evidence on `macOS 26 x86_64`
+
+Incremental Release build without warnings, two jobs, and at most two suites at a time. Passed: `minisign`, `release`, `update`, `installer`, `core`, `protocol`, `command`, `driver`, `project`, `edition`, `edition_web`, `format`, `tools`, `json_models`, `serve`, `serve_conc`, `serve_tls` and `stream_web`.
+
+With minisign itself and a key made for it, outside of the repository: 0.19.0 was packaged, signed and installed below a path with a space, named its key in `ery doctor`, refused a changed index (E026), replaced itself with 0.19.1 from a directory and refused to go back (E027). From the network it answered E025, as there is no release yet. For that `curl` is held to HTTP/1.1: over HTTP/2 it gave another status for a missing file.
+
+## Limits and what remains
+
+* **tooling/release.pub does not exist yet.** Until a maintainer makes the key and commits its public half, builds have no key, `ery update` answers E024 and release-package.yml stops.
+* **No release was published**, so a download of one from the hosting was not tried. The suite `update` has a stand-in for `curl`.
+* **Compilers of 0.18.0 and before** have no `ery update`. They are replaced by hand once.
+* **For CI, and not run:** Linux, macOS on ARM64, the full gates with sanitizers and the exhaustive campaigns. No rule of the validator, of ownership or of loans was changed, so no defect was added.
+* **The installer starts several processes for each file**, so it takes seconds where starting one is slow.
+* **What signatures do not cover** is in [the security model](docs/security-model.md#updates).
+
+## File size review (>700 lines)
+
+* `driver/develop.c` (728): the commands for projects. `ery update` has its own files and only its call is here.
+* `CMakeLists.txt` (944): the new suites are in tests/updates.cmake and the keys in cmake/identity.cmake.
+
 # Runtime Reliability & Distribution · 2026-12-28
 
 Version 0.18.0, on top of `bb5090e` (0.17.0). Host and target tested locally: `macOS 26 x86_64` (Release build, at most 2 compiler jobs, 1 suite at a time). EryIR, its validator, the native witness and `ERY_ABI_VERSION` are unchanged. Classic and Edition 2026 remain compatible.

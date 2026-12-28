@@ -47,6 +47,31 @@ gh run list --commit "$SHA"
 
 The mode `qualification` of the ARM Lab does not plant defects. Its report names the jobs `defects-macos` of exhaustive.yml, which have to pass on the same commit.
 
+## Publishing a release
+
+Releases are signed on a machine of a maintainer with minisign 0.11 or later, which no build and no gate needs. The secret key is never in the repository, in a secret of the hosting or in a job.
+
+Once, make the key with a password, keep a copy of it offline, and commit the public half:
+
+```sh
+minisign -G -p tooling/release.pub -s ~/.minisign/erydan.key
+```
+
+For each release, after its commit is qualified:
+
+```sh
+gh workflow run release-package.yml --ref BRANCH -f version=X.Y.Z    # builds, signs nothing
+gh run download RUN --dir parts                                     # one directory for each target
+mkdir dist && mv parts/*/* dist/
+cmake -Ddir=dist -Dkey="$HOME/.minisign/erydan.key" -P tooling/release.cmake
+ery update --check --from dist                                       # by a compiler that knows the key
+gh release create vX.Y.Z dist/* --target SHA
+```
+
+The version is the one in CMakeLists.txt. tooling/package.cmake refuses another. tooling/release.cmake refuses archives of two versions, an archive that differs from its checksum and a compiler without the keys of tooling/release.pub. It then writes the [index](docs/internals/artifact-format.md#release-index), signs it and each archive, and checks every signature by the public key. The tag has to be `v` and the version, and the release must be marked neither as a draft nor as a pre-release, or `ery update` does not find it. Its files are never exchanged afterwards. A repair is a new version.
+
+To replace a key, add the new public key to tooling/release.pub, publish a release signed by the old one, and sign the later ones by the new one. Remove the old key when nobody needs it. At most four keys fit. If a secret key was exposed, say so in the release and in SECURITY.md: compilers that know it have to be installed again by hand.
+
 ## Profiles
 
 [tests/profiles.cmake](tests/profiles.cmake) lists every registered suite once, with its profile and where it exists. A configure fails if a suite is registered and not listed, or listed and not registered. Each suite runs in a directory of its own below `test-work` of the build tree, so suites can run at the same time. One build tree takes one `ctest` at a time.

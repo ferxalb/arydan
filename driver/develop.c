@@ -8,8 +8,10 @@
 #include "command.h"
 #include "format.h"
 #include "human.h"
+#include "identity.h"
 #include "project.h"
 #include "start.h"
+#include "update.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -60,12 +62,15 @@ static const char help[] =
     "  ery doctor               what this host has and lacks\n"
     "  ery targets              what can be built here\n"
     "  ery version\n"
+    "  ery update [--check]     install the newest signed release\n"
+    "  ery update --version V   or this one, older with --allow-downgrade\n"
+    "  ery update --from DIR    from files that were fetched before\n"
     "  ery help\n"
     "\n"
     "Options\n"
     "  --debug | --release      optimization profile\n"
     "  --backend native|c|wasm  explicit backend (never falls back silently)\n"
-    "  --json                   versioned JSON output for ery build\n"
+    "  --json                   versioned JSON output for ery build and update\n"
     "  --edition 2026|classic   for a file that does not show it\n"
     "  --diagnostics json       errors for tools instead of people\n"
     "  --timeout SECONDS        for one test, 10 if not given\n"
@@ -614,11 +619,12 @@ static int doctor(void) {
     rmdir(out);
   }
   release(p);
-  printf("compiler         erydan 0.18.0\n"
+  printf("compiler         erydan %s\n"
          "native programs  %s\n"
          "C compiler       %s\n"
          "network runtime  %s\n"
          "WebAssembly      works\n",
+         erydan_version,
          links           ? "work"
          : native_here() ? "the system linker does not work"
                          : "not on this host, C is used",
@@ -626,6 +632,7 @@ static int doctor(void) {
          : cc     ? "does not work"
                   : "missing, so --backend c cannot build",
          !native_here() || netx_runtime(runtime) ? "found" : "missing");
+  describe_updates();
   return links || compiles ? 0 : 1;
 }
 /* Whether each option means something to the command. */
@@ -675,6 +682,10 @@ bool develop(int argc, char **argv, int *status) {
   if (argc < 2)
     return false;
   const char *c = argv[1];
+  if (!strcmp(c, "update")) { /* its options are its own */
+    *status = update(argc, argv);
+    return true;
+  }
   size_t k = 0;
   while (k < sizeof commands / sizeof *commands && strcmp(c, commands[k]) != 0)
     k++;
@@ -690,7 +701,7 @@ bool develop(int argc, char **argv, int *status) {
   if (!strcmp(c, "help") || !strcmp(c, "--help"))
     fputs(help, stdout);
   else if (!strcmp(c, "version"))
-    puts("erydan 0.18.0");
+    printf("erydan %s\n", erydan_version);
   else if (!strcmp(c, "targets"))
     *status = targets();
   else if (!strcmp(c, "doctor"))

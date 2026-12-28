@@ -1,4 +1,5 @@
 #include "command.h"
+#include "identity.h"
 #include "inspect.h"
 #include "act.h"
 #include <stdio.h>
@@ -38,7 +39,7 @@ static void with_library(Source *sources, unsigned count) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--version")) {
-    puts("erydan 0.18.0");
+    printf("erydan %s\n", erydan_version);
     return 0;
   }
   Request how;

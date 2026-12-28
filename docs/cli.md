@@ -76,6 +76,7 @@ Each answer has a `kind` and a `version`, and its form is fixed by a file in [sc
 | `run --json` | [run.v1](../schemas/run.v1.json), with the result as a decimal string |
 | `inspect` | version 1 unless `--schema` asks for a later one. [Semantic services](internals/agent-protocol.md) says what each adds and which programs need it |
 | `ery build --json` | [build.v13](../schemas/build.v13.json), reporting actual `backend`, `target`, `profile`, `flags`, `runtime`, `verification`, `cache`, `fallback`, and artifact size/SHA-256 |
+| `ery update --json` | [update.v1](../schemas/update.v1.json), with the `state` `current`, `available` or `installed` |
 | an error | [diagnostic.v1](../schemas/diagnostic.v1.json), [v2](../schemas/diagnostic.v2.json) in an imported module, [v3](../schemas/diagnostic.v3.json) in a module of the library. [v4](../schemas/diagnostic.v4.json) with `--diagnostics json`, for the commands of [projects](projects.md#errors) |
 
 The version of a build record follows from what was built. The first row that fits decides:
@@ -97,4 +98,4 @@ The version of a build record follows from what was built. The first row that fi
 
 ## Installing
 
-See [installation.md](installation.md) for relocatable release archives, `install.sh`, verification, rollback, uninstall, and destination system tools. `cmake --install build --prefix DIR` puts `erydan` and its short name `ery` in `DIR/bin`, `libery_netx.a` in `DIR/lib/erydan`, and docs, examples, and editor files under `DIR/share/erydan`. The compiler resolves `libery_netx.a` relative to its own executable path and discovers `cc`, `ld`, and the macOS SDK at runtime on the destination host rather than baking build-machine paths into the binary.
+See [installation.md](installation.md) for relocatable release archives, `install.sh`, verification, `ery update`, rollback, uninstall, and destination system tools. `cmake --install build --prefix DIR` puts `erydan` and its short name `ery` in `DIR/bin`, `libery_netx.a` in `DIR/lib/erydan`, and docs, examples, and editor files under `DIR/share/erydan`. The compiler resolves `libery_netx.a` relative to its own executable path and discovers `cc`, `ld`, and the macOS SDK at runtime on the destination host rather than baking build-machine paths into the binary.

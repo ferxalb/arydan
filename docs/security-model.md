@@ -26,7 +26,15 @@ A server of [`use web`](language/web.md) reads requests with `std::http`, so wha
 
 ## Editor and installer trust boundaries
 
-The VS Code integration under `editors/vscode/` runs zero npm dependencies, never executes project code automatically when opening a file, and invokes `ery check --diagnostics json` or `ery fmt` only in trusted workspaces using argument vectors (`shell: false`) with a 10-second timeout. The POSIX installer (`tooling/install.sh`) verifies every regular file against `SHA256SUMS`, rejects absolute/parent/symlinked archive paths, refuses to overwrite files not owned by a previous Erydan manifest, stages installs with backup and rollback, never edits shell profiles, and performs no network access or telemetry.
+The VS Code integration under `editors/vscode/` runs zero npm dependencies, never executes project code automatically when opening a file, and invokes `ery check --diagnostics json` or `ery fmt` only in trusted workspaces using argument vectors (`shell: false`) with a 10-second timeout. The POSIX installer (`tooling/install.sh`) verifies every regular file against `SHA256SUMS`, rejects absolute/parent/symlinked archive paths, refuses to overwrite files not owned by a previous Erydan manifest, stages installs with backup and rollback on failure and signals, never edits shell profiles, and performs no network access or telemetry.
+
+## Updates
+
+[`ery update`](installation.md#updates) is the one command of the driver that fetches something, and only when it is given. **What decides is a signature in the format of minisign by a key that was compiled in** ([ADR 034](adr/034-signed-updates.md)). The network, the hosting of releases, the hosted jobs that build them, `curl` and a directory given with `--from` are hostile: each can withhold a release and none can make one.
+
+The index has at most 4,096 bytes and its signature 2,048. Both are only bytes until the signature holds, and then one form is accepted. An archive has at most 256 MiB, and is refused as soon as it is longer than what was signed, whatever `curl` was told. It is unpacked after its SHA-256 matched, so `tar`, `install.sh` and the new compiler run only on what a maintainer signed. They run as the user, with argument vectors, the fixed environment and a deadline, in a private directory of the prefix. One update at a time holds the installation.
+
+**What it does not cover.** Someone who can hold back the index can hide a newer release. The date is shown and nothing expires. An older release is refused unless it is asked for by its version and with `--allow-downgrade`. A key that was stolen signs for every compiler that knows it, and nothing revokes it there. Whoever can write the prefix can exchange the compiler without any of this. The first install is checked by hand. The check of signatures handles no secret, so its time may depend on its input.
 
 ## Standard streams
 

@@ -468,7 +468,8 @@ bool diagnosed(Parser *p, Span at, Value *bytes, Value *out) {
   Value names_arr, offs_arr, names_v, offs_v;
   Access na = {.elem = U8, .at = at}, oa = {.elem = U8, .at = at};
   if (!named_array(p, name_bytes, npos, at, &names_arr.reg) ||
-      !named_array(p, off_bytes, (d.count + 1) * 4, at, &offs_arr.reg))
+      !named_array(p, off_bytes, ((unsigned)d.count + 1u) * 4u, at,
+                   &offs_arr.reg))
     return false;
   na.base = na.root = names_arr.reg;
   oa.base = oa.root = offs_arr.reg;

@@ -5,7 +5,7 @@
 # runs telemetry, or overwrites unrelated files.
 set -eu
 
-PREFIX="${HOME}/.local"
+PREFIX="${HOME:+$HOME/.local}"
 MODE="install"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
@@ -58,15 +58,21 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-sha256_of() {
+if [ -z "$PREFIX" ] && [ "$MODE" != "verify" ]; then
+  printf '%s\n' "error: HOME is not set; pass --prefix" >&2
+  exit 2
+fi
+
+# Compares every file with its line, by one process for all of them.
+sums_hold() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
+    sha256sum -c SHA256SUMS
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
+    shasum -a 256 -c SHA256SUMS
   else
-    printf '%s\n' "error: neither sha256sum nor shasum found" >&2
-    exit 1
-  fi
+    printf '%s\n' "neither sha256sum nor shasum found"
+    return 1
+  fi 2>/dev/null
 }
 
 verify_sums() {
@@ -80,10 +86,17 @@ verify_sums() {
     [ -z "$line" ] && continue
     expected="${line%%  *}"
     rel="${line#*  }"
-    if [ -z "$expected" ] || [ -z "$rel" ] || [ "$rel" = "$line" ]; then
+    if [ -z "$expected" ] || [ -z "$rel" ] || [ "$rel" = "$line" ] ||
+      [ "${#expected}" -ne 64 ]; then
       printf '%s\n' "error: malformed SHA256SUMS entry" >&2
       exit 1
     fi
+    case "$expected" in
+      *[!0-9a-f]*) # the tools below would skip such a line
+        printf '%s\n' "error: malformed SHA256SUMS entry" >&2
+        exit 1
+        ;;
+    esac
     case "$rel" in
       /*|../*|*/../*|*/..)
         printf 'error: unsafe path in SHA256SUMS: %s\n' "$rel" >&2
@@ -95,15 +108,19 @@ verify_sums() {
       printf 'error: missing or symlinked archive file: %s\n' "$rel" >&2
       exit 1
     fi
-    actual="$(sha256_of "$target")"
-    if [ "$actual" != "$expected" ]; then
-      printf 'error: checksum mismatch for %s\n' "$rel" >&2
-      exit 1
-    fi
     count=$((count + 1))
   done < "$sums_file"
   if [ "$count" -eq 0 ]; then
     printf '%s\n' "error: SHA256SUMS is empty" >&2
+    exit 1
+  fi
+  if ! found="$(cd -- "$SCRIPT_DIR" && sums_hold)"; then
+    printf '%s\n' "$found" | while IFS= read -r line; do
+      case "$line" in
+        *": OK") ;;
+        *) printf 'error: checksum mismatch: %s\n' "$line" >&2 ;;
+      esac
+    done
     exit 1
   fi
   printf 'verified %d archive files\n' "$count"
@@ -226,76 +243,133 @@ if [ -e "$PREFIX/bin/ery" ] || [ -L "$PREFIX/bin/ery" ]; then
   fi
 fi
 
-STAGE="$(mktemp -d "$PREFIX/.erydan-stage-XXXXXX")"
-BACKUP="$(mktemp -d "$PREFIX/.erydan-backup-XXXXXX")"
-MOVED=""
+# The old manifest says what is removed below, so its paths are checked first.
+if [ -f "$OLD_MANIFEST" ]; then
+  while IFS= read -r rel || [ -n "$rel" ]; do
+    case "$rel" in
+      /*|../*|*/../*|*/..)
+        printf 'error: unsafe path in manifest: %s\n' "$rel" >&2
+        exit 1
+        ;;
+    esac
+  done < "$OLD_MANIFEST"
+fi
 
-rollback() {
+STAGE=""
+BACKUP=""
+TOUCHED=""
+
+# Runs at every exit. Until the last step TOUCHED names each path that may have
+# changed, and BACKUP has a copy of each that was there before.
+finish() {
   rc="$?"
-  if [ "$rc" -ne 0 ] && [ -n "$MOVED" ]; then
+  trap '' HUP INT TERM
+  if [ -n "$TOUCHED" ]; then
+    [ "$rc" -ne 0 ] || rc=1
     printf '%s\n' "install failed; rolling back previous files" >&2
-    printf '%s' "$MOVED" | while IFS= read -r rel || [ -n "$rel" ]; do
-      [ -z "$rel" ] && continue
-      rm -f -- "$PREFIX/$rel"
-      if [ -e "$BACKUP/$rel" ] || [ -L "$BACKUP/$rel" ]; then
+    printf '%s' "$TOUCHED" | while IFS= read -r rel; do
+      if [ -e "$BACKUP/files/$rel" ] || [ -L "$BACKUP/files/$rel" ]; then
         mkdir -p -- "$(dirname -- "$PREFIX/$rel")"
-        mv -f -- "$BACKUP/$rel" "$PREFIX/$rel"
+        mv -f -- "$BACKUP/files/$rel" "$PREFIX/$rel"
+      elif ! in_manifest "$rel" "$BACKUP/manifest"; then
+        rm -f -- "$PREFIX/$rel"
       fi
     done
+    if [ -f "$BACKUP/manifest" ]; then
+      mv -f -- "$BACKUP/manifest" "$OLD_MANIFEST"
+    else
+      rm -f -- "$OLD_MANIFEST"
+    fi
   fi
-  rm -rf -- "$STAGE" "$BACKUP"
+  [ -z "$STAGE" ] || rm -rf -- "$STAGE"
+  [ -z "$BACKUP" ] || rm -rf -- "$BACKUP"
+  exit "$rc"
 }
-trap rollback EXIT INT TERM
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+STAGE="$(mktemp -d "$PREFIX/.erydan-stage-XXXXXX")"
+BACKUP="$(mktemp -d "$PREFIX/.erydan-backup-XXXXXX")"
+
+# Makes the directory of a file.
+ready() {
+  [ -d "${1%/*}" ] || mkdir -p -- "${1%/*}"
+}
 
 # Build staged files and new manifest before touching $PREFIX destinations.
-STAGED_MANIFEST="$STAGE/manifest"
-printf '%s\n' "$MARKER" > "$STAGED_MANIFEST"
+NEW_MANIFEST="$STAGE/manifest"
+printf '%s\n' "$MARKER" > "$NEW_MANIFEST"
 while IFS= read -r line || [ -n "$line" ]; do
   [ -z "$line" ] && continue
   rel="${line#*  }"
   case "$rel" in
     bin/erydan|lib/erydan/*|share/erydan/*)
-      mkdir -p -- "$(dirname -- "$STAGE/$rel")"
-      cp -p -- "$SCRIPT_DIR/$rel" "$STAGE/$rel"
-      printf '%s\n' "$rel" >> "$STAGED_MANIFEST"
+      ready "$STAGE/files/$rel"
+      cp -p -- "$SCRIPT_DIR/$rel" "$STAGE/files/$rel"
+      printf '%s\n' "$rel" >> "$NEW_MANIFEST"
       ;;
   esac
 done < "$NEW_LIST"
-mkdir -p -- "$STAGE/bin"
-ln -s -- "erydan" "$STAGE/bin/ery"
-printf '%s\n' "bin/ery" >> "$STAGED_MANIFEST"
+mkdir -p -- "$STAGE/files/bin"
+ln -s -- "erydan" "$STAGE/files/bin/ery"
+printf '%s\n' "bin/ery" >> "$NEW_MANIFEST"
 
-# Atomically swap each file into place, recording every moved path for rollback.
-while IFS= read -r rel || [ -n "$rel" ]; do
-  [ "$rel" = "$MARKER" ] && continue
-  [ -z "$rel" ] && continue
-  dst="$PREFIX/$rel"
-  if [ -e "$dst" ] || [ -L "$dst" ]; then
-    mkdir -p -- "$(dirname -- "$BACKUP/$rel")"
-    mv -f -- "$dst" "$BACKUP/$rel"
-  fi
-  mkdir -p -- "$(dirname -- "$dst")"
-  MOVED="$MOVED$rel
+# While files change, the manifest names those of both releases. An install that
+# is killed can then be repeated, and nothing is left without an owner.
+BOTH="$STAGE/both"
+cat "$NEW_MANIFEST" > "$BOTH"
+if [ -f "$OLD_MANIFEST" ]; then
+  cp -p -- "$OLD_MANIFEST" "$BACKUP/manifest"
+  while IFS= read -r rel || [ -n "$rel" ]; do
+    [ -z "$rel" ] && continue
+    in_manifest "$rel" "$NEW_MANIFEST" || printf '%s\n' "$rel" >> "$BOTH"
+  done < "$BACKUP/manifest"
+fi
+sync # a rename may reach the disk before the bytes of its file
+
+# Notes a path before it changes and keeps what is there.
+keep() {
+  TOUCHED="$TOUCHED$1
 "
-  mv -f -- "$STAGE/$rel" "$dst"
-done < "$STAGED_MANIFEST"
+  if [ -e "$PREFIX/$1" ] || [ -L "$PREFIX/$1" ]; then
+    ready "$BACKUP/files/$1"
+    cp -pP -- "$PREFIX/$1" "$BACKUP/part"
+    mv -f -- "$BACKUP/part" "$BACKUP/files/$1"
+  fi
+}
+# Each file is replaced by a rename, so its path is never without one.
+place() {
+  keep "$1"
+  ready "$PREFIX/$1"
+  mv -f -- "$STAGE/files/$1" "$PREFIX/$1"
+}
 
 mkdir -p -- "$(dirname -- "$OLD_MANIFEST")"
-mv -f -- "$STAGED_MANIFEST" "$OLD_MANIFEST"
-
-# Clean up files from an older Erydan install that are no longer in the release.
-if [ -f "$BACKUP/$MANIFEST_REL" ]; then
-  while IFS= read -r old_rel || [ -n "$old_rel" ]; do
-    [ "$old_rel" = "$MARKER" ] && continue
-    [ -z "$old_rel" ] && continue
-    if ! in_manifest "$old_rel" "$OLD_MANIFEST"; then
-      rm -f -- "$PREFIX/$old_rel"
+TOUCHED="$MANIFEST_REL
+"
+mv -f -- "$BOTH" "$OLD_MANIFEST"
+while IFS= read -r rel || [ -n "$rel" ]; do
+  case "$rel" in
+    "$MARKER"|""|bin/erydan) ;;
+    *) place "$rel" ;;
+  esac
+done < "$NEW_MANIFEST"
+# The compiler is last: until then the old one runs and says its version.
+place bin/erydan
+# Files of the older release that this one does not have.
+if [ -f "$BACKUP/manifest" ]; then
+  while IFS= read -r rel || [ -n "$rel" ]; do
+    [ -z "$rel" ] && continue
+    if ! in_manifest "$rel" "$NEW_MANIFEST"; then
+      keep "$rel"
+      rm -f -- "$PREFIX/$rel"
     fi
-  done < "$BACKUP/$MANIFEST_REL"
+  done < "$BACKUP/manifest"
 fi
+mv -f -- "$NEW_MANIFEST" "$OLD_MANIFEST"
+TOUCHED=""
 
-rm -rf -- "$STAGE" "$BACKUP"
-MOVED=""
 printf 'installed Erydan to %s\n' "$PREFIX"
 case ":$PATH:" in
   *":$PREFIX/bin:"*) ;;

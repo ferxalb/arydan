@@ -29,6 +29,22 @@ static const struct {
      "Choose another name, or move the file away."},
     {20, "The directory build was not made by ery, so it is left alone.",
      "Move it away."},
+    {24,
+     "Only a compiler that install.sh installed, and that was built with the "
+     "key of its releases, can replace itself.",
+     "See the section on updates in docs/installation.md."},
+    {25, "Nothing was changed.",
+     "Check the connection, or fetch the files by another way and pass "
+     "--from."},
+    {26,
+     "A release counts only if a key in this compiler signed it. Nothing was "
+     "changed.",
+     "Try again later. If it stays, report it as SECURITY.md says."},
+    {27, "Nothing was changed.",
+     "`ery update --version` names another release, and --allow-downgrade "
+     "permits an older one."},
+    {28, "What had been replaced was put back.",
+     "See `ery doctor`."},
     {102, "This cannot stand here.",
      "Check that every block has its `end` and every bracket its partner."},
     {103, "A name is needed here.", ""},

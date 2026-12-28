@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.18.0 LANGUAGES C)
+project(erydan VERSION 0.19.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -158,10 +158,12 @@ add_library(ery_wasm STATIC compiler/backend/wasm/lower.c
 target_include_directories(ery_wasm PRIVATE compiler)
 target_link_libraries(ery_wasm PUBLIC ery ${wasm_module_object} ${wasm_check_object})
 add_dependencies(ery_wasm made)
-add_executable(erydan driver/main.c driver/act.c driver/command.c driver/inspect.c driver/sha256.c)
+add_executable(erydan driver/main.c driver/act.c driver/command.c driver/inspect.c driver/sha256.c
+  driver/identity.c)
 add_dependencies(erydan made)
 target_link_libraries(erydan PRIVATE ery_wasm ery ${revision_object} ${inspect_object}
   ${command_object})
+include(cmake/identity.cmake)
 if(UNIX)
   add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
     runtime/netx/netx_supervisor.c runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
@@ -201,7 +203,8 @@ if(UNIX)
 endif()
 if(UNIX AND NOT CMAKE_CROSSCOMPILING)
   target_sources(erydan PRIVATE driver/posix.c driver/archive.c driver/develop.c
-    driver/project.c driver/cache.c driver/start.c driver/human.c driver/format.c)
+    driver/project.c driver/cache.c driver/start.c driver/human.c driver/format.c
+    driver/update.c driver/release.c driver/minisign.c driver/ed25519.c driver/digest64.c)
   target_link_libraries(erydan PRIVATE ${archive_object} ${manifest_object} ${format_object})
   target_compile_definitions(erydan PRIVATE HOST_CC="${CMAKE_C_COMPILER}")
   # The native backend needs only a linker, and only for the target that is here.
@@ -933,6 +936,7 @@ endif()
 
 if(BUILD_TESTING)
   include(tests/preview.cmake)
+  include(tests/updates.cmake)
   # Last: it checks that every suite above is listed, and states how each runs.
   include(tests/profiles.cmake)
 endif()

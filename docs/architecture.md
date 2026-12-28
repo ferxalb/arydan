@@ -49,6 +49,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | runtime of a native program | the arena, records, counters and mappings | its own routines, which the entry and generated code call | from the first buffer to the end of the process | the [contracts](internals/native.md#contracts) |
 
 | kept builds | the files under `build/`, marked by `build/.erydan` and named by the digest of what they depend on | driver/cache.c | until `ery clean` | cache.h |
+| an installation | the files under a prefix, named by `share/erydan/.installed-manifest` | tooling/install.sh, which `ery update` runs | until `--uninstall` | the manifest |
 
 ### Authoritative representations
 
@@ -98,6 +99,8 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | driver/main.c, command.c, modules.c, inspect.c, sha256.c, posix.c, streams.c, files.c, network.c, archive.c | commands, what a command line asks for, module files, observations, revisions, the C compiler and the linker, a run with `--app` and its streams, its files, its sockets, the archive of a library |
 | driver/develop.c, act.c, human.c | the commands for [projects](projects.md), building and running for both kinds of commands, errors for people |
 | driver/project.c, cache.c, start.c, format.c | the manifest and new projects, kept builds and what `clean` may remove, programs with a deadline, the comparison before a file is replaced |
+| driver/update.c, release.c, minisign.c, ed25519.c, digest64.c | the steps of `ery update`, the index of a release, the format of a signature, the check on the curve, SHA-512 and BLAKE2b |
+| driver/identity.c | the version, the keys of releases and where they are. The build gives the first two, by cmake/identity.cmake |
 | ir/flow.c, separate.c | what depends on paths, what one call may reach twice |
 | interpreter/eval.c, owning.c, host.c, access.c, network.c | the frame and dispatch loop, instructions on structs that own buffers, operations on streams, on arguments and files, on sockets and the clock |
 | backend/native/native.c, target.c, profile.c, elf.c, macho.c | the order of the stages and their workspace, targets, what is refused, the object file of each system |
@@ -143,4 +146,4 @@ backend/native -> backend/check -> ir
 
 An arrow is the only permitted direction. frontend also uses ir directly. The interpreter, the backends and the validator do not know each other or the frontend. backend/check knows nothing of backend/native: it takes bytes and a claim and gives a verdict. A header that belongs to one directory is included only there. Tests may include internal headers and write into their own copy of a program.
 
-See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [ADR 021](adr/021-native-memory.md), [ADR 022](adr/022-checked-optimization.md), [ADR 023](adr/023-standard-streams.md), [ADR 024](adr/024-arguments-and-files.md), [ADR 025](adr/025-sockets.md), [ADR 026](adr/026-c-libraries.md), [ADR 027](adr/027-bulk-bytes.md), [ADR 028](adr/028-direct-executable.md), [ADR 029](adr/029-native-macos.md), [ADR 030](adr/030-darwin-native-core.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).
+See [ADR 011](adr/011-foundation.md), [ADR 012](adr/012-control-flow.md), [ADR 013](adr/013-memory.md), [ADR 014](adr/014-types.md), [ADR 015](adr/015-inference.md), [ADR 016](adr/016-resources.md), [ADR 017](adr/017-composition.md), [ADR 018](adr/018-modules-and-generics.md), [ADR 019](adr/019-native-backend.md), [ADR 020](adr/020-context.md), [ADR 021](adr/021-native-memory.md), [ADR 022](adr/022-checked-optimization.md), [ADR 023](adr/023-standard-streams.md), [ADR 024](adr/024-arguments-and-files.md), [ADR 025](adr/025-sockets.md), [ADR 026](adr/026-c-libraries.md), [ADR 027](adr/027-bulk-bytes.md), [ADR 028](adr/028-direct-executable.md), [ADR 029](adr/029-native-macos.md), [ADR 030](adr/030-darwin-native-core.md), [ADR 034](adr/034-signed-updates.md), [modules](language/modules.md), [memory](language/memory.md), [agent service](internals/agent-protocol.md), [verification](internals/verification.md) and [targets](internals/targets.md).

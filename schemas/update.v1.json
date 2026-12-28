@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:update:1",
+  "$comment": "what `ery update --json` found and did: the compiler that answers, the signed release, and whether that was installed",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "update"
+    },
+    "ok": {
+      "const": true
+    },
+    "state": {
+      "enum": ["current", "available", "installed"]
+    },
+    "running": {
+      "type": "string",
+      "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+    },
+    "release": {
+      "type": "string",
+      "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+    },
+    "released": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[0-9A-F]{16}$"
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "archive": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "state",
+    "running",
+    "release",
+    "released",
+    "key",
+    "target"
+  ],
+  "additionalProperties": false
+}

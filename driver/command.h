@@ -31,4 +31,6 @@ typedef struct {
 } Request;
 /* The words are kept by reference. False if they ask for nothing there is. */
 bool read_command(int argc, char **argv, Request *);
+/* The target of this host, whether anything can be built for it or not. */
+const char *host_name(void);
 #endif

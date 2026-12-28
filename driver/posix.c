@@ -271,6 +271,22 @@ bool publish_library(const Program *p, const Source *root,
   scratch_close(&s);
   return ok;
 }
+bool own_path(char out[4096]) {
+#ifdef __APPLE__
+  char self[4096], real[PATH_MAX];
+  uint32_t n = sizeof self;
+  if (_NSGetExecutablePath(self, &n) || !realpath(self, real))
+    return false;
+#else
+  char real[PATH_MAX];
+  if (!realpath("/proc/self/exe", real))
+    return false;
+#endif
+  if (strlen(real) >= 4096)
+    return false;
+  strcpy(out, real);
+  return true;
+}
 #if !(defined(HOST_MACOS_TOOLCHAIN) && defined(HOST_NETX))
 bool netx_runtime(char out[4096]) {
   out[0] = 0; /* nothing is linked: the C that is generated has it */
@@ -312,9 +328,8 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
    ../lib/erydan from where it was installed. No path of a build tree is in the
    driver. */
 bool netx_runtime(char out[4096]) {
-  char self[4096], real[PATH_MAX];
-  uint32_t n = sizeof self;
-  if (_NSGetExecutablePath(self, &n) || !realpath(self, real))
+  char real[4096];
+  if (!own_path(real))
     return false;
   char *slash = strrchr(real, '/');
   if (!slash)

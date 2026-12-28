@@ -75,8 +75,19 @@ static long long milliseconds(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
-Ran run_limited(const char *path, unsigned limit, char *output, size_t room,
-                size_t *n, int *status) {
+/* Takes what is there to read. False at the end, or if nothing is there now. */
+static bool more_output(const Job *job, int from, size_t *n, bool *full) {
+  char lost[4096];
+  const bool kept = *n < job->room;
+  const ssize_t got = kept ? read(from, job->output + *n, job->room - *n)
+                           : read(from, lost, sizeof lost);
+  if (got > 0 && kept)
+    *n += (size_t)got;
+  else if (got > 0)
+    *full = job->exact;
+  return got > 0 || (got < 0 && errno == EINTR);
+}
+Ran run_job(const Job *job, size_t *n, int *status) {
   int ends[2];
   *n = 0;
   if (pipe(ends))
@@ -86,13 +97,14 @@ Ran run_limited(const char *path, unsigned limit, char *output, size_t room,
   if (!child) {
     const int none = open("/dev/null", O_RDONLY);
     if (setpgid(0, 0) || none < 0 || dup2(none, 0) < 0 ||
-        dup2(ends[1], 1) < 0 || dup2(ends[1], 2) < 0)
+        dup2(ends[1], 1) < 0 || (!job->exact && dup2(ends[1], 2) < 0) ||
+        (job->directory && chdir(job->directory)))
       _exit(126);
     if (ends[1] > 2)
       close(ends[1]);
     if (none > 2)
       close(none);
-    execve(path, (char *[]){(char *)path, NULL}, environment);
+    execve(job->arguments[0], job->arguments, environment);
     _exit(126);
   }
   close(ends[1]);
@@ -100,18 +112,13 @@ Ran run_limited(const char *path, unsigned limit, char *output, size_t room,
     close(ends[0]);
     return RAN_NOT;
   }
-  const long long until = milliseconds() + limit;
+  const long long until = milliseconds() + job->milliseconds;
   int raw = 0;
-  bool ended = false, open_ = true;
-  while (!ended && milliseconds() < until) {
+  bool ended = false, open_ = true, full = false;
+  while (!ended && !full && milliseconds() < until) {
     struct pollfd p = {ends[0], POLLIN, 0};
     if (open_ && poll(&p, 1, 10) > 0) {
-      char lost[4096];
-      const ssize_t got = *n < room ? read(ends[0], output + *n, room - *n)
-                                    : read(ends[0], lost, sizeof lost);
-      open_ = got > 0 || (got < 0 && errno == EINTR);
-      if (got > 0 && *n < room)
-        *n += (size_t)got;
+      open_ = more_output(job, ends[0], n, &full);
       if (open_)
         continue;
     } else if (!open_)
@@ -122,7 +129,20 @@ Ran run_limited(const char *path, unsigned limit, char *output, size_t room,
   if (!ended)
     while (waitpid(child, &raw, 0) < 0 && errno == EINTR) {
     }
+  /* It may have printed and ended since the last look. */
+  if (ended && open_ && !fcntl(ends[0], F_SETFL, O_NONBLOCK))
+    while (!full && more_output(job, ends[0], n, &full)) {
+    }
   close(ends[0]);
   *status = status_of(raw);
-  return ended ? RAN : RAN_OUT_OF_TIME;
+  return full ? RAN_TOO_MUCH : ended ? RAN : RAN_OUT_OF_TIME;
+}
+Ran run_limited(const char *path, unsigned limit, char *output, size_t room,
+                size_t *n, int *status) {
+  char *arguments[] = {(char *)path, NULL};
+  return run_job(&(Job){.arguments = arguments,
+                        .milliseconds = limit,
+                        .output = output,
+                        .room = room},
+                 n, status);
 }

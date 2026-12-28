@@ -206,4 +206,4 @@ Report security problems [privately](SECURITY.md).
 
 ## License
 
-[MIT License](LICENSE) © 2026 Enosis Labs.
+[MIT License](LICENSE) © 2026 ferxalb

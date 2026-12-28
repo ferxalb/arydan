@@ -49,6 +49,7 @@ enum {
 #else
 #define HOST_NAME "other-" HOST_SYSTEM
 #endif
+const char *host_name(void) { return HOST_NAME; }
 bool read_command(int argc, char **argv, Request *r) {
   uint8_t words[WORDS * WIDTH] = {0};
   uint32_t f[ANSWERS] = {0};

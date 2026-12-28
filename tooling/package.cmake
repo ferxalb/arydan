@@ -6,16 +6,10 @@ cmake_minimum_required(VERSION 4.5)
 if(NOT DEFINED build OR NOT DEFINED out OR NOT DEFINED target)
   message(FATAL_ERROR "usage: cmake -Dbuild=DIR -Dout=DIR -Dtarget=NAME -P tooling/package.cmake")
 endif()
-if(NOT DEFINED version)
-  set(version "0.18.0")
-endif()
-if(NOT DEFINED signed)
-  set(signed "false")
-endif()
 
 set(root "${CMAKE_CURRENT_LIST_DIR}/..")
-set(name "erydan-${version}-${target}")
 get_filename_component(out_abs "${out}" ABSOLUTE)
+set(name "erydan-${target}")
 set(stage_root "${out_abs}/.ery-pkg-${name}")
 set(stage "${stage_root}/${name}")
 file(REMOVE_RECURSE "${stage_root}")
@@ -25,6 +19,21 @@ file(MAKE_DIRECTORY "${stage_root}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --install "${build}" --prefix "${stage}"
   COMMAND_ERROR_IS_FATAL ANY)
+
+# The compiler says which version it is. `ery update` refuses a release whose
+# compiler says another one than its index.
+execute_process(COMMAND "${stage}/bin/erydan" --version
+  OUTPUT_VARIABLE said COMMAND_ERROR_IS_FATAL ANY)
+if(NOT said MATCHES "^erydan ([0-9]+[.][0-9]+[.][0-9]+)\n$")
+  message(FATAL_ERROR "not a version: ${said}")
+endif()
+if(DEFINED version AND NOT version STREQUAL CMAKE_MATCH_1)
+  message(FATAL_ERROR "the compiler is ${CMAKE_MATCH_1}, not ${version}")
+endif()
+set(version "${CMAKE_MATCH_1}")
+set(name "erydan-${version}-${target}")
+file(RENAME "${stage}" "${stage_root}/${name}")
+set(stage "${stage_root}/${name}")
 
 # Preserve the built static archive verbatim (macOS install-time ranlib
 # rewrites the __.SYMDEF timestamp on each invocation).
@@ -77,7 +86,6 @@ string(CONCAT manifest
   "  ],\n"
   "  \"kind\": \"release-manifest\",\n"
   "  \"requires_system_tools\": [${req_tools}],\n"
-  "  \"signed\": ${signed},\n"
   "  \"target\": \"${target}\",\n"
   "  \"version\": \"${version}\"\n"
   "}\n")

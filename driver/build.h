@@ -20,6 +20,8 @@ Linked link_shared(const Object *, const char *out, unsigned char **image,
                    size_t *size);
 /* A program that is complete, as a new file that can run. No tool is needed. */
 bool publish_program(const Object *image, const char *out);
+/* The file of this compiler, without links in its path. */
+bool own_path(char out[4096]);
 /* The archive that programs with std::netx link, or false. */
 bool netx_runtime(char out[4096]);
 /* Whether a usable C compiler can be resolved on this host. */

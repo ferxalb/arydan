@@ -21,6 +21,7 @@ ery test
 | `ery fmt [--check] [FILE]` | lays out the sources, or says which ones are not |
 | `ery clean` | removes what was built |
 | `ery doctor`, `ery targets` | what this host has, and what can be built on it |
+| `ery update [--check]` | replaces an installed compiler with the newest [signed release](installation.md#updates), or says which one that is |
 
 Commands work from every directory of the project. `run`, `check` and `fmt` also take a file by itself, which needs no project. `run` takes a Classic one with `--edition classic`, and without it only in the [form for tools](cli.md), with `--app` or `--json`. Profile (`--debug`, `--release`) and backend (`--backend native`, `--backend c`, `--backend wasm`) are independent. Compatible projects default to `--backend native` in both debug and release. When `--backend native` is requested explicitly, Erydan never falls back to C. If automatic selection must choose C (for example `std::netx` on `x86_64-linux`), it prints a note to stderr and records `fallback: true` in [build.v13](../schemas/build.v13.json). Human output reports `(backend=..., target=..., profile=..., runtime=..., verification=..., cache=...)` and `--json` emits `build.v13` with the verified artifact byte count and SHA-256.
 
@@ -58,7 +59,7 @@ files = false
 classic = ["old_module"]
 ```
 
-`name`, `edition` and `entry` are needed. `edition` is `"2026"` or `"classic"`, `target` is `"native"` or `"wasm"`. An entry is a path inside of the project. This is a part of TOML: strings on one line, `true`, `false` and one list of strings. A key that is not shown here, one that stands twice, and any other value is E018. The file is data. Nothing in it is run, and no command reads the network.
+`name`, `edition` and `entry` are needed. `edition` is `"2026"` or `"classic"`, `target` is `"native"` or `"wasm"`. An entry is a path inside of the project. This is a part of TOML: strings on one line, `true`, `false` and one list of strings. A key that is not shown here, one that stands twice, and any other value is E018. The file is data. Nothing in it is run, and no command for projects reads the network.
 
 Permissions hold for the program and its tests, and `--allow-net` and `--allow-files` add one for a single command.
 

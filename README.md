@@ -1,5 +1,7 @@
 # Erydan
 
+![ERYDAN](assets/erydan-banner.jpeg)
+
 **A systems programming language with compile-time ownership checks and an independent checker for native machine code.**
 
 [Get started](#get-started) · [Examples](#a-look-at-the-language) · [Platforms](#platforms) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)

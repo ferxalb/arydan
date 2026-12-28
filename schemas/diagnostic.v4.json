@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:diagnostic:4",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 4
+    },
+    "kind": {
+      "const": "diagnostic"
+    },
+    "ok": {
+      "const": false
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^E[0-9]{3}$"
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "file": {
+      "type": "string"
+    },
+    "line": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "column": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65536
+    },
+    "end": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65536
+    },
+    "explanation": {
+      "type": "string"
+    },
+    "suggestion": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "code",
+    "message",
+    "file",
+    "line",
+    "column",
+    "start",
+    "end",
+    "explanation",
+    "suggestion"
+  ],
+  "additionalProperties": false
+}

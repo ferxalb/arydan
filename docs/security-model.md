@@ -12,6 +12,18 @@ Across modules the validator proves from EryIR alone that a call goes to a publi
 
 `import std::io` names no file. The library is part of the compiler, so nobody who can write the directory of a program can change it. A file `std.ery` or `io.ery` there is another module.
 
+## Projects
+
+[ery.toml](projects.md#erytoml) is hostile input. It is opened without following a link, has at most 16,384 bytes, and is read by a program in Erydan that accepts a closed set of keys. It can name an entry only below its own directory and a module only by an identifier. Nothing in it is run. **It can ask for permissions for its own program**, so whoever runs `ery run` or `ery test` in a directory trusts its sources like any program. Commands look for the manifest upwards and stop at the first directory that has one, at another file system and at the root.
+
+Everything that is written goes below `build/`. It is made with a mark or not used at all, never through a link. A kept build is used only if it has the digest that was written beside it. **That finds damage and no attack**: whoever can write `build/` can put another program and its digest there. `clean` removes names that a build gives, in directories with the mark, and follows no link. New files are made only where nothing is, and a file that is laid out is replaced as a whole, after its tokens were compared with those before.
+
+Tests and programs run as the user, with a fixed environment that has nothing of the shell's. A test has a deadline and no input, and all that it started ends with it. This is no sandbox.
+
+## Web applications
+
+A server of [`use web`](language/web.md) reads requests with `std::http`, so what is not strictly a request is refused before a handler sees it. It listens on this host only unless the program says otherwise, has a fixed number of connections and bytes for each, and drops clients that are slow. Text of a client is escaped in JSON and refused with a line break in a header, but `web.html` sends what it is given: escaping HTML is up to the program. There is no protection against forged requests of a browser, no session and no limit of requests for a client. A trap ends the server for everyone, so a handler that can be brought to one is a way to deny service.
+
 ## Standard streams
 
 A program can reach its standard input, output and error through three operations of EryIR and, but for [arguments and files](#arguments-and-files) and [sockets](#sockets), nothing else of the host. There is no operation for a descriptor, an address or a call of the system, and the validator refuses an unknown one. It also requires that each works on a whole parameter that is a slice of `u8`, exclusive if bytes are read into it, so what is written to memory follows the rules for loans.

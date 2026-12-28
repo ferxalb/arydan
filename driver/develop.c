@@ -1,7 +1,7 @@
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "develop.h"
 #include "build.h"
 #include "cache.h"
@@ -195,6 +195,16 @@ static Plan plan_of(const Work *w) {
 static int check(Work *w) {
   Error e;
   Program *p = compiled(w, NULL, 0, &e);
+  /* A file with tests and without a main is checked by way of its tests. */
+  Span name;
+  for (unsigned k = 1; (p || e.code == 201) &&
+                       w->sources->edition[0] == EDITION_2026 &&
+                       find_test(w->sources->source[0].text,
+                                 w->sources->source[0].bytes, k, &name);
+       k++) {
+    release(p);
+    p = compiled(w, NULL, k, &e);
+  }
   if (!p)
     return wrong(w, e);
   release(p);
@@ -207,7 +217,7 @@ static int check(Work *w) {
 /* A file by itself has no directory for what is built, so its program is in a
    private one until it has started. */
 static int run_file(Work *w, const Program *p, const Plan *plan) {
-  char directory[] = "/tmp/ery-XXXXXX", program[64];
+  char directory[] = P_tmpdir "/ery-XXXXXX", program[64];
   Error e = {501, {0, 0}, "native build failed or destination exists", 0};
   if (!mkdtemp(directory))
     return wrong(w, e);
@@ -525,7 +535,7 @@ static int targets(void) {
   return 0;
 }
 static int doctor(void) {
-  char runtime[4096], out[] = "/tmp/ery-XXXXXX", program[64];
+  char runtime[4096], out[] = P_tmpdir "/ery-XXXXXX", program[64];
   static const unsigned char trial[] = "fn main() { 0 }";
   const bool cc = !access(HOST_CC, X_OK);
   bool links = false, compiles = false;

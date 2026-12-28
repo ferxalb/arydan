@@ -220,8 +220,8 @@ bool write_project(const char *name, bool web) {
       "ery test           # the tests in tests/\n"
       "ery fmt            # one layout for all sources\n"
       "ery build --release\n```\n",
-      web ? "\nThe server listens on http://127.0.0.1:8080 and ends on Ctrl-C."
-            " Use\n`web.public_server()` to listen on every interface.\n"
+      web ? "\nThe server listens on port 8080 of this host alone and ends on "
+            "Ctrl-C. Use\n`web.public_server()` to listen on every interface.\n"
           : "",
       NULL};
   return directory("src") && directory("tests") &&

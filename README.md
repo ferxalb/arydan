@@ -26,29 +26,62 @@ cmake --build build --parallel 4
 build/erydan --version
 ```
 
-Save this as `hello.ery`:
-
-```erydan
-import std::io
-
-fn main() {
-    let done = io::write_all(b"Hello, world\n")
-    if done.status != io::Status::Ok { return 1 }
-    0
-}
-```
-
-Run it in the interpreter, or build a program. `--out` needs a new path, since Erydan never replaces a file:
+Install it to have the short name `ery`, then make a project:
 
 ```sh
-build/erydan run hello.ery --app
-build/erydan build hello.ery --backend c --app --out hello
-./hello
+cmake --install build --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+ery new hello
+cd hello
+ery run
+ery test
 ```
 
-The [command line](docs/cli.md) describes every command, option and exit status.
+A file by itself needs no project. Save this as `total.ery` and use `ery run total.ery`:
+
+```erydan
+def add(a, b)
+    a + b
+end
+
+values = [10, 20, 30]
+total = 0
+
+for value in values
+    total = add(total, value)
+end
+
+print("Total: {total}")
+```
+
+[Projects](docs/projects.md) describes every command. The [command line](docs/cli.md) for tools has JSON and fixed forms.
 
 ## A look at the language
+
+Erydan has two editions, which one program can mix. The [2026 edition](docs/language/edition.md) is the one above. Classic has braces and is what the library is written in.
+
+### A server
+
+Routes are read when the program is compiled, and each request is a direct call. `web.server()` listens on this host only.
+
+```erydan
+use web
+
+def home(req)
+    web.text("Hello, Erydan!")
+end
+
+def health(req)
+    web.json(status: "ok")
+end
+
+app = web.server()
+app.get("/", home)
+app.get("/health", health)
+app.listen(8080)
+```
+
+`ery new site --web` makes a project like it, with tests. A file by itself needs `--allow-net`. [More on web applications](docs/language/web.md)
 
 ### Buffers have one owner
 
@@ -116,6 +149,7 @@ This one is for Linux on x86_64. [Libraries](docs/language/library.md) has the f
 
 | Directory | Programs |
 | --- | --- |
+| [`examples/edition/`](examples/edition/) | the 2026 edition: a tour, a JSON API, functions for WebAssembly |
 | [`examples/`](examples/) | Fibonacci, primes and other first programs |
 | [`examples/memory/`](examples/memory/), [`resources/`](examples/resources/), [`composition/`](examples/composition/) | sorting, a sieve, merge sort, structs that own buffers |
 | [`examples/types/`](examples/types/), [`modules/`](examples/modules/) | CRC-32, header decoding, records, a program in several files |
@@ -153,8 +187,8 @@ A program that only computes can also become a [WebAssembly module](docs/languag
 
 | To | Read |
 | --- | --- |
-| use the tools | [command line](docs/cli.md), [error codes](docs/internals/frontend.md), [JSON schemas](docs/internals/agent-protocol.md) |
-| write programs | [grammar](docs/language/grammar.md), [values and execution](docs/language/semantics.md), [memory](docs/language/memory.md), [modules and generics](docs/language/modules.md) |
+| use the tools | [projects](docs/projects.md), [command line](docs/cli.md), [error codes](docs/internals/frontend.md), [JSON schemas](docs/internals/agent-protocol.md) |
+| write programs | [the 2026 edition](docs/language/edition.md), [web applications](docs/language/web.md), [Classic grammar](docs/language/grammar.md), [values and execution](docs/language/semantics.md), [memory](docs/language/memory.md), [modules and generics](docs/language/modules.md) |
 | understand the compiler | [architecture](docs/architecture.md), [EryIR](docs/internals/ir.md), [native backend](docs/internals/native.md), [design decisions](docs/adr/) |
 | judge its safety and speed | [security model](docs/security-model.md), [testing](docs/testing.md), [benchmarks](benchmarks/README.md) |
 | work on it | [contributing](CONTRIBUTING.md), [development](DEVELOPMENT.md), [current state](HANDOFF.md) |

@@ -4,7 +4,7 @@
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "../../driver/format.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,7 +146,7 @@ static void source(const char *file) {
   }
 }
 int main(int argc, char **argv) {
-  char directory[] = "/tmp/ery-format-XXXXXX";
+  char directory[] = P_tmpdir "/ery-format-XXXXXX";
   REQUIRE(mkdtemp(directory));
   snprintf(path, sizeof path, "%s/a.ery", directory);
   cases();

@@ -1,0 +1,23 @@
+# Functions that need nothing of their host, for native code and WebAssembly.
+pub def gcd(first: UInt, second: UInt)
+    a = first
+    b = second
+    while b != 0
+        rest = a % b
+        a = b
+        b = rest
+    end
+    a
+end
+
+pub def total(data: Bytes)
+    sum = 0
+    for value in data
+        sum += UInt(value)
+    end
+    sum
+end
+
+def main()
+    gcd(48, 36) + total(bytes[1, 2, 3])
+end

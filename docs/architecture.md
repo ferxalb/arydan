@@ -48,11 +48,15 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | a library for C | nothing. The state of a call lies in the frame of its entry, and exports and header are computed from EryIR | nobody | one call | `emit_library`, `emit_header` in include/erydan/ery.h |
 | runtime of a native program | the arena, records, counters and mappings | its own routines, which the entry and generated code call | from the first buffer to the end of the process | the [contracts](internals/native.md#contracts) |
 
+| kept builds | the files under `build/`, marked by `build/.erydan` and named by the digest of what they depend on | driver/cache.c | until `ery clean` | cache.h |
+
 ### Authoritative representations
 
 | Fact | Kept in | Everyone else |
 | --- | --- | --- |
 | spelling and position | the source bytes of each module | EryIR holds spans |
+| the edition of a module | `Dialect`, given by the caller of `compile_as` for each source | the parser asks for it. EryIR does not have it |
+| that text is UTF-8 | the frontend's bindings and the checks that it places | EryIR has bytes. No stage relies on more |
 | the type of a number without a suffix | the solver's cell for it, for one reading | EryIR gets it when the unit has been read |
 | how much of the program a reading may undo | the counts in `Mark`, taken by the reader of a module or function before it starts | nobody keeps one after the reading |
 | that no page of the stack is passed untouched | the prologue's bytes | the generator writes it, the witness measures the gap for itself |
@@ -84,12 +88,16 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | --- | --- |
 | frontend/lexer.c, lower.c | tokens, numbers, byte literals and import lines, blocks and slots |
 | frontend/link.c, scope.c, generic.c | the order of the modules, names as a module sees them, generic functions and their instances |
+| frontend/head.c, edition.c | which edition a module has and what it imports, statements and items of the [2026 edition](language/edition.md) |
+| frontend/method.c, template.c, serve.c | calls behind a dot and with names, text with values in it, routes and models of [applications](language/web.md) |
 | frontend/parser.c, function.c, statement.c, types.c, storage.c | the file, a function and its readings, statements and joins, declarations, storage initializers |
 | frontend/expr.c, access.c, call.c | operators and literals, what a name with fields and subscripts means, calls and their loans |
 | frontend/owner.c, apart.c | moves, replacement and release, which slices of a call are separate |
 | ir/validate.c, rules.c | tables, order and limits, each instruction by itself |
 | ir/graph.c, arena.c, streams.c | imports and identities, where the tables live, which streams, arguments, files and sockets a program can reach |
 | driver/main.c, command.c, modules.c, inspect.c, sha256.c, posix.c, streams.c, files.c, network.c, archive.c | commands, what a command line asks for, module files, observations, revisions, the C compiler and the linker, a run with `--app` and its streams, its files, its sockets, the archive of a library |
+| driver/develop.c, act.c, human.c | the commands for [projects](projects.md), building and running for both kinds of commands, errors for people |
+| driver/project.c, cache.c, start.c, format.c | the manifest and new projects, kept builds and what `clean` may remove, programs with a deadline, the comparison before a file is replaced |
 | ir/flow.c, separate.c | what depends on paths, what one call may reach twice |
 | interpreter/eval.c, owning.c, host.c, access.c, network.c | the frame and dispatch loop, instructions on structs that own buffers, operations on streams, on arguments and files, on sockets and the clock |
 | backend/native/native.c, target.c, profile.c, elf.c, macho.c | the order of the stages and their workspace, targets, what is refused, the object file of each system |

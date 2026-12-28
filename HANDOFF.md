@@ -1,3 +1,44 @@
+# Developer Experience · 2026-12-27
+
+Version 0.17.0, on top of `927ed2f` (0.16.1). Host and target: `macOS 26 x86_64`, and WebAssembly in Node.js on it. EryIR, its validator, the interpreter, the backends, the witness and `ERY_ABI_VERSION` are unchanged. Classic and the JSON protocol answer as before.
+
+## What was added
+
+1. **[The 2026 edition](docs/language/edition.md)** in the same frontend ([why](docs/adr/033-second-edition.md)): `def` and `end`, assignment, `const`, `for`, compound assignment, scripts, `Text` and `Bytes`, interpolation, methods, named arguments, `try`, `use`, `test` and `assert`.
+2. **[Projects](docs/projects.md)**: `new`, `init`, `run`, `check`, `build`, `test`, `fmt`, `clean`, `doctor`, `targets`, `version` and `help`, the short name `ery`, ery.toml, and builds kept by the digest of all that they depend on.
+3. **[Web applications](docs/language/web.md)**: `use web`, with routes and JSON models read when the program is compiled, hooks, responses, and a server on `std::netx` that ends in order.
+4. **A formatter** for both editions, whose result the driver compares with the source by itself. **Errors for people**, with the line, an explanation and a way out, and [diagnostic.v4](schemas/diagnostic.v4.json) for tools.
+5. The suites `edition`, `format`, `project` and `serve`.
+
+New production code: about 1,500 lines of Erydan (five modules of the library, the reader of ery.toml, the formatter), 3,300 of C in the frontend and 2,200 of C in the driver, of which about 290 replaced or moved others.
+
+## Evidence on `macOS 26 x86_64`
+
+Release build without warnings, two jobs, one suite at a time. Passed: the four new suites, `core`, `protocol`, `modules`, `modules_native`, `inspect`, `command`, `library`, `library_programs`, `tools`, `infer`, `types`, `memory`, `resource`, `compose`, `hostile`, `separate`, `control`, `context`, `whole`, `flow`, `access`, `streams`, `network`, `netx`, `http`, `reach`, `heap`, `revision`, `abi`, `driver`, `ready`, `native_code`, `macho`, `darwin`, `spared`, `inline`, `backend_core`, `wasm`, `wasm_modules` and `wasm_host`. The frontend also passed the suite `edition` with ASan and UBSan, built apart from the gates.
+
+That suite found a write past the table of arguments, by a named argument that no parameter has. It was in no version before this one.
+
+## Limits and what remains
+
+* **For CI, and not run:** Linux, macOS on ARM64, the full gates with sanitizers, the exhaustive campaigns and `tests/defects.cmake`. No rule of the validator, of ownership or of loans was changed, so no defect was added.
+* **`listen_tls` is compiled and was not run.** The suite `serve` uses plain connections.
+* **A trap in a handler ends the server**, and one request is answered at a time.
+* **Models of JSON** have numbers, `Bool` and `Text`. Nested objects, arrays and optional fields have none.
+* **WebAssembly has no owned buffers**, so a program that makes `Text` or uses `use web` is refused there (E509).
+* **The new edition has no generic functions of its own** and no constants that are public. Parameters cannot be assigned.
+* **There is one error at a time**, the first.
+* **No suite generates random programs of the 2026 edition.** `edition` changes two programs at every byte, and one program runs on every engine against a written output.
+* **Speed was not measured.** The generated code of Classic programs comes from the same stages as before.
+* **Formatting** of C was not checked, as there was no clang-format.
+
+## File size review (>700 lines)
+
+* `frontend/expr.c` (885): operators, literals and struct literals of both editions. What makes a struct is the part to move out next.
+* `frontend/lexer.c` (795): tokens of both editions and the reading of types, which has callers of its own and should follow into types.c.
+* `CMakeLists.txt` (934): the build and the list of the suites. The second has to move out before the next suites come.
+* `tests/defects.cmake` (1,142) is above the limit since before 0.16.0 and has no recorded approval.
+* check/macho.c (824), native/arm64/network.c (952) and tests/conformance/arm64.c (768), arm64_machine.c (743) and modules.c (740) are as they were.
+
 # Native Platform Completion · 2026-12-27
 
 Version 0.16.1, on top of `8cc620a` (0.16.0). macOS on ARM64 has the whole native backend. EryIR, the language, the traps and `ERY_ABI_VERSION` are unchanged. The work was done on Ubuntu 24 x86_64, a container, and code for ARM64 ran in hosted jobs only.
@@ -58,13 +99,6 @@ The Release job on macOS 15 x86_64 reached its limit of 20 minutes twice, so bot
 * **Kernels** ran 0.39 to 1.39 times as long as `clang++ -O3` on macOS 15 arm64, but nearly every row was unstable and claims nothing. `scan` was stable and 8% slower. `lend` was the slowest: some of its functions are made again with every check. The throughput and the latency of the server were not measured.
 * **No more helpers were moved to Erydan.** Paths, diagnostics and the wording of records are still C.
 
-## File size review (>700 lines)
-
-* native/arm64/network.c (952) is the words of one runtime part, a table. It cannot be split without splitting the digest's subject.
-* check/macho.c (824) reads objects, executables and dynamic libraries, which share their sections and pointers. The object reader is the part to move out next.
-* tests/conformance/arm64.c (768) and arm64_machine.c (743): the programs and the processor. The vector instructions are in a file of their own already.
-* `CMakeLists.txt` and tests/defects.cmake (1,142): as below. The new defects are in tests/defects_arm64.cmake.
-
 # ARM Lab and CI Corrections · 2026-12-27
 
 On top of `a1d54ed` (0.16.0), without a change of the compiler. `.github/workflows/arm-lab.yml` with tooling/arm_lab.cmake is described in DEVELOPMENT.md. The pinned CMake for Linux arm64 has the digest of Kitware's list, whose signature was not verified. `actions/upload-artifact` (MIT), pinned, is a dependency of that workflow alone.
@@ -120,12 +154,6 @@ Release build without warnings, two jobs, one suite at a time. All passed on the
 * **For ARM64** the parts are made by way of C, which was built and tested here with `-DERYDAN_C_PARTS=ON`, for this host and not for that one. They will be machine code there once `emit_library` has that target. Nothing in them is for one processor.
 * **Formatting** was not checked, as there was no clang-format.
 
-## File size review (>700 lines)
-
-* `CMakeLists.txt` (861): the build and the list of the suites. The second is the part to move out next.
-* `tests/defects.cmake` (1,133) had 1,126 lines before and no approval is recorded for it. The new defects are in a file of their own. Its other parts should follow, or a maintainer decides.
-* driver/main.c went from 500 to 368.
-
 # Native Memory and Server Performance · 2026-12-27
 
 Version 0.15.2, on top of `b68b371` (0.15.1 and the inspection tooling). Host and target: `macOS 26 x86_64`. Not committed. Numbers are in [benchmarks/results.md](benchmarks/results.md).
@@ -159,12 +187,6 @@ Release build without warnings, one suite at a time, all passed: `core`, `protoc
 * **A choice of the vector unit once per program** was not made: a program without buffers has no writable state for it. Shared routines for the sequences were not either, as `api.ery` has only 14 of them, about 4.4 KB.
 * **`api.ery` is run by no suite of CTest**, only by `bench_api`, by hand.
 * **Formatting** was not checked, as there was no clang-format.
-
-## File size review (>700 lines)
-
-* `tests/conformance/darwin.c` (956): adapters, kept mappings and the queue, all against one made-up system. The queue is the part to move out next.
-* `benchmarks/api_cpp.cpp` (946): one server; its JSON reader was moved out. `benchmarks/bench_api.c` (944): load, TLS and verification; `verify` with `same` is a second responsibility and the part to move out before it grows.
-* `runtime/netx/netx_core.c` (906), `tests/conformance/bulk.c` (806), `compiler/std/http.ery` (790), `compiler/backend/native/x64/darwin.c` (756): one responsibility each.
 
 # Native Performance Engine · 2026-12-27
 
@@ -205,12 +227,6 @@ Incremental Release build (`--parallel 2`, `-Wall -Wextra -Wpedantic -Werror -Wc
 * `bench_bytes` (7 alternating rounds vs `clang++ -std=c++20 -O3`, peak RSS 3,536 KiB): `len=65536 early` dropped from ~128 ns (v1) to 3.00–3.20 ns vs C++ 4.20–4.60 ns (0.70x–0.76x); `len=64`/`65` avoided CPUID overhead (4.89–6.84 ns, `count`/`eq`/`prefix` 0.34x–0.96x); `len=31 eq`/`prefix` 3.67 ns vs 12.26/26.16 ns (0.30x/0.14x); `len=65536 miss/eq` `count` 1,030.00 ns (63.63 GB/s) vs 13,171.20 ns (0.08x), `eq`/`prefix` 0.91x–0.93x, `find` 1,139.40 ns vs 746.20 ns (1.53x).
 * `bench_native` (5 alternating rounds vs `cc -O2` and `clang++ -O3`, peak RSS 7,776 KiB): 0 spills on 10 of 12 kernels (`relay` 3/29, `parcel` 14/65); native vs `clang++ -O3` is 0.24x–0.43x on `churn`/`relay`/`parcel`, 0.76x on `primes`, 0.91x–0.92x on `collatz`/`stencil`, 1.02x–1.19x on `split`/`scan`/`bytes`/`mix`/`gcd`/`lend`.
 * `examples/backend/api.ery` (`--host --app --allow-net --allow-files`, object 132,200 B, executable 165 KiB) passed full `bench_api verify`; alternating 1.5 s probe vs `api_cpp` (`-std=c++17 -O3`, executable 35 KiB): 42,303 vs 47,379 req/s (`1/1`), 139,779 vs 173,736 req/s (`63/63`), 36,149 vs 42,739 req/s (`JSON(10)`).
-
-## File size review (>700 lines)
-
-* `interpreter/eval.c` (808 lines): single opcode dispatch loop responsibility; kept together.
-* `tests/conformance/bulk.c` (800 lines): bulk byte conformance and guard-page tests; kept together.
-* `compiler/frontend/expr.c` (770 lines): expression parsing and builtin lowering; kept together.
 
 ## Unverified targets & remaining limitations
 
@@ -447,8 +463,6 @@ Measured, and what was decided by it. Numbers are in benchmarks/results.md:
 * `rep movsb` was not taken. It is ahead only from about 4 KB on. Words of 8 bytes are never ahead of SSE2 by more than the noise.
 * **Code is still made by one thread.** All stages up to the object take 12 ms for 9,597 lines and 133 ms for 95,881, and the server's build is 5 ms without a linker. Threads would save at most a few milliseconds for the programs that exist, and would need an arena, working memory and a witness for each. So artifacts for several counts of workers were not compared: there is one.
 
-File size review: interpreter/eval.c has 740 lines, 727 before, for the new operation. tests/conformance/emulate.c has 710, 692 before, and one subject, a processor for tests. No new file passes 700, and none 1,000.
-
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * **All 74 suites pass in three of four builds, and 73 in the fourth**: GCC, Release and Debug with ASan and UBSan, and Clang, Release. In the run of Clang's sanitizers `witness` was ended by its limit of 170 seconds, and passed afterwards alone in 130. With GCC `cmake -P tooling/gates.cmake` ran from start to end without a failure. With Clang the same builds and suites ran by the commands of that script and not by the script. That host needs 135 to 150 seconds for `witness` alone with version 0.10.0 too, and this version took 6 to 14% longer than it side by side. The limit was not changed. It has no room left there.
@@ -492,8 +506,6 @@ Implemented:
 Allocation, as it is and was not changed: buffers of at most 1,024 bytes come from blocks of an arena that is mapped once and reused, larger ones have a mapping each. At most 4,096 live buffers and 1,048,576 live elements, then E405, which is a trap. A mapping that the system refuses is E406, also a trap. So a server that must go on takes its buffers at the start, as server.ery does. It makes 4 mappings then and none for a request, a connection or a refused connection.
 
 A defect found on the way: `relevant` in compiler/backend/native/facts.c shifted by the number of an operation, which passes 63 since EryIR 11. The sanitizer builds found it. What it decided wrongly was only whether a value is looked at for facts, and the witness judges those.
-
-File size review: tests/conformance/sockets.c has 978 lines and one subject, the bytes of the runtimes with sockets beside a model. Its list of excused changes is a file of its own. tests/conformance/network.c has 923 and one subject, `std::net` under a network of the test, with the validator's rules at the end. tests/conformance/witness.c has 985, 961 before, for the runtimes and sockets among the programs that it attacks. The next addition there needs a split. interpreter/eval.c has 727, 706 before, for the permission and the release of sockets. What the operations do is interpreter/network.c. tests/conformance/modules.c has 738, 723 before, for the limit of modules. No file passes 1,000.
 
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
@@ -552,8 +564,6 @@ Implemented:
 * **Schemas** inspect 7, build 4 and diagnostic 3, which has the names of library modules in `module`. No published version changed.
 * **Programs**: examples/system/args.ery, filecat.ery, filecopy.ery and number.ery.
 
-File size review: tests/conformance/witness.c has 961 lines, 909 before. It keeps to one subject, attacks on the witness from code to linked file, and what needs code by hand is forged_access.c. tests/conformance/access.c has 709 and one subject, the three modules under a host of the test, with the validator's rules for their operations at the end. interpreter/eval.c has 706, 690 before, for the permission. What the operations do is interpreter/access.c. tests/conformance/modules.c has 723, 704 before, with the limit of modules now that the library has four.
-
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * **All 63 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. `cmake -P tooling/gates.cmake` with the profile `full` ran once with each compiler, from start to end without a failure.
@@ -607,8 +617,6 @@ Implemented:
 * **Schemas** inspect 6 (with `effects` that can be other than empty) and build 3 (with `mode`). No published version changed.
 * **Programs**: examples/system/hello.ery, copy.ery and count.ery.
 
-File size review: tests/conformance/witness.c has 909 lines, over the 700 at which a file is looked at. It keeps to one subject, attacks on the witness from code to linked file, and the attacks on streams that need code by hand are a file of their own (forged_streams.c). interpreter/eval.c has 690, and what is new there is interpreter/host.c. No other file that changed passes 700.
-
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * **All 57 suites pass in each of four builds**: GCC and Clang, Release and Debug with ASan and UBSan. Release ran whole inside `cmake -P tooling/gates.cmake` with both compilers. In the sanitizer half the script stopped twice and was not started again from the beginning. With Clang the runtime package of the sanitizers was missing on the host. With GCC `streams` and `forged_streams` failed, because the tests did not free their copies of a program. The two tests were corrected and run again in all four builds, and the rest of the sanitizer half ran with the commands and the step limit of the script, several suites at a time. So no single run of the script went through from start to end. After those runs a review moved `uses_streams` and `reaches_stream` from the interpreter to compiler/ir/streams.c, without a change to what they do, since the native backend must not depend on the interpreter. The build and the 31 suites that the script runs as one step passed again with GCC, Release and sanitizers.
@@ -654,8 +662,6 @@ Implemented:
 * **Fewer moves at joins** in the allocator. There is no splitting of intervals: the program of 95,881 lines spills nothing, and a preference weighted by loops gave no gain and was removed.
 * **The witness checks the nesting of regions and that loans of one call are apart**, which rested on the validator alone.
 * **The bytes of the runtimes run in an emulator** as a permanent suite, with every change of one instruction classified.
-
-File size review: no file of the compiler that changed passes 600 lines. The witness and the generator each got files of their own for what is new: check/facts.c, together.c and reciprocal.c, native/orders.c, facts.c, carry.c and reciprocal.c. In tests, scalar.c (897) and witness.c (861) keep to one subject. runtime.c would have passed 1,200 lines and is four files by responsibility: the processor, the system with its model, the list of excused changes, and the scenarios.
 
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
@@ -741,8 +747,6 @@ Implemented:
 * **A second runtime** of 916 bytes for programs that allocate. Others keep the 223 bytes of 0.7.0 and use no memory from the system. Budgets, E405, E406, zeroed memory and the order of releases are those of the other engines.
 * **A model of memory in the witness**, written apart from the generator: where each address comes from, bounds, width, permission, initialization, lifetime and ownership, and the runtimes known by digest and called by contract.
 
-File size review: no file of the compiler passes 450 lines but the older ones of the frontend, and none that changed passes 700. tests/differential/typed.c had 1,448 lines before this change and is now four files by responsibility, the generator (typed_program.c, 876), the evaluator, the sweeps and the comparison. Its programs and results are the same as before the split. witness.c (801), resource.c (733) and compose.c (726) in tests keep to one subject each.
-
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 45 suites in each of the four builds, no suite over its limit.
@@ -803,8 +807,6 @@ What the audit of the stack gap found: 0.7.0 documented that 4,104 bytes could l
 
 Expectations that changed in existing tests, because the language now accepts what they refused: 4 in tests/conformance/infer.c, 1 in memory.c and 8 in types.c. The rule that each stood for is still tested, with the suffix `u64` written out or the name in parentheses. No test was removed, skipped or weakened.
 
-File size review: the largest changed files of the compiler are lexer.c (582 lines), statement.c (551) and expr.c (536). Of the changed test files two pass 700 lines, infer.c (945) and types.c (925). Both got no lines, only changed ones, and each keeps to one subject. The new tests are in files of their own, with their common part in spelled.h. tests/differential/typed.c (1,448) was not touched.
-
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 35 suites in each of the four builds, no suite over its limit.
@@ -849,8 +851,6 @@ Kept: `emit_x64_body`, the experimental emitter of AMD64 assembly text, with its
 
 The CI job limit went from 12 to 20 minutes, because each job runs more long suites. No limit of the product or of a suite was raised.
 
-File size review: of the changed and new C files two pass 700 lines. tests/differential/scalar.c (896) has one responsibility, a generator with its own evaluator, and its helpers for running native code are in run.h. tests/conformance/witness.c (722) has one too, false code, claims and files that the witness must refuse. Runs of what it accepts are in mutant.c. The largest new file of the compiler is x64/select.c with 597 lines.
-
 Evidence for this version, Ubuntu 24 x86_64, the target's own architecture without emulation:
 
 * `cmake -P tooling/gates.cmake` passes with GCC and with Clang, Release and with ASan and UBSan: 32 suites in each of the four builds, no suite over its limit.
@@ -893,8 +893,6 @@ Fixes and fast-path work completed in this pass:
 * Expanded `tests/differential/modules.cmake` with `import fn`/`import 123` E103 checks, a case-collision test (`m.ery` and `M.ery`, guarded for case-insensitive filesystems), diagnostic v2 field assertions, and SHA-256 reference and padding-block boundary tests (55, 56, 63, 64, 65, 119, 120, 128 bytes).
 * Expanded `tests/defects.cmake` with 2 `owned_result()` defects and 1 `SPECIALIZATIONS` validator defect (59 total) and fixed defects 44 and 52 to avoid `-Werror=unused-function`/`-Werror=unused-variable` aborting compilation before tests run.
 * Independent review confirmed and fixed 5 code defects plus 1 schema tightening: enforced `SPECIALIZATIONS` (1024) in `valid_identities()` (compiler/ir/graph.c) with validator boundary test; extracted `scan_numeral()` and `head_token()` in compiler/frontend/lexer.c so zero-alloc `imports()` preserves `E101`, `E218`, and exact numeral spans on `import @`, leading `@`, `import €`, `import m @`, `import 123u8`, `import 0x10`, and `import 0x1z`; started `read_links()` lookup at index `1` (compiler/frontend/link.c) to ignore `source[0].name` when `n > 1`; tightened `schemas/inspect.v5.json` to require `returns.owned: false` when `returns.type` is `"()"`.
-
-File size review: `tests/conformance/modules.c` is 704 lines (single responsibility: module and generic conformance tests). No other changed or new C file passes 700 lines (`compiler/frontend/statement.c`: 549, `compiler/frontend/lexer.c`: 469, `compiler/backend/c/emit.c`: 363, `compiler/frontend/link.c`: 156, `compiler/ir/graph.c`: 87). Pre-existing files over 700 lines were not touched in this pass.
 
 Qualification evidence for 0.6.0 (host and target Ubuntu 24 x86_64, CMake 4.5+ provisioned as in .github/workflows/ci.yml; `CMakeLists.txt` remains `VERSION 4.5`):
 

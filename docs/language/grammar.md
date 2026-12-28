@@ -1,5 +1,7 @@
 # Core grammar
 
+This is Classic. [The 2026 edition](edition.md) has a grammar of its own for the same language.
+
 ```ebnf
 file      = { import }, item, { item }, EOF ;
 import    = "import", ( id | "std", "::", id ) ;

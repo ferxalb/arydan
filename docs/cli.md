@@ -1,5 +1,7 @@
 # Command line
 
+This page is the protocol for tools, whose answers and statuses have fixed forms. The commands for people, `new`, `run`, `test`, `fmt` and the others, are under [Projects](projects.md), and `erydan help` lists them. A command line is one of the protocol if it has `--json`, `--app` or `--backend` or one of the other forms below.
+
 ```text
 erydan --version
 erydan check FILE --json
@@ -11,7 +13,7 @@ erydan build FILE BACKEND (--library | --object | --dynamic) --out OUT --header 
 erydan build FILE --backend wasm --target wasm32-core --out OUT [--json]
 ```
 
-FILE is the root module. Its [imports](language/modules.md#files) are read from its directory. Options stand in the order shown, and anything else is E012.
+FILE is the root module. Its [imports](language/modules.md#files) are read from its directory. Options stand in the order shown, and anything else is E012. A source is read as Classic. `--edition 2026` reads the root and what it imports as the [2026 edition](language/edition.md), and `--edition auto` each file as what it [begins like](language/edition.md#which-edition-a-file-has). It may stand anywhere.
 
 | Command | Does |
 | --- | --- |
@@ -73,7 +75,7 @@ Each answer has a `kind` and a `version`, and its form is fixed by a file in [sc
 | `check` | [check.v1](../schemas/check.v1.json) |
 | `run --json` | [run.v1](../schemas/run.v1.json), with the result as a decimal string |
 | `inspect` | version 1 unless `--schema` asks for a later one. [Semantic services](internals/agent-protocol.md) says what each adds and which programs need it |
-| an error | [diagnostic.v1](../schemas/diagnostic.v1.json), [v2](../schemas/diagnostic.v2.json) in an imported module, [v3](../schemas/diagnostic.v3.json) in a module of the library |
+| an error | [diagnostic.v1](../schemas/diagnostic.v1.json), [v2](../schemas/diagnostic.v2.json) in an imported module, [v3](../schemas/diagnostic.v3.json) in a module of the library. [v4](../schemas/diagnostic.v4.json) with `--diagnostics json`, for the commands of [projects](projects.md#errors) |
 
 The version of a build record follows from what was built. The first row that fits decides:
 
@@ -94,4 +96,4 @@ The version of a build record follows from what was built. The first row that fi
 
 ## Installing
 
-`cmake --install build --prefix DIR` puts `erydan` in `DIR/bin` and the runtime of `std::netx` in `DIR/lib/erydan`. The compiler looks for that runtime beside itself and then in `../lib/erydan`, so the directory can be moved. A direct native build needs no CMake and no C compiler. On macOS it still needs the linker and SDK of the developer tools at the paths that were found when Erydan was configured, and `--backend c` needs the C compiler of that time.
+`cmake --install build --prefix DIR` puts `erydan` and its short name `ery` in `DIR/bin` and the runtime of `std::netx` in `DIR/lib/erydan`. The compiler looks for that runtime beside itself and then in `../lib/erydan`, so the directory can be moved. A direct native build needs no CMake and no C compiler. On macOS it still needs the linker and SDK of the developer tools at the paths that were found when Erydan was configured, and `--backend c` needs the C compiler of that time.

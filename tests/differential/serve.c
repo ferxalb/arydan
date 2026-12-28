@@ -7,7 +7,7 @@
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -23,7 +23,7 @@
 #include <unistd.h>
 enum { ROOM = 32768, PLACES = 48 };
 static pid_t server;
-static char directory[] = "/tmp/ery-serve-XXXXXX", source[64];
+static char directory[] = P_tmpdir "/ery-serve-XXXXXX", source[64];
 static unsigned short port;
 static void clean(void) {
   if (server > 0) {

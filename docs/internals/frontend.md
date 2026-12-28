@@ -27,6 +27,15 @@ A streaming parser resolves, infers and checks types, checks initialization and 
 | E015 | the program uses the standard streams and is run without permission for them |
 | E016 | the program has an operation on arguments or files and is run without permission for it, or has one on files and is built without. The message says which |
 | E017 | the program has an operation on sockets or the clock and is run or built without permission for the network |
+| E018 / E019 | a manifest that is missing or says something it cannot, a new project where something is in the way |
+| E020 | `build` was not made by Erydan, is a link or cannot be used |
+| E021 / E022 | an `assert` of a test that does not hold, a test that took too long, trapped or ended early |
+| E023 | a file that the formatter leaves as it is, since its layout would not be the same program or cannot be written |
+| E241 | a value of the 2026 edition that nothing uses |
+| E242 / E243 | bytes where `Text` is wanted or a store into one, a value that has no text in an interpolation |
+| E244 | `try` on a result without `ok` or `status`, in a function that cannot return it, or inside of an expression |
+| E245 / E246 | a route, hook or server that cannot be read when the program is compiled, a struct that cannot be a model of JSON |
+| E247 | a named argument that no parameter has |
 | E501 / E502 | build failure or existing destination, unsupported native driver |
 | E503 | target that is unknown, not implemented or without a linker on this host |
 | E504 | program outside the profile of the native backend, or too large for it |

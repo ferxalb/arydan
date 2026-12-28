@@ -351,22 +351,44 @@ bool text_value(Parser *p, Value *out, unsigned depth) {
   p->nheld = outer;
   return drop_temps(p, temps, at);
 }
-/* Whether the literal here is all of its argument. */
-static bool alone(Parser *p) {
+bool text_alone(Parser *p) {
   if (p->kind != TK_TEXT)
     return false;
   const Spot at = here_now(p);
   advance(p);
-  const bool all = p->kind == ')' || p->kind == ',';
+  const bool all =
+      p->kind == ')' || p->kind == ',' || p->kind == TK_LINE || closes(p);
   back_to(p, at);
   return all;
+}
+bool set_again(const Parser *p, unsigned id) {
+  const Span n = p->names[id];
+  const unsigned width = n.end - n.start;
+  for (unsigned a = p->tok.end; a < p->length; a++) {
+    if (p->src[a] != '\n')
+      continue;
+    a++;
+    if (a + 4 <= p->length && !memcmp(p->src + a, "def ", 4))
+      return false;
+    while (a < p->length && (p->src[a] == ' ' || p->src[a] == '\t'))
+      a++;
+    if (a + width < p->length && !memcmp(p->src + a, p->src + n.start, width)) {
+      unsigned b = a + width;
+      while (b < p->length && p->src[b] == ' ')
+        b++;
+      if (b + 1 < p->length && p->src[b] == '=' && p->src[b + 1] != '=')
+        return true;
+    }
+    a--;
+  }
+  return false;
 }
 bool printed(Parser *p, Span at, bool failure, Value *out, unsigned depth) {
   Pieces t = {.n = 0};
   Value text;
   const unsigned outer = p->nheld, temps = p->ntemps;
   advance(p);
-  if (alone(p)) {
+  if (text_alone(p)) {
     if (!parts(p, &t, p->tok, false, depth))
       return false;
     advance(p);
@@ -399,7 +421,7 @@ bool json_object(Parser *p, Span at, Value *out, unsigned depth) {
     advance(p);
     if (!need(p, ':') || !fixed_piece(p, &t, "\":", at))
       return false;
-    if (alone(p)) {
+    if (text_alone(p)) {
       if (!fixed_piece(p, &t, "\"", at) || !parts(p, &t, p->tok, true, depth) ||
           !fixed_piece(p, &t, "\"", at))
         return false;

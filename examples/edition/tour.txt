@@ -1,0 +1,13 @@
+Total: 60
+norm 25, x 3, y -4
+none
+one
+2 of them
+high: true
+1204 7
+4 bytes, P: true
+José: 5 bytes, 4 characters
+found at 2
+zzzz
+a012
+quotes " and {braces}	and 😀

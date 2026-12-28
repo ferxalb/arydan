@@ -138,7 +138,7 @@ bool lend(Parser *p, Value *v) {
   v->at = at;
   return true;
 }
-bool give(Parser *p, Value *v) {
+bool hand_over(Parser *p, Value *v) {
   Bind b = p->bind[v->implied - 1];
   if (!b.owner)
     return fail(p, 213, v->at, "owning storage cannot be copied or passed");

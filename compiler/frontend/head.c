@@ -96,7 +96,8 @@ bool edition_implies(const unsigned char *s, size_t bytes, unsigned use) {
       if (use == USE_CONSOLE ? same(s, w, "print") || same(s, w, "print_error")
           : use == USE_MODEL ? same(s, w, "json")
           : use == USE_SERVE ? same(s, w, "listen") || same(s, w, "listen_tls")
-                             : same(s, w, "Text") || same(s, w, "print"))
+                             : same(s, w, "Text") || same(s, w, "print") ||
+                                   same(s, w, "copy"))
         return true;
       a = w.end;
       continue;

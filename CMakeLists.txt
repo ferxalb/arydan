@@ -262,6 +262,11 @@ if(BUILD_TESTING)
   add_test(NAME protocol COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
     -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native} -P ${PROJECT_SOURCE_DIR}/tests/differential/cli.cmake)
   set_tests_properties(core protocol PROPERTIES TIMEOUT 120)
+  add_executable(edition_test tests/conformance/edition.c)
+  target_link_libraries(edition_test PRIVATE ery)
+  add_test(NAME edition COMMAND edition_test ${PROJECT_SOURCE_DIR}/examples/edition/tour.ery
+    ${PROJECT_SOURCE_DIR}/examples/edition/api.ery)
+  set_tests_properties(edition PROPERTIES TIMEOUT 60)
   add_executable(control_test tests/conformance/control.c)
   target_link_libraries(control_test PRIVATE ery)
   target_include_directories(control_test PRIVATE compiler)
@@ -495,6 +500,8 @@ if(BUILD_TESTING)
   # programs by themselves, and the types of a library are its interface for C,
   # which nothing in it decides.
   list(FILTER annotated EXCLUDE REGEX "/examples/(modules|library|portable)/")
+  # The suite takes annotations of Classic away.
+  list(FILTER annotated EXCLUDE REGEX "/edition/")
   add_test(NAME infer COMMAND infer_test ${annotated})
   set_tests_properties(infer PROPERTIES TIMEOUT 120)
   add_executable(context_test tests/conformance/context.c)
@@ -886,6 +893,28 @@ if(BUILD_TESTING)
       -P ${PROJECT_SOURCE_DIR}/tests/differential/x64.cmake)
     set_tests_properties(x64_native PROPERTIES TIMEOUT 50)
   endif()
+endif()
+
+if(BUILD_TESTING AND UNIX AND NOT CMAKE_CROSSCOMPILING)
+  find_program(node_for_projects node)
+  add_test(NAME project COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+    -Droot=${PROJECT_SOURCE_DIR} -Dbuild=${PROJECT_BINARY_DIR} -Dcompiles=${native}
+    -Dnode=$<$<BOOL:${node_for_projects}>:${node_for_projects}>
+    -P ${PROJECT_SOURCE_DIR}/tests/differential/project.cmake)
+  set_tests_properties(project PROPERTIES TIMEOUT 170)
+  add_executable(serve_test tests/differential/serve.c)
+  add_test(NAME serve COMMAND serve_test $<TARGET_FILE:erydan>
+    ${PROJECT_SOURCE_DIR}/examples/edition/api.ery)
+  # Each looks for programs that the other may be running.
+  set_tests_properties(serve project PROPERTIES RESOURCE_LOCK running_program)
+  set_tests_properties(serve PROPERTIES TIMEOUT 90)
+  add_executable(format_test tests/conformance/format.c driver/format.c)
+  add_dependencies(format_test made)
+  target_link_libraries(format_test PRIVATE ery ${format_object})
+  file(GLOB_RECURSE laid_out CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/examples/*.ery
+    ${PROJECT_SOURCE_DIR}/compiler/std/*.ery ${PROJECT_SOURCE_DIR}/tooling/erydan/*.ery)
+  add_test(NAME format COMMAND format_test ${laid_out})
+  set_tests_properties(format PROPERTIES TIMEOUT 60)
 endif()
 
 if(BUILD_TESTING)

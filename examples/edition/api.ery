@@ -1,0 +1,52 @@
+use web
+
+struct User
+    ok: Bool
+    name: Text
+    age: Byte
+end
+
+def home(req)
+    web.text("Hello, Erydan!")
+end
+
+def health(req)
+    web.json(status: "ok")
+end
+
+def show(req)
+    id = req.param("id")
+    q = req.query("q")
+    agent = req.header("X-Who")
+    web.json(id: id, q: q, who: agent, n: id.len, deep: "<{id}>")
+end
+
+def create(req)
+    user = req.json(User)
+    if not user.ok
+        return web.error(422, "not a user")
+    end
+    web.json(201, name: user.name, age: user.age)
+end
+
+def guard(req)
+    if req.path() == "/secret"
+        return web.error(403, "forbidden")
+    end
+    web.next()
+end
+
+def stamp(res)
+    res.header("X-Served-By", "ery")
+end
+
+def main()
+    app = web.server()
+    app.before(guard)
+    app.after(stamp)
+    app.get("/", home)
+    app.get("/health", health)
+    app.get("/users/:id", show)
+    app.post("/users", create)
+    app.listen(8080)
+end

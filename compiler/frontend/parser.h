@@ -317,7 +317,7 @@ static inline bool keeps_more(const Parser *p, const Kept *other) {
 bool lend(Parser *, Value *);
 bool drop_temps(Parser *, unsigned from, Span);
 /* Moves what a value only names out of its binding. */
-bool give(Parser *, Value *);
+bool hand_over(Parser *, Value *);
 uint16_t enroll(Parser *, uint32_t reg);
 bool take_owner(Parser *, const Value *, uint32_t *reg);
 bool refill(Parser *, const Bind *, Span, const Value *);
@@ -416,6 +416,11 @@ bool literal_value(Parser *, Value *);
 /* The bytes of this text literal, which has no braces, as an array. */
 bool text_array(Parser *, Span, uint32_t *reg);
 bool starts_bytes(const Parser *);
+/* Whether the literal here is all of an initial value. */
+bool literal_alone(Parser *);
+/* copy(x) of what is no array of this function: owned bytes. */
+bool copies_bytes(Parser *);
+bool copy_bytes(Parser *, Value *, unsigned depth);
 /* statement.c */
 void declare(Parser *, unsigned id, Bind);
 bool body(Parser *);
@@ -481,6 +486,11 @@ bool same_bytes(Parser *, unsigned op, Span at, Value *left, Value *right);
 /* template.c: text literals. */
 void text_token(Parser *, unsigned at);
 bool has_holes(const Parser *, Span);
+/* Whether the literal here is all of its statement or argument. */
+bool text_alone(Parser *);
+/* Whether a later line of the function stores to this name, as its text shows.
+   Another name of the same spelling only makes the answer cautious. */
+bool set_again(const Parser *, unsigned id);
 /* The literal that is the current token, as text that is owned. `line` adds the
    end of one. */
 bool text_value(Parser *, Value *, unsigned depth);

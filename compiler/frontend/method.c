@@ -269,7 +269,7 @@ static bool struct_method(Parser *p, Value *out, unsigned depth) {
         item.kind == ITEM_FUNCTION ? &p->ir->f[item.index] : NULL;
     if (g && g->arity && p->ir->ins[g->first].type == t) {
       /* It takes the struct, so its owner is given to it. */
-      if (out->implied && !give(p, out))
+      if (out->implied && !hand_over(p, out))
         return false;
       args[0] = *out;
       i.arg[i.n++] = out->reg;
@@ -304,6 +304,41 @@ bool chained(Parser *p, Value *out, unsigned depth) {
     out->at = at;
   }
   return true;
+}
+bool copies_bytes(Parser *p) {
+  if (!p->modern || p->kind != TK_COPY)
+    return false;
+  const Spot at = here_now(p);
+  advance(p);
+  bool array = false;
+  if (take(p, '(') && p->kind == TK_ID) {
+    unsigned id;
+    array = add_name(p, p->tok, &id) && p->bind[id].type == OWN &&
+            !p->bind[id].owner && !p->bind[id].text;
+    advance(p);
+    array &= p->kind == ')';
+  }
+  back_to(p, at);
+  return !array;
+}
+bool copy_bytes(Parser *p, Value *out, unsigned depth) {
+  const Span at = p->tok;
+  const unsigned temps = p->ntemps, outer = p->nheld;
+  advance(p);
+  if (!need(p, '('))
+    return false;
+  p->lends = true;
+  if (!expression(p, out, depth + 1) || !need(p, ')') || !lend(p, out))
+    return false;
+  if (!unify(&p->types, out->elem, U8))
+    return fail(p, 208, at, "type mismatch");
+  const bool text = out->text;
+  Value from = *out;
+  p->nheld = outer;
+  if (!library_call(p, USE_CORE, "copied", &from, 1, at, out))
+    return false;
+  out->text = text;
+  return drop_temps(p, temps, at);
 }
 /* Text(bytes): the same bytes, once they are known to be UTF-8. Otherwise the
    conversion traps like any other that does not fit. */
@@ -359,10 +394,20 @@ bool edition_call(Parser *p, unsigned id, Span at, Value *out, unsigned depth,
   const unsigned t = type_here(p);
   back_to(p, now);
   if (t && (is_integer(t) || is_enum(p->ir, t))) {
-    Value v;
+    Value v, number_;
     advance(p);
-    return expression(p, &v, depth + 1) && need(p, ')') &&
-           convert(p, (unsigned char)t, at, &v, out);
+    if (!expression(p, &v, depth + 1) || !need(p, ')'))
+      return false;
+    const unsigned from = decided(&p->types, v.type);
+    if (from && is_integer(t) && is_enum(p->ir, from) &&
+        p->ir->types[from - TYPE_FIRST].backing != t) {
+      /* By way of the number that a variant is. */
+      if (!convert(p, p->ir->types[from - TYPE_FIRST].backing, at, &v,
+                   &number_))
+        return false;
+      v = number_;
+    }
+    return convert(p, (unsigned char)t, at, &v, out);
   }
   *known = false;
   return false;

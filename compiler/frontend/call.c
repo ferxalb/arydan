@@ -159,6 +159,8 @@ bool arguments(Parser *p, const Item *callee, unsigned module, Span at, Inst *i,
     int named_ = p->modern ? parameter_named(p, callee, module) : -1;
     if (named_ >= 0) {
       x = (unsigned)named_;
+      if (x == ARGS)
+        return fail(p, 247, p->tok, "no parameter has this name");
       if (given >> x & 1)
         return fail(p, 207, p->tok, "duplicate argument");
       by_name = true;

@@ -243,6 +243,15 @@ fn free_place(state: u64[]) {
     place
 }
 
+fn copy_words(to: mut u64[], from: u64[]) {
+    let mut i = 0
+    while i < len(from) {
+        to[i] = from[i]
+        i = i + 1
+    }
+    i
+}
+
 fn proceed(state: mut u64[], input: mut u8[], output: mut u8[], place: u64, reads: bool) {
     let mut c = array(u64, 8)
     let mut r = array(u64, 6)
@@ -267,14 +276,6 @@ fn proceed(state: mut u64[], input: mut u8[], output: mut u8[], place: u64, read
     flow.done
 }
 
-fn copy_words(to: mut u64[], from: u64[]) {
-    let mut i = 0
-    while i < len(from) {
-        to[i] = from[i]
-        i = i + 1
-    }
-    i
-}
 
 fn welcome(state: mut u64[], input: mut u8[], output: mut u8[]) {
     while state[s_open()] < state[s_places()] {

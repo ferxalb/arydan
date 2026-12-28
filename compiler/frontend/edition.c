@@ -124,8 +124,12 @@ bool edition_body(Parser *p) {
   /* The imports were read when the modules were ordered. */
   while (p->kind == TK_LINE || p->kind == TK_USE) {
     if (p->kind == TK_USE)
-      while (p->kind && p->kind != TK_LINE)
+      while (p->kind && p->kind != TK_LINE) {
+        unsigned id; /* so that a module is known before its first use */
+        if (p->kind == TK_ID && !add_name(p, p->tok, &id))
+          return false;
         advance(p);
+      }
     advance(p);
   }
   if (!find_handlers(p))
@@ -247,6 +251,8 @@ static bool store_statement(Parser *p) {
     return discard(p);
   if (!name(p, &id))
     return false;
+  if (p->kind == '[' && p->bind[id].text)
+    return fail(p, 242, at, "bytes of Text cannot be changed");
   if (p->kind == '[' || p->kind == '.') {
     Path path_;
     Access a;

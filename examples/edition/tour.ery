@@ -1,0 +1,102 @@
+# The 2026 edition in one program.
+struct Point
+    x: Int
+    y: Int
+end
+
+struct Parsed
+    ok: Bool
+    value: UInt
+end
+
+enum Level
+    Low
+    High
+end
+
+const LIMIT = 3
+
+def norm(p: Point)
+    p.x * p.x + p.y * p.y
+end
+
+def level(n)
+    if n < LIMIT
+        Level.Low
+    else
+        Level.High
+    end
+end
+
+def describe(n: UInt)
+    if n == 0
+        "none"
+    else if n == 1
+        "one"
+    else
+        "{n} of them"
+    end
+end
+
+def digit(c: Byte) -> Parsed
+    if c < '0' or c > '9'
+        return Parsed(ok: false, value: 0)
+    end
+    Parsed(ok: true, value: UInt(c - '0'))
+end
+
+def number(text: Text) -> Parsed
+    total = 0
+    for c in text.bytes()
+        value = try digit(c)
+        total = total * 10 + value
+    end
+    Parsed(ok: true, value: total)
+end
+
+def fill(room: mut Bytes, value: Byte)
+    for i in 0..room.len
+        room[i] = value
+    end
+end
+
+def main()
+    values = [10, 20, 30]
+    total = 0
+    for value in values
+        total += value
+    end
+    print("Total: {total}")
+
+    p = Point(x: 3, y: -4)
+    print("norm {p.norm()}, x {p.x}, y {p.y}")
+
+    for n in 0..LIMIT
+        print(describe(n))
+    end
+    print("high: {level(7) == Level.High}")
+
+    good = try number("1204") else 0
+    bad = try number("12a4") else 7
+    print("{good} {bad}")
+
+    signature = bytes[137, 80, 78, 71]
+    print("{signature.len} bytes, P: {signature.contains('P')}")
+
+    name = "José"
+    print("{name}: {name.len} bytes, {name.count()} characters")
+    if name.starts_with("Jo") and not name.contains("x")
+        print("found at {name.find("s").index}")
+    end
+
+    room = own(Byte, 4)
+    fill(room, 'z')
+    print(Text(room))
+
+    line = "a"
+    for i in 0..3
+        line = "{line}{i}"
+    end
+    print(line)
+    print("quotes \" and \{braces\}\tand \u{1f600}")
+end

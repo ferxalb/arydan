@@ -92,15 +92,24 @@ static bool variants(Parser *p, Type *t) {
     for (unsigned j = t->first; j < r->nvariants; j++)
       if (r->variant_name[j] == p->global[id])
         return fail(p, 207, where, "duplicate variant");
-    if (!need(p, '='))
-      return false;
     Span digits = p->tok;
-    if (p->kind != TK_NUM)
-      return fail(p, 104, digits, "expected expression");
     uint64_t value = 0;
     unsigned char suffix = 0;
-    bool fits = number_value(p, digits, &value, &suffix);
-    advance(p);
+    bool fits = true;
+    if (p->modern && p->kind != '=') {
+      /* One more than the variant before. */
+      digits = where;
+      value = t->count ? r->variant_value[r->nvariants - 1] + 1 : 0;
+      fits = !t->count || value;
+    } else {
+      if (!need(p, '='))
+        return false;
+      digits = p->tok;
+      if (p->kind != TK_NUM)
+        return fail(p, 104, digits, "expected expression");
+      fits = number_value(p, digits, &value, &suffix);
+      advance(p);
+    }
     if (suffix && suffix != t->backing)
       return fail(p, 208, digits, "type mismatch");
     if (!fits || value > type_mask(t->backing))
@@ -139,7 +148,8 @@ bool declaration(Parser *p, bool shared) {
              .symbol = p->global[id],
              .kind = record ? STRUCT : ENUM,
              .module = (uint16_t)p->module};
-  if (!record) {
+  t->backing = record ? 0 : U8;
+  if (!record && (!p->modern || p->kind == ':')) {
     if (!need(p, ':'))
       return false;
     Span at = p->tok;
@@ -148,7 +158,8 @@ bool declaration(Parser *p, bool shared) {
     if (!is_integer(t->backing) || is_signed(t->backing))
       return fail(p, 221, at, "enum backing type must be unsigned");
   }
-  if (!need(p, p->modern ? TK_LINE : '{') || !(record ? fields(p, t, shared) : variants(p, t)))
+  if (!need(p, p->modern ? TK_LINE : '{') ||
+      !(record ? fields(p, t, shared) : variants(p, t)))
     return false;
   if (!t->count)
     return fail(p, 221, where, "empty type");

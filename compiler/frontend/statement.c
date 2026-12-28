@@ -73,18 +73,27 @@ bool initial(Parser *p, unsigned id, Span at, bool mut,
   bool value = take(p, '=');
   if (value && b.mut && p->kind == TK_BYTES)
     return fail(p, 240, at, "a byte literal cannot be mutable");
-  if (value && (p->kind == TK_ALLOC || p->kind == TK_ARRAY ||
-                p->kind == TK_COPY || p->kind == '[' || p->kind == TK_BYTES ||
-                p->kind == TK_TEXT || starts_bytes(p)))
+  const bool made = value && p->modern && p->kind == TK_TEXT &&
+                    (has_holes(p, p->tok) || (mut && set_again(p, id)));
+  if (value && !made &&
+      (p->kind == TK_ALLOC || p->kind == TK_ARRAY ||
+       (p->kind == TK_COPY && !copies_bytes(p)) ||
+       ((p->kind == '[' || p->kind == TK_BYTES || p->kind == TK_TEXT ||
+         starts_bytes(p)) &&
+        literal_alone(p))))
     return new_storage(p, id, b.mut, declared_);
   if (!value && (!b.mut || !declared_))
     return need(p, '=');
   if (!value && owns(&p->types, declared_))
     return fail(p, 221, at, "an owner needs an initial value");
   if (value) {
+    p->lends = p->modern;
     if (!(p->modern && p->kind == TK_TRY ? attempt(p, &v)
+          : made && text_alone(p)        ? text_value(p, &v, 0)
                                          : expression(p, &v, 0)))
       return false;
+    if (v.implied)
+      return fail(p, 213, v.at, "owning storage cannot be copied or passed");
     if (declared_ && !is(p, &v, declared_))
       return fail(p, 208, v.at, "type mismatch");
   }
@@ -133,7 +142,9 @@ bool assignment(Parser *p, unsigned id, Span at, unsigned op) {
     return false;
   advance(p);
   if (!(p->modern && p->kind == TK_TRY ? attempt(p, &v)
-                                       : expression(p, &v, 0)))
+        : p->modern && b.owner && p->kind == TK_TEXT && text_alone(p)
+            ? text_value(p, &v, 0)
+            : expression(p, &v, 0)))
     return false;
   if (op) {
     if (!combine(p, op, operator_, &old, &v))
@@ -497,7 +508,7 @@ static bool owned_result(Parser *p, const Value *v) {
   return unify(&p->types, v->elem, p->returns_elem);
 }
 bool result(Parser *p, Value *v, Span at) {
-  if (v->implied && !give(p, v))
+  if (v->implied && !hand_over(p, v))
     return false;
   /* What a function returns is Text only if all that it returns is. */
   if (p->fn->text >> RESULT & 1 && !v->text && !p->library) {
@@ -518,6 +529,10 @@ bool result(Parser *p, Value *v, Span at) {
 bool nothing(Parser *p, Span at) {
   /* main and a test of the 2026 edition have ended well then. */
   if (p->modern && p->main) {
+    if (at.end <= at.start) /* the end of the source has no width */
+      at = p->fn->name;
+    if (!counted(p, at))
+      return false;
     Inst i = {.op = CONSTANT, .type = U64, .at = at};
     uint32_t zero;
     return push(p, i, &zero) && finish(p, zero, at);

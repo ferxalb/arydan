@@ -295,8 +295,17 @@ bool nameless(Parser *p, Span at, bool test) {
   unsigned id;
   if (p->declared == FUNCS)
     return fail(p, 2, at, "function limit");
-  if (!known_name(p, test ? "test" : "main", &id))
+  /* A test is called by its literal, which no name can be. */
+  bool full;
+  if (test ? !intern(&p->front->names, p->src + at.start, at.end - at.start,
+                     &id, &full) &&
+                 !fail(p, full ? 2 : 4, at,
+                       full ? "symbol limit" : "allocation failed")
+           : !known_name(p, "main", &id))
     return false;
+  for (unsigned k = p->ordinal; test && k-- > 0;)
+    if (r->f[p->functions[k]].symbol == id)
+      return fail(p, 207, at, "duplicate test");
   if (!test && find_item(&p->front->scope[p->module], p->limit, id,
                          1u << ITEM_FUNCTION | 1u << ITEM_GENERIC))
     return fail(p, 207, at, "duplicate function");

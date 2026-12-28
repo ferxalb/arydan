@@ -351,7 +351,8 @@ static void library_limit(void) {
   static const char all[] =
       "import std::text import std::io import std::fs import std::args "
       "import std::net import std::http import std::json import std::netx "
-      "import std::web ";
+      "import std::web import std::core import std::console import std::model "
+      "import std::site import std::serve ";
   many(MODULES - 1, "import std::text ", 0);
   many(MODULES, "import std::text ", 2);
   many(MODULES - STANDARD_MODULES + 1, all, 2);

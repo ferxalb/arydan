@@ -77,6 +77,9 @@ unsigned char preferred(Types *, uint16_t term);
 /* Writes the types of all such numbers into the IR once the source has been
    read. False, with the number, if its type stays open (224) or cannot hold it
    (203). */
+/* The 2026 edition: a parameter or result that only has to be an integer is a
+   u64, as a number is that nothing decides. */
+void prefer_integers(Types *);
 bool settle_numerals(Types *, IR *, unsigned *code, Span *);
 /* The set a type belongs to. */
 unsigned set_of(const Types *, unsigned type);

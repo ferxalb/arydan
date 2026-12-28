@@ -208,10 +208,11 @@ static bool guarded(Parser *p, const Loop *l, const Value *none) {
   if (!open_block(p, l->at))
     return false;
   p->ir->blocks[head].to = p->block;
+  const uint32_t passed = response.reg; /* the other path has it still */
   if (!answer(p, l, &response) || !back(p, l, true))
     return false;
   p->ir->blocks[head].other = p->block;
-  p->temp[p->ntemps++] = response.reg;
+  p->temp[p->ntemps++] = passed;
   return drop_temps(p, p->ntemps - 1, l->at);
 }
 static bool routed(Parser *p, const Loop *l, const Route *r, const Value *path_) {

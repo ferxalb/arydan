@@ -148,6 +148,23 @@ bool starts_bytes(const Parser *p) {
   return p->modern && p->kind == TK_ID && word(p, "bytes") &&
          p->tok.end < p->length && p->src[p->tok.end] == '[';
 }
+bool literal_alone(Parser *p) {
+  if (!p->modern)
+    return true;
+  const Spot at = here_now(p);
+  if (starts_bytes(p))
+    advance(p);
+  const bool list = p->kind == '[';
+  const unsigned outside = p->brackets;
+  advance(p);
+  while (list && p->brackets >= outside && p->kind && p->kind != TK_BAD)
+    advance(p);
+  if (list)
+    advance(p);
+  const bool all = p->kind == TK_LINE || closes(p) || p->err->code;
+  back_to(p, at);
+  return all;
+}
 bool literal_value(Parser *p, Value *out) {
   Access a = {.at = p->tok};
   Span at = p->tok;

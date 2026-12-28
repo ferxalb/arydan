@@ -584,8 +584,12 @@ static bool primary(Parser *p, Value *out, unsigned depth) {
   }
   if (p->kind == TK_LEN)
     return length_of(p, out, depth);
+  if (p->kind == TK_TRY) /* owners that have no name yet could be lost */
+    return fail(p, 244, at, "try stands before a whole value");
   if (p->modern && p->kind == TK_TEXT && has_holes(p, at))
     return text_value(p, out, depth);
+  if (copies_bytes(p))
+    return copy_bytes(p, out, depth);
   if (p->modern && (p->kind == '[' || p->kind == TK_BYTES ||
                     p->kind == TK_TEXT || starts_bytes(p)))
     return literal_value(p, out);
@@ -706,6 +710,11 @@ static unsigned level(unsigned kind, unsigned *op) {
 static bool arithmetic(Parser *, Value *, unsigned min, unsigned depth);
 bool combine(Parser *p, unsigned op, Span at, Value *left, Value *right) {
   bool compares = op >= EQ && op <= GE, shifts = op == SHL || op == SHR;
+  /* An operation is where its operator is. One that a statement implies has the
+     first bytes of what implies it. */
+  at.end = at.start + (shifts || op == EQ || op == NE || op == LE || op == GE
+                           ? 2
+                           : 1);
   if (!within(p, left, op == EQ || op == NE ? INTEGER | ENUMS : INTEGER) ||
       !is(p, right, shifts ? U64 : left->type))
     return fail(p, 208, at, "type mismatch");

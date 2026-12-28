@@ -172,6 +172,8 @@ static bool has_main(Frontend *f) {
 bool elaborated(Parser *p, unsigned n) {
   Span at;
   unsigned code = 0;
+  if (p->modern)
+    prefer_integers(&p->types);
   if (p->contextual && !settle_numerals(&p->types, p->ir, &code, &at))
     return fail(p, code, at,
                 code == 203 ? "literal outside its type"

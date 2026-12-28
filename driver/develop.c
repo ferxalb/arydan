@@ -428,35 +428,38 @@ static int format_one(Work *w, const char *path, const char *beside,
   }
   return 0;
 }
+/* The same for a file of a project, whose module has the edition that the
+   manifest gives it. */
+static int format_ours(Work *w, const char *path, unsigned *changed) {
+  const char *slash = strrchr(path, '/');
+  const char *name = slash ? slash + 1 : path;
+  const size_t length = strlen(name) < 4 ? 0 : strlen(name) - 4;
+  const unsigned given = w->how.edition;
+  for (unsigned c = 0;
+       w->project && strcmp(path, w->about.entry) && c < w->about.nclassic; c++)
+    if (strlen(w->about.classic[c]) == length &&
+        !memcmp(w->about.classic[c], name, length))
+      w->how.edition = 1;
+  const bool test_ = w->project && !strncmp(path, "tests/", 6);
+  const int status = format_one(w, path, test_ ? "src" : NULL, changed);
+  w->how.edition = given;
+  return status;
+}
 static int format(Work *w) {
+  static const char *const directories[] = {"src", "tests"};
   unsigned changed = 0;
   int status = 0;
   if (w->how.file)
-    status = format_one(w, w->how.file, NULL, &changed);
-  else {
-    static const char *const directories[] = {"src", "tests"};
-    for (unsigned d = 0; d < 2; d++) {
-      size_t n;
-      char **files = names_in(directories[d], ".ery", &n);
-      const char *entry = w->about.entry;
-      for (size_t k = 0; k < n; k++) {
-        const char *slash = strrchr(files[k], '/') + 1;
-        const size_t length = strlen(slash) - 4;
-        /* A module has the edition that the manifest gives it. */
-        const unsigned given = w->how.edition;
-        for (unsigned c = 0; strcmp(files[k], entry) && c < w->about.nclassic;
-             c++)
-          if (strlen(w->about.classic[c]) == length &&
-              !memcmp(w->about.classic[c], slash, length))
-            w->how.edition = 1;
-        const int one =
-            format_one(w, files[k], d ? "src" : NULL, &changed);
-        w->how.edition = given;
-        if (one)
-          status = one;
-      }
-      drop_names(files, n);
+    status = format_ours(w, w->how.file, &changed);
+  for (unsigned d = 0; !w->how.file && d < 2; d++) {
+    size_t n;
+    char **files = names_in(directories[d], ".ery", &n);
+    for (size_t k = 0; k < n; k++) {
+      const int one = format_ours(w, files[k], &changed);
+      if (one)
+        status = one;
     }
+    drop_names(files, n);
   }
   return status ? status : w->how.check && changed ? 1 : 0;
 }
@@ -594,7 +597,9 @@ bool develop(int argc, char **argv, int *status) {
     *status = doctor();
   else if (!strcmp(c, "new") || !strcmp(c, "init"))
     *status = create(&w.how, c[0] == 'i');
-  else if (w.how.file || enter(&w, status)) {
+  else if ((w.how.file && ((strcmp(c, "test") && strcmp(c, "fmt")) ||
+                           access("ery.toml", F_OK))) ||
+           enter(&w, status)) {
     if (!strcmp(c, "clean")) {
       if (!clean_build())
         *status = refuse(&w.how,

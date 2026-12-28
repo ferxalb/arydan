@@ -124,6 +124,14 @@ unsigned char preferred(Types *t, uint16_t term) {
   *cell = U64;
   return U64;
 }
+void prefer_integers(Types *t) {
+  for (unsigned k = 0; k < VARIABLES; k++) {
+    uint32_t *cell = &t->cell[k];
+    if (*cell & CANDIDATES && *cell & 1u << U64 &&
+        !(*cell & ~(CANDIDATES | PREFERS | INTEGER | ENUMS)))
+      *cell = U64;
+  }
+}
 bool settle_numerals(Types *t, IR *p, unsigned *code, Span *at) {
   /* Every preference first, so that no answer depends on the order. */
   for (unsigned k = 0; k < t->numerals; k++)

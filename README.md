@@ -1,20 +1,23 @@
 # Erydan
 
-**A small systems language that checks memory, arithmetic and its own machine code.**
+**A systems programming language with compile-time ownership checks and an independent checker for native machine code.**
 
-[Get started](#get-started) · [Examples](#a-look-at-the-language) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+[Get started](#get-started) · [Examples](#a-look-at-the-language) · [Platforms](#platforms) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+
+Build command-line tools and HTTP servers, export functions to C, or run the same request handler as native code and WebAssembly. Erydan infers types across calls and gives you explicit control over integer widths, allocation and ownership. It runs without a garbage collector.
 
 > [!WARNING]
-> Erydan is experimental and has no public release yet. The language and its tools will change. Do not use it in production, and read the [security model](docs/security-model.md) before you run code you do not trust.
+> Erydan is experimental and has no public release yet. Do not use it in production. Read the [security model](docs/security-model.md) before running untrusted code.
 
-Erydan is for programs close to the machine: parsers, tools, servers and libraries that C can call. It has no garbage collector and no hidden allocation. Its standard library is written in Erydan. The compiler is C17 today, and more of Erydan [moves into Erydan](docs/architecture.md#what-is-written-in-erydan) over time.
+## What Erydan checks
 
-* **Memory safety without a collector.** Every buffer has one owner and is released once, at a place known when the program is checked. Loans last for one call, and there are no lifetimes to write.
-* **No silent arithmetic.** An overflow, a bad index or a lossy conversion stops the program and names the place in the source. Wrapping arithmetic is there when you ask for it.
-* **Types you can leave out.** Functions infer the types of their parameters and results exactly. What is not decided is an error and never a guess.
-* **Machine code that is checked again.** The native backend writes its own code, and an independent checker reads the final bytes back and compares them with the program before anything is published. It is a structural check, not a proof.
-* **Permission for the host.** A program reaches files and the network only if you allow it when you run or build it.
-* **Output for tools.** `check`, `inspect` and `run` answer in JSON with [versioned schemas](schemas/).
+* **Before execution**, the compiler checks that values are initialized, each owned buffer has one owner and exclusive loans cannot overlap. A separate validator checks these rules again on the [intermediate representation](docs/internals/ir.md).
+* **During native compilation**, an independent [checker](docs/internals/native.md#witness) decodes the machine instructions and follows them alongside the validated program. If the compiler removes a bounds check, the checker must establish for itself that the index is in range. This structural check has [limits](docs/security-model.md#native-code) and gives no formal proof of equivalence.
+* **At run time**, an invalid index, integer overflow or lossy cast traps at the first failing operation. The trap identifies its source span. Explicit wrapping operations let you choose modular arithmetic.
+
+Programs need permission to access files and the network. The [command line](docs/cli.md) also exposes [versioned JSON](schemas/) so tools can inspect a program and its use of host services without running it.
+
+Erydan already [builds parts of its own toolchain](docs/architecture.md#what-is-written-in-erydan). The standard library, formatter, project manifest reader and WebAssembly encoder and checker are written in Erydan. A fresh build starts from C17.
 
 ## Get started
 
@@ -22,7 +25,7 @@ You need CMake 4.5+ and a C17 compiler, on macOS or Linux. From a clone of this 
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
+cmake --build build --parallel 2
 build/erydan --version
 ```
 
@@ -32,9 +35,7 @@ Install it to have the short name `ery`, then make a project:
 cmake --install build --prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 ery new hello
-cd hello
-ery run
-ery test
+(cd hello && ery run && ery test)
 ```
 
 A file by itself needs no project. Save this as `total.ery` and use `ery run total.ery`:
@@ -54,15 +55,15 @@ end
 print("Total: {total}")
 ```
 
-[Projects](docs/projects.md) describes every command. The [command line](docs/cli.md) for tools has JSON and fixed forms.
+The script prints `Total: 60`. Try the [language tour](examples/edition/tour.ery) next, or see [projects](docs/projects.md) for formatting, testing and building.
 
 ## A look at the language
 
-Erydan has two editions, which one program can mix. The [2026 edition](docs/language/edition.md) is the one above. Classic has braces and is what the library is written in.
+The [2026 edition](docs/language/edition.md) uses `def` and `end`. [Classic](docs/language/grammar.md) uses `fn` and braces. Modules from both editions can share a program.
 
-### A server
+### Serve a JSON API
 
-Routes are read when the program is compiled, and each request is a direct call. `web.server()` listens on this host only.
+The compiler resolves routes to direct handler calls. Save this as `server.ery` to serve requests on the loopback interface.
 
 ```erydan
 use web
@@ -81,7 +82,7 @@ app.get("/health", health)
 app.listen(8080)
 ```
 
-`ery new site --web` makes a project like it, with tests. A file by itself needs `--allow-net`. [More on web applications](docs/language/web.md)
+On macOS, run `ery run server.ery --allow-net` and request `GET /health` on local port 8080 to get `{"status":"ok"}`. On Linux, use the [C backend](docs/language/web.md) for web applications. See the [full API example](examples/edition/api.ery) for path parameters, typed JSON input and response headers.
 
 ### Buffers have one owner
 
@@ -135,15 +136,21 @@ fn main() {
 
 The result is 300, from the bytes 1 and 44. [More on types](docs/language/semantics.md#declared-types)
 
-### C can call it
+### One handler for C and WebAssembly
 
-A program that uses nothing of its host can become a static library with a C header. A failed check comes back as a value and does not end the process.
+The [portable service](examples/portable/service.ery) accepts a request as bytes and writes a response into a caller-provided buffer. Send `12,30,5` to `POST /sum` and it returns `{"count":3,"sum":47}`. The host handles the network. The same `handle` function parses the input and builds the response in both deployments.
+
+From the repository root, build the [WebAssembly module](docs/language/portable.md) on Linux or macOS. It has fixed-size memory and no imports.
 
 ```sh
-build/erydan build examples/library/parts.ery --native --library --out libparts.a --header parts.h
+build/erydan build examples/portable/service.ery --backend wasm --target wasm32-core --out service.wasm
 ```
 
-This one is for Linux on x86_64. [Libraries](docs/language/library.md) has the form for macOS and clients in C, C++, Rust and Zig.
+On a host with a native backend, build a [static library and C header](docs/language/library.md) from the same source. A trap returns an error to the caller and leaves the host process running.
+
+```sh
+build/erydan build examples/portable/service.ery --host --library --out libservice.a --header service.h
+```
 
 ### More examples
 
@@ -197,4 +204,4 @@ Report security problems [privately](SECURITY.md).
 
 ## License
 
-[Erydan Modified MIT License](LICENSE), © 2026 Enosis Labs. It adds no-resale, visible attribution and reserved name conditions, so it is not the MIT License or an open source license as defined by the OSI. Programs you compile with Erydan are not bound by those conditions.
+[MIT License](LICENSE) © 2026 Enosis Labs.

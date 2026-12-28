@@ -121,13 +121,15 @@ Documentation describes Erydan: its behavior, contracts, limits and the requirem
 * **One home for each fact.** Commands, options, exit statuses and record versions go in docs/cli.md, the language in docs/language, the compiler in docs/internals, decisions in docs/adr. README.md links to them and repeats none.
 * **HANDOFF.md stays one file** and holds the state, the changes of each version and what remains. There is no changelog before the first public release. A maintainer decides these rules again at that release.
 * **No document for one moment.** An audit, plan or report of one version is not a file of the repository. What still matters from it goes in HANDOFF.md or the document it concerns.
-* **No document that is out of date.** A change that makes a document wrong corrects it or removes it in the same change. Add a new one only if later versions will need it and no existing one can hold it.
+* **Every change requires a documentation review.** Before marking a change complete, contributors must review the final diff and search the repository for affected descriptions, old names, examples and links, including in files outside the diff.
+* **Keep documentation current in the same change.** Contributors must document new behavior and limits, correct or remove obsolete guidance and update affected cross-references. Preserve historical records as accounts of their revisions. Add a new document only if later versions will need it and no existing one can hold it.
+* **Verify and report.** Check affected claims against the implementation and tests, verify links and run affected commands and examples within the testing rules above. The completion report must name the documentation updated or explain why none needed changes, and identify any checks left to CI or blocked.
 
 ## Dependencies and licensing
 
 * Prefer the C standard library. A new dependency, tool or CI action needs a stated need, maintainer approval and a recorded license.
 * Pin CI actions to a full commit hash and keep workflow permissions read-only.
-* The project license is LICENSE. Only a maintainer may change it. Never describe it as MIT or open source.
+* LICENSE contains the MIT License. Only a maintainer may change the project license.
 * Never import code whose terms are unknown or incompatible with it.
 
 ## Git

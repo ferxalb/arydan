@@ -1,6 +1,6 @@
 # Libraries for C
 
-A program without a need for its host can be built as an object or a static library that C calls, and whatever can call C on Linux x86_64 or macOS x86_64.
+The native backend can turn a program that needs no host services into an object or a static library for Linux x86_64, macOS x86_64 or macOS arm64. Any language that supports the target’s C calling convention can call its exports.
 
 ```erydan
 pub fn count(bytes: u8[], byte: u8) -> u64 {

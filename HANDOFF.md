@@ -1,5 +1,7 @@
 # Developer Experience · 2026-12-27
 
+The maintainer approved the change to the [MIT License](LICENSE). The previous conditions on resale, visible attribution and names and the separate compiler output exception have been removed.
+
 Version 0.17.0, on top of `927ed2f` (0.16.1). Host and target: `macOS 26 x86_64`, and WebAssembly in Node.js on it. EryIR, its validator, the interpreter, the backends, the witness and `ERY_ABI_VERSION` are unchanged. Classic and the JSON protocol answer as before.
 
 ## What was added

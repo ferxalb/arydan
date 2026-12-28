@@ -1,0 +1,67 @@
+{
+  "Edition 2026 main": {
+    "prefix": "defmain",
+    "body": [
+      "def main()",
+      "    $0",
+      "end"
+    ],
+    "description": "Edition 2026 entry function"
+  },
+  "Edition 2026 function": {
+    "prefix": "def",
+    "body": [
+      "def ${1:name}(${2:arg})",
+      "    $0",
+      "end"
+    ],
+    "description": "Define an Edition 2026 function"
+  },
+  "Edition 2026 struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name}",
+      "    ${2:field}: ${3:Text}",
+      "end"
+    ],
+    "description": "Define a typed struct"
+  },
+  "Edition 2026 test": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:behavior}\"",
+      "    assert ${2:true}",
+      "end"
+    ],
+    "description": "Define an Erydan test"
+  },
+  "Supervised web server": {
+    "prefix": "webserver",
+    "body": [
+      "use web",
+      "",
+      "def health(req)",
+      "    web.json(status: \"ok\")",
+      "end",
+      "",
+      "def main()",
+      "    app = web.server()",
+      "    app.workers(${1:2})",
+      "    app.connections(${2:1024})",
+      "    app.timeout(${3:5000})",
+      "    app.get(\"/health\", health)",
+      "    app.listen(${4:8080})",
+      "end"
+    ],
+    "description": "Create a supervised Edition 2026 HTTP server"
+  },
+  "Classic function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:x}: u64) -> u64 {",
+      "    $0",
+      "}"
+    ],
+    "description": "Define a Classic Erydan function"
+  }
+}

@@ -42,12 +42,14 @@ static unsigned char *whole_file(const char *path, size_t *n) {
     close(fd);
   return all;
 }
-static bool digest_file(const char *path, char out[65]) {
+static bool digest_file(const char *path, char out[65], size_t *size_out) {
   size_t n;
   unsigned char *all = whole_file(path, &n);
   if (!all)
     return false;
   sha256_hex(all, n, out);
+  if (size_out)
+    *size_out = n;
   free(all);
   return true;
 }
@@ -56,77 +58,204 @@ static bool digest_self(char out[65]) {
 #ifdef __APPLE__
   char path[PATH_MAX];
   uint32_t n = sizeof path;
-  return !_NSGetExecutablePath(path, &n) && digest_file(path, out);
+  return !_NSGetExecutablePath(path, &n) && digest_file(path, out, NULL);
 #else
-  return digest_file("/proc/self/exe", out);
+  return digest_file("/proc/self/exe", out, NULL);
 #endif
 }
-/* Machine code of this compiler where it can be linked, and otherwise C. */
-static bool direct(const Program *p, const Plan *plan) {
+static const char *profile_name(Profile prof) {
+  return prof == PROFILE_RELEASE ? "release" : "debug";
+}
+static const char *c_flags(Profile prof) {
+  return prof == PROFILE_RELEASE ? "-O2" : "-O0";
+}
+static bool host_has_native(void) {
 #if defined(HOST_LD) || defined(HOST_MACOS_TOOLCHAIN)
-#ifdef HOST_LD
-  if (uses_netx(p))
-    return false;
+  return true;
 #else
-  (void)p;
-#endif
-  return !plan->release;
-#else
-  (void)p, (void)plan;
   return false;
 #endif
 }
-static const char *target_of(const Plan *plan) {
-#ifdef HOST_TARGET
-  return plan->wasm ? "wasm32-core" : HOST_TARGET;
+static const char *runtime_of(const Program *p, Backend actual) {
+  if (actual == BACKEND_WASM)
+    return "none";
+  if (actual == BACKEND_C) {
+#if defined(__APPLE__)
+    return uses_netx(p) ? "c-darwin-tls" : "c-host";
+#elif defined(HOST_TLS_OPENSSL)
+    return uses_netx(p) ? "c-openssl" : "c-host";
 #else
-  return plan->wasm ? "wasm32-core" : "host";
+    return "c-host";
+#endif
+  }
+#ifdef HOST_MACOS_TOOLCHAIN
+  return uses_netx(p) ? "libery_netx.a" : "libSystem";
+#else
+  return "linux-static";
 #endif
 }
+static const char *verification_of(Backend actual) {
+  return actual == BACKEND_WASM     ? "wasm-check"
+         : actual == BACKEND_NATIVE ? "witness+image"
+                                    : "c-compiler";
+}
+static const char *backend_name(Backend actual) {
+  return actual == BACKEND_WASM     ? "wasm"
+         : actual == BACKEND_NATIVE ? "native"
+                                    : "c";
+}
+static const char *target_of(Backend actual) {
+  if (actual == BACKEND_WASM)
+    return "wasm32-core";
+  if (actual == BACKEND_C)
+    return "host";
+#ifdef HOST_TARGET
+  return HOST_TARGET;
+#else
+  return "unsupported";
+#endif
+}
+/* Separates optimization profile from backend selection. Explicit requests
+   never silently fall back. BACKEND_AUTO defaults compatible projects to native
+   in both debug and release profiles. */
+static bool resolve_backend(const Program *p, const Plan *plan,
+                            Backend *actual, bool *fallback, Error *e) {
+  *fallback = false;
+  if (plan->backend == BACKEND_WASM) {
+    *actual = BACKEND_WASM;
+    return true;
+  }
+  if (plan->backend == BACKEND_C) {
+    *actual = BACKEND_C;
+    return true;
+  }
+  if (plan->backend == BACKEND_NATIVE) {
+    if (!host_has_native()) {
+      *e = (Error){503, {0, 0}, "no native backend for this host target", 0};
+      return false;
+    }
+    *actual = BACKEND_NATIVE;
+    return true;
+  }
+  /* BACKEND_AUTO */
+  if (!host_has_native()) {
+    *actual = BACKEND_C;
+    *fallback = true;
+    return true;
+  }
+#if defined(HOST_LD)
+  if (uses_netx(p)) {
+    *actual = BACKEND_C;
+    *fallback = true;
+    return true;
+  }
+#else
+  (void)p;
+#endif
+  *actual = BACKEND_NATIVE;
+  return true;
+}
+static void fill_info(const Program *p, const Plan *plan, Backend actual,
+                      bool fallback, BuildInfo *info) {
+  if (!info)
+    return;
+  memset(info, 0, sizeof *info);
+  snprintf(info->backend, sizeof info->backend, "%s", backend_name(actual));
+  snprintf(info->target, sizeof info->target, "%s", target_of(actual));
+  snprintf(info->profile, sizeof info->profile, "%s",
+           profile_name(plan->profile));
+  snprintf(info->flags, sizeof info->flags, "%s",
+           actual == BACKEND_C ? c_flags(plan->profile) : "-");
+  snprintf(info->runtime, sizeof info->runtime, "%s", runtime_of(p, actual));
+  snprintf(info->verification, sizeof info->verification, "%s",
+           verification_of(actual));
+  info->fallback = fallback;
+}
+/* Verifies the actual file produced on disk: regular, non-empty, executable
+   bit for native/C binaries, and WASM magic header for WebAssembly modules. */
+static bool verify_artifact(const char *path, Backend actual,
+                            BuildInfo *info) {
+  struct stat st;
+  if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    return false;
+  if (actual != BACKEND_WASM && !(st.st_mode & 0111))
+    return false;
+  if (actual == BACKEND_WASM) {
+    unsigned char magic[4] = {0};
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+      return false;
+    const ssize_t got = read(fd, magic, 4);
+    close(fd);
+    if (got != 4 || magic[0] != 0 || magic[1] != 'a' || magic[2] != 's' ||
+        magic[3] != 'm')
+      return false;
+  }
+  if (info)
+    return digest_file(path, info->sha256, &info->bytes);
+  return true;
+}
 bool make_program(const Program *p, const Plan *plan, const Source *sources,
-                  const char *out, Error *e) {
-  if (!plan->wasm && !plan->files &&
+                  const char *out, BuildInfo *info, Error *e) {
+  Backend actual = BACKEND_C;
+  bool fallback = false;
+  if (!resolve_backend(p, plan, &actual, &fallback, e))
+    return false;
+  if (actual != BACKEND_WASM && !plan->files &&
       (uses_effect(p, EFFECT_READ_FILE) ||
        uses_effect(p, EFFECT_CREATE_FILE))) {
     *e = (Error){16, {0, 0}, "program needs permission for files", 0};
     return false;
   }
-  if (!plan->wasm && !plan->net && uses_network(p)) {
+  if (actual != BACKEND_WASM && !plan->net && uses_network(p)) {
     *e = (Error){17, {0, 0}, "program needs permission for the network", 0};
     return false;
   }
+  if (fallback)
+    fprintf(stderr,
+            "note: auto backend selected c (%s) because native does not "
+            "support this program on %s\n",
+            c_flags(plan->profile), target_of(BACKEND_NATIVE));
+  fill_info(p, plan, actual, fallback, info);
   Object o;
-  if (plan->wasm) {
+  bool ok = false;
+  if (actual == BACKEND_WASM) {
     if (!emit_wasm(p, sources, &o, e))
       return false;
-    const bool done = publish_bytes(&o, out);
+    ok = publish_bytes(&o, out);
     free_object(&o);
-    if (done)
-      return true;
-  } else if (direct(p, plan)) {
+  } else if (actual == BACKEND_NATIVE) {
 #if defined(HOST_LD) || defined(HOST_MACOS_TOOLCHAIN)
     const Target *t = find_target(HOST_TARGET);
     *e = (Error){503, {0, 0}, "native target is unknown", 0};
-    if (!t || !emit_native_mode(p, t, MODE_APPLICATION, &o, e)) {
-      /* What that backend has no form for, the C compiler can make. */
-      if (e->code == 504 && native(p, MODE_APPLICATION, out, "-O2"))
-        return true;
-      return false;
-    }
+    if (!t || !emit_native_mode(p, t, MODE_APPLICATION, &o, e))
+      return false; /* NEVER fall back to C when native was selected */
     const Linked linked = link_native(&o, out, uses_netx(p));
     free_object(&o);
-    if (linked == LINK_DONE)
-      return true;
     if (linked == LINK_REFUSED) {
       *e = (Error){
           505, {0, 0}, "linked program failed its independent check", 0};
       return false;
     }
+    ok = linked == LINK_DONE;
+#else
+    *e = (Error){503, {0, 0}, "no native backend for this host target", 0};
+    return false;
 #endif
-  } else if (native(p, MODE_APPLICATION, out, "-O2"))
-    return true;
-  *e = (Error){501, {0, 0}, "native build failed or destination exists", 0};
-  return false;
+  } else {
+    char *lvl = (char *)(plan->profile == PROFILE_RELEASE ? "-O2" : "-O0");
+    ok = native(p, MODE_APPLICATION, out, lvl);
+  }
+  if (!ok) {
+    *e = (Error){501, {0, 0}, "native build failed or destination exists", 0};
+    return false;
+  }
+  if (!verify_artifact(out, actual, info)) {
+    unlink(out);
+    *e = (Error){505, {0, 0}, "built artifact failed verification", 0};
+    return false;
+  }
+  return true;
 }
 static bool make_directory(const char *path) {
   struct stat st;
@@ -150,11 +279,13 @@ bool own_build(void) {
   return make_directory("build/cache");
 }
 /* All that a build depends on, as one text, and its digest. */
-static bool key_of(const Program *p, const Plan *plan, const Loaded *l,
-                   char out[65]) {
+static bool key_of(const Program *p, const Plan *plan, Backend actual,
+                   bool fallback, const Loaded *l, char out[65]) {
   char self[65], runtime[65] = "-", path[4096];
-  if (!digest_self(self) ||
-      (uses_netx(p) && netx_runtime(path) && !digest_file(path, runtime)))
+  if (!digest_self(self))
+    return false;
+  if (actual == BACKEND_NATIVE && uses_netx(p) && netx_runtime(path) &&
+      !digest_file(path, runtime, NULL))
     return false;
   char *text = NULL;
   size_t n = 0;
@@ -162,13 +293,14 @@ static bool key_of(const Program *p, const Plan *plan, const Loaded *l,
   if (!f)
     return false;
   fprintf(f,
-          "cache 1\ncompiler %s\nruntime %s\ntarget %s\nbackend %s\nflags %s\n"
+          "cache 2\ncompiler %s\nruntime %s %s\ntarget %s\nbackend %s\n"
+          "profile %s\nflags %s\nverification %s\nfallback %d\n"
           "abi 1\npermissions %d %d\ntest %u\n",
-          self, runtime, target_of(plan),
-          plan->wasm        ? "wasm"
-          : direct(p, plan) ? "native"
-                            : "c",
-          plan->release ? "-O2" : "-", plan->files, plan->net, plan->test);
+          self, runtime_of(p, actual), runtime, target_of(actual),
+          backend_name(actual), profile_name(plan->profile),
+          actual == BACKEND_C ? c_flags(plan->profile) : "-",
+          verification_of(actual), fallback ? 1 : 0, plan->files, plan->net,
+          plan->test);
   for (unsigned k = 0; k < l->count; k++) {
     char digest[65];
     sha256_hex(l->source[k].text, l->source[k].bytes, digest);
@@ -181,7 +313,7 @@ static bool key_of(const Program *p, const Plan *plan, const Loaded *l,
   free(text);
   return ok;
 }
-static bool write_digest(const char *path, const char digest[65]) {
+static bool write_text(const char *path, const char *text, size_t n) {
   char fresh[4096];
   if (snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh)
     return false;
@@ -189,37 +321,71 @@ static bool write_digest(const char *path, const char digest[65]) {
   int fd = open(fresh, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
   if (fd < 0)
     return false;
-  const bool ok = write(fd, digest, 64) == 64;
-  return !close(fd) && ok && !rename(fresh, path);
+  size_t done = 0;
+  while (done < n) {
+    const ssize_t put = write(fd, text + done, n - done);
+    if (put < 0 && errno == EINTR)
+      continue;
+    if (put <= 0)
+      break;
+    done += (size_t)put;
+  }
+  return !close(fd) && done == n && !rename(fresh, path);
 }
 bool cached_program(const Program *p, const Plan *plan, const Loaded *l,
-                    char out[4096], bool *reused, Error *e) {
+                    char out[4096], bool *reused, BuildInfo *info, Error *e) {
   char key[65], sum[4096], digest[65];
   *reused = false;
+  Backend actual = BACKEND_C;
+  bool fallback = false;
+  if (!resolve_backend(p, plan, &actual, &fallback, e))
+    return false;
+  if (actual != BACKEND_WASM && !plan->files &&
+      (uses_effect(p, EFFECT_READ_FILE) ||
+       uses_effect(p, EFFECT_CREATE_FILE))) {
+    *e = (Error){16, {0, 0}, "program needs permission for files", 0};
+    return false;
+  }
+  if (actual != BACKEND_WASM && !plan->net && uses_network(p)) {
+    *e = (Error){17, {0, 0}, "program needs permission for the network", 0};
+    return false;
+  }
   *e = (Error){20, {0, 0}, "the directory build cannot be used", 0};
-  if (!own_build() || !key_of(p, plan, l, key))
+  if (!own_build() || !key_of(p, plan, actual, fallback, l, key))
     return false;
   snprintf(out, 4096, "build/cache/%s", key);
   snprintf(sum, sizeof sum, "build/cache/%s.sum", key);
   /* A file that is not what was made is made again. */
-  size_t n;
+  size_t n = 0, size = 0;
   unsigned char *said = whole_file(sum, &n);
-  *reused = said && n == 64 && digest_file(out, digest) &&
-            !memcmp(said, digest, 64);
+  *reused = said && n == 64 && digest_file(out, digest, &size) &&
+            !memcmp(said, digest, 64) && verify_artifact(out, actual, NULL);
   free(said);
-  if (*reused)
+  if (*reused) {
+    fill_info(p, plan, actual, fallback, info);
+    if (info) {
+      memcpy(info->sha256, digest, 65);
+      info->bytes = size;
+      info->reused = true;
+    }
     return true;
+  }
   unlink(sum);
   unlink(out);
-  if (!make_program(p, plan, l->source, out, e))
+  BuildInfo local;
+  if (!make_program(p, plan, l->source, out, &local, e))
     return false;
-  if (digest_file(out, digest) && write_digest(sum, digest))
+  if (write_text(sum, local.sha256, 64)) {
+    local.reused = false;
+    if (info)
+      *info = local;
     return true;
+  }
   *e = (Error){20, {0, 0}, "the directory build cannot be used", 0};
   return false;
 }
 bool deliver(const char *cached, const char *kind, const char *name,
-             char out[4096]) {
+             const BuildInfo *info, char out[4096]) {
   char fresh[4096], directory[64];
   snprintf(directory, sizeof directory, "build/%s", kind);
   snprintf(out, 4096, "build/%s/%s", kind, name);
@@ -231,7 +397,8 @@ bool deliver(const char *cached, const char *kind, const char *name,
   if (!all)
     return false;
   unlink(fresh);
-  int fd = open(fresh, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0777);
+  const mode_t mode = !strcmp(kind, "wasm") ? 0666 : 0777;
+  int fd = open(fresh, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
   size_t done = 0;
   while (fd >= 0 && done < n) {
     const ssize_t put = write(fd, all + done, n - done);
@@ -247,6 +414,15 @@ bool deliver(const char *cached, const char *kind, const char *name,
   if (close(fd) || done < n || rename(fresh, out)) {
     unlink(fresh);
     return false;
+  }
+  if (info && info->sha256[0]) {
+    char got[65];
+    size_t got_n = 0;
+    if (!digest_file(out, got, &got_n) || got_n != info->bytes ||
+        strcmp(got, info->sha256) != 0) {
+      unlink(out);
+      return false;
+    }
   }
   return true;
 }

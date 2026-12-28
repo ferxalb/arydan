@@ -76,9 +76,11 @@ void network_operation(const Unit *, const Inst *, unsigned j);
 /* ready.c */
 void queue_choice(FILE *);
 void queue_functions(FILE *);
-/* netx.c and netx_tls.c */
+/* netx.c, netx_tls.c and netx_sup.c */
 void netx_headers(FILE *);
 void netx_tls_runtime(FILE *);
+void netx_supervisor_headers(FILE *);
+void netx_supervisor_runtime(FILE *);
 void netx_functions(FILE *);
 void netx_operation(const Unit *, const Inst *, unsigned j);
 /* part.c. Whether C can call all that the root module makes public, which is at

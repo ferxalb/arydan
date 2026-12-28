@@ -159,12 +159,16 @@ NetAnswer nx_tls_cfg(void *ctx, uint64_t mode, const unsigned char *data,
     }
     CFDictionarySetValue(opts, kSecImportExportPassphrase, pw);
     CFRelease(pw);
-    /* The key stays in this process. Otherwise it would go to the keychain of
-       the user, which also needs the file of the program to be there still.
-       Systems before macOS 15 have no such option, so it is looked up. */
+    /* Refuse to persist private keys into the user's login keychain. Require
+       in-memory PKCS#12 import (available on macOS 15+); fail explicitly on
+       older macOS instead of silently writing key material to disk. */
     const CFStringRef *memory = dlsym(RTLD_DEFAULT, "kSecImportToMemoryOnly");
-    if (memory)
-      CFDictionarySetValue(opts, *memory, kCFBooleanTrue);
+    if (!memory) {
+      CFRelease(opts);
+      CFRelease(p12);
+      return (NetAnswer){NET_FAILED, 0};
+    }
+    CFDictionarySetValue(opts, *memory, kCFBooleanTrue);
     CFArrayRef items = NULL;
     OSStatus st = SecPKCS12Import(p12, opts, &items);
     CFRelease(opts);
@@ -477,9 +481,11 @@ NetAnswer nx_tls_cfg(void *ctx, uint64_t mode, const unsigned char *data,
     X509 *cert = NULL;
     STACK_OF(X509) *ca = NULL;
     if (!PKCS12_parse(p12, pw, &pkey, &cert, &ca)) {
+      OPENSSL_cleanse(pw, sizeof pw);
       PKCS12_free(p12);
       return (NetAnswer){NET_INVALID, 0};
     }
+    OPENSSL_cleanse(pw, sizeof pw);
     PKCS12_free(p12);
     SSL_CTX *c = SSL_CTX_new(TLS_server_method());
     if (!c || !SSL_CTX_set_min_proto_version(c, TLS1_2_VERSION) ||

@@ -22,7 +22,8 @@
 /* What the options of these commands say. */
 typedef struct {
   const char *file; /* or NULL for the project */
-  bool release, wasm, web, check, json, files, net;
+  bool release, debug, wasm, web, check, json, out_json, files, net;
+  Backend backend;
   unsigned edition; /* 0 none, 1 Classic, 2 the 2026 edition */
   unsigned seconds; /* for one test */
   char **arguments; /* of the program */
@@ -43,8 +44,9 @@ static const char help[] =
     "  ery init [--web]         a project in this directory\n"
     "  ery run [-- WORDS]       build what changed and run it\n"
     "  ery check                find errors without a build\n"
-    "  ery build                a program in build/debug\n"
-    "  ery build --release      optimized, in build/release\n"
+    "  ery build                a native program in build/debug\n"
+    "  ery build --release      release profile, native by default\n"
+    "  ery build --backend B    explicit backend: native, c or wasm\n"
     "  ery build --wasm         a WebAssembly module, in build/wasm\n"
     "  ery test [FILE]          the tests in tests/*_test.ery\n"
     "  ery fmt [FILE]           lay out the sources, or --check them\n"
@@ -61,6 +63,9 @@ static const char help[] =
     "  ery help\n"
     "\n"
     "Options\n"
+    "  --debug | --release      optimization profile\n"
+    "  --backend native|c|wasm  explicit backend (never falls back silently)\n"
+    "  --json                   versioned JSON output for ery build\n"
     "  --edition 2026|classic   for a file that does not show it\n"
     "  --diagnostics json       errors for tools instead of people\n"
     "  --timeout SECONDS        for one test, 10 if not given\n"
@@ -89,12 +94,22 @@ static bool options(int argc, char **argv, Options *o) {
     }
     if (!strcmp(w, "--release"))
       o->release = true;
+    else if (!strcmp(w, "--debug"))
+      o->debug = true;
     else if (!strcmp(w, "--wasm"))
       o->wasm = true;
+    else if (!strcmp(w, "--backend") && !strcmp(next, "native"))
+      o->backend = BACKEND_NATIVE, k++;
+    else if (!strcmp(w, "--backend") && !strcmp(next, "c"))
+      o->backend = BACKEND_C, k++;
+    else if (!strcmp(w, "--backend") && !strcmp(next, "wasm"))
+      o->backend = BACKEND_WASM, k++;
     else if (!strcmp(w, "--web"))
       o->web = true;
     else if (!strcmp(w, "--check"))
       o->check = true;
+    else if (!strcmp(w, "--json"))
+      o->out_json = true, o->json = true;
     else if (!strcmp(w, "--allow-files"))
       o->files = true;
     else if (!strcmp(w, "--allow-net"))
@@ -187,9 +202,13 @@ static bool enter(Work *w, int *status) {
   return w->project;
 }
 static Plan plan_of(const Work *w) {
-  return (Plan){.wasm = w->how.wasm || (w->project && w->about.wasm &&
-                                        !w->how.release),
-                .release = w->how.release,
+  Backend b = w->how.backend;
+  if (w->how.wasm)
+    b = BACKEND_WASM;
+  else if (b == BACKEND_AUTO && w->project && w->about.wasm)
+    b = BACKEND_WASM;
+  return (Plan){.backend = b,
+                .profile = w->how.release ? PROFILE_RELEASE : PROFILE_DEBUG,
                 .files = w->how.files || (w->project && w->about.files),
                 .net = w->how.net || (w->project && w->about.net)};
 }
@@ -223,7 +242,7 @@ static int run_file(Work *w, const Program *p, const Plan *plan) {
   if (!mkdtemp(directory))
     return wrong(w, e);
   snprintf(program, sizeof program, "%s/program", directory);
-  if (!make_program(p, plan, w->sources->source, program, &e)) {
+  if (!make_program(p, plan, w->sources->source, program, NULL, &e)) {
     rmdir(directory);
     return wrong(w, e);
   }
@@ -235,19 +254,34 @@ static int run(Work *w) {
   if (!p)
     return wrong(w, e);
   Plan plan = plan_of(w);
-  plan.wasm = false;
+  if (plan.backend == BACKEND_WASM)
+    plan.backend = BACKEND_AUTO;
   int status;
   if (!w->project)
     status = run_file(w, p, &plan);
   else {
     char program[4096];
     bool reused;
-    status = cached_program(p, &plan, w->sources, program, &reused, &e)
-                 ? run_program(program, w->how.arguments, w->how.count, NULL)
-                 : wrong(w, e);
+    status =
+        cached_program(p, &plan, w->sources, program, &reused, NULL, &e)
+            ? run_program(program, w->how.arguments, w->how.count, NULL)
+            : wrong(w, e);
   }
   release(p);
   return status;
+}
+static void print_json_str(const char *s) {
+  putchar('"');
+  for (; s && *s; s++) {
+    const unsigned char c = (unsigned char)*s;
+    if (c == '"' || c == '\\')
+      printf("\\%c", c);
+    else if (c < 32)
+      printf("\\u%04x", c);
+    else
+      putchar(c);
+  }
+  putchar('"');
 }
 static int build(Work *w) {
   Error e;
@@ -255,19 +289,39 @@ static int build(Work *w) {
   if (!p)
     return wrong(w, e);
   const Plan plan = plan_of(w);
+  const bool is_wasm = plan.backend == BACKEND_WASM;
   char cached[4096], out[4096], name[80];
-  bool reused;
-  snprintf(name, sizeof name, "%s%s", w->about.name, plan.wasm ? ".wasm" : "");
+  bool reused = false;
+  BuildInfo info = {0};
+  snprintf(name, sizeof name, "%s%s", w->about.name, is_wasm ? ".wasm" : "");
+  const char *kind = is_wasm                           ? "wasm"
+                     : plan.profile == PROFILE_RELEASE ? "release"
+                                                       : "debug";
   const bool done =
-      cached_program(p, &plan, w->sources, cached, &reused, &e) &&
-      (deliver(cached, plan.wasm ? "wasm" : plan.release ? "release" : "debug",
-               name, out) ||
+      cached_program(p, &plan, w->sources, cached, &reused, &info, &e) &&
+      (deliver(cached, kind, name, &info, out) ||
        (e = (Error){20, {0, 0}, "the directory build cannot be used", 0},
         false));
   release(p);
   if (!done)
     return wrong(w, e);
-  printf("%s: %s\n", reused ? "unchanged" : "built", out);
+  if (w->how.out_json) {
+    printf("{\"artifact\":{\"bytes\":%zu,\"sha256\":\"%s\"},\"backend\":\"%s\","
+           "\"cache\":\"%s\",\"fallback\":%s,\"flags\":\"%s\","
+           "\"kind\":\"build\",\"ok\":true,\"path\":",
+           info.bytes, info.sha256, info.backend, reused ? "hit" : "miss",
+           info.fallback ? "true" : "false", info.flags);
+    print_json_str(out);
+    printf(",\"profile\":\"%s\",\"runtime\":\"%s\",\"target\":\"%s\","
+           "\"verification\":\"%s\",\"version\":13}\n",
+           info.profile, info.runtime, info.target, info.verification);
+  } else {
+    printf("%s: %s (backend=%s, target=%s, profile=%s, runtime=%s, "
+           "verification=%s, cache=%s%s)\n",
+           reused ? "unchanged" : "built", out, info.backend, info.target,
+           info.profile, info.runtime, info.verification,
+           reused ? "hit" : "miss", info.fallback ? ", fallback=true" : "");
+  }
   return 0;
 }
 /* The names in a directory that end with `end`, in the order of their bytes. */
@@ -335,9 +389,11 @@ static int test_one(Work *w, unsigned k, Span name, unsigned *failed) {
   if (!p)
     return wrong(w, e);
   Plan plan = plan_of(w);
-  plan.wasm = false;
+  if (plan.backend == BACKEND_WASM)
+    plan.backend = BACKEND_AUTO;
   plan.test = k;
-  const bool made = cached_program(p, &plan, w->sources, program, &reused, &e);
+  const bool made =
+      cached_program(p, &plan, w->sources, program, &reused, NULL, &e);
   release(p);
   if (!made)
     return wrong(w, e);
@@ -519,10 +575,11 @@ static bool native_here(void) {
 }
 static int targets(void) {
 #ifdef HOST_TARGET
-  printf("%-15s native programs and libraries, here\n", HOST_TARGET);
+  printf("%-15s native programs and libraries, here (--backend native)\n",
+         HOST_TARGET);
 #endif
-  puts("host            programs through the C compiler (--release)\n"
-       "wasm32-core     WebAssembly modules (--wasm)");
+  puts("host            programs through the C compiler (--backend c)\n"
+       "wasm32-core     WebAssembly modules (--backend wasm / --wasm)");
   static const char *const names[] = {"x86_64-linux", "x86_64-macos",
                                       "aarch64-macos"};
   for (unsigned k = 0; k < 3; k++) {
@@ -538,20 +595,26 @@ static int targets(void) {
 static int doctor(void) {
   char runtime[4096], out[] = P_tmpdir "/ery-XXXXXX", program[64];
   static const unsigned char trial[] = "fn main() { 0 }";
-  const bool cc = !access(HOST_CC, X_OK);
+  const bool cc = host_cc_available();
   bool links = false, compiles = false;
   Error e;
   Program *p = compile(trial, sizeof trial - 1, &e);
   if (p && mkdtemp(out)) {
     snprintf(program, sizeof program, "%s/program", out);
-    links = native_here() && make_program(p, &(Plan){0}, NULL, program, &e);
+    links = native_here() &&
+            make_program(p,
+                         &(Plan){.backend = BACKEND_NATIVE,
+                                 .profile = PROFILE_RELEASE},
+                         NULL, program, NULL, &e);
     unlink(program);
-    compiles = make_program(p, &(Plan){.release = true}, NULL, program, &e);
+    compiles = make_program(
+        p, &(Plan){.backend = BACKEND_C, .profile = PROFILE_RELEASE}, NULL,
+        program, NULL, &e);
     unlink(program);
     rmdir(out);
   }
   release(p);
-  printf("compiler         erydan 0.17.0\n"
+  printf("compiler         erydan 0.18.0\n"
          "native programs  %s\n"
          "C compiler       %s\n"
          "network runtime  %s\n"
@@ -561,7 +624,7 @@ static int doctor(void) {
                          : "not on this host, C is used",
          compiles ? "works"
          : cc     ? "does not work"
-                  : "missing, so --release cannot build",
+                  : "missing, so --backend c cannot build",
          !native_here() || netx_runtime(runtime) ? "found" : "missing");
   return links || compiles ? 0 : 1;
 }
@@ -572,12 +635,21 @@ static bool sensible(const char *c, const Options *o) {
              checks = !strcmp(c, "check"), makes = !strcmp(c, "new"),
              begins = !strcmp(c, "init");
   if (makes)
-    return o->file && !o->release && !o->wasm && !o->check && !o->count;
+    return o->file && !o->release && !o->debug && !o->wasm && !o->backend &&
+           !o->out_json && !o->check && !o->count;
   if (o->web && !begins)
     return false;
+  if (o->release && o->debug)
+    return false;
+  if (o->wasm && o->backend != BACKEND_AUTO && o->backend != BACKEND_WASM)
+    return false;
+  if (o->out_json && !builds)
+    return false;
+  if (o->backend == BACKEND_WASM && runs)
+    return false;
   return (!o->file || runs || tests || formats || checks) &&
-         (!o->release || builds || runs) && (!o->wasm || builds) &&
-         !(o->release && o->wasm) && (!o->check || formats) &&
+         (!(o->release || o->debug || o->backend) || builds || runs) &&
+         (!o->wasm || builds) && (!o->check || formats) &&
          (!o->arguments || runs) && (!(o->files || o->net) || runs || tests);
 }
 /* A file that shows by itself that it is Classic. The protocol has its own way
@@ -618,7 +690,7 @@ bool develop(int argc, char **argv, int *status) {
   if (!strcmp(c, "help") || !strcmp(c, "--help"))
     fputs(help, stdout);
   else if (!strcmp(c, "version"))
-    puts("erydan 0.17.0");
+    puts("erydan 0.18.0");
   else if (!strcmp(c, "targets"))
     *status = targets();
   else if (!strcmp(c, "doctor"))

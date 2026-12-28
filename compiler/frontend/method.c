@@ -231,8 +231,10 @@ static bool struct_method(Parser *p, Value *out, unsigned depth) {
     return fail(p, 208, p->tok, "type mismatch");
   const Span w = member_word(p);
   unsigned module;
-  if (says(p, w, "json") && t == site_type(p, "Request") && out->implied) {
-    /* The body as a struct. */
+  if ((says(p, w, "json") || says(p, w, "json_diagnose")) &&
+      t == site_type(p, "Request") && out->implied) {
+    const bool diag = says(p, w, "json_diagnose");
+    /* The body as a struct, or its diagnostic record. */
     Value args[ARGS] = {0}, body_;
     Inst i = {.op = CALL, .at = w};
     advance(p);
@@ -250,7 +252,8 @@ static bool struct_method(Parser *p, Value *out, unsigned depth) {
     if (!library_call(p, USE_SITE, "body_end", args, 1, w, &body_))
       return false;
     a.high = body_.reg;
-    if (!element(p, &a, w, &body_) || !decoded(p, w, &body_, out))
+    if (!element(p, &a, w, &body_) ||
+        !(diag ? diagnosed(p, w, &body_, out) : decoded(p, w, &body_, out)))
       return false;
     p->nheld = outer;
     return true;
@@ -290,9 +293,19 @@ bool chained(Parser *p, Value *out, unsigned depth) {
   const Span at = out->at;
   while (p->kind == '.') {
     const Span w = member_word(p);
-    bool ok;
+    bool ok, list_done = false;
     if (is_server(p, out) && method_follows(p))
       ok = server_method(p, out, depth);
+    else if (is_stream(p, out) && method_follows(p))
+      ok = stream_method(p, out, depth);
+    else if (!list_method(p, out, depth, &list_done))
+      return false;
+    else if (list_done)
+      ok = true;
+    else if (!list_field_method(p, out, depth, &list_done))
+      return false;
+    else if (list_done)
+      ok = true;
     else if (sequence(p, out, w))
       ok = counted(p, w) && sequence_method(p, out, depth);
     else if (method_follows(p))

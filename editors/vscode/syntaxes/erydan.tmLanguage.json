@@ -1,0 +1,101 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Erydan",
+  "scopeName": "source.erydan",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#constants" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.number-sign.erydan", "match": "#.*$" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.bytes.erydan",
+          "begin": "b\"",
+          "end": "\"",
+          "patterns": [{ "name": "constant.character.escape.erydan", "match": "\\\\." }]
+        },
+        {
+          "name": "string.quoted.double.erydan",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.erydan", "match": "\\\\." },
+            {
+              "name": "meta.interpolation.erydan",
+              "begin": "\\{",
+              "end": "\\}",
+              "patterns": [{ "include": "$self" }]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.erydan",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "name": "constant.character.escape.erydan", "match": "\\\\." }]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.erydan", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.binary.erydan", "match": "\\b0[bB][01_]+\\b" },
+        { "name": "constant.numeric.integer.erydan", "match": "\\b[0-9][0-9_]*\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.erydan",
+          "match": "\\b(if|else|while|for|in|return|match|end|and|or|not|assert|test|try|loop)\\b"
+        },
+        {
+          "name": "keyword.declaration.erydan",
+          "match": "\\b(def|fn|pub|let|mut|const|struct|type|use|import|own|ref|lend|export|extern|mod)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.erydan",
+          "match": "\\b(Bool|Byte|Int|UInt|Float|Text|Bytes|List|Map|Result|Option|Request|Response|Stream|Server|u8|u16|u32|u64|i8|i16|i32|i64|usize|bool|void)\\b\\??"
+        },
+        {
+          "name": "entity.name.type.erydan",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b\\??"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        { "name": "constant.language.erydan", "match": "\\b(true|false|null|none)\\b" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.erydan",
+          "match": "(?<=\\b(?:def|fn)\\s)[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.erydan", "match": "(==|!=|<=|>=|&&|\\|\\||\\.\\.|->|:=|\\+|-|\\*|/|%|<|>|=|&|\\||\\^|~|!|\\?)" }
+      ]
+    }
+  }
+}

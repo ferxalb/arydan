@@ -1,0 +1,67 @@
+{
+  "name": "erydan",
+  "displayName": "Erydan",
+  "description": "Syntax highlighting, snippets, formatting, and diagnostics for Erydan (Classic and Edition 2026).",
+  "version": "0.18.0",
+  "publisher": "erydan-local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting and snippets work everywhere. Running the Erydan CLI for diagnostics and formatting requires a trusted workspace."
+    }
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "activationEvents": [
+    "onLanguage:erydan"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "erydan",
+        "aliases": [
+          "Erydan",
+          "erydan"
+        ],
+        "extensions": [
+          ".ery"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "erydan",
+        "scopeName": "source.erydan",
+        "path": "./syntaxes/erydan.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "erydan",
+        "path": "./snippets/erydan.json"
+      }
+    ],
+    "configuration": {
+      "title": "Erydan",
+      "properties": {
+        "erydan.command": {
+          "type": "string",
+          "default": "ery",
+          "description": "Path or name of the Erydan CLI executable used for check and format."
+        },
+        "erydan.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `ery check --diagnostics json` when saving a file in a trusted workspace."
+        }
+      }
+    }
+  }
+}

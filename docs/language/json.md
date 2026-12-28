@@ -52,11 +52,10 @@ fn main() {
 | `Type` | a value of another kind, or something else where a key must be, as after a comma too many. `validate` gives it too |
 | `Small` | the buffer is too short |
 
-Reading follows the grammar of RFC 8259: no comma at the end, no comment, no zero in front, no control character in a string, and `\u` escapes of surrogates only in pairs. Three things are left to the program:
+Reading follows the grammar of RFC 8259: no comma at the end, no comment, no zero in front, no control character in a string, `\u` escapes of surrogates only in pairs, and strict UTF-8 byte validation inside strings (rejecting overlong encodings, lone surrogates, invalid continuations, and code points above U+10FFFF). Two things are left to callers of low-level `std::json` (while typed models in `std::model` enforce both strictly):
 
-* **Bytes outside ASCII are not checked.** A string may hold bytes that are no UTF-8, and `decode_string` hands them on.
-* **A key may come twice.** Each comes as a field of its own.
-* **Keys are compared as written.** A key with an escape is not equal to its plain form. Decode it first where that matters.
+* **A key may come twice.** Each comes as a field of its own. Typed models reject duplicate decoded keys (at most 64 keys per object, depth at most 16, input/output at most 65,536 bytes).
+* **Keys are compared as written.** A key with an escape is not equal to its plain form. Decode it first where that matters; typed models always decode keys before matching or duplicate checking.
 
 Numbers with a fraction or an exponent are valid and have no conversion, since the language has no such type. `expect_u64` and `expect_i64` refuse them with `Type`.
 

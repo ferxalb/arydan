@@ -77,7 +77,7 @@ bool edition_imports(const unsigned char *s, size_t bytes, Span names[MODULES],
 /* Too much is implied at worst, never too little. */
 bool edition_implies(const unsigned char *s, size_t bytes, unsigned use) {
   const unsigned n = (unsigned)bytes;
-  bool line, web = false, reads = false;
+  bool line, web = false, json_mod = false, reads = false;
   if (use >= USE_SITE) {
     Span names[MODULES];
     unsigned char standard[MODULES];
@@ -85,17 +85,27 @@ bool edition_implies(const unsigned char *s, size_t bytes, unsigned use) {
     Error e;
     if (!edition_imports(s, bytes, names, standard, &count, &e))
       return false;
-    for (unsigned k = 0; k < count; k++)
+    for (unsigned k = 0; k < count; k++) {
       web |= standard[k] == EDITION_NAME && same(s, names[k], "web");
-    if (use == USE_SITE || !web)
+      json_mod |= standard[k] == EDITION_NAME && same(s, names[k], "json");
+    }
+    if (use == USE_SITE)
       return web;
+    if (use == USE_MODEL)
+      return web || json_mod;
+    if (!web)
+      return false;
   }
   for (unsigned a = 0; (a = gap(s, n, a, &line)) < n;) {
     const Span w = word_at(s, n, a);
     if (w.end > w.start) {
       if (use == USE_CONSOLE ? same(s, w, "print") || same(s, w, "print_error")
           : use == USE_MODEL ? same(s, w, "json")
-          : use == USE_SERVE ? same(s, w, "listen") || same(s, w, "listen_tls")
+          : use == USE_SERVE ? same(s, w, "listen") ||
+                                   same(s, w, "listen_tls") ||
+                                   same(s, w, "put_stream") ||
+                                   same(s, w, "post_stream") ||
+                                   same(s, w, "get_stream")
                              : same(s, w, "Text") || same(s, w, "print") ||
                                    same(s, w, "copy"))
         return true;

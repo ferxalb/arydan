@@ -63,6 +63,10 @@ fn read_hex4(src: u8[], at: u64) {
     (a << 12) | (b << 8) | (c << 4) | d
 }
 
+fn utf8_cont(src: u8[], at: u64, lo: u8, hi: u8) {
+    at < len(src) && src[at] >= lo && src[at] <= hi
+}
+
 fn scan_string(src: u8[], from: u64) {
     if from >= len(src) || src[from] != '"' { return bad_tok(Status::Type) }
     let mut i = from + 1
@@ -72,7 +76,33 @@ fn scan_string(src: u8[], from: u64) {
             return Token { status: Status::Ok, kind: Kind::String, start: from + 1, end: i, next: i + 1 }
         }
         if c < 32 { return bad_tok(Status::Invalid) }
-        if c == '\\' {
+        if c >= 128 {
+            if c >= 194 && c <= 223 {
+                if !utf8_cont(src, i + 1, 128u8, 191u8) { return bad_tok(Status::Invalid) }
+                i = i + 2
+            } else if c >= 224 && c <= 239 {
+                let mut lo = 128u8
+                let mut hi = 191u8
+                if c == 224 { lo = 160u8 }
+                if c == 237 { hi = 159u8 }
+                if !utf8_cont(src, i + 1, lo, hi) || !utf8_cont(src, i + 2, 128u8, 191u8) {
+                    return bad_tok(Status::Invalid)
+                }
+                i = i + 3
+            } else if c >= 240 && c <= 244 {
+                let mut lo = 128u8
+                let mut hi = 191u8
+                if c == 240 { lo = 144u8 }
+                if c == 244 { hi = 143u8 }
+                if !utf8_cont(src, i + 1, lo, hi) || !utf8_cont(src, i + 2, 128u8, 191u8)
+                    || !utf8_cont(src, i + 3, 128u8, 191u8) {
+                    return bad_tok(Status::Invalid)
+                }
+                i = i + 4
+            } else {
+                return bad_tok(Status::Invalid)
+            }
+        } else if c == '\\' {
             i = i + 1
             if i >= len(src) { return bad_tok(Status::Truncated) }
             let e = src[i]

@@ -1,0 +1,93 @@
+use web
+
+def put_object(req, stream)
+    buf = own(Byte, 4096)
+    total = 0
+    hash: UInt = 2166136261
+    done = false
+    failed = 0
+    while not done
+        got = stream.read(buf)
+        if got.status == 0
+            i = 0
+            while i < got.count
+                hash = ((hash ^ UInt(buf[i])) * 16777619) % 4294967296
+                i = i + 1
+            end
+            total = total + got.count
+        else if got.status == 1
+            done = true
+        else if got.status == 2
+            failed = 413
+            done = true
+        else if got.status == 3
+            failed = 400
+            done = true
+        else if got.status == 4
+            failed = 408
+            done = true
+        else
+            failed = 499
+            done = true
+        end
+    end
+    if failed != 0
+        return web.error(failed, "upload failed")
+    end
+    web.json(201, key: req.param("name"), bytes: total, fnv: hash, chunked: stream.is_chunked())
+end
+
+def get_object(req, stream)
+    size = 16384
+    if not stream.begin_sized(200, "application/octet-stream", size)
+        return web.error(500, "stream start failed")
+    end
+    chunk = own(Byte, 4096)
+    i = 0
+    while i < 4096
+        chunk[i] = Byte(65 + (i % 26))
+        i = i + 1
+    end
+    sent = 0
+    ok = true
+    while sent < size and ok
+        if not stream.write(chunk)
+            ok = false
+        end
+        sent = sent + 4096
+    end
+    _ = stream.finish()
+    web.status(200)
+end
+
+def get_chunked(req, stream)
+    if not stream.begin(200, "text/plain; charset=utf-8")
+        return web.error(500, "stream start failed")
+    end
+    ok = stream.write("part-1\n")
+    if ok
+        ok = stream.write("part-2\n")
+    end
+    if ok
+        ok = stream.write("part-3\n")
+    end
+    _ = stream.finish()
+    web.status(200)
+end
+
+def health(req)
+    web.json(status: "ok")
+end
+
+def main()
+    app = web.server()
+    app.workers(1)
+    app.connections(64)
+    app.timeout(5000)
+    app.max_body(65536)
+    app.get("/health", health)
+    app.put_stream("/objects/:name", put_object)
+    app.get_stream("/objects/:name", get_object)
+    app.get_stream("/chunked", get_chunked)
+    app.listen(8080)
+end

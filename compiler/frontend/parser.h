@@ -95,6 +95,7 @@ typedef struct {
 } Handler;
 typedef struct {
   unsigned char method; /* a http::Method */
+  bool stream;          /* streaming route: handler takes (Request, Stream) */
   Span pattern;         /* the literal */
   Handler handler;
 } Route;
@@ -503,12 +504,32 @@ unsigned text_byte(const Parser *, unsigned *at, unsigned char out[4]);
 bool find_handlers(Parser *);
 unsigned handler_type(Parser *, unsigned position);
 bool is_server(Parser *, const Value *);
+bool is_stream(Parser *, const Value *);
 bool server_method(Parser *, Value *, unsigned depth);
+bool stream_method(Parser *, Value *, unsigned depth);
 /* A call into `web` or `json` that takes names or a type. */
 bool web_call(Parser *, unsigned module, Value *, unsigned depth, bool *known);
-/* Type ')': that struct from the bytes of a JSON object. */
-bool decoded(Parser *, Span at, Value *bytes, Value *);
 unsigned site_type(Parser *, const char *name);
+/* model.c: typed JSON model decoding, diagnostics and encoding. */
+bool decoded(Parser *, Span at, Value *bytes, Value *);
+bool diagnosed(Parser *, Span at, Value *bytes, Value *);
+bool encoded(Parser *, Span at, Value *val, Value *);
+bool model_field_key(Parser *, unsigned fidx, Span at, Value *out);
+bool model_json_call(Parser *, const char *name_, Value *args, unsigned n,
+                     Span at, Value *out);
+bool model_fresh_buf(Parser *, uint32_t buf_reg, bool lend, Span at,
+                     Value *out);
+bool model_decode_object(Parser *, unsigned char t, Value bytes, Value from,
+                         Value to, unsigned depth, Span where, Span at,
+                         Value *out, Value *ok_out);
+bool list_method(Parser *, Value *, unsigned depth, bool *handled);
+bool list_field_method(Parser *, Value *, unsigned depth, bool *handled);
+bool list_at_place(Parser *, uint32_t base_reg, unsigned char list_type,
+                   unsigned leaf, unsigned part, Span dot, unsigned depth,
+                   bool *handled, Value *out);
+/* types.c: synthesized Opt<T> and List<T> helpers. */
+unsigned ensure_opt_type(Parser *, unsigned char inner, Span at);
+unsigned ensure_list_type(Parser *, unsigned char inner, unsigned bound, Span at);
 /* lexer.c */
 bool utf8_source(const unsigned char *, size_t, Error *);
 /* function.c */

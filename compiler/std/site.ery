@@ -14,14 +14,93 @@ pub enum Kind: u8 { None = 0, Text = 1, Json = 2, Html = 3, Bytes = 4 }
 
 pub struct Response { code: u64, kind: Kind, content: own u8[], extra: own u8[] }
 
-pub struct Server { public: bool, connections: u64, input: u64, output: u64 }
+pub struct Server {
+    public: bool, connections: u64, input: u64, output: u64,
+    workers: u64, timeout_ms: u64, max_body: u64
+}
 
-pub fn server() { Server { public: false, connections: 48, input: 8192, output: 8192 } }
+pub enum StreamStatus: u8 { Ok = 0, Done = 1, TooLarge = 2, Invalid = 3, Expired = 4, Closed = 5 }
 
-pub fn public_server() { Server { public: true, connections: 48, input: 8192, output: 8192 } }
+pub struct StreamResult { count: u64, status: u8 }
+
+pub struct Stream { data: own u8[] }
+
+pub fn server() {
+    Server { public: false, connections: 48, input: 8192, output: 8192, workers: 1, timeout_ms: 5000, max_body: 16777216 }
+}
+
+pub fn public_server() {
+    Server { public: true, connections: 48, input: 8192, output: 8192, workers: 1, timeout_ms: 5000, max_body: 16777216 }
+}
 
 pub fn server_with(public: bool, connections: u64, input: u64, output: u64) {
-    Server { public: public, connections: connections, input: input, output: output }
+    Server { public: public, connections: connections, input: input, output: output, workers: 1, timeout_ms: 5000, max_body: 16777216 }
+}
+
+pub fn with_workers(s: Server, n: u64) {
+    Server { public: s.public, connections: s.connections, input: s.input, output: s.output, workers: n, timeout_ms: s.timeout_ms, max_body: s.max_body }
+}
+
+pub fn with_connections(s: Server, n: u64) {
+    Server { public: s.public, connections: n, input: s.input, output: s.output, workers: s.workers, timeout_ms: s.timeout_ms, max_body: s.max_body }
+}
+
+pub fn with_timeout(s: Server, ms: u64) {
+    Server { public: s.public, connections: s.connections, input: s.input, output: s.output, workers: s.workers, timeout_ms: ms, max_body: s.max_body }
+}
+
+pub fn with_max_body(s: Server, limit: u64) {
+    Server { public: s.public, connections: s.connections, input: s.input, output: s.output, workers: s.workers, timeout_ms: s.timeout_ms, max_body: limit }
+}
+
+pub fn stream_get_u64(data: u8[], word: u64) {
+    let at = word * 8
+    cast(u64, data[at])
+        | (cast(u64, data[at + 1]) << 8)
+        | (cast(u64, data[at + 2]) << 16)
+        | (cast(u64, data[at + 3]) << 24)
+        | (cast(u64, data[at + 4]) << 32)
+        | (cast(u64, data[at + 5]) << 40)
+        | (cast(u64, data[at + 6]) << 48)
+        | (cast(u64, data[at + 7]) << 56)
+}
+
+pub fn stream_put_u64(data: mut u8[], word: u64, value: u64) {
+    let ignored = core::put_word(data, word * 8, value, 8)
+    0
+}
+
+pub fn stream_from(bytes: Bytes, max_body: u64) {
+    let mut data = own(u8, 64 + len(bytes))
+    let a = core::put_at(data, 64, bytes)
+    let b = stream_put_u64(data, 1, len(bytes))
+    let c = stream_put_u64(data, 3, max_body)
+    let d = stream_put_u64(data, 6, len(bytes))
+    let e = stream_put_u64(data, 7, 64)
+    Stream { data: move(data) }
+}
+
+pub fn stream_local_read(data: mut u8[], dst: mut Bytes) {
+    let rem = stream_get_u64(data, 1)
+    let total = stream_get_u64(data, 2)
+    let limit = stream_get_u64(data, 3)
+    let pos = stream_get_u64(data, 5)
+    let end = stream_get_u64(data, 6)
+    let flags = stream_get_u64(data, 7)
+    if (flags & 128) != 0 || rem == 0 {
+        let ig = stream_put_u64(data, 7, flags | 128)
+        return StreamResult { count: 0, status: 1u8 }
+    }
+    if total >= limit && rem > 0 { return StreamResult { count: 0, status: 2u8 } }
+    let mut take = len(dst)
+    if take > rem { take = rem }
+    if take > end - pos { take = end - pos }
+    if take > limit - total { return StreamResult { count: 0, status: 2u8 } }
+    let ok = core::put_at(dst, 0, data[64 + pos..64 + pos + take])
+    let u1 = stream_put_u64(data, 1, rem - take)
+    let u2 = stream_put_u64(data, 2, total + take)
+    let u3 = stream_put_u64(data, 5, pos + take)
+    StreamResult { count: take, status: 0u8 }
 }
 
 pub fn info_of(req: http::Request, bytes: u8[], pattern: u64) {

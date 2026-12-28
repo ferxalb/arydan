@@ -1,0 +1,56 @@
+use json
+
+struct Item
+    sku: Text
+    qty: Int
+end
+
+struct Address
+    city: Text
+    zip: Text?
+end
+
+struct Order
+    ok: Bool
+    id: Int
+    note: Text?
+    addr: Address
+    tags: List[Text]
+    items: List[Item]
+end
+
+def main()
+    raw = "\{\"id\":7,\"note\":null,\"addr\":\{\"city\":\"Zurich\"\},\"tags\":[\"fast\",\"safe\"],\"items\":[\{\"sku\":\"a1\",\"qty\":2\},\{\"sku\":\"b2\",\"qty\":5\}]\}"
+    order = json.decode(Order, raw)
+    if not order.ok
+        return 1
+    end
+    if order.id != 7 or not order.note.is_null or order.note.missing
+        return 2
+    end
+    if order.addr.city != "Zurich" or not order.addr.zip.missing
+        return 3
+    end
+    if order.tags.len != 2 or order.tags.get(0) != "fast" or order.tags.get(1) != "safe"
+        return 4
+    end
+    if order.items.len != 2
+        return 5
+    end
+    first = order.items.get(0)
+    if first.sku != "a1" or first.qty != 2
+        return 6
+    end
+    encoded = json.encode(order)
+    again = json.decode(Order, encoded)
+    if not again.ok or again.id != 7 or not again.note.is_null
+        return 7
+    end
+    if again.addr.city != "Zurich" or not again.addr.zip.missing
+        return 8
+    end
+    if again.tags.len != 2 or again.tags.get(1) != "safe" or again.items.len != 2
+        return 9
+    end
+    print("ok")
+end

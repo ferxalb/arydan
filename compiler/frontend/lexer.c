@@ -155,6 +155,7 @@ static bool single(unsigned c) {
   case '^':
   case '~':
   case '.':
+  case '?':
     return true;
   default:
     return false;

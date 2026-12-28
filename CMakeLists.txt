@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.17.0 LANGUAGES C)
+project(erydan VERSION 0.18.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -34,7 +34,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/frontend/owner.c compiler/frontend/storage.c
   compiler/frontend/types.c compiler/frontend/statement.c compiler/frontend/function.c
   compiler/frontend/head.c compiler/frontend/edition.c compiler/frontend/method.c
-  compiler/frontend/template.c compiler/frontend/serve.c
+  compiler/frontend/template.c compiler/frontend/serve.c compiler/frontend/model.c compiler/frontend/model_list.c
   compiler/frontend/parser.c
   compiler/semantic/names.c compiler/semantic/infer.c compiler/ir/validate.c
   compiler/ir/rules.c compiler/ir/flow.c compiler/ir/separate.c compiler/ir/layout.c compiler/ir/streams.c
@@ -44,7 +44,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/c/scalar.c compiler/backend/c/storage.c compiler/backend/c/runtime.c
   compiler/backend/c/access.c
   compiler/backend/c/network.c compiler/backend/c/ready.c
-  compiler/backend/c/netx.c compiler/backend/c/netx_tls.c
+  compiler/backend/c/netx.c compiler/backend/c/netx_sup.c compiler/backend/c/netx_tls.c
   compiler/backend/x64.c
   compiler/backend/check/decode.c compiler/backend/check/reciprocal.c
   compiler/backend/check/term.c
@@ -164,7 +164,7 @@ target_link_libraries(erydan PRIVATE ery_wasm ery ${revision_object} ${inspect_o
   ${command_object})
 if(UNIX)
   add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
-    runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
+    runtime/netx/netx_supervisor.c runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
   target_include_directories(ery_netx PUBLIC include PRIVATE runtime/netx)
   target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c
     driver/network.c driver/netx.c)
@@ -555,7 +555,7 @@ if(BUILD_TESTING)
     add_executable(driver_test tests/conformance/driver.c driver/posix.c)
     target_link_libraries(driver_test PRIVATE ery)
     target_compile_definitions(driver_test PRIVATE
-      HOST_CC="$<TARGET_FILE:driver_test>" TOOL_DEADLINE_MS=1000)
+      ERY_FIXED_TOOLS=1 HOST_CC="$<TARGET_FILE:driver_test>" TOOL_DEADLINE_MS=1000)
     if(direct)
       add_executable(mutant_test tests/conformance/mutant.c)
       target_link_libraries(mutant_test PRIVATE once ery)
@@ -932,21 +932,9 @@ if(BUILD_TESTING AND UNIX AND NOT CMAKE_CROSSCOMPILING)
 endif()
 
 if(BUILD_TESTING)
+  include(tests/preview.cmake)
   # Last: it checks that every suite above is listed, and states how each runs.
   include(tests/profiles.cmake)
 endif()
 
-# A distribution: the compiler, and behind it what it links programs with. The
-# compiler finds that from its own place, not from the build tree.
-if(UNIX)
-  include(GNUInstallDirs)
-  install(TARGETS erydan RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-  # The short name, for everyday use.
-  install(CODE "file(CREATE_LINK erydan$<TARGET_FILE_SUFFIX:erydan>
-    \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/ery\" SYMBOLIC)")
-  if(SANITIZE) # programs get the runtime without instruments here too
-    install(TARGETS ery_netx_plain ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
-  else()
-    install(TARGETS ery_netx ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/erydan)
-  endif()
-endif()
+include(cmake/install.cmake)

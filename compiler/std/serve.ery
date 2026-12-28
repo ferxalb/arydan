@@ -8,44 +8,14 @@ pub struct Host { state: own u64[], input: own u8[], output: own u8[], events: o
 
 struct Flow { done: bool, stays: bool }
 
-fn s_code() { 0 }
-fn s_listener() { 1 }
-fn s_places() { 2 }
-fn s_input() { 3 }
-fn s_output() { 4 }
-fn s_current() { 5 }
-fn s_event() { 6 }
-fn s_events() { 7 }
-fn s_open() { 8 }
-fn s_draining() { 9 }
-fn s_swept() { 10 }
-fn s_allowed() { 11 }
-fn s_tls() { 12 }
-fn s_again() { 13 }
-fn s_now() { 14 }
-fn s_request() { 16 }
-fn s_handles() { 32 }
-fn s_table() { 4128 }
+fn slot(place: u64) { 4128 + place * 10 }
 
-fn c_handle() { 0 }
-fn c_phase() { 1 }
-fn c_have() { 2 }
-fn c_size() { 3 }
-fn c_sent() { 4 }
-fn c_until() { 5 }
-fn c_ending() { 6 }
-fn c_watch() { 7 }
-fn c_words() { 8 }
-
-fn patience() { 5000000000 }
-fn linger() { 250000000 }
-
-fn slot(place: u64) { s_table() + place * c_words() }
+fn buf_free_at(state: u64[], idx: u64) { 4128 + state[2] * 10 + idx }
 
 fn unopened(code: u64, message: u8[]) {
-    console::err(message)
+    if len(message) > 0 { console::err(message) }
     let mut state = own(u64, 32)
-    state[s_code()] = code
+    state[0] = code
     Host { state: move(state), input: core::room(0), output: core::room(0), events: core::room(0) }
 }
 
@@ -61,12 +31,43 @@ fn announce(port: u64, tls: bool, public: bool) {
     console::out(line[..at])
 }
 
-fn opened(server: site::Server, port: u64, flags: u64) {
+fn clamped_timeout(ms: u64) {
+    if ms < 500 { return 500 }
+    if ms > 60000 { return 60000 }
+    ms
+}
+
+fn opened(server: site::Server, port: u64, flags: u64, has_tls: bool, identity: u8[], password: u8[]) {
     if port > 65535 { return unopened(2, b"a port is at most 65535\n") }
-    if server.connections == 0 || server.connections > 1024 || server.input < 1024 || server.input > 262144
+    if server.workers == 0 || server.workers > 64 {
+        return unopened(2, b"workers must be between 1 and 64\n")
+    }
+    if server.connections == 0 || server.connections > 4096 || server.input < 1024 || server.input > 262144
         || server.output < 1024 || server.output > 262144
-        || server.connections * (server.input + server.output) > 1000000 {
+        || server.input + server.output > 524288 {
         return unopened(2, b"the limits of the server do not fit\n")
+    }
+    let mut per_worker = (server.connections + server.workers - 1) / server.workers
+    if per_worker > 1024 { per_worker = 1024 }
+    let mut pool = 960000 / (server.input + server.output)
+    if pool > per_worker { pool = per_worker }
+    if pool == 0 { return unopened(2, b"the limits of the server do not fit\n") }
+    let tmo = clamped_timeout(server.timeout_ms)
+    let ig_tmo = netx::set_timeout_ms(tmo)
+    let sup = netx::supervise(server.workers, port, flags, server.public)
+    if sup.status != netx::Status::Ok {
+        return unopened(3, b"multi-worker supervisor failed to start\n")
+    }
+    if sup.count == 2 { return unopened(99, b"") }
+    let is_worker = sup.count == 1
+    if has_tls {
+        let known = netx::tls_set_identity(identity, password)
+        if known.status == netx::Status::Failed {
+            return unopened(3, b"TLS identity import requires in-memory import support (macOS 15+); refusing login keychain persistence\n")
+        }
+        if known.status != netx::Status::Ok {
+            return unopened(3, b"the identity of the server is not valid\n")
+        }
     }
     let signals = netx::enable_signals()
     let mut address = core::copied(b"127.0.0.1")
@@ -74,31 +75,35 @@ fn opened(server: site::Server, port: u64, flags: u64) {
     let bound = netx::listen(address, cast(u16, port), flags)
     if bound.status != netx::Status::Ok { return unopened(3, b"the port cannot be opened\n") }
     let actual = netx::port(bound.count)
-    let mut state = own(u64, slot(server.connections))
-    state[s_listener()] = bound.count
-    state[s_places()] = server.connections
-    state[s_input()] = server.input
-    state[s_output()] = server.output
-    if flags != 0 { state[s_tls()] = 1 }
-    announce(actual.count, flags != 0, server.public)
+    let mut state = own(u64, 4128 + per_worker * 10 + pool)
+    state[1] = bound.count
+    state[2] = per_worker
+    state[3] = server.input
+    state[4] = server.output
+    state[15] = tmo * 1000000
+    state[24] = pool
+    state[25] = server.max_body
+    if flags != 0 { state[12] = 1 }
+    if is_worker { state[26] = 1 }
+    if !is_worker { announce(actual.count, flags != 0, server.public) }
     Host {
-        state: move(state), input: core::room(server.connections * server.input),
-        output: core::room(server.connections * server.output), events: core::room(1024)
+        state: move(state), input: core::room(pool * server.input),
+        output: core::room(pool * server.output), events: core::room(1024)
     }
 }
 
-pub fn open(server: site::Server, port: u64) { opened(server, port, 0) }
+pub fn open(server: site::Server, port: u64) {
+    opened(server, port, 0, false, b"", b"")
+}
 
 pub fn open_tls(server: site::Server, port: u64, identity: u8[], password: u8[]) {
-    let known = netx::tls_set_identity(identity, password)
-    if known.status != netx::Status::Ok { return unopened(3, b"the identity of the server is not valid\n") }
-    opened(server, port, netx::flag_tls())
+    opened(server, port, netx::flag_tls(), true, identity, password)
 }
 
 fn watch(c: mut u64[], want: u64) {
-    if c[c_watch()] != want {
-        let ignored = netx::watch(c[c_handle()], want)
-        c[c_watch()] = want
+    if c[7] != want {
+        let ignored = netx::watch(c[0], want)
+        c[7] = want
     }
 }
 
@@ -107,27 +112,56 @@ fn wants(c: mut u64[], asked: u64, usual: u64) {
 }
 
 fn waits() { Flow { done: false, stays: true } }
-
 fn ends() { Flow { done: false, stays: false } }
 
+fn alloc_buf(state: mut u64[]) {
+    let pool = state[24]
+    let mut i = 0
+    while i < pool {
+        let at = buf_free_at(state, i)
+        if state[at] == 0 {
+            state[at] = 1
+            return i + 1
+        }
+        i = i + 1
+    }
+    0
+}
+
+fn release_buf(state: mut u64[], place: u64) {
+    let at = slot(place)
+    let b = state[at + 8]
+    if b == 0 { return }
+    state[buf_free_at(state, b - 1)] = 0
+    state[at + 8] = 0
+    let mut p = 0
+    while p < state[2] {
+        let pat = slot(p)
+        if state[pat] != 0 && (state[pat + 9] & 4) != 0 {
+            state[pat + 9] = state[pat + 9] & 0xfffffffffffffffb
+            let ig = netx::watch(state[pat], netx::watch_read())
+            state[pat + 7] = netx::watch_read()
+        }
+        p = p + 1
+    }
+}
+
 fn flush(c: mut u64[], out: u8[]) {
-    while c[c_sent()] < c[c_size()] {
-        let part = netx::send(c[c_handle()], out[c[c_sent()]..c[c_size()]])
+    while c[4] < c[3] {
+        let part = netx::send(c[0], out[c[4]..c[3]])
         if part.status == netx::Status::Again {
             wants(c, part.count, netx::watch_write())
             return waits()
         }
         if part.status != netx::Status::Ok || part.count == 0 { return ends() }
-        c[c_sent()] = c[c_sent()] + part.count
+        c[4] = c[4] + part.count
     }
-    c[c_sent()] = 0
-    c[c_size()] = 0
+    c[4] = 0
+    c[3] = 0
     Flow { done: true, stays: true }
 }
 
-fn method_bits(m: http::Method) { 1 << cast(u64, cast(u8, m)) }
-
-fn keep(r: mut u64[], req: http::Request) {
+fn keep(r: mut u64[], req: http::Request, chunked: bool) {
     r[0] = cast(u64, cast(u8, req.method))
     r[1] = req.target
     r[2] = req.target_end
@@ -135,6 +169,8 @@ fn keep(r: mut u64[], req: http::Request) {
     r[4] = req.body
     r[5] = 0
     if req.close { r[5] = 1 }
+    r[6] = 0
+    if chunked { r[6] = 1 }
 }
 
 fn kept(r: u64[]) {
@@ -146,60 +182,66 @@ fn kept(r: u64[]) {
 
 fn refuse(c: mut u64[], out: mut u8[], code: u64) {
     let made = site::write(out, site::error(code, b"the request cannot be read"), false, true)
-    c[c_size()] = made.count
-    c[c_sent()] = 0
-    c[c_ending()] = 2
+    c[3] = made.count
+    c[4] = 0
+    c[6] = 2
 }
 
 fn advance(c: mut u64[], input: mut u8[], out: mut u8[], r: mut u64[], draining: bool, now: u64) {
-    if c[c_phase()] == 1 {
-        let shake = netx::tls_handshake(c[c_handle()])
+    if c[1] == 1 {
+        let shake = netx::tls_handshake(c[0])
         if shake.status == netx::Status::Again {
             wants(c, shake.count, netx::watch_read())
             return waits()
         }
         if shake.status != netx::Status::Ok { return ends() }
-        c[c_phase()] = 2
+        c[1] = 2
     }
     while true {
-        if c[c_size()] > 0 {
+        if c[3] > 0 {
             let sent = flush(c, out)
             if !sent.done { return sent }
-            if c[c_ending()] == 1 || draining && c[c_ending()] == 0 {
-                if netx::is_tls(c[c_handle()]) { let a = netx::tls_shutdown(c[c_handle()]) }
-                let b = netx::shutdown_write(c[c_handle()])
+            if c[6] == 1 || draining && c[6] == 0 {
+                if netx::is_tls(c[0]) { let a = netx::tls_shutdown(c[0]) }
+                let b = netx::shutdown_write(c[0])
                 return ends()
             }
-            if c[c_ending()] == 2 {
-                let b = netx::shutdown_write(c[c_handle()])
-                c[c_phase()] = 3
-                c[c_have()] = 0
-                c[c_until()] = now + linger()
+            if c[6] == 2 {
+                let b = netx::shutdown_write(c[0])
+                c[1] = 3
+                c[2] = 0
+                c[5] = now + 250000000
                 watch(c, netx::watch_read())
                 return waits()
             }
         }
-        if c[c_have()] == 0 {
+        if c[2] == 0 {
             if draining { return ends() }
             watch(c, netx::watch_read())
             return waits()
         }
-        let req = http::parse(input[..c[c_have()]])
+        let sp = http::parse_stream_step(http::parser_new(), input[..c[2]])
+        let req = http::parsed_request(sp)
         if req.status == http::Status::Partial {
-            if c[c_have()] == len(input) { refuse(c, out, 431) }
+            if c[2] == len(input) { refuse(c, out, 431) }
             else {
                 watch(c, netx::watch_read())
                 return waits()
             }
         } else if req.status != http::Status::Ok {
             refuse(c, out, http::code_of(req.status))
-        } else if req.body > len(input) - req.head {
-            refuse(c, out, 413)
-        } else if c[c_have()] < req.head + req.body {
-            watch(c, netx::watch_read())
-            return waits()
         } else {
-            keep(r, req)
+            keep(r, req, sp.chunked)
+            let too_big = sp.chunked || req.body > len(input) - req.head
+            if too_big {
+                c[9] = c[9] | 2
+                return Flow { done: true, stays: true }
+            }
+            if c[2] < req.head + req.body {
+                watch(c, netx::watch_read())
+                return waits()
+            }
+            c[9] = c[9] & 0xfffffffffffffffd
             return Flow { done: true, stays: true }
         }
     }
@@ -207,36 +249,37 @@ fn advance(c: mut u64[], input: mut u8[], out: mut u8[], r: mut u64[], draining:
 }
 
 fn receive(c: mut u64[], input: mut u8[]) {
-    if c[c_phase()] == 1 || c[c_size()] > 0 { return Flow { done: true, stays: true } }
-    if c[c_phase()] == 3 { c[c_have()] = 0 }
-    if c[c_have()] >= len(input) { return ends() }
-    let got = netx::recv(c[c_handle()], input[c[c_have()]..])
+    if c[1] == 1 || c[3] > 0 { return Flow { done: true, stays: true } }
+    if c[1] == 3 { c[2] = 0 }
+    if c[2] >= len(input) { return ends() }
+    let got = netx::recv(c[0], input[c[2]..])
     if got.status == netx::Status::Again {
         wants(c, got.count, netx::watch_read())
         return waits()
     }
     if got.status != netx::Status::Ok { return ends() }
-    if c[c_phase()] == 3 { return waits() }
-    c[c_have()] = c[c_have()] + got.count
+    if c[1] == 3 { return waits() }
+    c[2] = c[2] + got.count
     Flow { done: true, stays: true }
 }
 
 fn drop_place(state: mut u64[], place: u64) {
+    release_buf(state, place)
     let at = slot(place)
     let handle = state[at]
-    state[s_handles() + (handle & 4095)] = 0
+    state[32 + (handle & 4095)] = 0
     let ignored = netx::close(handle)
     let mut i = 0
-    while i < c_words() {
+    while i < 10 {
         state[at + i] = 0
         i = i + 1
     }
-    state[s_open()] = state[s_open()] - 1
+    state[8] = state[8] - 1
 }
 
 fn free_place(state: u64[]) {
     let mut place = 0
-    while place < state[s_places()] {
+    while place < state[2] {
         if state[slot(place)] == 0 { return place }
         place = place + 1
     }
@@ -253,58 +296,72 @@ fn copy_words(to: mut u64[], from: u64[]) {
 }
 
 fn proceed(state: mut u64[], input: mut u8[], output: mut u8[], place: u64, reads: bool) {
-    let mut c = array(u64, 8)
-    let mut r = array(u64, 6)
+    let mut c = array(u64, 10)
+    let mut r = array(u64, 7)
     let at = slot(place)
-    let ok = copy_words(c, state[at..at + c_words()])
-    let from = place * state[s_input()]
-    let to = place * state[s_output()]
-    let own_input = from + state[s_input()]
+    let ok = copy_words(c, state[at..at + 10])
+    if c[8] == 0 {
+        let got_buf = alloc_buf(state)
+        if got_buf == 0 {
+            c[9] = c[9] | 4
+            watch(c, netx::watch_none())
+            let back0 = copy_words(state[at..at + 10], c)
+            return false
+        }
+        c[8] = got_buf
+    }
+    let bidx = c[8] - 1
+    let from = bidx * state[3]
+    let to = bidx * state[4]
+    let own_input = from + state[3]
     let mut flow = Flow { done: true, stays: true }
     if reads { flow = receive(c, input[from..own_input]) }
     if flow.done {
-        flow = advance(c, input[from..own_input], output[to..to + state[s_output()]], r,
-            state[s_draining()] != 0, state[s_now()])
+        flow = advance(c, input[from..own_input], output[to..to + state[4]], r,
+            state[9] != 0, state[14])
     }
-    let back = copy_words(state[at..at + c_words()], c)
+    let back = copy_words(state[at..at + 10], c)
     if !flow.stays { drop_place(state, place) }
-    if flow.done {
-        let kept_words = copy_words(state[s_request()..s_request() + 6], r)
-        state[s_current()] = place
-        state[s_allowed()] = 0
+    else if flow.done {
+        let kept_words = copy_words(state[16..23], r)
+        state[5] = place
+        state[11] = 0
+    } else if c[2] == 0 && c[3] == 0 && c[1] == 2 {
+        release_buf(state, place)
     }
     flow.done
 }
 
-
 fn welcome(state: mut u64[], input: mut u8[], output: mut u8[]) {
-    while state[s_open()] < state[s_places()] {
-        let came = netx::accept(state[s_listener()], 0)
+    while state[8] < state[2] {
+        let came = netx::accept(state[1], 0)
         if came.status != netx::Status::Ok { return }
         let place = free_place(state)
         let at = slot(place)
-        state[at + c_handle()] = came.count
-        state[at + c_phase()] = 2 - state[s_tls()]
-        state[at + c_until()] = state[s_now()] + patience()
-        state[at + c_watch()] = netx::watch_read()
-        state[s_handles() + (came.count & 4095)] = place + 1
-        state[s_open()] = state[s_open()] + 1
-        if state[s_tls()] != 0 { let begun = proceed(state, input, output, place, false) }
+        state[at] = came.count
+        state[at + 1] = 2 - state[12]
+        state[at + 5] = state[14] + state[15]
+        state[at + 7] = netx::watch_read()
+        state[at + 8] = 0
+        state[at + 9] = 0
+        state[32 + (came.count & 4095)] = place + 1
+        state[8] = state[8] + 1
+        if state[12] != 0 { let begun = proceed(state, input, output, place, false) }
     }
 }
 
 fn drain(state: mut u64[]) {
-    state[s_draining()] = 1
-    let ignored = netx::watch(state[s_listener()], netx::watch_none())
+    state[9] = 1
+    let ignored = netx::watch(state[1], netx::watch_none())
 }
 
 fn sweep(state: mut u64[]) {
-    state[s_swept()] = state[s_now()]
+    state[10] = state[14]
     let mut place = 0
-    while place < state[s_places()] {
+    while place < state[2] {
         let at = slot(place)
-        let idle = state[at + c_have()] == 0 && state[at + c_size()] == 0
-        if state[at] != 0 && (state[s_now()] >= state[at + c_until()] || state[s_draining()] != 0 && idle) {
+        let idle = state[at + 2] == 0 && state[at + 3] == 0
+        if state[at] != 0 && (state[14] >= state[at + 5] || state[9] != 0 && idle) {
             drop_place(state, place)
         }
         place = place + 1
@@ -312,65 +369,344 @@ fn sweep(state: mut u64[]) {
 }
 
 pub fn next(state: mut u64[], input: mut u8[], output: mut u8[], events: mut u8[]) {
-    if state[s_code()] != 0 { return false }
-    while state[s_draining()] == 0 || state[s_open()] > 0 {
-        if state[s_again()] != 0 {
-            let place = state[s_again()] - 1
-            state[s_again()] = 0
+    if state[0] != 0 { return false }
+    while state[9] == 0 || state[8] > 0 {
+        if state[13] != 0 {
+            let place = state[13] - 1
+            state[13] = 0
             if proceed(state, input, output, place, false) { return true }
-        } else if state[s_event()] < state[s_events()] {
-            let k = state[s_event()]
-            state[s_event()] = k + 1
+        } else if state[6] < state[7] {
+            let k = state[6]
+            state[6] = k + 1
             let handle = netx::event_handle(events, k)
             let mask = netx::event_mask(events, k)
             if mask & (netx::ev_shutdown() | netx::ev_cancel()) != 0 {
                 drain(state)
-            } else if handle == state[s_listener()] {
-                if state[s_draining()] == 0 { welcome(state, input, output) }
+            } else if handle == state[1] {
+                if state[9] == 0 { welcome(state, input, output) }
             } else {
-                let place = state[s_handles() + (handle & 4095)]
+                let place = state[32 + (handle & 4095)]
                 if place != 0 && state[slot(place - 1)] == handle {
                     if proceed(state, input, output, place - 1, true) { return true }
                 }
             }
         } else {
-            if netx::shutdown_requested() && state[s_draining()] == 0 { drain(state) }
-            state[s_now()] = netx::now()
-            if state[s_draining()] != 0 || state[s_now()] >= state[s_swept()] + linger() { sweep(state) }
-            if state[s_draining()] == 0 && state[s_open()] < state[s_places()] {
+            if netx::shutdown_requested() && state[9] == 0 { drain(state) }
+            state[14] = netx::now()
+            if state[9] != 0 || state[14] >= state[10] + 250000000 { sweep(state) }
+            if state[9] == 0 && state[8] < state[2] {
                 welcome(state, input, output)
             }
-            if state[s_draining()] == 0 || state[s_open()] > 0 {
-                let came = netx::wait(state[s_now()] + 200000000, events)
-                state[s_now()] = netx::now()
-                state[s_event()] = 0
-                state[s_events()] = 0
-                if came.status == netx::Status::Ok { state[s_events()] = came.count }
+            if state[9] == 0 || state[8] > 0 {
+                let came = netx::wait(state[14] + 200000000, events)
+                state[14] = netx::now()
+                state[6] = 0
+                state[7] = 0
+                if came.status == netx::Status::Ok { state[7] = came.count }
             }
         }
     }
     false
 }
 
-fn current(state: u64[], input: u8[]) {
-    let from = state[s_current()] * state[s_input()]
-    http::Span { start: from, end: from + state[s_request() + 3] + state[s_request() + 4], ok: true }
+fn cur_from(state: u64[]) {
+    let place = state[5]
+    (state[slot(place) + 8] - 1) * state[3]
+}
+
+fn current(state: u64[]) {
+    let from = cur_from(state)
+    let end = state[19] + state[20]
+    http::Span { start: from, end: from + end, ok: true }
 }
 
 pub fn matches(state: mut u64[], input: u8[], method: u64, pattern: u8[]) {
-    let at = current(state, input)
-    let req = kept(state[s_request()..s_request() + 6])
-    let bytes = input[at.start..at.end]
+    let from = cur_from(state)
+    let head = state[19]
+    let req = kept(state[16..23])
+    let bytes = input[from..from + head]
     let path = http::path_of(req, bytes)
     if !http::route_match(bytes[path.start..path.end], pattern) { return false }
-    if state[s_request()] == method || state[s_request()] == 2 && method == 1 { return true }
-    state[s_allowed()] = state[s_allowed()] | (1 << method)
+    if state[16] == method || state[16] == 2 && method == 1 { return true }
+    state[11] = state[11] | (1 << method)
     false
 }
 
+pub fn buffered_error(state: u64[]) {
+    if state[22] != 0 { return 501 }
+    if state[20] > state[3] - state[19] { return 413 }
+    0
+}
+
 pub fn request(state: u64[], input: u8[], pattern: u8[]) {
-    let at = current(state, input)
-    site::made(kept(state[s_request()..s_request() + 6]), input[at.start..at.end], pattern)
+    let at = current(state)
+    site::made(kept(state[16..23]), input[at.start..at.end], pattern)
+}
+
+pub fn stream_request(state: u64[], input: u8[], pattern: u8[]) {
+    let from = cur_from(state)
+    let head = state[19]
+    let mut r = kept(state[16..23])
+    r.body = 0
+    site::made(r, input[from..from + head], pattern)
+}
+
+pub fn stream_make(state: u64[], input: u8[]) {
+    let place = state[5]
+    let at = slot(place)
+    let from = cur_from(state)
+    let head = state[19]
+    let have = state[at + 2]
+    let tail_n = have - head
+    let mut data = own(u8, 64 + 8192)
+    if tail_n > 0 && tail_n <= 8192 {
+        let ig = core::put_at(data, 64, input[from + head..from + have])
+    }
+    let mut flags = 0
+    if state[22] != 0 { flags = flags | 1 }
+    if state[20] == 0 && state[22] == 0 { flags = flags | 128 }
+    if state[16] == 2 { flags = flags | 16 }
+    if state[21] != 0 || state[9] != 0 { flags = flags | 32 }
+    let ig0 = site::stream_put_u64(data, 0, state[at])
+    let ig1 = site::stream_put_u64(data, 1, state[20])
+    let ig2 = site::stream_put_u64(data, 2, 0)
+    let ig3 = site::stream_put_u64(data, 3, state[25])
+    let ig4 = site::stream_put_u64(data, 4, state[14] + state[15])
+    let ig5 = site::stream_put_u64(data, 5, 0)
+    let ig6 = site::stream_put_u64(data, 6, tail_n)
+    let ig7 = site::stream_put_u64(data, 7, flags)
+    let ig_bits = netx::set_stream_bits(state[at], 0)
+    site::Stream { data: move(data) }
+}
+
+fn sync_bits(handle: u64, flags: u64) {
+    let ig = netx::set_stream_bits(handle, flags & 255)
+    0
+}
+
+fn send_all(handle: u64, bytes: u8[], deadline: u64) {
+    let r = netx::send_all_until(handle, bytes, deadline)
+    r.status == netx::Status::Ok
+}
+
+pub fn stream_read(data: mut u8[], dst: mut Bytes) {
+    let flags = site::stream_get_u64(data, 7)
+    if (flags & 64) != 0 { return site::stream_local_read(data, dst) }
+    if (flags & 128) != 0 { return site::StreamResult { count: 0, status: 1u8 } }
+    let handle = site::stream_get_u64(data, 0)
+    let limit = site::stream_get_u64(data, 3)
+    let deadline = site::stream_get_u64(data, 4)
+    let mut total = site::stream_get_u64(data, 2)
+    let mut pos = site::stream_get_u64(data, 5)
+    let mut end = site::stream_get_u64(data, 6)
+    if (flags & 1) == 0 {
+        let rem = site::stream_get_u64(data, 1)
+        if rem == 0 {
+            let nf = flags | 128
+            let ig = site::stream_put_u64(data, 7, nf)
+            let sb = sync_bits(handle, nf)
+            return site::StreamResult { count: 0, status: 1u8 }
+        }
+        if total >= limit || rem > limit - total { return site::StreamResult { count: 0, status: 2u8 } }
+        let mut take = len(dst)
+        if take > rem { take = rem }
+        if take > limit - total { return site::StreamResult { count: 0, status: 2u8 } }
+        if pos < end {
+            if take > end - pos { take = end - pos }
+            let ig = core::put_at(dst, 0, data[64 + pos..64 + pos + take])
+            let u1 = site::stream_put_u64(data, 1, rem - take)
+            let u2 = site::stream_put_u64(data, 2, total + take)
+            let u3 = site::stream_put_u64(data, 5, pos + take)
+            return site::StreamResult { count: take, status: 0u8 }
+        }
+        let got = netx::recv_until(handle, dst[..take], deadline)
+        if got.status == netx::Status::Expired { return site::StreamResult { count: 0, status: 4u8 } }
+        if got.status != netx::Status::Ok { return site::StreamResult { count: 0, status: 5u8 } }
+        let u1 = site::stream_put_u64(data, 1, rem - got.count)
+        let u2 = site::stream_put_u64(data, 2, total + got.count)
+        return site::StreamResult { count: got.count, status: 0u8 }
+    }
+    let mut cs = http::ChunkState {
+        stage: cast(u8, (flags >> 8) & 255), cursor: pos,
+        remaining: flags >> 32, total: total, limit: limit,
+        data_start: 0, data_end: 0, status: http::ChunkStatus::NeedMore,
+        trailer_len: (flags >> 16) & 65535
+    }
+    while true {
+        cs = http::chunk_next(cs, data[64..64 + end])
+        if cs.status == http::ChunkStatus::Data {
+            if cs.remaining > 0xffffffff {
+                return site::StreamResult { count: 0, status: 2u8 }
+            }
+            let mut take = cs.data_end - cs.data_start
+            if take > len(dst) {
+                take = len(dst)
+                cs.cursor = cs.data_start + take
+                cs.remaining = cs.remaining + (cs.data_end - cs.cursor)
+                cs.total = cs.total - (cs.data_end - cs.cursor)
+                cs.stage = 3u8
+            }
+            let ig = core::put_at(dst, 0, data[64 + cs.data_start..64 + cs.data_start + take])
+            let np = (flags & 255) | (cast(u64, cs.stage) << 8) | ((cs.trailer_len & 65535) << 16) | (cs.remaining << 32)
+            let u1 = site::stream_put_u64(data, 2, cs.total)
+            let u2 = site::stream_put_u64(data, 5, cs.cursor)
+            let u3 = site::stream_put_u64(data, 7, np)
+            return site::StreamResult { count: take, status: 0u8 }
+        }
+        if cs.status == http::ChunkStatus::Done {
+            let nf = (flags & 255) | 128
+            let ig = site::stream_put_u64(data, 7, nf)
+            let sb = sync_bits(handle, nf)
+            return site::StreamResult { count: 0, status: 1u8 }
+        }
+        if cs.status == http::ChunkStatus::Large {
+            return site::StreamResult { count: 0, status: 2u8 }
+        }
+        if cs.status == http::ChunkStatus::Invalid {
+            return site::StreamResult { count: 0, status: 3u8 }
+        }
+        if cs.cursor > 0 {
+            let left = end - cs.cursor
+            let mut i = 0
+            while i < left {
+                data[64 + i] = data[64 + cs.cursor + i]
+                i = i + 1
+            }
+            end = left
+            cs.cursor = 0
+            let u6 = site::stream_put_u64(data, 6, end)
+            let u5 = site::stream_put_u64(data, 5, 0)
+        }
+        if 64 + end >= len(data) { return site::StreamResult { count: 0, status: 3u8 } }
+        let got = netx::recv_until(handle, data[64 + end..], deadline)
+        if got.status == netx::Status::Expired { return site::StreamResult { count: 0, status: 4u8 } }
+        if got.status != netx::Status::Ok { return site::StreamResult { count: 0, status: 5u8 } }
+        end = end + got.count
+        let u6 = site::stream_put_u64(data, 6, end)
+    }
+    site::StreamResult { count: 0, status: 5u8 }
+}
+
+pub fn stream_begin(data: mut u8[], code: u64, ctype: Text, length: u64, chunked: bool) {
+    let mut flags = site::stream_get_u64(data, 7)
+    if (flags & 4) != 0 || len(ctype) > 200 { return false }
+    if chunked { flags = flags | 2 }
+    flags = flags | 4
+    let u7 = site::stream_put_u64(data, 7, flags)
+    if (flags & 64) != 0 { return true }
+    let sb = sync_bits(site::stream_get_u64(data, 0), flags)
+    let mut extra = own(u8, 256)
+    let mut ea = core::put_text(extra, 0, b"Content-Type: ")
+    ea = core::put_text(extra, ea, ctype)
+    ea = core::put_text(extra, ea, b"\r\nX-Content-Type-Options: nosniff\r\n")
+    if ea > len(extra) { return false }
+    let mut head = own(u8, 512)
+    let close = (flags & 32) != 0
+    let mut made = http::Response { count: 0, status: http::Status::Invalid }
+    if chunked { made = http::write_chunked_head(head, code, extra[..ea], close) }
+    else { made = http::write_head(head, code, extra[..ea], length, close) }
+    if made.status != http::Status::Ok { return false }
+    send_all(site::stream_get_u64(data, 0), head[..made.count], site::stream_get_u64(data, 4))
+}
+
+pub fn stream_write(data: mut u8[], chunk: Bytes) {
+    let flags = site::stream_get_u64(data, 7)
+    if (flags & 4) == 0 || (flags & 8) != 0 { return false }
+    if (flags & 64) != 0 || (flags & 16) != 0 || len(chunk) == 0 { return true }
+    let handle = site::stream_get_u64(data, 0)
+    let deadline = site::stream_get_u64(data, 4)
+    if (flags & 2) == 0 { return send_all(handle, chunk, deadline) }
+    let mut wire = own(u8, 4160)
+    let mut off = 0
+    while off < len(chunk) {
+        let mut take = len(chunk) - off
+        if take > 4096 { take = 4096 }
+        let made = http::write_chunk(wire, chunk[off..off + take])
+        if made.status != http::Status::Ok { return false }
+        if !send_all(handle, wire[..made.count], deadline) { return false }
+        off = off + take
+    }
+    true
+}
+
+pub fn stream_finish(data: mut u8[]) {
+    let flags = site::stream_get_u64(data, 7)
+    if (flags & 4) == 0 || (flags & 8) != 0 { return false }
+    let u7 = site::stream_put_u64(data, 7, flags | 8)
+    if (flags & 64) != 0 { return true }
+    let sb = sync_bits(site::stream_get_u64(data, 0), flags | 8)
+    if (flags & 16) != 0 || (flags & 2) == 0 { return true }
+    let mut end = array(u8, 8)
+    let made = http::write_chunk_end(end)
+    send_all(site::stream_get_u64(data, 0), end[..made.count], site::stream_get_u64(data, 4))
+}
+
+pub fn stream_is_chunked(data: u8[]) { (site::stream_get_u64(data, 7) & 1) != 0 }
+pub fn stream_total(data: u8[]) { site::stream_get_u64(data, 2) }
+
+pub fn reply(state: mut u64[], input: mut u8[], output: mut u8[], res: site::Response) {
+    let place = state[5]
+    let at = slot(place)
+    let bidx = state[at + 8] - 1
+    let from = bidx * state[3]
+    let to = bidx * state[4]
+    let head = state[16] == 2
+    let close = state[21] != 0 || state[9] != 0
+    let mut made = site::write(output[to..to + state[4]], move(res), head, close)
+    if made.status != http::Status::Ok {
+        made = site::write(output[to..to + state[4]], site::error(500, b"the response does not fit"), head, close)
+    }
+    state[at + 3] = made.count
+    state[at + 4] = 0
+    if close { state[at + 6] = 1 }
+    let used = state[19] + state[20]
+    let have = state[at + 2]
+    let mut i = used
+    while i < have {
+        input[from + i - used] = input[from + i]
+        i = i + 1
+    }
+    state[at + 2] = have - used
+    state[at + 5] = state[14] + state[15]
+    state[13] = place + 1
+}
+
+pub fn stream_done(state: mut u64[], input: mut u8[], output: mut u8[], res: site::Response) {
+    let place = state[5]
+    let at = slot(place)
+    let flags = netx::stream_bits(state[at])
+    if (flags & 4) == 0 {
+        if (flags & 128) == 0 { state[21] = 1 }
+        state[at + 2] = 0
+        state[19] = 0
+        state[20] = 0
+        reply(state, input, output, move(res))
+        return
+    }
+    let close = (flags & 32) != 0 || (flags & 8) == 0 || (flags & 128) == 0
+    if close {
+        if netx::is_tls(state[at]) { let a = netx::tls_shutdown(state[at]) }
+        let b = netx::shutdown_write(state[at])
+        drop_place(state, place)
+    } else {
+        state[at + 2] = 0
+        state[at + 3] = 0
+        state[at + 4] = 0
+        state[at + 5] = state[14] + state[15]
+        let ig = netx::watch(state[at], netx::watch_read())
+        state[at + 7] = netx::watch_read()
+        release_buf(state, place)
+    }
+}
+
+pub fn refuse_buffered(state: mut u64[], input: mut u8[], output: mut u8[], code: u64) {
+    let place = state[5]
+    let at = slot(place)
+    state[21] = 1
+    state[at + 2] = 0
+    state[19] = 0
+    state[20] = 0
+    reply(state, input, output, site::error(code, b"the request cannot be read"))
 }
 
 fn named(out: mut u8[], at: u64, mask: u64, method: u64, name: u8[]) {
@@ -381,7 +717,7 @@ fn named(out: mut u8[], at: u64, mask: u64, method: u64, name: u8[]) {
 }
 
 pub fn missing(state: u64[]) {
-    let mask = state[s_allowed()]
+    let mask = state[11]
     if mask == 0 { return site::error(404, b"not found") }
     let mut names = array(u8, 64)
     let mut n = named(names, 0, mask, 1, b"GET, HEAD")
@@ -392,34 +728,9 @@ pub fn missing(state: u64[]) {
     site::response_header(site::error(405, b"method not allowed"), b"Allow", names[..n])
 }
 
-pub fn reply(state: mut u64[], input: mut u8[], output: mut u8[], res: site::Response) {
-    let place = state[s_current()]
-    let at = slot(place)
-    let from = place * state[s_input()]
-    let to = place * state[s_output()]
-    let head = state[s_request()] == 2
-    let close = state[s_request() + 5] != 0 || state[s_draining()] != 0
-    let mut made = site::write(output[to..to + state[s_output()]], move(res), head, close)
-    if made.status != http::Status::Ok {
-        made = site::write(output[to..to + state[s_output()]], site::error(500, b"the response does not fit"), head, close)
-    }
-    state[at + c_size()] = made.count
-    state[at + c_sent()] = 0
-    if close { state[at + c_ending()] = 1 }
-    let used = state[s_request() + 3] + state[s_request() + 4]
-    let have = state[at + c_have()]
-    let mut i = used
-    while i < have {
-        input[from + i - used] = input[from + i]
-        i = i + 1
-    }
-    state[at + c_have()] = have - used
-    state[at + c_until()] = state[s_now()] + patience()
-    state[s_again()] = place + 1
-}
-
 pub fn close(state: mut u64[]) {
-    if state[s_code()] != 0 { return state[s_code()] }
-    let ignored = netx::close(state[s_listener()])
+    if state[0] == 99 { return 0 }
+    if state[0] != 0 { return state[0] }
+    let ignored = netx::close(state[1])
     0
 }

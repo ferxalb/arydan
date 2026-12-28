@@ -144,7 +144,7 @@ static void certificates(void) {
                "leaf.key", "-certfile", "ca.pem", "-passout", "pass:once",
                "-out", "leaf.p12"));
 }
-static void start(const char *erydan, const char *way) {
+static void start(const char *erydan, const char *way, unsigned workers) {
   static char t[ROOM];
   struct sockaddr_in any = {.sin_family = AF_INET};
   any.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -161,9 +161,10 @@ static void start(const char *erydan, const char *way) {
            "def hello(req)\n    web.json(hello: req.param(\"name\"))\nend\n\n"
            "def main()\n    room = own(Byte, 16384)\n"
            "    got = fs.read_file(\"leaf.p12\", room)\n"
-           "    app = web.server()\n    app.get(\"/hello/:name\", hello)\n"
+           "    app = web.server()\n    app.workers(%u)\n"
+           "    app.get(\"/hello/:name\", hello)\n"
            "    app.listen_tls(%u, room[..got.count], \"once\")\nend\n",
-           port);
+           workers, port);
   put("app.ery", t);
   int out;
   server = begin((const char *const[]){erydan, "run", "app.ery", "--allow-net",
@@ -182,9 +183,9 @@ static int plain(void) {
   close(s);
   return -1;
 }
-static void serves(const char *erydan, const char *kind) {
+static void serves(const char *erydan, const char *kind, unsigned workers) {
   static char t[ROOM];
-  start(erydan, kind);
+  start(erydan, kind, workers);
   /* Trusted, by its own authority and for the address in it. */
   REQUIRE(!CURL(t, "--cacert", "ca.pem", address));
   REQUIRE(!strcmp(t, "{\"hello\":\"Ada\"}"));
@@ -204,7 +205,28 @@ static void serves(const char *erydan, const char *kind) {
   take(s, t, NULL, 12000);
   close(s);
   REQUIRE(!strstr(t, "HTTP/1.1 200") && !strstr(t, "Ada"));
+  /* Interrupted TLS handshake (truncated ClientHello) leaves server healthy. */
+  static const unsigned char half_hello[] = {0x16, 0x03, 0x01, 0x00, 0x40};
+  const int hs = plain();
+  REQUIRE(hs >= 0 && send(hs, half_hello, sizeof half_hello, 0) ==
+                         (ssize_t)sizeof half_hello);
+  close(hs);
   /* None of them did harm. */
+  REQUIRE(!CURL(t, "--cacert", "ca.pem", address));
+  REQUIRE(!strcmp(t, "{\"hello\":\"Ada\"}"));
+  /* Interrupted mid-request TLS connection leaves server healthy. */
+  int min, mout;
+  client = begin((const char *const[]){openssl, "s_client", "-quiet",
+                                       "-verify_return_error", "-CAfile",
+                                       "ca.pem", "-connect", place, NULL},
+                 &min, &mout);
+  static const char half_req[] = "GET /hello/Ada HTTP/1.1\r\nHost: a\r\n";
+  REQUIRE(write(min, half_req, sizeof half_req - 1) ==
+          (ssize_t)(sizeof half_req - 1));
+  close(min);
+  close(mout);
+  end(client);
+  client = 0;
   REQUIRE(!CURL(t, "--cacert", "ca.pem", address));
   REQUIRE(!strcmp(t, "{\"hello\":\"Ada\"}"));
   /* A request that has begun is answered after the signal, and then the server
@@ -242,7 +264,8 @@ int main(int argc, char **argv) {
   REQUIRE(mkdtemp(directory) && !chdir(directory));
   atexit(clean);
   certificates();
-  serves(argv[1], NULL);
-  serves(argv[1], "--release");
+  serves(argv[1], NULL, 1);
+  serves(argv[1], "--release", 1);
+  serves(argv[1], "--release", 2);
   return 0;
 }

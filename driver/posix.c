@@ -125,7 +125,50 @@ static void scratch_close(const Scratch *s) {
   unlink(s->image);
   rmdir(s->dir);
 }
+static bool copy_exec_if_ok(const char *candidate, char out[4096]) {
+  if (!candidate || !*candidate || strlen(candidate) >= 4096)
+    return false;
+  struct stat st;
+  if (stat(candidate, &st) != 0 || !S_ISREG(st.st_mode) ||
+      access(candidate, X_OK) != 0)
+    return false;
+  strcpy(out, candidate);
+  return true;
+}
+#ifdef HOST_MACOS_TOOLCHAIN
+static bool resolve_darwin(const char *flag, const char *arg, bool is_dir,
+                           char out[4096]);
+#endif
+static bool resolve_cc(char out[4096]) {
+#ifdef ERY_FIXED_TOOLS
+  return copy_exec_if_ok(HOST_CC, out);
+#elif defined(HOST_MACOS_TOOLCHAIN)
+  if (resolve_darwin("--find", "cc", false, out))
+    return true;
+  if (copy_exec_if_ok("/usr/bin/cc", out) ||
+      copy_exec_if_ok("/usr/bin/clang", out))
+    return true;
+  return copy_exec_if_ok(HOST_CC, out);
+#else
+  if (copy_exec_if_ok("/usr/bin/cc", out) ||
+      copy_exec_if_ok("/usr/bin/clang", out) ||
+      copy_exec_if_ok("/usr/bin/gcc", out))
+    return true;
+  return copy_exec_if_ok(HOST_CC, out);
+#endif
+}
+bool host_cc_available(void) {
+  char cc[4096];
+  return resolve_cc(cc);
+}
 bool native(const Program *p, Mode mode, const char *out, char *level) {
+  char cc_path[4096];
+  if (!resolve_cc(cc_path))
+    return false;
+#ifdef HOST_MACOS_TOOLCHAIN
+  char sdk_path[4096];
+  bool have_sdk = resolve_darwin("--show-sdk-path", NULL, true, sdk_path);
+#endif
   Scratch s;
   if (!scratch_open(&s, out, "unit.c"))
     return false;
@@ -137,9 +180,15 @@ bool native(const Program *p, Mode mode, const char *out, char *level) {
       ok = false;
     /* These are the flags the build record reports. */
     bool with_netx = uses_netx(p);
-    char *args[16];
+    char *args[20];
     int na = 0;
-    args[na++] = HOST_CC;
+    args[na++] = cc_path;
+#ifdef HOST_MACOS_TOOLCHAIN
+    if (have_sdk) {
+      args[na++] = "-isysroot";
+      args[na++] = sdk_path;
+    }
+#endif
     args[na++] = "-std=c17";
     args[na++] = level;
     args[na++] = "unit.c";
@@ -379,6 +428,17 @@ static bool resolve_darwin(const char *flag, const char *arg, bool is_dir,
   return S_ISREG(st.st_mode) && access(out, X_OK) == 0;
 }
 #endif
+#if defined(HOST_LD)
+static bool resolve_ld(char out[4096]) {
+#ifdef ERY_FIXED_TOOLS
+  return copy_exec_if_ok(HOST_LD, out);
+#else
+  if (copy_exec_if_ok("/usr/bin/ld", out) || copy_exec_if_ok("/bin/ld", out))
+    return true;
+  return copy_exec_if_ok(HOST_LD, out);
+#endif
+}
+#endif
 /* Links an object into a program for this host, which is static on Linux and
    has libSystem alone on macOS. The linker is not believed: its output
    is read back and compared with the object, and what is published is a copy of
@@ -454,8 +514,13 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
 #endif
 #else
   (void)with_netx;
+  char ld_path[4096];
+  if (!resolve_ld(ld_path)) {
+    scratch_close(&s);
+    return LINK_FAILED;
+  }
   char *args[] = {
-      HOST_LD, "-m",          "elf_x86_64", "-static",       "-nostdlib",
+      ld_path, "-m",          "elf_x86_64", "-static",       "-nostdlib",
       "-z",    "noexecstack", "-z",         "separate-code", "--build-id=none",
       "-e",    "_start",      "-o",         "program",       "unit.o",
       NULL};

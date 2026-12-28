@@ -92,9 +92,11 @@ void netx_tls_runtime(FILE *out) {
       "if(!pw||!opts){if(pw)CFRelease(pw);if(opts)CFRelease(opts);"
       "CFRelease(p12);return ERYX_NET(7);}\n"
       "CFDictionarySetValue(opts,kSecImportExportPassphrase,pw);CFRelease(pw);\n"
-      /* As in runtime/netx: the key stays in this process. */
+      /* Refuse to persist private keys into the user's login keychain. Require
+         in-memory PKCS#12 import (macOS 15+); fail explicitly otherwise. */
       "{const CFStringRef *memory=dlsym(RTLD_DEFAULT,\"kSecImportToMemoryOnly\");\n"
-      "if(memory)CFDictionarySetValue(opts,*memory,kCFBooleanTrue);}\n"
+      "if(!memory){CFRelease(opts);CFRelease(p12);return ERYX_NET(7);}\n"
+      "CFDictionarySetValue(opts,*memory,kCFBooleanTrue);}\n"
       "st=SecPKCS12Import(p12,opts,&items);\n"
       "CFRelease(opts);CFRelease(p12);\n"
       "if(st!=errSecSuccess||!items||CFArrayGetCount(items)<1){"
@@ -265,7 +267,8 @@ void netx_tls_runtime(FILE *out) {
       "memcpy(pw,pass,pn);pw[pn]=0;\n"
       "bio=BIO_new_mem_buf(data,(int)dn);if(!bio)return ERYX_NET(7);\n"
       "p12=d2i_PKCS12_bio(bio,0);BIO_free(bio);if(!p12)return ERYX_NET(10);\n"
-      "if(!PKCS12_parse(p12,pw,&pkey,&cert,&ca)){PKCS12_free(p12);return ERYX_NET(10);}\n"
+      "if(!PKCS12_parse(p12,pw,&pkey,&cert,&ca)){OPENSSL_cleanse(pw,sizeof pw);PKCS12_free(p12);return ERYX_NET(10);}\n"
+      "OPENSSL_cleanse(pw,sizeof pw);\n"
       "PKCS12_free(p12);ctx=SSL_CTX_new(TLS_server_method());\n"
       "if(!ctx||!SSL_CTX_set_min_proto_version(ctx,TLS1_2_VERSION)||"
       "SSL_CTX_use_certificate(ctx,cert)!=1||SSL_CTX_use_PrivateKey(ctx,pkey)!=1){\n"

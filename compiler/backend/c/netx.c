@@ -16,6 +16,7 @@ void netx_headers(FILE *out) {
         "#include <sys/ioctl.h>\n"
         "#endif\n",
         out);
+  netx_supervisor_headers(out);
 }
 static void netx_core_types(FILE *out) {
   fprintf(out,
@@ -26,7 +27,7 @@ static void netx_core_types(FILE *out) {
           "uint32_t gen, handle;\n"
           "unsigned char active, begun, is_v6, watch, cancelled, is_tls,"
           "tls_server, tls_insecure, tls_done, tls_dir, tls_blocked, listen_tls,"
-          "hw_explicit;\n"
+          "hw_explicit, stream_bits;\n"
           "uint32_t high_water;\n"
           "uint64_t unsettled;\n"
           "void *ssl;\n"
@@ -39,7 +40,8 @@ static void netx_core_types(FILE *out) {
           "static volatile sig_atomic_t eryx_stop_flag;\n"
           "static int eryx_cancel_flag;\n"
           "static uint64_t eryx_conn_deadline;\n"
-          "static int eryx_cleanup_armed;\n",
+          "static int eryx_cleanup_armed;\n"
+          "static void eryx_ev_reg_ctrl(void);\n",
           OUTCOME_SHIFT, NETX_SOCKETS);
   fputs("#if defined(__linux__)\n"
         "static int eryx_wake = -1;\n"
@@ -100,6 +102,7 @@ static void netx_events(FILE *out) {
         "if(eryx_wake>=0){struct epoll_event e={.events=EPOLLIN,.data.u32=0};"
         "(void)epoll_ctl(eryx_ev,EPOLL_CTL_ADD,eryx_wake,&e);}\n"
         "#endif\n"
+        "eryx_ev_reg_ctrl();\n"
         "return 0;\n"
         "}\n"
         "static void eryx_ev_wake(void){\n"
@@ -162,7 +165,7 @@ static void netx_table(FILE *out) {
         "eryx_tls_close(s);\n"
         "if(s->fd>=0)close(s->fd);\n"
         "s->fd=-1;s->active=0;s->begun=0;s->watch=0;s->cancelled=0;"
-        "s->is_tls=0;s->listen_tls=0;s->host[0]=0;\n"
+        "s->is_tls=0;s->listen_tls=0;s->stream_bits=0;s->host[0]=0;\n"
         "if(eryx_live>0)eryx_live--;\n"
         "}\n"
         "static void eryx_cleanup(void){\n"
@@ -173,6 +176,7 @@ static void netx_table(FILE *out) {
         "if(eryx_wake>=0){close(eryx_wake);eryx_wake=-1;}\n"
         "#endif\n"
         "if(eryx_ev>=0){close(eryx_ev);eryx_ev=-1;}\n"
+        "eryx_sup_close_child();\n"
         "eryx_tls_free_globals();\n"
         "}\n"
         "static EryxSock *eryx_alloc_slot(void){\n"
@@ -281,6 +285,9 @@ static void netx_ops(FILE *out) {
         "const struct sockaddr *sa=0;socklen_t sl=0;\n"
         "int fd=-1,yes=1,no=0,v6=0,err=0;\n"
         "EryxSock *s;\n"
+        "if(eryx_adopted_fd>=0){\n"
+        "if((flags&1)&&!eryx_srv_ctx_ok()){close(eryx_adopted_fd);eryx_adopted_fd=-1;return ERYX_NET(10);}\n"
+        "fd=eryx_adopted_fd;v6=eryx_adopted_v6;eryx_adopted_fd=-1;goto done;}\n"
         "if(port>65535||eryx_host_cstr(hb,hn,host)!=0)return ERYX_NET(10);\n"
         "if((flags&1)&&!eryx_srv_ctx_ok())return ERYX_NET(10);\n"
         "memset(&a6,0,sizeof a6);memset(&a4,0,sizeof a4);\n"
@@ -457,6 +464,8 @@ static void netx_wait_ctl(FILE *out) {
         "unsigned char mask=0;uint32_t h=0;\n"
         "if(ke[i].filter==EVFILT_SIGNAL){mask=8;}\n"
         "else if(ke[i].filter==EVFILT_USER){mask=16;}\n"
+        "else if(ke[i].filter==EVFILT_READ&&(uint32_t)(uintptr_t)ke[i].udata==UINT32_MAX){"
+        "char d[16];while(eryx_ctrl_fd>=0&&read(eryx_ctrl_fd,d,sizeof d)>0){}mask=8;}\n"
         "else{h=(uint32_t)(uintptr_t)ke[i].udata;\n"
         "if(ke[i].filter==EVFILT_READ)mask|=1;\n"
         "if(ke[i].filter==EVFILT_WRITE)mask|=2;\n"
@@ -479,6 +488,7 @@ static void netx_wait_ctl(FILE *out) {
         "uint32_t h=ee[i].data.u32;unsigned char mask=0;\n"
         "if(h==0){uint64_t v=0;while(read(eryx_wake,&v,8)>0){}\n"
         "if(eryx_stop_flag){eryx_stop_flag=0;mask=8;}else mask=16;}\n"
+        "else if(h==UINT32_MAX){char d[16];while(eryx_ctrl_fd>=0&&read(eryx_ctrl_fd,d,sizeof d)>0){}h=0;mask=8;}\n"
         "else{if(ee[i].events&EPOLLIN)mask|=1;\n"
         "if(ee[i].events&EPOLLOUT)mask|=2;\n"
         "if(ee[i].events&(EPOLLERR|EPOLLHUP|EPOLLRDHUP))mask|=4;}\n"
@@ -491,8 +501,9 @@ static void netx_wait_ctl(FILE *out) {
         "return out_n;}\n",
         out);
   fputs("#else\n"
-        "{struct pollfd pf[ERYX_MAX];uint32_t hs[ERYX_MAX];nfds_t m=0,i;int r;\n"
-        "for(i=1;i<eryx_cap&&m<ERYX_MAX;i++)if(eryx_tab[i].active&&eryx_tab[i].watch){\n"
+        "{struct pollfd pf[ERYX_MAX+1];uint32_t hs[ERYX_MAX+1];nfds_t m=0,i;int r;\n"
+        "if(eryx_ctrl_fd>=0){pf[m].fd=eryx_ctrl_fd;pf[m].events=POLLIN;pf[m].revents=0;hs[m++]=UINT32_MAX;}\n"
+        "for(i=1;i<eryx_cap&&m<ERYX_MAX+1;i++)if(eryx_tab[i].active&&eryx_tab[i].watch){\n"
         "pf[m].fd=eryx_tab[i].fd;\n"
         "pf[m].events=(short)(((eryx_tab[i].watch&1)?POLLIN:0)|"
         "((eryx_tab[i].watch&2)?POLLOUT:0));pf[m].revents=0;\n"
@@ -502,8 +513,9 @@ static void netx_wait_ctl(FILE *out) {
         "if(r==0)return left<1000000?ERYX_NET(3):ERYX_NET(1);\n"
         "for(i=0;i<m&&out_n<max_ev;i++)if(pf[i].revents){\n"
         "unsigned char mask=0;uint32_t h=hs[i];\n"
-        "if(pf[i].revents&POLLIN)mask|=1;if(pf[i].revents&POLLOUT)mask|=2;\n"
-        "if(pf[i].revents&(POLLERR|POLLHUP|POLLNVAL))mask|=4;\n"
+        "if(h==UINT32_MAX){char d[16];while(eryx_ctrl_fd>=0&&read(eryx_ctrl_fd,d,sizeof d)>0){}h=0;mask=8;}\n"
+        "else{if(pf[i].revents&POLLIN)mask|=1;if(pf[i].revents&POLLOUT)mask|=2;\n"
+        "if(pf[i].revents&(POLLERR|POLLHUP|POLLNVAL))mask|=4;}\n"
         "ev[out_n*8+0]=(unsigned char)(h&0xff);\n"
         "ev[out_n*8+1]=(unsigned char)((h>>8)&0xff);\n"
         "ev[out_n*8+2]=(unsigned char)((h>>16)&0xff);\n"
@@ -553,6 +565,11 @@ static void netx_wait_ctl(FILE *out) {
         "case 15:return ERYX_MAX;\n"
         "case 16:s=eryx_get(h);if(!s)return ERYX_NET(8);return eryx_pending(s);\n"
         "case 17:eryx_conn_deadline=arg;return 0;\n"
+        "case 18:if(arg<500)arg=500;if(arg>60000)arg=60000;eryx_timeout_ms=arg;return 0;\n"
+        "case 19:return eryx_supervise(h,arg);\n"
+        "case 20:return eryx_worker_id>=0?(uint64_t)(eryx_worker_id+1):0;\n"
+        "case 21:s=eryx_get(h);if(!s)return ERYX_NET(8);s->stream_bits=(unsigned char)(arg&0xffu);return 0;\n"
+        "case 22:s=eryx_get(h);if(!s)return ERYX_NET(8);return s->stream_bits;\n"
         "default:return ERYX_NET(10);}\n"
         "}\n"
         "static uint64_t eryx_resolve(const unsigned char *hb,size_t hn,"
@@ -575,6 +592,7 @@ static void netx_wait_ctl(FILE *out) {
 void netx_functions(FILE *out) {
   netx_core_types(out);
   netx_events(out);
+  netx_supervisor_runtime(out);
   netx_tls_runtime(out);
   fputs("static int eryx_srv_ctx_ok(void){\n"
         "#if defined(__APPLE__)\nreturn eryx_srv_certs!=0;\n"

@@ -15,14 +15,14 @@ ery test
 | `ery init [--web]` | the same in this directory. Files that are there stay as they are |
 | `ery run [-- WORDS]` | builds what changed and runs it. WORDS are its arguments |
 | `ery check` | reads the program and shows the first error |
-| `ery build [--release]` | makes `build/debug/NAME` as machine code, or `build/release/NAME` by way of the C compiler |
+| `ery build [--debug \| --release] [--backend native \| c \| wasm] [--json]` | builds the project with an explicit profile and backend; compatible projects default to `native` in both debug and release |
 | `ery build --wasm` | makes `build/wasm/NAME.wasm`, a [module](language/portable.md) of the public functions |
 | `ery test [FILE]` | runs the tests |
 | `ery fmt [--check] [FILE]` | lays out the sources, or says which ones are not |
 | `ery clean` | removes what was built |
 | `ery doctor`, `ery targets` | what this host has, and what can be built on it |
 
-Commands work from every directory of the project. `run`, `check` and `fmt` also take a file by itself, which needs no project. `run` takes a Classic one with `--edition classic`, and without it only in the [form for tools](cli.md), with `--app` or `--json`. A build without `--release` goes by way of C too on a host that has no native backend.
+Commands work from every directory of the project. `run`, `check` and `fmt` also take a file by itself, which needs no project. `run` takes a Classic one with `--edition classic`, and without it only in the [form for tools](cli.md), with `--app` or `--json`. Profile (`--debug`, `--release`) and backend (`--backend native`, `--backend c`, `--backend wasm`) are independent. Compatible projects default to `--backend native` in both debug and release. When `--backend native` is requested explicitly, Erydan never falls back to C. If automatic selection must choose C (for example `std::netx` on `x86_64-linux`), it prints a note to stderr and records `fallback: true` in [build.v13](../schemas/build.v13.json). Human output reports `(backend=..., target=..., profile=..., runtime=..., verification=..., cache=...)` and `--json` emits `build.v13` with the verified artifact byte count and SHA-256.
 
 | Status | Means |
 | --- | --- |
@@ -64,7 +64,7 @@ Permissions hold for the program and its tests, and `--allow-net` and `--allow-f
 
 ## Building again
 
-A build is used again if nothing that it depends on has changed: the bytes and the edition of every source that the program reaches, the compiler itself, the target, the backend and its level, the permissions, the versions of EryIR and of the interface for C, and the runtime it is linked with. Times of files do not matter. What was kept is compared with its own digest before it is used, and made again if it differs. A program always passes the front end and the validator, also when its result is used again.
+A build is used again if nothing that it depends on has changed: the bytes and the edition of every source that the program reaches, the compiler itself, the target, the backend, optimization profile, compiler flags, runtime archive, verification mode, fallback bit, permissions, and the versions of EryIR and of the interface for C. Times of files do not matter. What was kept is compared with its own digest before it is used, and made again if it differs. Switching `--backend native` vs `--backend c` or `--debug` vs `--release` always selects distinct cache entries. Every built executable is verified before publication (regular file, non-empty, executable mode, or `\0asm` header for WebAssembly). A program always passes the front end and the validator, also when its result is used again.
 
 `ery clean` removes only what Erydan made under `build/`, which it knows by the mark `build/.erydan`. Other files in there stay. A `build` that has no such mark, or that is a link, is refused and not touched (E020).
 

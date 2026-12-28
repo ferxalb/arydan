@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:erydan:build:13",
+  "$comment": "a project build record separating optimization profile from backend selection, exposing actual backend, target, profile, runtime, verification, fallback, cache status and verified artifact digest",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 13
+    },
+    "kind": {
+      "const": "build"
+    },
+    "ok": {
+      "const": true
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "backend": {
+      "enum": ["native", "c", "wasm"]
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "profile": {
+      "enum": ["debug", "release"]
+    },
+    "flags": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runtime": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verification": {
+      "enum": ["witness+image", "wasm-check", "c-compiler"]
+    },
+    "cache": {
+      "enum": ["hit", "miss"]
+    },
+    "fallback": {
+      "type": "boolean"
+    },
+    "artifact": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": ["bytes", "sha256"],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "kind",
+    "ok",
+    "path",
+    "backend",
+    "target",
+    "profile",
+    "flags",
+    "runtime",
+    "verification",
+    "cache",
+    "fallback",
+    "artifact"
+  ],
+  "additionalProperties": false
+}

@@ -22,6 +22,8 @@ Linked link_shared(const Object *, const char *out, unsigned char **image,
 bool publish_program(const Object *image, const char *out);
 /* The archive that programs with std::netx link, or false. */
 bool netx_runtime(char out[4096]);
+/* Whether a usable C compiler can be resolved on this host. */
+bool host_cc_available(void);
 /* Any other bytes, as a new file that cannot run by itself. */
 bool publish_bytes(const Object *, const char *out);
 /* The bytes of a library and its header, both or neither. No tool is needed.

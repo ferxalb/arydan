@@ -102,6 +102,16 @@ pub fn live_count() { netx_ctl(14, 0, 0) & 0xffffffff }
 pub fn capacity() { netx_ctl(15, 0, 0) & 0xffffffff }
 pub fn pending_bytes(handle: u64) { netx_ctl(16, handle, 0) & 0xffffffff }
 pub fn set_connect_deadline(until: u64) { outcome(netx_ctl(17, 0, until)) }
+pub fn set_timeout_ms(ms: u64) { outcome(netx_ctl(18, 0, ms)) }
+pub fn supervise(workers: u64, port_num: u64, flags: u64, is_public: bool) {
+    let mut pub_bit = 0
+    if is_public { pub_bit = 1 }
+    let packed = (port_num & 0xffff) | ((flags & 0xff) << 16) | (pub_bit << 24)
+    outcome(netx_ctl(19, workers, packed))
+}
+pub fn worker_id() { netx_ctl(20, 0, 0) & 0xffffffff }
+pub fn set_stream_bits(handle: u64, bits: u64) { outcome(netx_ctl(21, handle, bits)) }
+pub fn stream_bits(handle: u64) { netx_ctl(22, handle, 0) & 0xff }
 
 fn raw_tls_cfg(mode: u64, data: u8[], pass: u8[]) {
     outcome(netx_tls_config(mode, data, pass))

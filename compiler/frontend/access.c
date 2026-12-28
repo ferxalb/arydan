@@ -224,6 +224,15 @@ bool path_value(Parser *p, unsigned id, Span at, const Path *path_,
       out->text = path_text(p, path_);
       return true;
     }
+    if (p->modern && is_struct(p->ir, member_) &&
+        p->front->type_meta[member_ - TYPE_FIRST] == 2 && p->kind == '.') {
+      bool handled = false;
+      locate(p, path_, &leaf, &part);
+      if (!list_at_place(p, b.index, member_, leaf, part, at, 0, &handled, out))
+        return false;
+      if (handled)
+        return true;
+    }
     if (member_ >= BUFFER || owns(&p->types, member_))
       return fail(p, 213, at, "owning storage cannot be copied or passed");
     locate(p, path_, &leaf, &part);

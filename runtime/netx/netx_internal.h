@@ -8,7 +8,8 @@ typedef struct {
   uint32_t gen, handle, high_water;
   uint64_t unsettled; /* at most this much of what was written may be queued */
   unsigned char active, begun, is_v6, watch, cancelled, is_tls, tls_server,
-      tls_insecure, tls_done, tls_dir, tls_blocked, listen_tls, hw_explicit;
+      tls_insecure, tls_done, tls_dir, tls_blocked, listen_tls, hw_explicit,
+      stream_bits;
   void *ssl;
   char host[256];
 } NxSock;
@@ -17,6 +18,18 @@ typedef struct {
 uint64_t nx_now(void);
 int nx_interrupted(void);
 uint64_t nx_pending_bytes(const NxSock *s);
+extern int nx_ctrl_fd;
+extern int nx_adopted_fd;
+extern int nx_adopted_v6;
+extern int nx_worker_id;
+extern uint64_t nx_timeout_ms;
+void nx_reset_after_fork(void);
+
+/* Supervisor (netx_supervisor.c) */
+NetAnswer nx_supervise(uint64_t workers, uint64_t packed);
+int nx_supervisor_is_worker(void);
+int nx_supervisor_worker_id(void);
+void nx_supervisor_close_child(void);
 
 /* Resolver (netx_dns.c) */
 enum { NX_MAX_ADDRS = 16 };

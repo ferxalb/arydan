@@ -7,66 +7,514 @@ pub struct Signed { value: i64, found: u64 }
 
 pub struct Truth { value: bool, found: u64 }
 
+pub struct SpanInfo { start: u64, end: u64, kind: u64, found: u64 }
+
+pub struct Diag { ok: bool, code: u8, index: u64, path: own u8[] }
+
+pub struct Packed { count: u64, data: own u8[] }
+
+pub struct TextItem { value: own u8[], ok: bool }
+
 fn none() { 0xffffffff }
 
-pub fn members(source: u8[]) {
-    let whole = json::read_value(source, 0, 0)
+pub fn max_input() { 65536 }
+pub fn max_output() { 65536 }
+pub fn max_model_depth() { 16 }
+pub fn max_keys() { 64 }
+
+pub fn get_u32(bytes: u8[], at: u64) {
+    cast(u64, bytes[at])
+        | (cast(u64, bytes[at + 1]) << 8)
+        | (cast(u64, bytes[at + 2]) << 16)
+        | (cast(u64, bytes[at + 3]) << 24)
+}
+
+fn decoded_key(source: u8[], start: u64, end: u64, dst: mut u8[]) {
+    let ds = json::decode_string(source, start, end, dst)
+    if ds.status != json::Status::Ok { return none() }
+    if core::not_text(dst[..ds.count]) != 0 { return none() }
+    ds.count
+}
+
+fn key_matches(source: u8[], f: json::Field, key: u8[]) {
+    let mut buf = array(u8, 256)
+    let n = decoded_key(source, f.key_start, f.key_end, buf)
+    if n == none() { return false }
+    core::equal(buf[..n], key)
+}
+
+pub fn check_object(source: u8[], from: u64, to: u64, depth: u64) {
+    if len(source) > max_input() || depth > max_model_depth() || from >= to || to > len(source) {
+        return none()
+    }
+    let slice = source[from..to]
+    let whole = json::read_value(slice, 0, depth)
     if whole.status != json::Status::Ok || whole.kind != json::Kind::Object { return none() }
-    if json::skip_ws(source, whole.next) != len(source) { return none() }
-    let mut field = json::next_field(source, whole.start + 1, true, 0)
+    if json::skip_ws(slice, whole.next) != len(slice) { return none() }
+    let mut keys_buf = own(u8, 4096)
+    let mut offs = array(u32, 65)
+    let mut used = 0
     let mut n = 0
+    let mut tmp = array(u8, 256)
+    let mut field = json::next_field(slice, whole.start + 1, true, depth)
     while field.status == json::Status::Ok {
+        if n >= max_keys() { return none() }
+        let kn = decoded_key(slice, field.key_start, field.key_end, tmp)
+        if kn == none() || used + kn > len(keys_buf) { return none() }
+        let mut prev = 0
+        while prev < n {
+            let p0 = cast(u64, offs[prev])
+            let p1 = cast(u64, offs[prev + 1])
+            if core::equal(keys_buf[p0..p1], tmp[..kn]) { return none() }
+            prev = prev + 1
+        }
+        let ig = core::put_at(keys_buf, used, tmp[..kn])
+        used = used + kn
+        offs[n + 1] = cast(u32, used)
         n = n + 1
-        field = json::next_field(source, field.next, false, 0)
+        field = json::next_field(slice, field.next, false, depth)
     }
     if field.status != json::Status::Done { return none() }
     n
 }
 
-fn member(source: u8[], key: u8[]) {
-    let start = json::begin_object(source, 0)
-    let mut field = json::next_field(source, start.next, true, 0)
-    if start.status != json::Status::Ok { field.status = start.status }
-    while field.status == json::Status::Ok {
-        if json::key_equals(source, field, key) { return field }
-        field = json::next_field(source, field.next, false, 0)
-    }
-    field
+pub fn members(source: u8[]) {
+    check_object(source, 0, len(source), 0)
 }
 
-pub fn number(source: u8[], key: u8[], high: u64) {
-    let f = member(source, key)
-    if f.status != json::Status::Ok || f.kind != json::Kind::Number { return Number { value: 0, found: 0 } }
-    let n = json::expect_u64(source, f.val_start)
+pub fn object_fault(source: u8[], from: u64, to: u64, depth: u64) {
+    if len(source) > max_input() || from >= to || to > len(source) { return 9u8 }
+    if depth > max_model_depth() { return 10u8 }
+    let slice = source[from..to]
+    let whole = json::read_value(slice, 0, depth)
+    if whole.status == json::Status::Depth { return 10u8 }
+    if whole.status != json::Status::Ok { return 1u8 }
+    if whole.kind != json::Kind::Object { return 7u8 }
+    if json::skip_ws(slice, whole.next) != len(slice) { return 1u8 }
+    let mut keys_buf = own(u8, 4096)
+    let mut offs = array(u32, 65)
+    let mut used = 0
+    let mut n = 0
+    let mut tmp = array(u8, 256)
+    let mut field = json::next_field(slice, whole.start + 1, true, depth)
+    while field.status == json::Status::Ok {
+        if n >= max_keys() { return 9u8 }
+        let ds = json::decode_string(slice, field.key_start, field.key_end, tmp)
+        if ds.status != json::Status::Ok { return 3u8 }
+        if core::not_text(tmp[..ds.count]) != 0 { return 2u8 }
+        if used + ds.count > len(keys_buf) { return 9u8 }
+        let mut prev = 0
+        while prev < n {
+            let p0 = cast(u64, offs[prev])
+            let p1 = cast(u64, offs[prev + 1])
+            if core::equal(keys_buf[p0..p1], tmp[..ds.count]) { return 4u8 }
+            prev = prev + 1
+        }
+        let ig = core::put_at(keys_buf, used, tmp[..ds.count])
+        used = used + ds.count
+        offs[n + 1] = cast(u32, used)
+        n = n + 1
+        field = json::next_field(slice, field.next, false, depth)
+    }
+    if field.status != json::Status::Done { return 1u8 }
+    0u8
+}
+
+pub fn diag_make(ok: bool, code: u8, index: u64, path: u8[]) {
+    Diag { ok: ok, code: code, index: index, path: core::copied(path) }
+}
+
+pub fn list_bool_at(data: u8[], idx: u64) {
+    if len(data) < 4 { return false }
+    let count = get_u32(data, 0)
+    if idx >= count { return false }
+    data[4 + idx] != 0
+}
+
+pub fn writer_room() {
+    let w = own(u8, 16384)
+    move(w)
+}
+
+pub fn writer_finish(buf: u8[], w: json::Writer) -> Text {
+    if !w.ok { return core::room(0) }
+    core::copied(buf[..w.at])
+}
+
+pub fn append_raw_field(out: mut u8[], w0: json::Writer, key: u8[], raw_json: u8[]) {
+    let w1 = json::write_key(out, w0, key)
+    if !w1.ok || w1.at > len(out) || len(raw_json) > len(out) - w1.at {
+        return json::Writer { at: w1.at, count: w1.count, ok: false }
+    }
+    let ig = core::put_at(out, w1.at, raw_json)
+    json::Writer { at: w1.at + len(raw_json), count: w1.count + 1, ok: true }
+}
+
+pub fn field_text_name(names: u8[], offs: u8[], idx: u64) -> Text {
+    if idx == 0 || idx * 4 + 4 > len(offs) { return core::room(0) }
+    let a = get_u32(offs, (idx - 1) * 4)
+    let b = get_u32(offs, idx * 4)
+    core::copied(names[a..b])
+}
+
+pub fn field_info(source: u8[], from: u64, to: u64, key: u8[]) {
+    if from >= to || to > len(source) { return SpanInfo { start: 0, end: 0, kind: 0, found: 0 } }
+    let slice = source[from..to]
+    let start = json::begin_object(slice, 0)
+    if start.status != json::Status::Ok { return SpanInfo { start: 0, end: 0, kind: 0, found: 0 } }
+    let mut field = json::next_field(slice, start.next, true, 0)
+    while field.status == json::Status::Ok {
+        if key_matches(slice, field, key) {
+            let mut found = 2
+            if field.kind == json::Kind::Null { found = 1 }
+            return SpanInfo {
+                start: from + field.val_start, end: from + field.val_end,
+                kind: cast(u64, cast(u8, field.kind)), found: found
+            }
+        }
+        field = json::next_field(slice, field.next, false, 0)
+    }
+    SpanInfo { start: 0, end: 0, kind: 0, found: 0 }
+}
+
+pub fn number_at(source: u8[], start: u64, end: u64, kind: u64, high: u64) {
+    if kind != 2 || start >= end || end > len(source) { return Number { value: 0, found: 0 } }
+    let n = json::expect_u64(source[..end], start)
     if n.status != json::Status::Ok || n.value > high { return Number { value: 0, found: 0 } }
     Number { value: n.value, found: 1 }
 }
 
-pub fn signed(source: u8[], key: u8[], high: i64, low: i64) {
-    let f = member(source, key)
-    if f.status != json::Status::Ok || f.kind != json::Kind::Number { return Signed { value: 0, found: 0 } }
-    let n = json::expect_i64(source, f.val_start)
+pub fn signed_at(source: u8[], start: u64, end: u64, kind: u64, high: i64, low: i64) {
+    if kind != 2 || start >= end || end > len(source) { return Signed { value: 0, found: 0 } }
+    let n = json::expect_i64(source[..end], start)
     if n.status != json::Status::Ok || n.value > high || n.value < low { return Signed { value: 0, found: 0 } }
     Signed { value: n.value, found: 1 }
 }
 
-pub fn truth(source: u8[], key: u8[]) {
-    let f = member(source, key)
-    if f.status != json::Status::Ok || f.kind != json::Kind::Bool { return Truth { value: false, found: 0 } }
-    Truth { value: source[f.val_start] == 't', found: 1 }
+pub fn truth_at(source: u8[], start: u64, end: u64, kind: u64) {
+    if kind != 1 || start >= end || end > len(source) { return Truth { value: false, found: 0 } }
+    Truth { value: source[start] == 't', found: 1 }
 }
 
-pub fn has_text(source: u8[], key: u8[]) {
-    let f = member(source, key)
-    if f.status != json::Status::Ok || f.kind != json::Kind::String { return 0 }
-    if core::not_text(source[f.val_start..f.val_end]) != 0 { return 0 }
+pub fn has_text_at(source: u8[], start: u64, end: u64, kind: u64) {
+    if kind != 3 || start > end || end > len(source) { return 0 }
+    let mut room = own(u8, end - start)
+    if decoded_key(source, start, end, room) == none() { return 0 }
     1
 }
 
+pub fn text_at(source: u8[], start: u64, end: u64, kind: u64) -> Text {
+    if kind != 3 || start > end || end > len(source) { return core::room(0) }
+    let mut room = own(u8, end - start)
+    let n = decoded_key(source, start, end, room)
+    if n == none() { return core::room(0) }
+    core::copied(room[..n])
+}
+
+pub fn find_bad_u64_index(source: u8[], start: u64, end: u64, limit: u64, high: u64, depth: u64) {
+    if start >= end || end > len(source) { return 0xffffffff }
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    if arr.status != json::Status::Ok { return 0xffffffff }
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while item.status == json::Status::Ok {
+        if i >= limit { return i }
+        let v = number_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind)), high)
+        if v.found == 0 { return i }
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    0xffffffff
+}
+
+pub fn find_bad_i64_index(source: u8[], start: u64, end: u64, limit: u64, high: i64, low: i64, depth: u64) {
+    if start >= end || end > len(source) { return 0xffffffff }
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    if arr.status != json::Status::Ok { return 0xffffffff }
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while item.status == json::Status::Ok {
+        if i >= limit { return i }
+        let v = signed_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind)), high, low)
+        if v.found == 0 { return i }
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    0xffffffff
+}
+
+pub fn find_bad_text_index(source: u8[], start: u64, end: u64, limit: u64, depth: u64) {
+    if start >= end || end > len(source) { return 0xffffffff }
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    if arr.status != json::Status::Ok { return 0xffffffff }
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while item.status == json::Status::Ok {
+        if i >= limit { return i }
+        if has_text_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind))) == 0 { return i }
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    0xffffffff
+}
+
+pub fn find_bad_bool_index(source: u8[], start: u64, end: u64, limit: u64, depth: u64) {
+    if start >= end || end > len(source) { return 0xffffffff }
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    if arr.status != json::Status::Ok { return 0xffffffff }
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while item.status == json::Status::Ok {
+        if i >= limit { return i }
+        let v = truth_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind)))
+        if v.found == 0 { return i }
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    0xffffffff
+}
+
+pub fn number(source: u8[], key: u8[], high: u64) {
+    let f = field_info(source, 0, len(source), key)
+    if f.found != 2 { return Number { value: 0, found: 0 } }
+    number_at(source, f.start, f.end, f.kind, high)
+}
+
+pub fn signed(source: u8[], key: u8[], high: i64, low: i64) {
+    let f = field_info(source, 0, len(source), key)
+    if f.found != 2 { return Signed { value: 0, found: 0 } }
+    signed_at(source, f.start, f.end, f.kind, high, low)
+}
+
+pub fn truth(source: u8[], key: u8[]) {
+    let f = field_info(source, 0, len(source), key)
+    if f.found != 2 { return Truth { value: false, found: 0 } }
+    truth_at(source, f.start, f.end, f.kind)
+}
+
+pub fn has_text(source: u8[], key: u8[]) {
+    let f = field_info(source, 0, len(source), key)
+    if f.found != 2 { return 0 }
+    has_text_at(source, f.start, f.end, f.kind)
+}
+
 pub fn text(source: u8[], key: u8[]) -> Text {
-    if has_text(source, key) == 0 { return core::room(0) }
-    let f = member(source, key)
-    let mut room = own(u8, f.val_end - f.val_start)
-    let made = json::decode_string(source, f.val_start, f.val_end, room)
-    core::copied(room[..made.count])
+    let f = field_info(source, 0, len(source), key)
+    if f.found != 2 { return core::room(0) }
+    text_at(source, f.start, f.end, f.kind)
+}
+
+pub fn list_count(source: u8[], start: u64, end: u64, limit: u64, depth: u64) {
+    if depth > max_model_depth() || start >= end || end > len(source) { return none() }
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    if arr.status != json::Status::Ok { return none() }
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut n = 0
+    while item.status == json::Status::Ok {
+        n = n + 1
+        if n > limit { return none() }
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    if item.status != json::Status::Done { return none() }
+    n
+}
+
+pub fn list_item(source: u8[], start: u64, end: u64, want: u64) {
+    if start >= end || end > len(source) { return SpanInfo { start: 0, end: 0, kind: 0, found: 0 } }
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    if arr.status != json::Status::Ok { return SpanInfo { start: 0, end: 0, kind: 0, found: 0 } }
+    let mut item = json::next_item(slice, arr.next, true, 0)
+    let mut i = 0
+    while item.status == json::Status::Ok {
+        if i == want {
+            return SpanInfo {
+                start: start + item.start, end: start + item.end,
+                kind: cast(u64, cast(u8, item.kind)), found: 1
+            }
+        }
+        i = i + 1
+        item = json::next_item(slice, item.next, false, 0)
+    }
+    SpanInfo { start: 0, end: 0, kind: 0, found: 0 }
+}
+
+pub fn pack_texts(source: u8[], start: u64, end: u64, limit: u64, depth: u64) -> own u8[] {
+    let n = list_count(source, start, end, limit, depth)
+    if n == none() { return core::room(0) }
+    let header = 4 + (n + 1) * 4
+    let mut out = own(u8, header + (end - start))
+    let ig_n = core::put_word(out, 0, n, 4)
+    let mut used = 0
+    let mut i = 0
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    while i < n && item.status == json::Status::Ok {
+        if item.kind != json::Kind::String { return core::room(0) }
+        let ig_o = core::put_word(out, 4 + i * 4, used, 4)
+        let ds = json::decode_string(slice, item.start, item.end, out[header + used..])
+        if ds.status != json::Status::Ok || core::not_text(out[header + used..header + used + ds.count]) != 0 {
+            return core::room(0)
+        }
+        used = used + ds.count
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    let ig_end = core::put_word(out, 4 + n * 4, used, 4)
+    core::copied(out[..header + used])
+}
+
+pub fn packed_count(data: u8[]) {
+    if len(data) < 4 { return none() }
+    get_u32(data, 0)
+}
+
+pub fn packed_text_at(data: u8[], idx: u64) -> Text {
+    if len(data) < 8 { return core::room(0) }
+    let count = get_u32(data, 0)
+    if idx >= count { return core::room(0) }
+    let header = 4 + (count + 1) * 4
+    let a = get_u32(data, 4 + idx * 4)
+    let b = get_u32(data, 4 + (idx + 1) * 4)
+    core::copied(data[header + a..header + b])
+}
+
+pub fn packed_u64_at(data: u8[], idx: u64) {
+    if len(data) < 8 { return 0 }
+    let count = get_u32(data, 0)
+    if idx >= count { return 0 }
+    let at = 4 + idx * 8
+    cast(u64, data[at]) | (cast(u64, data[at + 1]) << 8) | (cast(u64, data[at + 2]) << 16)
+        | (cast(u64, data[at + 3]) << 24) | (cast(u64, data[at + 4]) << 32)
+        | (cast(u64, data[at + 5]) << 40) | (cast(u64, data[at + 6]) << 48)
+        | (cast(u64, data[at + 7]) << 56)
+}
+
+pub fn pack_u64s(source: u8[], start: u64, end: u64, limit: u64, high: u64, depth: u64) -> own u8[] {
+    let n = list_count(source, start, end, limit, depth)
+    if n == none() { return core::room(0) }
+    let mut out = own(u8, 4 + n * 8)
+    let ig = core::put_word(out, 0, n, 4)
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while i < n && item.status == json::Status::Ok {
+        let v = number_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind)), high)
+        if v.found == 0 { return core::room(0) }
+        let iw = core::put_word(out, 4 + i * 8, v.value, 8)
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    move(out)
+}
+
+pub fn packed_i64_at(data: u8[], idx: u64) -> i64 {
+    let raw = packed_u64_at(data, idx)
+    if (raw & 0x8000000000000000) == 0 { return cast(i64, raw) }
+    -1i64 - cast(i64, raw ^ 0xffffffffffffffff)
+}
+
+pub fn pack_i64s(source: u8[], start: u64, end: u64, limit: u64, high: i64, low: i64, depth: u64) -> own u8[] {
+    let n = list_count(source, start, end, limit, depth)
+    if n == none() { return core::room(0) }
+    let mut out = own(u8, 4 + n * 8)
+    let ig = core::put_word(out, 0, n, 4)
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while i < n && item.status == json::Status::Ok {
+        let v = signed_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind)), high, low)
+        if v.found == 0 { return core::room(0) }
+        let mut bits = 0
+        if v.value >= 0 { bits = cast(u64, v.value) }
+        else { bits = cast(u64, -(v.value + 1i64)) ^ 0xffffffffffffffff }
+        let iw = core::put_word(out, 4 + i * 8, bits, 8)
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    move(out)
+}
+
+pub fn pack_bools(source: u8[], start: u64, end: u64, limit: u64, depth: u64) -> own u8[] {
+    let n = list_count(source, start, end, limit, depth)
+    if n == none() { return core::room(0) }
+    let mut out = own(u8, 4 + n)
+    let ig = core::put_word(out, 0, n, 4)
+    let slice = source[start..end]
+    let arr = json::begin_array(slice, 0)
+    let mut item = json::next_item(slice, arr.next, true, depth)
+    let mut i = 0
+    while i < n && item.status == json::Status::Ok {
+        let v = truth_at(slice, item.start, item.end, cast(u64, cast(u8, item.kind)))
+        if v.found == 0 { return core::room(0) }
+        if v.value { out[4 + i] = 1u8 }
+        i = i + 1
+        item = json::next_item(slice, item.next, false, depth)
+    }
+    move(out)
+}
+
+pub fn encode_texts(out: mut u8[], w0: json::Writer, data: u8[]) {
+    let mut w = json::begin_arr(out, w0)
+    if len(data) < 4 { return json::end_arr(out, w) }
+    let count = get_u32(data, 0)
+    let header = 4 + (count + 1) * 4
+    let mut i = 0
+    while i < count {
+        let a = get_u32(data, 4 + i * 4)
+        let b = get_u32(data, 4 + (i + 1) * 4)
+        w = json::write_string(out, w, data[header + a..header + b])
+        i = i + 1
+    }
+    json::end_arr(out, w)
+}
+
+pub fn encode_u64s(out: mut u8[], w0: json::Writer, data: u8[]) {
+    let mut w = json::begin_arr(out, w0)
+    if len(data) < 4 { return json::end_arr(out, w) }
+    let count = get_u32(data, 0)
+    let mut i = 0
+    while i < count {
+        w = json::write_u64(out, w, packed_u64_at(data, i))
+        i = i + 1
+    }
+    json::end_arr(out, w)
+}
+
+pub fn encode_i64s(out: mut u8[], w0: json::Writer, data: u8[]) {
+    let mut w = json::begin_arr(out, w0)
+    if len(data) < 4 { return json::end_arr(out, w) }
+    let count = get_u32(data, 0)
+    let mut i = 0
+    while i < count {
+        w = json::write_i64(out, w, packed_i64_at(data, i))
+        i = i + 1
+    }
+    json::end_arr(out, w)
+}
+
+pub fn encode_bools(out: mut u8[], w0: json::Writer, data: u8[]) {
+    let mut w = json::begin_arr(out, w0)
+    if len(data) < 4 { return json::end_arr(out, w) }
+    let count = get_u32(data, 0)
+    let mut i = 0
+    while i < count {
+        w = json::write_bool(out, w, data[4 + i] != 0)
+        i = i + 1
+    }
+    json::end_arr(out, w)
+}
+
+pub fn diag_ok() { Diag { ok: true, code: 0u8, index: 0, path: core::room(0) } }
+
+pub fn diag_err(code: u8, index: u64, path: u8[]) {
+    Diag { ok: false, code: code, index: index, path: core::copied(path) }
 }

@@ -117,6 +117,20 @@ static int nx_host_cstr(const unsigned char *h, size_t n, char out[256]) {
   out[n] = 0;
   return 0;
 }
+static void nx_ev_register_ctrl(void) {
+  if (nx_ctrl_fd < 0 || nx_ev < 0)
+    return;
+#if defined(__APPLE__)
+  struct kevent c;
+  EV_SET(&c, (uintptr_t)nx_ctrl_fd, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0,
+         (void *)(uintptr_t)UINT32_MAX);
+  (void)kevent(nx_ev, &c, 1, 0, 0, 0);
+#elif defined(__linux__)
+  struct epoll_event e = {.events = EPOLLIN | EPOLLHUP | EPOLLERR,
+                          .data.u32 = UINT32_MAX};
+  (void)epoll_ctl(nx_ev, EPOLL_CTL_ADD, nx_ctrl_fd, &e);
+#endif
+}
 static int nx_ev_open(void) {
   if (nx_ev >= 0)
     return 0;
@@ -142,6 +156,7 @@ static int nx_ev_open(void) {
     (void)epoll_ctl(nx_ev, EPOLL_CTL_ADD, nx_wake, &e);
   }
 #endif
+  nx_ev_register_ctrl();
   return 0;
 }
 static void nx_ev_wake(void) {
@@ -215,10 +230,21 @@ static void nx_close_slot(NxSock *s) {
     close(s->fd);
   s->fd = -1;
   s->active = s->begun = s->watch = s->cancelled = s->is_tls = s->listen_tls =
-      s->hw_explicit = 0;
+      s->hw_explicit = s->stream_bits = 0;
   s->host[0] = 0;
   if (nx_live > 0)
     nx_live--;
+}
+void nx_reset_after_fork(void) {
+  nx_tab = NULL;
+  nx_cap = nx_live = 0;
+  nx_ev = -1;
+  nx_sig_armed = nx_cancel_flag = 0;
+  nx_conn_deadline = 0;
+  nx_stop_flag = 0;
+#if defined(__linux__)
+  nx_wake = -1;
+#endif
 }
 void nx_cleanup(void *ctx) {
   (void)ctx;
@@ -241,6 +267,7 @@ void nx_cleanup(void *ctx) {
     close(nx_ev);
     nx_ev = -1;
   }
+  nx_supervisor_close_child();
   nx_tls_free_globals();
 }
 static NxSock *nx_alloc_slot(void) {
@@ -283,6 +310,18 @@ static NxSock *nx_alloc_slot(void) {
 NetAnswer nx_bind(void *ctx, const unsigned char *hb, size_t hn, uint64_t port,
                   uint64_t flags) {
   (void)ctx;
+  int fd = -1, yes = 1, no = 0, v6 = 0, err = 0;
+  if (nx_adopted_fd >= 0) {
+    if ((flags & 1) && !nx_srv_ok()) {
+      close(nx_adopted_fd);
+      nx_adopted_fd = -1;
+      return (NetAnswer){NET_INVALID, 0};
+    }
+    fd = nx_adopted_fd;
+    v6 = nx_adopted_v6;
+    nx_adopted_fd = -1;
+    goto done;
+  }
   char host[256];
   if (port > 65535 || nx_host_cstr(hb, hn, host) != 0)
     return (NetAnswer){NET_INVALID, 0};
@@ -292,7 +331,6 @@ NetAnswer nx_bind(void *ctx, const unsigned char *hb, size_t hn, uint64_t port,
   struct sockaddr_in a4 = {0};
   const struct sockaddr *sa = NULL;
   socklen_t sl = 0;
-  int fd = -1, yes = 1, no = 0, v6 = 0, err = 0;
   if (!hn || !strcmp(host, "::")) {
     if (flags & 4) {
       a4.sin_family = AF_INET;
@@ -630,7 +668,13 @@ NetAnswer nx_wait(void *ctx, uint64_t deadline, unsigned char *ev, size_t n) {
       mask = 8;
     else if (ke[i].filter == EVFILT_USER)
       mask = 16;
-    else {
+    else if (ke[i].filter == EVFILT_READ &&
+             (uint32_t)(uintptr_t)ke[i].udata == UINT32_MAX) {
+      char drain[16];
+      while (nx_ctrl_fd >= 0 && read(nx_ctrl_fd, drain, sizeof drain) > 0) {
+      }
+      mask = 8;
+    } else {
       h = (uint32_t)(uintptr_t)ke[i].udata;
       if (ke[i].filter == EVFILT_READ)
         mask |= 1;
@@ -670,6 +714,12 @@ NetAnswer nx_wait(void *ctx, uint64_t deadline, unsigned char *ev, size_t n) {
         mask = 8;
       } else
         mask = 16;
+    } else if (h == UINT32_MAX) {
+      char drain[16];
+      while (nx_ctrl_fd >= 0 && read(nx_ctrl_fd, drain, sizeof drain) > 0) {
+      }
+      h = 0;
+      mask = 8;
     } else {
       if (ee[i].events & EPOLLIN)
         mask |= 1;
@@ -688,10 +738,14 @@ NetAnswer nx_wait(void *ctx, uint64_t deadline, unsigned char *ev, size_t n) {
   }
   return (NetAnswer){NET_OK, out_n};
 #else
-  struct pollfd pf[NETX_SOCKETS];
-  uint32_t hs[NETX_SOCKETS];
+  struct pollfd pf[NETX_SOCKETS + 1];
+  uint32_t hs[NETX_SOCKETS + 1];
   nfds_t m = 0;
-  for (uint32_t i = 1; i < nx_cap && m < NETX_SOCKETS; i++)
+  if (nx_ctrl_fd >= 0) {
+    pf[m] = (struct pollfd){nx_ctrl_fd, POLLIN, 0};
+    hs[m++] = UINT32_MAX;
+  }
+  for (uint32_t i = 1; i < nx_cap && m < NETX_SOCKETS + 1; i++)
     if (nx_tab[i].active && nx_tab[i].watch) {
       pf[m] = (struct pollfd){
           nx_tab[i].fd,
@@ -710,13 +764,21 @@ NetAnswer nx_wait(void *ctx, uint64_t deadline, unsigned char *ev, size_t n) {
   for (nfds_t i = 0; i < m && out_n < max_ev; i++)
     if (pf[i].revents) {
       unsigned char mask = 0;
-      if (pf[i].revents & POLLIN)
-        mask |= 1;
-      if (pf[i].revents & POLLOUT)
-        mask |= 2;
-      if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL))
-        mask |= 4;
       uint32_t h = hs[i];
+      if (h == UINT32_MAX) {
+        char drain[16];
+        while (nx_ctrl_fd >= 0 && read(nx_ctrl_fd, drain, sizeof drain) > 0) {
+        }
+        h = 0;
+        mask = 8;
+      } else {
+        if (pf[i].revents & POLLIN)
+          mask |= 1;
+        if (pf[i].revents & POLLOUT)
+          mask |= 2;
+        if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL))
+          mask |= 4;
+      }
       ev[out_n * 8 + 0] = (unsigned char)(h & 0xff);
       ev[out_n * 8 + 1] = (unsigned char)((h >> 8) & 0xff);
       ev[out_n * 8 + 2] = (unsigned char)((h >> 16) & 0xff);
@@ -873,6 +935,30 @@ NetAnswer nx_ctl(void *ctx, uint64_t cmd, uint64_t h, uint64_t arg) {
   case 17:
     nx_conn_deadline = arg;
     return (NetAnswer){NET_OK, 0};
+  case 18:
+    if (arg < 500)
+      arg = 500;
+    if (arg > 60000)
+      arg = 60000;
+    nx_timeout_ms = arg;
+    return (NetAnswer){NET_OK, 0};
+  case 19:
+    return nx_supervise(h, arg);
+  case 20:
+    return (NetAnswer){NET_OK, nx_supervisor_is_worker()
+                                   ? (uint64_t)(nx_supervisor_worker_id() + 1)
+                                   : 0};
+  case 21:
+    s = nx_get(h);
+    if (!s)
+      return (NetAnswer){NET_MISSING, 0};
+    s->stream_bits = (unsigned char)(arg & 0xffu);
+    return (NetAnswer){NET_OK, 0};
+  case 22:
+    s = nx_get(h);
+    if (!s)
+      return (NetAnswer){NET_MISSING, 0};
+    return (NetAnswer){NET_OK, s->stream_bits};
   default:
     return (NetAnswer){NET_INVALID, 0};
   }

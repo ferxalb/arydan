@@ -1,0 +1,38 @@
+use web
+
+def health(req)
+    web.json(status: "ok")
+end
+
+def slow(req)
+    n = 0
+    acc = 1
+    while n < 40000000
+        acc = (acc * 1103515245 + 12345) & 0x7fffffff
+        n = n + 1
+    end
+    web.json(done: acc)
+end
+
+def boom(req)
+    a = [1, 2]
+    i = 9
+    v = a[i]
+    web.json(v: v)
+end
+
+def echo(req)
+    web.json(id: req.param("id"))
+end
+
+def main()
+    app = web.server()
+    app.workers(2)
+    app.connections(1024)
+    app.timeout(5000)
+    app.get("/health", health)
+    app.get("/slow", slow)
+    app.get("/trap", boom)
+    app.get("/echo/:id", echo)
+    app.listen(8080)
+end

@@ -560,6 +560,8 @@ const Item *qualified(Parser *, const Item *import, unsigned kinds,
 bool sees_type(const Parser *, unsigned k);
 /* Whether the current name is a module's, with a dot behind it. */
 bool names_module(const Parser *);
-/* A name that no source has to spell, such as that of a library's function. */
+/* A name that no source has to spell, such as that of a library's function. The
+   text is a literal. That of made_name may be gone after the call. */
 bool known_name(Parser *, const char *, unsigned *global);
+bool made_name(Parser *, const char *, unsigned *global);
 #endif

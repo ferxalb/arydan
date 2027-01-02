@@ -1,7 +1,7 @@
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #endif
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700 /* realpath, and all of POSIX.1-2008 */
 #include "build.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -287,7 +287,7 @@ bool own_path(char out[4096]) {
   strcpy(out, real);
   return true;
 }
-#if !(defined(HOST_MACOS_TOOLCHAIN) && defined(HOST_NETX))
+#ifndef HOST_NETX
 bool netx_runtime(char out[4096]) {
   out[0] = 0; /* nothing is linked: the C that is generated has it */
   return false;
@@ -323,7 +323,7 @@ static unsigned char *load(const char *path, size_t most, size_t *n) {
   *n = size;
   return bytes;
 }
-#if defined(HOST_MACOS_TOOLCHAIN) && defined(HOST_NETX)
+#ifdef HOST_NETX
 /* The runtime of std::netx: beside the driver as it was built, or in
    ../lib/erydan from where it was installed. No path of a build tree is in the
    driver. */
@@ -455,9 +455,10 @@ static bool resolve_ld(char out[4096]) {
 }
 #endif
 /* Links an object into a program for this host, which is static on Linux and
-   has libSystem alone on macOS. The linker is not believed: its output
-   is read back and compared with the object, and what is published is a copy of
-   the bytes that passed. */
+   has libSystem alone on macOS. With std::netx it has the runtime of that and
+   the libraries that this stands on. No file of the C compiler is in either.
+   The linker is not believed: its output is read back and compared with the
+   object, and what is published is a copy of the bytes that passed. */
 Linked link_native(const Object *o, const char *out, bool with_netx) {
   enum { HEADERS = 1 << 20 }; /* what a linker may add: headers and symbols */
   Scratch s;
@@ -528,17 +529,51 @@ Linked link_native(const Object *o, const char *out, bool with_netx) {
   char **args = args_plain;
 #endif
 #else
-  (void)with_netx;
-  char ld_path[4096];
-  if (!resolve_ld(ld_path)) {
+  char ld_path[4096], runtime[4096];
+  if (!resolve_ld(ld_path) || (with_netx && !netx_runtime(runtime))) {
     scratch_close(&s);
     return LINK_FAILED;
   }
-  char *args[] = {
+  char *args_plain[] = {
       ld_path, "-m",          "elf_x86_64", "-static",       "-nostdlib",
       "-z",    "noexecstack", "-z",         "separate-code", "--build-id=none",
       "-e",    "_start",      "-o",         "program",       "unit.o",
       NULL};
+  /* All pointers into the libraries are filled in and protected before the
+     program starts. */
+  char *args_netx[] = {ld_path,
+                       "-m",
+                       "elf_x86_64",
+                       "-pie",
+                       "-dynamic-linker",
+                       "/lib64/ld-linux-x86-64.so.2",
+                       "-z",
+                       "noexecstack",
+                       "-z",
+                       "separate-code",
+                       "-z",
+                       "now",
+                       "-z",
+                       "relro",
+                       "--build-id=none",
+                       "-e",
+                       "_start",
+                       "-o",
+                       "program",
+                       "unit.o",
+                       runtime,
+                       "-L/usr/lib/x86_64-linux-gnu",
+                       "-L/usr/lib64",
+                       "-L/usr/lib",
+                       "--as-needed",
+#ifdef HOST_TLS_OPENSSL
+                       "-lssl",
+                       "-lcrypto",
+#endif
+                       "-lpthread",
+                       "-lc",
+                       NULL};
+  char **args = with_netx ? args_netx : args_plain;
 #endif
   size_t n;
   unsigned char *image = NULL;
@@ -611,8 +646,52 @@ Linked link_shared(const Object *o, const char *out, unsigned char **image,
   scratch_close(&s);
   return result;
 #else
-  (void)o, (void)out, (void)size;
-  return LINK_FAILED;
+  enum { HEADERS = 1 << 20 };
+  const char *slash = strrchr(out, '/');
+  const char *name = slash ? slash + 1 : out;
+  char own[4096], ld_path[4096];
+  Scratch s;
+  if (strlen(name) >= sizeof own || !resolve_ld(ld_path) ||
+      !scratch_open(&s, out, "unit.o"))
+    return LINK_FAILED;
+  strcpy(own, name);
+  char *args[] = {ld_path,
+                  "-m",
+                  "elf_x86_64",
+                  "-shared",
+                  "-nostdlib",
+                  "-soname",
+                  own,
+                  "--hash-style=sysv",
+                  "-z",
+                  "noexecstack",
+                  "-z",
+                  "separate-code",
+                  "-z",
+                  "now",
+                  "--no-ld-generated-unwind-info",
+                  "--build-id=none",
+                  "-o",
+                  "program",
+                  "unit.o",
+                  NULL};
+  Linked result = LINK_FAILED;
+  size_t n;
+  if (save(s.unit, 0600, o->bytes, o->size) && tool(s.dir, args) &&
+      (*image = load(s.program, o->size + HEADERS, &n))) {
+    if (!matches_library(o, *image, n, own)) {
+      result = LINK_REFUSED;
+    } else {
+      *size = n;
+      result = LINK_DONE;
+    }
+  }
+  if (result != LINK_DONE) {
+    free(*image);
+    *image = NULL;
+  }
+  scratch_close(&s);
+  return result;
 #endif
 }
 #endif

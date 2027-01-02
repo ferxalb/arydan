@@ -107,7 +107,7 @@ bool x64_library_runtime(Code *c, System system, uint32_t *entry,
     routine[k] = memory->routine[k] ? c->size + memory->routine[k] - SHIFT : 0;
   routine[ROUTINE_RETURN] = c->size + RETURN_AT;
   c->size += SIZE;
-  return system != OS_MACOS || x64_darwin(c, *entry);
+  return (system == OS_MACOS ? x64_darwin : x64_kept)(c, *entry);
 }
 
 typedef struct {

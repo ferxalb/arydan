@@ -10,6 +10,7 @@
    those listed in excused.c, with the reason why it makes no difference. */
 #include "excused.h"
 #include "granted.h"
+#include "unkept.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -447,16 +448,22 @@ static size_t runtime_for(Needs needs, unsigned char to[CODE]) {
   }
   call_of_main = c.links[0].at;
   memcpy(to, c.text, c.size);
-  uint32_t far = c.size + 64 - (call_of_main + 4);
+  size_t n = c.size;
+  Kept kept;
+  if (routine[ROUTINE_NEW] && !unkept(to, &n, &kept)) {
+    fprintf(stderr, "the runtime does not keep its mappings\n");
+    exit(1);
+  }
+  uint32_t far = (uint32_t)n + 64 - (call_of_main + 4);
   for (unsigned k = 0; k < 4; k++)
     to[call_of_main + k] = (unsigned char)(far >> 8 * k);
   free(c.text);
   free(c.links);
-  return c.size;
+  return n;
 }
 static void take(World *w, bool stateful, bool host, bool given, bool files) {
   static unsigned char other[CODE];
-  Needs needs = {stateful, host, MODE_RESULT, given, files, false};
+  Needs needs = {stateful, host, MODE_RESULT, given, files, false, false};
   size = runtime_for(needs, bytes);
   if (host) {
     unsigned n = 0;
@@ -555,7 +562,7 @@ static void change_all(World *w, unsigned part, unsigned parts, size_t from,
 static void nested(size_t *from, size_t *to) {
   enum { ENTRY = 84, OLD = 0x40 };
   static unsigned char streams[CODE], arguments[CODE], both[CODE];
-  Needs needs = {true, true, MODE_RESULT, false, false, false};
+  Needs needs = {true, true, MODE_RESULT, false, false, false, false};
   size_t n = runtime_for(needs, streams);
   needs.arguments = true;
   size_t less = runtime_for(needs, arguments);

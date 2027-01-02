@@ -51,14 +51,16 @@ uint64_t run_r15;
 /* The first and last steps of the runtime are not a part of a run here, so what
    it does between them is found by where version 2 has it. */
 enum {
-  RUN_VERSION_2 = 916,
+  RUN_KEPT = 291, /* the routines behind it that keep mappings, which no run
+                     here reaches: each one that is asked for is seen */
+  RUN_VERSION_2 = 916 + RUN_KEPT,
   RUN_MAP = 0x114,
   RUN_UNMAP = 0x133,
   RUN_CLEANUP = 0x33c,
-  RUN_STREAMS = 1082, /* with the streams, all of these are further on */
+  RUN_STREAMS = 1082 + RUN_KEPT, /* with the streams, all are further on */
   RUN_FURTHER = 0x3f,
-  RUN_ARGUMENTS = 1215, /* and with arguments or files more so */
-  RUN_FILES = 1603,
+  RUN_ARGUMENTS = 1215 + RUN_KEPT, /* and with arguments or files more so */
+  RUN_FILES = 1603 + RUN_KEPT,
   RUN_FARTHER = 0x53,
   /* and sockets put this much between those of arguments and the rest, */
   RUN_NETWORK = 1373,

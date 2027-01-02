@@ -11,15 +11,20 @@ typedef struct {
   const unsigned char *text;
   unsigned length;
 } Name;
+/* Spellings that the compiler made up, which the table keeps itself. */
+typedef struct Made Made;
 typedef struct {
   Name *name;
   uint32_t *index; /* open addressing: identity plus one, 0 empty */
   unsigned count, cap, slots;
+  Made *made;
 } Names;
 /* Identity of a spelling, which must outlive the table. False without memory or
    past NAMES, told apart by *full. */
 bool intern(Names *, const unsigned char *, unsigned length, unsigned *id,
             bool *full);
+/* The same for one that does not outlive it, of which the table has a copy. */
+bool intern_copy(Names *, const char *, unsigned *id, bool *full);
 void forget_names(Names *);
 
 enum { ITEM_FUNCTION = 1, ITEM_GENERIC, ITEM_TYPE, ITEM_IMPORT };

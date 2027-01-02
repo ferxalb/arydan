@@ -216,8 +216,9 @@ static void test_web_and_netx_contracts(void) {
       "if !text::contains(out[..r.count],b\"X-Request-Id: 99\"){return 5} "
       "if !text::contains(out[..r.count],b\"{\\\"error\\\":\\\"bad\\\",\\\"status\\\":422}\"){return 6} "
       "0}") == 0);
-  /* std::netx requires net permission (E017); supported natively on macOS,
-     rejected on unsupported native targets (E504/E503). */
+  /* std::netx requires net permission (E017); supported natively on macOS and
+     on Linux x86-64, where it needs a linker (E504 without one), and refused for
+     a target that is unknown (E503). */
   Error e;
   Program *p = build("import std::netx fn main(){netx::capacity()}", &e);
   REQUIRE(p && uses_network(p) && uses_netx(p));
@@ -227,13 +228,19 @@ static void test_web_and_netx_contracts(void) {
   REQUIRE(emit_native(p, find_target("x86_64-macos"), &o, &e) && o.bytes &&
           o.size > 0);
   free_object(&o);
-  REQUIRE(!emit_native(p, find_target("x86_64-linux"), &o, &e) && e.code == 504);
+  REQUIRE(emit_native(p, find_target("x86_64-linux"), &o, &e) && o.bytes &&
+          o.size > 0);
+  free_object(&o);
+  Object alone = {0};
+  REQUIRE(!emit_program(p, find_target("x86_64-linux"), MODE_APPLICATION, &o,
+                        &alone, &e) &&
+          e.code == 504 && !o.bytes && !alone.bytes);
   REQUIRE(emit_native(p, find_target("aarch64-macos"), &o, &e) && o.bytes &&
           o.size > 0);
   free_object(&o);
   REQUIRE(!emit_native(p, find_target("aarch64-linux"), &o, &e) && e.code == 503);
   release(p);
-  /* Both targets for macOS lower all 9 EryIR 13 NETX operations and pass the
+  /* Every target lowers all 9 EryIR 13 NETX operations and passes the
      independent witness. */
   p = build(
       "import std::netx fn main(){"
@@ -254,9 +261,10 @@ static void test_web_and_netx_contracts(void) {
       "c0+c1+r0.count+p0.count+hw.count+s0.count+rv.count+wt.count+tc.count}",
       &e);
   REQUIRE(p && uses_netx(p));
-  static const char *const macos[] = {"x86_64-macos", "aarch64-macos"};
-  for (unsigned k = 0; k < 2; k++) {
-    REQUIRE(emit_native_mode(p, find_target(macos[k]), MODE_APPLICATION, &o,
+  static const char *const targets[] = {"x86_64-linux", "x86_64-macos",
+                                        "aarch64-macos"};
+  for (unsigned k = 0; k < 3; k++) {
+    REQUIRE(emit_native_mode(p, find_target(targets[k]), MODE_APPLICATION, &o,
                              &e) &&
             o.bytes && o.size > 0);
     free_object(&o);

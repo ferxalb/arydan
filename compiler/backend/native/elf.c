@@ -2,7 +2,9 @@
    each function, the routines and the entry, and the note that keeps the stack
    from running. Written byte by byte, so the host's order and layout do not
    matter, and without a date or a path. A library has its exported functions in
-   place of the entry, and their names are the only ones from the source. */
+   place of the entry, and their names are the only ones from the source. A
+   program with std::netx has undefined symbols behind the entry: the functions
+   of its runtime that it calls, and the one that prepares the C library. */
 #include "backend/native/native.h"
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +73,18 @@ unsigned write_number(char *to, uint32_t v) {
     to[d] = (char)('0' + v % 10);
   return n;
 }
+/* What is not here and a linker has to find, by the numbers of check.h. */
+static const char *const outside_name[LINKED_EXTERNALS] = {
+    [EXTERNAL_NETX_BIND] = "ery_netx_bind",
+    [EXTERNAL_NETX_CONNECT] = "ery_netx_connect",
+    [EXTERNAL_NETX_ACCEPT] = "ery_netx_accept",
+    [EXTERNAL_NETX_RECV] = "ery_netx_recv",
+    [EXTERNAL_NETX_SEND] = "ery_netx_send",
+    [EXTERNAL_NETX_WAIT] = "ery_netx_wait",
+    [EXTERNAL_NETX_CTL] = "ery_netx_ctl",
+    [EXTERNAL_NETX_TLS_CONFIG] = "ery_netx_tls_config",
+    [EXTERNAL_NETX_RESOLVE] = "ery_netx_resolve",
+    [EXTERNAL_START] = "__libc_start_main"};
 static uint64_t aligned(uint64_t n) { return (n + 15) & ~UINT64_C(15); }
 bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   static const char entry[] = "_start", stem[] = "ery_f";
@@ -94,7 +108,21 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
     }
   for (uint32_t k = 0; k < t->nf; k++)
     strings += STEM + digits(k) + 1;
-  uint64_t symbols = (uint64_t)t->nf + named + 1 + globals,
+  /* And which of the functions outside each one is that the text calls. */
+  uint32_t undefined = 0, place[LINKED_EXTERNALS] = {0};
+  for (uint32_t k = 0; k < t->nlinks; k++) {
+    const uint32_t external = LINK_EXTERNAL(0) - t->links[k].target;
+    if (external < LINKED_EXTERNALS)
+      place[external] = 1;
+  }
+  for (uint32_t k = 0; k < LINKED_EXTERNALS; k++)
+    if (place[k]) {
+      if (!outside_name[k])
+        return false;
+      strings += strlen(outside_name[k]) + 1;
+      place[k] = t->nf + named + 1 + globals + undefined++;
+    }
+  uint64_t symbols = (uint64_t)t->nf + named + 1 + globals + undefined,
            links = (uint64_t)t->nlinks * RELA;
   uint64_t text_at = EHDR, links_at = aligned(text_at + t->size),
            symbols_at = aligned(links_at + links),
@@ -128,9 +156,12 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
     const Link *l = &t->links[k];
     put(&o, l->at, 8);
     put(&o, 4, 4); /* R_X86_64_PLT32: the target, less this place */
+    const uint32_t external = LINK_EXTERNAL(0) - l->target;
     put(&o,
         l->target < t->nf ? l->target + 1
-                          : t->nf + 1 + rank[UINT32_MAX - l->target],
+        : external < LINKED_EXTERNALS
+            ? place[external]
+            : t->nf + 1 + rank[UINT32_MAX - l->target],
         4);
     put(&o, UINT64_MAX - 3, 8); /* and less the 4 bytes of the field */
   }
@@ -164,14 +195,26 @@ bool write_elf(const Text *t, unsigned char **out, size_t *size) {
   if (!t->nexported) {
     symbol(&o, name, 0x12, t->entry, t->routine[ROUTINE_TRAP] - t->entry);
     memcpy(text + name, entry, sizeof entry);
+    name += sizeof entry;
   }
+  for (uint32_t k = 0; k < LINKED_EXTERNALS; k++)
+    if (place[k]) {
+      put(&o, name, 4);
+      put(&o, 0x10, 1); /* global, and nothing else is known of it */
+      put(&o, 0, 3);
+      put(&o, 0, 8);
+      put(&o, 0, 8);
+      const size_t n = strlen(outside_name[k]) + 1;
+      memcpy(text + name, outside_name[k], n);
+      name += (uint32_t)n;
+    }
   memcpy(bytes + names_at, names, sizeof names);
   o.at = bytes + table_at;
   section(&o, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   section(&o, NAME_TEXT, 1, 6, text_at, t->size, 0, 0, 16, 0);
   section(&o, NAME_RELA, 4, 0x40, links_at, links, SYMBOLS, TEXT, 8, RELA);
   section(&o, NAME_SYMTAB, 2, 0, symbols_at, symbols * SYM, STRINGS,
-          (uint32_t)symbols - globals, 8, SYM);
+          (uint32_t)symbols - globals - undefined, 8, SYM);
   section(&o, NAME_STRTAB, 3, 0, strings_at, strings, 0, 0, 1, 0);
   section(&o, NAME_SHSTRTAB, 3, 0, names_at, sizeof names, 0, 0, 1, 0);
   section(&o, NAME_NOTE, 1, 0, table_at, 0, 0, 0, 1, 0);

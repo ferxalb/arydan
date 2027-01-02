@@ -50,7 +50,34 @@ bool intern(Names *t, const unsigned char *text, unsigned length, unsigned *id,
   t->index[at] = t->count;
   return true;
 }
+struct Made {
+  Made *next;
+  char text[];
+};
+bool intern_copy(Names *t, const char *text, unsigned *id, bool *full) {
+  const size_t length = strlen(text);
+  const unsigned before = t->count;
+  Made *m = malloc(sizeof *m + length + 1);
+  *full = false;
+  if (!m)
+    return false;
+  memcpy(m->text, text, length + 1);
+  const bool ok = intern(t, (const unsigned char *)m->text, (unsigned)length,
+                         id, full);
+  if (!ok || t->count == before) { /* it was there, or cannot be */
+    free(m);
+    return ok;
+  }
+  m->next = t->made;
+  t->made = m;
+  return true;
+}
 void forget_names(Names *t) {
+  while (t->made) {
+    Made *next = t->made->next;
+    free(t->made);
+    t->made = next;
+  }
   free(t->name);
   free(t->index);
 }

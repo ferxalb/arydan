@@ -1,3 +1,59 @@
+# Linux x86-64 Native Parity · 2027-01-02
+
+Version 0.20.0, on top of `aa0fdb8` (0.19.0). Linux on x86-64 has every native feature that macOS has. Host and target: `Ubuntu 24 x86_64`. EryIR, its validator, the interpreter, the C backend and `ERY_ABI_VERSION` are unchanged. Linux on ARM64 was left as it was.
+
+## What was added
+
+1. **`std::netx` and TLS as native code** ([how](docs/internals/native.md#stdnetx-on-linux), [why](docs/adr/035-linked-programs-on-linux.md)). Such a program was refused with E504, so the web server of Edition 2026 had only the C backend on Linux. The driver links `libery_netx.a`, the C library and, if the configure found it, OpenSSL. The start of the process is code of Erydan that lets the C library prepare itself. Everything else is the runtime that was there.
+2. **`--dynamic`** for Linux, with the record [build.v14](schemas/build.v14.json).
+3. **The check of these files** in compiler/backend/check/linked.c: segments, loader, dynamic table, libraries, relocations, jumps, symbols and the code of the object. Eleven runtimes more are known by digest.
+4. **Buffers that are kept for reuse** ([rules](docs/internals/native.md#mappings-that-are-kept)), by the classes and the limit of macOS x86_64, in compiler/backend/native/x64/kept.c. The runtimes with memory have 291 bytes more and new digests.
+5. The suites `elf_linked` and `kept`, and 41 planted defects.
+
+| | Linux x86_64 before | now |
+| --- | --- | --- |
+| Native `std::netx`, TLS | refused, E504 | yes |
+| `--dynamic` | refused, E503 | yes |
+| Buffers kept for reuse | no | yes |
+| Check of the linked file | files without libraries | all |
+
+The table of 0.16.1 [below](#capabilities) holds for the rest.
+
+## Defects found on the way
+
+* **A type name of the frontend outlived the function that built it.** `T?` and `List[T]` were named in a buffer of the stack that the table of names kept an address of. The address sanitizer stopped `json_models` and `format` on Linux. The names now belong to the program.
+* **A Debug build on Linux did not compile**: `realpath` was not declared in driver/posix.c.
+* **tests/defects.cmake could not start** since 0.18.0, as it did not copy `cmake`. Eleven entries were stale, four of them before this change. All are repaired under their old numbers.
+* **The documents said that TLS on Linux needs the C backend.** The interpreter had it as well.
+
+## Evidence on `Ubuntu 24 x86_64`
+
+* **Every registered suite, Release: 114 of 114.** The last run was of this revision. Before this work `serve_conc` and `stream_web` failed there, as native code of their programs was refused.
+* **Every registered suite, Debug with ASan and UBSan:** 113 of 113 before the buffers that are kept. With them 113 of 114: `minisign` reached its limit of 60 seconds while other work ran on the host, and passed alone in 56. Its limit with sanitizers is 170 seconds now. `edition`, `elf_linked` and `minisign` changed after that, and ran again with sanitizers, as did `library_programs`.
+* **`elf_linked`** changes the linked files in about 80,000 places, and each change is refused. **`kept`** changes the two new routines in 2,623 ways. 54 make no difference and are listed with the reason.
+* **A server by hand**: `api.ery` over HTTP and HTTPS. From an archive of tooling/package.cmake installed below a path with a space, a program of Edition 2026 with two workers answered, ended by SIGTERM with status 0, and was uninstalled without a rest.
+* **A million buffers of 1,032 bytes**, one after the other, take 0.02 seconds. They took 1.9.
+* **The 41 planted defects that are new and the 11 repaired ones** are all noticed. In their first run 15 survived or did not compile, so `edition` got a text that is lent for writing (E225), and `elf_linked` got cases for two segments on one page, headers from another place of the file, storage of threads, a word of the loader twice, another library for a library, a version that is no number, kinds of relocations, a pointer outside of what is protected and bytes behind the code.
+* **`exhaustive.cmake`, part `mutation`**, which 0.18.0 and 0.19.0 left for later: passed, with 2,000,000 graphs, 1,000,000 programs with streams and 1,000,000 with files and arguments. **Part `campaigns`**: 5 of 5 passed.
+* **The whole list of planted defects**: of 750, 19 need macOS. Of the 731 others suites notice 657. With 56 more the compiler refuses its own parts in Erydan, with E505 mostly, so its build ends before a suite runs and the list calls them undecided. 18 are open, see below. The run took place before three entries were corrected, and those ran again alone. The list now runs `edition` too.
+
+## Limits and what remains
+
+* **A program with `std::netx` is loaded with the C library and OpenSSL of its host.** It needs versions that are not older than those it was linked with. `--no-linker` stays E504 for it.
+* **The code of the archive is not compared** by the witness, as on macOS.
+* **Buffers near 256 KiB gain nothing** from being kept: clearing one costs as much as the pages of a new one.
+* **Linux on ARM64 has no native backend**, as before.
+* **For CI, and not run here:** macOS on both processors. compiler/backend/check/object.c, the frontend and driver/ changed for them too.
+* **16 planted defects that no suite notices**: 99, 101, 102, 221, 298, 406, 416, 417, 463 to 468, 573 and 575. Two are undecided: 318, whose build gives no reason, and 462, where `network_programs` could not say. All 18 give the same result on `aa0fdb8`, so they are older than this work. Each needs a case, first those of `std::io` (416, 417: a write that the system took in part) and `std::text` (462 to 467).
+* **`tests/defects.cmake` should count a compiler that refuses its own parts as noticed.** Until then a whole run ends as failed.
+
+## File size review (>700 lines)
+
+* `tests/defects.cmake` (1,203) is above the limit as before and has no recorded approval. It is one list, whose numbers are the names of its entries.
+* `CMakeLists.txt` (969): the targets of the two new suites and their helper.
+* `driver/posix.c` (697): the linking of the two systems. What only Linux needs could go to a file of its own next.
+* `tests/conformance/sockets.c` (999), `darwin.c` (961), `library.c` (876) and `emulate.c` (740) got a few lines each and no second responsibility. What puts the system calls back for them is in `unkept.c`.
+
 # Signed Updates · 2026-12-28
 
 Version 0.19.0, on top of `25ec0b8` (0.18.0). Host and target tested locally: `macOS 26 x86_64`. EryIR, its validator, the interpreter, the backends, the witness and `ERY_ABI_VERSION` are unchanged.

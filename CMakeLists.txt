@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.19.0 LANGUAGES C)
+project(erydan VERSION 0.20.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -58,7 +58,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/check/runtimes.c
   compiler/backend/check/inline.c
   compiler/backend/check/macho.c
-  compiler/backend/check/macho_netx.c
+  compiler/backend/check/macho_netx.c compiler/backend/check/linked.c
   compiler/backend/native/target.c compiler/backend/native/profile.c
   compiler/backend/native/reciprocal.c
   compiler/backend/native/parts.c compiler/backend/native/orders.c
@@ -75,7 +75,8 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/arm64/bulk.c
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
-  compiler/backend/native/x64/queue.c
+  compiler/backend/native/x64/queue.c compiler/backend/native/x64/linked.c
+  compiler/backend/native/x64/kept.c
   compiler/backend/native/x64/library.c compiler/backend/native/library.c
   compiler/backend/native/elf.c compiler/backend/native/inline.c compiler/backend/native/macho.c
   compiler/backend/native/image.c compiler/backend/native/x64/darwin.c
@@ -168,6 +169,8 @@ if(UNIX)
   add_library(ery_netx STATIC runtime/netx/netx_core.c runtime/netx/netx_dns.c
     runtime/netx/netx_supervisor.c runtime/netx/netx_tls.c runtime/netx/netx_abi.c)
   target_include_directories(ery_netx PUBLIC include PRIVATE runtime/netx)
+  # Programs for Linux that have it are loaded wherever the kernel puts them.
+  set_target_properties(ery_netx PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_sources(erydan PRIVATE driver/modules.c driver/streams.c driver/files.c
     driver/network.c driver/netx.c)
   target_link_libraries(erydan PRIVATE ery_netx)
@@ -192,7 +195,8 @@ if(UNIX)
     set_target_properties(ery_netx PROPERTIES OUTPUT_NAME ery_netx_sanitized)
     get_target_property(netx_sources ery_netx SOURCES)
     add_library(ery_netx_plain STATIC ${netx_sources})
-    set_target_properties(ery_netx_plain PROPERTIES OUTPUT_NAME ery_netx)
+    set_target_properties(ery_netx_plain PROPERTIES OUTPUT_NAME ery_netx
+      POSITION_INDEPENDENT_CODE ON)
     target_include_directories(ery_netx_plain PUBLIC include PRIVATE runtime/netx)
     target_compile_options(ery_netx_plain PRIVATE $<TARGET_PROPERTY:ery_netx,COMPILE_OPTIONS>
       -fno-sanitize=all)
@@ -213,7 +217,7 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
      CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(direct ON)
     target_compile_definitions(erydan PRIVATE HOST_LD="${CMAKE_LINKER}"
-      HOST_TARGET="x86_64-linux")
+      HOST_TARGET="x86_64-linux" HOST_NETX=1)
   endif()
   # On macOS the linker and SDK are resolved on the destination host via xcrun
   # rather than baking build-machine paths into the binary.
@@ -341,9 +345,18 @@ if(BUILD_TESTING)
   target_include_directories(macho_test PRIVATE compiler)
   add_test(NAME macho COMMAND macho_test)
   add_executable(darwin_test tests/conformance/darwin.c)
-  target_link_libraries(darwin_test PRIVATE ery)
+  target_link_libraries(darwin_test PRIVATE unkept ery)
   target_include_directories(darwin_test PRIVATE compiler)
   add_test(NAME darwin COMMAND darwin_test)
+  # Mappings that are kept on Linux, and what puts the calls of the system back
+  # for the suites that follow the runtime itself.
+  add_library(unkept STATIC tests/conformance/unkept.c)
+  target_include_directories(unkept PUBLIC tests/conformance)
+  add_executable(kept_test tests/conformance/kept.c tests/conformance/emulate.c)
+  target_link_libraries(kept_test PRIVATE unkept ery)
+  target_include_directories(kept_test PRIVATE compiler)
+  add_test(NAME kept COMMAND kept_test)
+  set_tests_properties(kept PROPERTIES TIMEOUT 170)
   if(macos_target)
     add_test(NAME macho_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dtool=$<TARGET_FILE:macho_test> -Dtarget=${host_target}
@@ -356,6 +369,17 @@ if(BUILD_TESTING)
       -Dtool=$<TARGET_FILE:macho_netx_test> -Dtarget=${host_target} -Droot=${PROJECT_SOURCE_DIR}
       -P ${PROJECT_SOURCE_DIR}/tests/differential/macho_netx.cmake)
     set_tests_properties(macho_netx PROPERTIES TIMEOUT 120)
+  endif()
+  # What the linker of Linux makes when something is loaded with it: the same
+  # programs there, and libraries, which library_programs gives to this test.
+  add_executable(elf_linked_test tests/conformance/elf_linked.c)
+  target_link_libraries(elf_linked_test PRIVATE ery)
+  target_include_directories(elf_linked_test PRIVATE compiler)
+  if(direct)
+    add_test(NAME elf_linked COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
+      -Dtool=$<TARGET_FILE:elf_linked_test> -Droot=${PROJECT_SOURCE_DIR}
+      -P ${PROJECT_SOURCE_DIR}/tests/differential/elf_linked.cmake)
+    set_tests_properties(elf_linked PROPERTIES TIMEOUT 170)
   endif()
   add_executable(spared_test tests/conformance/spared.c)
   target_link_libraries(spared_test PRIVATE once ery)
@@ -432,7 +456,7 @@ if(BUILD_TESTING)
   add_executable(runtime_test tests/conformance/runtime.c tests/conformance/world.c
     tests/conformance/granted.c
     tests/conformance/excused.c tests/conformance/emulate.c)
-  target_link_libraries(runtime_test PRIVATE ery)
+  target_link_libraries(runtime_test PRIVATE unkept ery)
   target_include_directories(runtime_test PRIVATE compiler)
   # Eight, so that a host at a third of the usual speed ends each in time.
   set(parts 8)
@@ -450,7 +474,7 @@ if(BUILD_TESTING)
   # The routines for sockets, followed in the same way, with changes of their own.
   add_executable(sockets_test tests/conformance/sockets.c tests/conformance/emulate.c
     tests/conformance/excused_network.c)
-  target_link_libraries(sockets_test PRIVATE ery)
+  target_link_libraries(sockets_test PRIVATE unkept ery)
   target_include_directories(sockets_test PRIVATE compiler)
   add_test(NAME sockets COMMAND sockets_test 0 2)
   add_test(NAME sockets_1 COMMAND sockets_test 1 2)
@@ -476,7 +500,7 @@ if(BUILD_TESTING)
   add_test(NAME inspect COMMAND inspect_test)
   set_tests_properties(inspect PROPERTIES TIMEOUT 120)
   add_executable(library_test tests/conformance/library.c)
-  target_link_libraries(library_test PRIVATE ery)
+  target_link_libraries(library_test PRIVATE unkept ery)
   target_include_directories(library_test PRIVATE compiler)
   add_test(NAME library COMMAND library_test)
   set_tests_properties(library PROPERTIES TIMEOUT 120)
@@ -771,6 +795,7 @@ if(BUILD_TESTING)
     add_test(NAME library_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dcc=${CMAKE_C_COMPILER} -Droot=${PROJECT_SOURCE_DIR} -Dnative=${native}
       -Ddirect=${links_all} -Dtarget=${host_target} -Ddylib=$<TARGET_FILE:dylib_test>
+      -Dloaded=$<TARGET_FILE:elf_linked_test>
       -P ${PROJECT_SOURCE_DIR}/tests/differential/library.cmake)
     set_tests_properties(library_programs PROPERTIES TIMEOUT 170)
     add_executable(dylib_test tests/conformance/dylib.c)

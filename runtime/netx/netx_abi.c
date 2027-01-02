@@ -5,6 +5,9 @@
 #include "netx_internal.h"
 #include <stdlib.h>
 
+/* A program for macOS ends by exit. One for Linux leaves by the kernel, which
+   closes what it had, so nothing would run there. */
+#ifdef __APPLE__
 static int nx_atexit_armed;
 
 static void nx_atexit_handler(void) { nx_cleanup(NULL); }
@@ -15,6 +18,9 @@ static void nx_arm_cleanup(void) {
     atexit(nx_atexit_handler);
   }
 }
+#else
+static void nx_arm_cleanup(void) {}
+#endif
 
 static uint64_t nx_pack(NetAnswer a) {
   return ((uint64_t)a.outcome << OUTCOME_SHIFT) | (a.count & 0xffffffffu);

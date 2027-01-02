@@ -77,8 +77,8 @@ static bool operation(const Inst *i, bool with_netx) {
   case NET_SEND:
   case NET_CLOSE:
     return true;
-  /* EryIR 13 scalable networking: supported natively where the verified
-     precompiled netx runtime and Mach-O witness validation are wired. */
+  /* EryIR 13 scalable networking: these call the archive of std::netx,
+     so they are for a program that a linker makes. */
   case NETX_BIND:
   case NETX_CONNECT:
   case NETX_ACCEPT:

@@ -3,7 +3,7 @@
 | Module | Gives | Engines |
 | --- | --- | --- |
 | `std::net` | TCP over IPv4 for up to 64 sockets, which belong to bytes of a buffer, and a monotonic clock | all |
-| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | interpreter, C backend, and native for macOS on x86_64 and arm64. `x86_64-linux` refuses it with E504 |
+| [`std::netx`](#many-connections) | TCP over IPv4 and IPv6 for up to 4,096 sockets, names of hosts and TLS | all, but a file without a linker, which is refused with E504 |
 | [`std::http`](#http) | the text of HTTP/1.1. It does no transfers | all |
 | [`std::web`](#web) | routes, parameters and answers in JSON over `std::http` | all |
 
@@ -249,7 +249,7 @@ The statuses are those of `std::net` by name, with the same meaning. Their numbe
 
 ### TLS
 
-TLS is that of the system. On macOS it is always there. On Linux it is only in programs built with the C backend, if OpenSSL was found when Erydan was configured, and never in the interpreter. Without it every operation of TLS is `Failed`, and a listener with TLS is `Invalid`.
+TLS is that of the system. On macOS it is always there. On Linux it is there, in the interpreter and with both backends, if OpenSSL was found when Erydan was configured. Without it every operation of TLS is `Failed`, and a listener with TLS is `Invalid`.
 
 * A client requires TLS 1.2, a certificate that the system trusts and the name of the host in it. `insecure`, or `flag_insecure()`, turns both checks off and is for tests only.
 * `netx::tls_set_ca(certificate)` trusts one certificate, as PEM or DER, for the connections after it. `netx::tls_reset_ca()` goes back to the system's.

@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #endif
 #include "backend/native/native.h"
+#include "unkept.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
@@ -204,6 +205,10 @@ static void runtimes(void) {
   uint32_t entry, from[ROUTINES], to[ROUTINES];
   REQUIRE(x64_runtime(&a, (Needs){.memory = true}, OS_LINUX, 0, &entry, from) &&
           x64_library_runtime(&b, OS_LINUX, &entry, to));
+  size_t whole[2] = {a.size, b.size};
+  Kept last[2];
+  REQUIRE(unkept(a.text, &whole[0], &last[0]) &&
+          unkept(b.text, &whole[1], &last[1]));
   enum { MAP = 0x114, UNMAP = 0x133, TEST = 7, CLEANUP_ENDS = 0x394 };
   const uint32_t shift = from[ROUTINE_NEW] - to[ROUTINE_NEW];
   unsigned different = 0;

@@ -32,14 +32,14 @@ if (trap.code)
 
 ## A library that is loaded
 
-On macOS, and for that host only, the driver can also have the system linker make a dynamic library:
+For the system that it runs on, the driver can also have the system linker make a dynamic library, `.dylib` on macOS and `.so` on Linux x86_64:
 
 ```sh
 erydan build parts.ery --host --dynamic --out libparts.dylib --header parts.h
 cc client.c libparts.dylib -Wl,-rpath,. -o client
 ```
 
-Its name is `@rpath/` and the name of the file. It is published only after the [check](../internals/native.md#libraries) has compared it with the object: the same code, exactly the same exports, no initializer and no other library than libSystem. Elsewhere `--dynamic` is E503.
+Its name is that of the file, on macOS with `@rpath/` before it. It is published only after the [check](../internals/native.md#libraries) has compared it with the object: the same code, exactly the same exports, no initializer, and no other library than libSystem on macOS and none on Linux. For a target that is not this host `--dynamic` is E503.
 
 ## The version of the contract
 

@@ -68,7 +68,7 @@ static int constant_bytes(unsigned op, unsigned extension, unsigned word,
   if (op == 0x105 || op == 0x10b || op == 0x110 || op == 0x111 || op == 0x11f ||
       (op >= 0x140 && op < 0x150) || (op >= 0x1c8 && op < 0x1d0) ||
       (op >= 0x190 && op < 0x1a0) || op == 0x1af || op == 0x1b6 ||
-      op == 0x1b7 || op == 0x1be || op == 0x1bf)
+      op == 0x1b7 || op == 0x1bd || op == 0x1be || op == 0x1bf)
     return 0;
   return -1;
 }
@@ -514,6 +514,20 @@ static Ran second(Emulated *m, const Instruction *i, unsigned bytes) {
     put(m, i, i->reg, bytes, a * get(m, i, i->reg, bytes));
     m->valid &= ~(unsigned)FLAG_ALL;
     return RAN;
+  case 0xb0:
+    if (i->op == 0x1bd) { /* bsr, which says nothing of 0 */
+      if (!read_operand(m, i, bytes, &a))
+        return BAD_MEMORY;
+      if (!a)
+        return UNKNOWN;
+      uint64_t highest = 0;
+      while (a >>= 1)
+        highest++;
+      put(m, i, i->reg, bytes, highest);
+      m->valid &= ~(unsigned)FLAG_ALL;
+      return RAN;
+    }
+    /* fall through */
   default: { /* b6, b7, be and bf */
     unsigned from = i->op & 1 ? 2 : 1;
     if (!read_operand(m, i, from, &a))

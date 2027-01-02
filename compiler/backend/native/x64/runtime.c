@@ -2,7 +2,8 @@
    process and the routine that a trap calls. It is written once, as bytes, and
    is the same in every such program but for the call of `main`. The kernel of
    Linux is all it needs, and for macOS darwin.c puts calls of the system in its
-   place. A program that allocates has the runtime in memory.c instead,
+   place. With std::netx, linked.c has what comes before it on Linux. A program
+   that allocates has the runtime in memory.c instead,
    one that uses the standard streams or is an application one of those in
    host.c, and one that uses arguments, files or sockets one of those in
    access.c.
@@ -112,6 +113,8 @@ bool x64_runtime(Code *c, Needs needs, System system, uint32_t main_id,
   *entry = c->size;
   if (system == OS_MACOS && !x64_darwin_entry(c, needs.network))
     return false;
+  if (needs.linked && !x64_linked_entry(c))
+    return false;
   if (!code_reserve(c, r->size, 1))
     return false;
   memcpy(c->text + c->size, r->bytes, r->size);
@@ -124,5 +127,9 @@ bool x64_runtime(Code *c, Needs needs, System system, uint32_t main_id,
   for (unsigned k = 0; k < ROUTINES; k++)
     routine[k] = r->routine[k] ? c->size + r->routine[k] : 0;
   c->size += r->size;
+  if (system == OS_LINUX && r->routine[ROUTINE_NEW] && !x64_kept(c, *entry))
+    return false;
+  if (needs.linked)
+    return x64_linked(c, *entry);
   return system != OS_MACOS || x64_darwin(c, *entry);
 }

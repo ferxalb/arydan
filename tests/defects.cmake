@@ -33,13 +33,13 @@ if(NOT parts)
   set(part 0)
   set(parts 1)
 endif()
-foreach(entry CMakeLists.txt tooling compiler interpreter include runtime driver tests examples benchmarks schemas)
+foreach(entry CMakeLists.txt cmake tooling compiler interpreter include runtime driver tests examples benchmarks schemas)
   file(COPY "${root}/${entry}" DESTINATION "${work}/src")
 endforeach()
 set(build "${work}/build")
 include("${CMAKE_CURRENT_LIST_DIR}/harness.cmake")
 step("${CMAKE_COMMAND}" -S "${work}/src" -B "${build}" -DCMAKE_BUILD_TYPE=Release)
-set(direct context whole compose hostile separate flow modules streams access network forged_network bulk)
+set(direct context edition whole compose hostile separate flow modules streams access network forged_network bulk)
 set(code bulk spared image reach facts reciprocal forged forged_memory forged_streams forged_access streams_generated access_generated access_programs guard heap abi witness witness_1 witness_2 native_code oom direct driver mutants_files mutants_types mutants_owners runtime_0 runtime_4
   forged_network network_generated library library_programs)
 set(served http network_programs)
@@ -49,17 +49,18 @@ find_program(NODE node)
 if(NOT NODE)
   list(REMOVE_ITEM wasm wasm_host wasm_modules)
 endif()
-set(targets context_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
+set(targets context_test edition_test whole_test guard_test compose_test hostile_test separate_test flow_test modules_test
   compose_generated generated_tool native_test witness_test forged_test mutant_test driver_test
   oom_test reach_test forged_memory_test heap_test abi_test reciprocal_test facts_test runtime_test
   streams_test forged_streams_test streams_generated closed_probe erydan
   access_test forged_access_test access_generated network_test forged_network_test network_generated
   library_test dylib_test bulk_test spared_test image_test http_test network_client netx_test
   wasm_test wasm_generated command_test stage)
-list(PREPEND code macho darwin arm64 inline) # they take a second or two
-list(APPEND targets macho_test darwin_test arm64_test inline_test)
+list(PREPEND code macho darwin kept arm64 inline) # they take a second or two
+list(APPEND targets macho_test darwin_test kept_test arm64_test inline_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-  list(APPEND targets access_faults starved)
+  list(APPEND targets access_faults starved elf_linked_test)
+  list(PREPEND code elf_linked)
 else() # these need that system, and a defect that only they notice survives here
   list(REMOVE_ITEM code oom mutants_files mutants_types mutants_owners)
   list(REMOVE_ITEM targets oom_test mutant_test)
@@ -192,8 +193,7 @@ plant(${f} "  if (moved_away(p, &b, at))
   Access a = reach" "  Access a = reach")
 # Byte literals.
 set(f compiler/frontend/storage.c)
-plant(${f} "a.root = a.base;" "a.root = a.base;
-  a.lend = true;")
+plant(${f} "  a.lend = !text;" "  a.lend = true;")
 plant(${f} "w = literal_byte(p, s, &value);
     if (!cells(p, 1, at) ||" "w = literal_byte(p, s, &value);
     if (")
@@ -571,19 +571,19 @@ plant(${f} "get(f, 16, 2) == type" "(type || !type)")
 plant(${f} "get(f, 18, 2) == X86_64" "true")
 plant(${f} "s.flags != (ALLOCATED | RUNS)" "false")
 plant(${f} "s.flags || s.size || !named" "!named")
-plant(${f} "return stack && texts == 1" "return (stack || !stack) && texts == 1")
+plant(${f} "if (!stack || texts != 1" "if ((false && !stack) || texts != 1")
 plant(${f} "get(&o->f, at + 6, 2) == o->text_index" "true")
 plant(${f} "info != (k < n - globals ? 0x02u : 0x12u)" "!info")
-plant(${f} "get(&o->f, r + 8, 4) == PLT32" "true")
-plant(${f} "get(&o->f, r + 16, 8) == UINT64_MAX - 3" "true")
+plant(${f} "get(&o->f, r + 8, 4) != PLT32" "false")
+plant(${f} "get(&o->f, r + 16, 8) != UINT64_MAX - 3" "false")
 plant(${f} "memcmp(bytes + o.text.offset, t->text, t->size)" "false")
 plant(${f} "entry != t->entry" "false")
 set(f compiler/backend/check/runtimes.c)
 plant(${f} "if (t->text[past] != (arm64 ? 0 : 0xcc))" "if (false)")
 plant(${f} "l->target != t->main_id ||" "")
 set(f compiler/backend/check/object.c)
-plant(${f} "at != l->at" "false")
-plant(${f} "at != l->at || target != to" "at != l->at || (target != to && false)")
+plant(${f} "c.at != l->at" "false")
+plant(${f} " || c.to != to))" "))")
 plant(${f} "if (get(f, at++, 1) != 0xcc)" "if (!f || !at)")
 plant(${f} "if (flags & PT_RUNS)
         return false;" "")
@@ -595,9 +595,9 @@ plant(${f} "page < *past" "address < *past")
 plant(${f} "address >= top || taken > top - address" "(address >= top && taken > top - address)")
 plant(${f} "entry - address != begin" "false")
 plant(${f} "if (running != 1 || stacks != 1)" "if (running != 1)")
-plant(${f} "!same(&o, &f, code, done, at)" "false")
-plant(${f} "get(&f, code + at, 4) != ((target - at - 4) & UINT32_MAX)" "false")
-plant(${f} "&& same(&o, &f, code, done, o.text.size)" "")
+plant(${f} "!elf_same(&o, &f, code, done, c.at)" "false")
+plant(${f} "get(&f, code + c.at, 4) != ((c.to - c.at - 4) & UINT32_MAX)" "false")
+plant(${f} "&& elf_same(&o, &f, code, done, o.text.size)" "")
 # The untrusted side, where the witness or a run has to say so.
 set(f compiler/backend/native/native.c)
 plant(${f} "if (!in_profile(program, with_netx, e))" "if (!in_profile(program, with_netx, e) && !program)")
@@ -816,7 +816,7 @@ plant(${f} "signal(SIGXFSZ,SIG_IGN);" "")
 # What an application may be built or run with. The words are read in Erydan now,
 # so the first is the same defect as the one in defects_wasm.cmake.
 plant(tooling/erydan/command.ery "to[2] == 1 || (to[3] == 0 && to[4] == 0)" "true")
-set(f driver/main.c)
+set(f driver/act.c)
 plant(${f} "if (b->out && !b->files &&" "if (false &&")
 plant(${f} "r->files ? &working_directory : NULL" "&working_directory")
 plant(${f} "         : b->files                    ? 4
@@ -1138,5 +1138,66 @@ plant(${f} "if (j == COMMANDS || x->command[j])" "if (j == COMMANDS)")
 plant(${f} "strcmp((const char *)bytes + import[pointer[(to - stubs.at) / x->stub]],
                function_name(external, o->arm64)))" "!import)")
 set(needs "")
+# What the linker of Linux makes when something is loaded with it: how the file
+# is mapped, what the loader is told, and where the code leads.
+set(f compiler/backend/check/linked.c)
+plant(${f} "(!x->loads && (s.address || s.offset)) ||" "")
+plant(${f} "(s.address & ~(uint64_t)(PAGE - 1)) < past" "past == 1")
+plant(${f} "if (x->code || s.stored != s.taken)" "if (x->code)")
+plant(${f} "} else if (s.flags != PT_READ || s.stored != s.taken)" "} else if (s.stored != s.taken)")
+plant(${f} "memcmp(f->at + s.offset, loader, sizeof loader)" "false")
+plant(${f} "if (s.address != EHDR || s.offset != EHDR)" "if (s.offset != EHDR)")
+plant(${f} "      if (s.flags & PT_RUNS)
+        return false;" "")
+plant(${f} "default: /* storage of threads is one */
+      return false;" "default:
+      break;")
+plant(${f} "if (k == ENTRIES || !(program" "if (k == ENTRIES)
+      continue;
+    if (!(program")
+plant(${f} "    if (x->has[k])
+      return false;" "")
+plant(${f} "[D_NAME] = {14, false, true}" "[D_NAME] = {14, true, true}")
+plant(${f} "[D_NEEDED] = {1, true, false}" "[D_NEEDED] = {1, true, true}")
+plant(${f} " || at != table[2]" "")
+plant(${f} "!(v[D_FLAGS] & FLAG_NOW) && !(v[D_MORE_FLAGS] & MORE_NOW)" "false")
+plant(${f} "v[D_MORE_FLAGS] & ~(uint64_t)(MORE_NOW | (program ? MORE_MOVES : 0)) ||" "")
+plant(${f} "if (!name || !permitted(name, &x->c_library))" "if (!name || (!permitted(name, &x->c_library) && false))")
+plant(${f} "strspn(name + n, \"0123456789.\") == strlen(name + n)" "true")
+plant(${f} "type != ADDRESS) ||" "type != ADDRESS && false) ||")
+plant(${f} "!lies_in(x->data, where, 8))" "!where)")
+plant(${f} "if (where + 8 <= slot || where >= slot + 8)" "if (where != slot)")
+plant(${f} "(type != POINTER && type != LAZY) ||" "")
+plant(${f} "          get(&x->f, r + 16, 8) ||
+" "")
+plant(${f} "strcmp(said, name) || get(" "(false && strcmp(said, name)) || get(")
+plant(${f} " || get(&x->f, symbol + 6, 2) ||
+          get(&x->f, symbol + 8, 8)" "")
+plant(${f} "return fills == 1;" "return fills < 2;")
+plant(${f} "slot >= x->protected_at &&" "")
+plant(${f} "get(&x->f, at, 2) == 0x25ff &&" "")
+plant(${f} "(get(f, at + 4, 1) & 15) != 2 || " "")
+plant(${f} "address != to" "false")
+plant(${f} "!jumps_to(x, to, name)" "(false && jumps_to(x, to, name))")
+plant(${f} "if (to != base + c.to)" "if (false)")
+plant(${f} "return elf_same(o, &x->f, code, done, o->text.size);" "return true;")
+plant(${f} "!elf_same(o, &x->f, code, done, c.at)" "false")
+plant(${f} "count != globals + 1 ||" "")
+plant(${f} "get(f, s + 4, 2) != 0x12 ||" "")
+plant(${f} "!said || strcmp(said, name) || !offers" "!said || (false && strcmp(said, name)) || !offers")
+plant(${f} "    if (x.f.at[at] != 0xcc)
+      return false;" "    (void)at;")
+set(f compiler/backend/check/runtimes.c)
+plant(${f} "found->main += PREPARES;" "")
+set(f compiler/backend/native/x64/linked.c)
+plant(${f} "0x50,                                     /* push %rax */" "")
+set(f compiler/backend/native/elf.c)
+plant(${f} "[EXTERNAL_NETX_SEND] = \"ery_netx_send\"" "[EXTERNAL_NETX_SEND] = \"ery_netx_recv\"")
+
+# The mappings that are kept on Linux. The suite `kept` changes each instruction of
+# the routines itself. Planted here, one would end the build of the compiler, whose
+# own parts are refused with such a runtime.
+set(f compiler/backend/native/x64/runtime.c)
+plant(${f} "r->routine[ROUTINE_NEW] && !x64_kept" "needs.streams && !x64_kept")
 
 finish()

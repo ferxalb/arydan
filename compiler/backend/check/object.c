@@ -1,84 +1,100 @@
 /* The files around the code: the relocatable object, and the executable that a
    linker or the generator made of it. All are read as hostile bytes, with every
-   offset checked, by a reader that shares nothing with the writers. */
-#include "backend/check/check.h"
+   offset checked, by a reader that shares nothing with the writers. What a
+   linker makes with libraries that are loaded is in linked.c. */
+#include "backend/check/elf.h"
 #include <string.h>
 enum {
-  EHDR = 64,
-  SHDR = 64,
-  PHDR = 56,
-  RELA = 24,
-  SYM = 24,
-  SECTIONS = 16, /* the most that either file is allowed */
-  SEGMENTS = 16,
+  SECTIONS = 16, /* the most that the object is allowed */
   X86_64 = 62,
-  RELOCATABLE = 1,
-  EXECUTABLE = 2,
   PLT32 = 4
 };
-enum { PROGBITS = 1, SYMTAB = 2, STRTAB = 3, RELOCATIONS = 4 };
 enum { WRITABLE = 1, ALLOCATED = 2, RUNS = 4, INFO_LINK = 0x40 };
-enum { PT_RUNS = 1, PT_READ = 4 };
-typedef struct {
-  const unsigned char *at;
-  size_t n;
-} File;
-static uint64_t get(const File *f, uint64_t at, unsigned bytes) {
-  uint64_t v = 0;
-  for (unsigned k = 0; k < bytes; k++)
-    v |= (uint64_t)f->at[at + k] << (8 * k);
-  return v;
-}
-/* Whether `n` bytes from `at` lie in the file. */
-static bool within(const File *f, uint64_t at, uint64_t n) {
-  return at <= f->n && n <= f->n - at;
-}
-static bool header(const File *f, unsigned type) {
+bool elf_header(const File *f, unsigned type) {
   static const unsigned char ident[16] = {0x7f, 'E', 'L', 'F', 2, 1, 1};
   return f->n >= EHDR && !memcmp(f->at, ident, sizeof ident) &&
          get(f, 16, 2) == type && get(f, 18, 2) == X86_64 &&
          get(f, 20, 4) == 1 && !get(f, 48, 4) && get(f, 52, 2) == EHDR;
 }
-typedef struct {
-  uint64_t name, type, flags, address, offset, size, link, info, align, entry;
-} Section;
-static Section section(const File *f, uint64_t table, unsigned k) {
+Section elf_section(const File *f, uint64_t table, unsigned k) {
   uint64_t at = table + (uint64_t)k * SHDR;
   return (Section){get(f, at, 4),      get(f, at + 4, 4),  get(f, at + 8, 8),
                    get(f, at + 16, 8), get(f, at + 24, 8), get(f, at + 32, 8),
                    get(f, at + 40, 4), get(f, at + 44, 4), get(f, at + 48, 8),
                    get(f, at + 56, 8)};
 }
-/* The parts of the object that matter, found and bounded. */
-typedef struct {
-  File f;
-  Section text, links, symbols;
-  uint32_t text_index;
-} Relocatable;
+const char *elf_outside(uint32_t external) {
+  switch (external) {
+  case EXTERNAL_NETX_BIND:
+    return "ery_netx_bind";
+  case EXTERNAL_NETX_CONNECT:
+    return "ery_netx_connect";
+  case EXTERNAL_NETX_ACCEPT:
+    return "ery_netx_accept";
+  case EXTERNAL_NETX_RECV:
+    return "ery_netx_recv";
+  case EXTERNAL_NETX_SEND:
+    return "ery_netx_send";
+  case EXTERNAL_NETX_WAIT:
+    return "ery_netx_wait";
+  case EXTERNAL_NETX_CTL:
+    return "ery_netx_ctl";
+  case EXTERNAL_NETX_TLS_CONFIG:
+    return "ery_netx_tls_config";
+  case EXTERNAL_NETX_RESOLVE:
+    return "ery_netx_resolve";
+  case EXTERNAL_START:
+    return "__libc_start_main";
+  default:
+    return NULL;
+  }
+}
 static bool named(const File *f, const Section *names, uint64_t at,
                   const char *want) {
   size_t n = strlen(want) + 1;
   return at <= names->size && n <= names->size - at &&
          !memcmp(f->at + names->offset + at, want, n);
 }
-static bool open_object(Relocatable *o, const unsigned char *bytes,
-                        size_t size) {
+/* The symbols without a place are at the end, by increasing number of their
+   functions, and say nothing but the name. */
+static bool undefined(Relocatable *o) {
+  const uint64_t n = o->symbols.size / SYM;
+  uint64_t k = n;
+  while (k > 1 && !get(&o->f, o->symbols.offset + (k - 1) * SYM + 6, 2))
+    k--;
+  if (n - k > LINKED_EXTERNALS)
+    return false;
+  uint32_t e = 0;
+  for (; k < n; k++, e++) {
+    const uint64_t at = o->symbols.offset + k * SYM, name = get(&o->f, at, 4);
+    while (
+        e < LINKED_EXTERNALS &&
+        (!elf_outside(e) || !named(&o->f, &o->strings, name, elf_outside(e))))
+      e++;
+    if (e == LINKED_EXTERNALS || get(&o->f, at + 4, 4) != 0x10 ||
+        get(&o->f, at + 8, 8) || get(&o->f, at + 16, 8))
+      return false;
+    o->external[o->undefined++] = e;
+  }
+  return true;
+}
+bool elf_open(Relocatable *o, const unsigned char *bytes, size_t size) {
   *o = (Relocatable){.f = {bytes, size}};
   const File *f = &o->f;
-  if (!header(f, RELOCATABLE) || get(f, 24, 8) || get(f, 32, 8) ||
+  if (!elf_header(f, RELOCATABLE) || get(f, 24, 8) || get(f, 32, 8) ||
       get(f, 54, 2) || get(f, 56, 2) || get(f, 58, 2) != SHDR)
     return false;
   uint64_t table = get(f, 40, 8), count = get(f, 60, 2), names = get(f, 62, 2);
   if (!count || count > SECTIONS || !within(f, table, count * SHDR) ||
       names >= count)
     return false;
-  Section strings = section(f, table, (unsigned)names), all[SECTIONS];
+  Section strings = elf_section(f, table, (unsigned)names), all[SECTIONS];
   if (strings.type != STRTAB || !within(f, strings.offset, strings.size))
     return false;
   bool stack = false;
   unsigned texts = 0, tables = 0, relocations = 0, symbols = 0;
   for (unsigned k = 0; k < count; k++) {
-    Section s = all[k] = section(f, table, k);
+    Section s = all[k] = elf_section(f, table, k);
     if (!k) {
       if (s.type || s.flags || s.size)
         return false;
@@ -111,49 +127,47 @@ static bool open_object(Relocatable *o, const unsigned char *bytes,
     } else if (s.type != STRTAB || s.flags)
       return false;
   }
-  return stack && texts == 1 && tables == 1 && symbols && relocations &&
-         o->links.link == symbols && o->links.info == o->text_index &&
-         o->symbols.link < count && all[o->symbols.link].type == STRTAB;
+  if (!stack || texts != 1 || tables != 1 || !symbols || !relocations ||
+      o->links.link != symbols || o->links.info != o->text_index ||
+      o->symbols.link >= count || all[o->symbols.link].type != STRTAB)
+    return false;
+  o->strings = all[o->symbols.link];
+  return undefined(o);
 }
-/* Where a symbol of the text lies. The first symbol is empty and no other may
-   be undefined, so nothing from outside can be linked in. */
-static bool symbol(const Relocatable *o, uint64_t k, uint64_t *value) {
+/* Where a symbol of the text lies. */
+bool elf_symbol(const Relocatable *o, uint64_t k, uint64_t *value) {
   if (!k || k >= o->symbols.size / SYM)
     return false;
   uint64_t at = o->symbols.offset + k * SYM;
   *value = get(&o->f, at + 8, 8);
   return get(&o->f, at + 6, 2) == o->text_index && *value < o->text.size;
 }
-/* The last `globals` symbols are global and all others local, and each is a
-   function. `value` is where the last one lies. */
-static bool symbols(const Relocatable *o, uint32_t globals, uint64_t *value) {
-  uint64_t n = o->symbols.size / SYM;
+bool elf_symbols(const Relocatable *o, uint32_t globals, uint64_t *value) {
+  const uint64_t n = o->symbols.size / SYM - o->undefined;
   if (n < 1 + (uint64_t)globals || o->symbols.info != n - globals)
     return false;
   for (uint64_t k = 1; k < n; k++) {
     unsigned info = (unsigned)get(&o->f, o->symbols.offset + k * SYM + 4, 1);
-    if (info != (k < n - globals ? 0x02u : 0x12u) || !symbol(o, k, value))
+    if (info != (k < n - globals ? 0x02u : 0x12u) || !elf_symbol(o, k, value))
       return false;
   }
   return true;
 }
-/* The one global symbol. */
-static bool start(const Relocatable *o, uint64_t *value) {
-  return symbols(o, 1, value);
+bool elf_start(const Relocatable *o, uint64_t *value) {
+  return elf_symbols(o, 1, value);
 }
 /* The global symbols are the entries of a library, each with its name. */
 static bool exports(const Relocatable *o, const Text *t) {
   uint64_t value, n = o->symbols.size / SYM;
-  if (!symbols(o, t->nexported, &value))
+  if (o->undefined || !elf_symbols(o, t->nexported, &value))
     return false;
-  const uint64_t table = get(&o->f, 40, 8);
-  const Section names = section(&o->f, table, (unsigned)o->symbols.link);
+  const Section names = o->strings;
   for (uint32_t k = 0; k < t->nexported; k++) {
     const uint64_t s = n - t->nexported + k,
                    at = get(&o->f, o->symbols.offset + s * SYM, 4);
     const Span is = t->p->f[t->exported[k]].name;
     const size_t bytes = is.end - is.start;
-    if (!symbol(o, s, &value) || value != t->start[t->nf + k] ||
+    if (!elf_symbol(o, s, &value) || value != t->start[t->nf + k] ||
         at > names.size || names.size - at < EXPORT_PREFIX + bytes + 1)
       return false;
     const unsigned char *name = o->f.at + names.offset + at;
@@ -165,40 +179,50 @@ static bool exports(const Relocatable *o, const Text *t) {
   return true;
 }
 /* The k-th relocation: a call, whose field is filled with S - P - 4. */
-static bool relocation(const Relocatable *o, uint64_t k, uint64_t *at,
-                       uint64_t *target) {
-  uint64_t r = o->links.offset + k * RELA;
-  *at = get(&o->f, r, 8);
-  return get(&o->f, r + 8, 4) == PLT32 &&
-         get(&o->f, r + 16, 8) == UINT64_MAX - 3 &&
-         symbol(o, get(&o->f, r + 12, 4), target) && *at < o->text.size &&
-         o->text.size - *at >= 4;
+bool elf_call(const Relocatable *o, uint64_t k, Call *c) {
+  const uint64_t r = o->links.offset + k * RELA, s = get(&o->f, r + 12, 4),
+                 here = o->symbols.size / SYM - o->undefined;
+  *c = (Call){get(&o->f, r, 8), 0, LINKED_EXTERNALS};
+  if (get(&o->f, r + 8, 4) != PLT32 ||
+      get(&o->f, r + 16, 8) != UINT64_MAX - 3 || c->at >= o->text.size ||
+      o->text.size - c->at < 4)
+    return false;
+  if (s < here)
+    return elf_symbol(o, s, &c->to);
+  if (s - here >= o->undefined)
+    return false;
+  c->external = o->external[s - here];
+  return true;
 }
 bool witness_object(const Text *t, const unsigned char *bytes, size_t size) {
   Relocatable o;
-  uint64_t entry, at, target;
-  if (!open_object(&o, bytes, size) || o.text.size != t->size ||
+  uint64_t entry;
+  Call c;
+  if (!elf_open(&o, bytes, size) || o.text.size != t->size ||
       memcmp(bytes + o.text.offset, t->text, t->size) ||
       o.links.size / RELA != t->nlinks)
     return false;
   const bool library = t->nexported;
   if (library ? !witness_exports(t) || !exports(&o, t)
-              : !start(&o, &entry) || entry != t->entry)
+              : !elf_start(&o, &entry) || entry != t->entry)
     return false;
   uint32_t routine[ROUTINES], to;
   if (t->system != OS_LINUX || !witness_runtime(t, routine))
     return false;
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const Link *l = &t->links[k];
-    if (!witness_target(t, routine, l->target, &to) ||
-        !relocation(&o, k, &at, &target) || at != l->at || target != to)
+    const uint32_t external = LINK_EXTERNAL(0) - l->target;
+    if (!elf_call(&o, k, &c) || c.at != l->at ||
+        (external < LINKED_EXTERNALS
+             ? c.external != external
+             : c.external != LINKED_EXTERNALS ||
+                   !witness_target(t, routine, l->target, &to) || c.to != to))
       return false;
   }
   return true;
 }
-/* The bytes from `from` to `to` of the text are unchanged. */
-static bool same(const Relocatable *o, const File *image, uint64_t base,
-                 uint64_t from, uint64_t to) {
+bool elf_same(const Relocatable *o, const File *image, uint64_t base,
+              uint64_t from, uint64_t to) {
   return from <= to && !memcmp(o->f.at + o->text.offset + from,
                                image->at + base + from, (size_t)(to - from));
 }
@@ -233,8 +257,11 @@ bool witness_image(const unsigned char *object, size_t object_size,
   Relocatable o;
   File f = {bytes, size};
   uint64_t begin;
-  if (!open_object(&o, object, object_size) || !start(&o, &begin) ||
-      !header(&f, EXECUTABLE) || get(&f, 54, 2) != PHDR)
+  if (!elf_open(&o, object, object_size) || !elf_start(&o, &begin))
+    return false;
+  if (o.undefined)
+    return witness_linked_image(object, object_size, bytes, size);
+  if (!elf_header(&f, EXECUTABLE) || get(&f, 54, 2) != PHDR)
     return false;
   uint64_t table = get(&f, 32, 8), count = get(&f, 56, 2),
            entry = get(&f, 24, 8);
@@ -271,16 +298,17 @@ bool witness_image(const unsigned char *object, size_t object_size,
   }
   if (running != 1 || stacks != 1)
     return false;
-  uint64_t done = 0, at, target;
+  uint64_t done = 0;
+  Call c;
   for (uint64_t k = 0; k < o.links.size / RELA; k++) {
-    if (!relocation(&o, k, &at, &target) || at < done ||
-        !same(&o, &f, code, done, at) ||
-        get(&f, code + at, 4) != ((target - at - 4) & UINT32_MAX))
+    if (!elf_call(&o, k, &c) || c.at < done ||
+        !elf_same(&o, &f, code, done, c.at) ||
+        get(&f, code + c.at, 4) != ((c.to - c.at - 4) & UINT32_MAX))
       return false;
     /* A text below 2 GiB keeps every distance in range. */
-    done = at + 4;
+    done = c.at + 4;
   }
-  return o.text.size <= INT32_MAX && same(&o, &f, code, done, o.text.size);
+  return o.text.size <= INT32_MAX && elf_same(&o, &f, code, done, o.text.size);
 }
 /* Every field of the headers with its size, but for those that depend on the
    program: the entry, which witness_image compares, and the bytes of the code.

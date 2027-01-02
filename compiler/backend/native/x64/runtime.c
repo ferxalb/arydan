@@ -127,6 +127,8 @@ bool x64_runtime(Code *c, Needs needs, System system, uint32_t main_id,
   for (unsigned k = 0; k < ROUTINES; k++)
     routine[k] = r->routine[k] ? c->size + r->routine[k] : 0;
   c->size += r->size;
+  if (system == OS_LINUX && r->routine[ROUTINE_NEW] && !x64_kept(c, *entry))
+    return false;
   if (needs.linked)
     return x64_linked(c, *entry);
   return system != OS_MACOS || x64_darwin(c, *entry);

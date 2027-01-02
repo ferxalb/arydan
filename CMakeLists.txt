@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(erydan VERSION 0.19.0 LANGUAGES C)
+project(erydan VERSION 0.20.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -76,6 +76,7 @@ add_library(ery STATIC compiler/compile.c compiler/ir/arena.c compiler/ir/graph.
   compiler/backend/native/x64/runtime.c compiler/backend/native/x64/host.c
   compiler/backend/native/x64/access.c compiler/backend/native/x64/network.c
   compiler/backend/native/x64/queue.c compiler/backend/native/x64/linked.c
+  compiler/backend/native/x64/kept.c
   compiler/backend/native/x64/library.c compiler/backend/native/library.c
   compiler/backend/native/elf.c compiler/backend/native/inline.c compiler/backend/native/macho.c
   compiler/backend/native/image.c compiler/backend/native/x64/darwin.c
@@ -344,9 +345,18 @@ if(BUILD_TESTING)
   target_include_directories(macho_test PRIVATE compiler)
   add_test(NAME macho COMMAND macho_test)
   add_executable(darwin_test tests/conformance/darwin.c)
-  target_link_libraries(darwin_test PRIVATE ery)
+  target_link_libraries(darwin_test PRIVATE unkept ery)
   target_include_directories(darwin_test PRIVATE compiler)
   add_test(NAME darwin COMMAND darwin_test)
+  # Mappings that are kept on Linux, and what puts the calls of the system back
+  # for the suites that follow the runtime itself.
+  add_library(unkept STATIC tests/conformance/unkept.c)
+  target_include_directories(unkept PUBLIC tests/conformance)
+  add_executable(kept_test tests/conformance/kept.c tests/conformance/emulate.c)
+  target_link_libraries(kept_test PRIVATE unkept ery)
+  target_include_directories(kept_test PRIVATE compiler)
+  add_test(NAME kept COMMAND kept_test)
+  set_tests_properties(kept PROPERTIES TIMEOUT 170)
   if(macos_target)
     add_test(NAME macho_programs COMMAND ${CMAKE_COMMAND} -Dcli=$<TARGET_FILE:erydan>
       -Dtool=$<TARGET_FILE:macho_test> -Dtarget=${host_target}
@@ -446,7 +456,7 @@ if(BUILD_TESTING)
   add_executable(runtime_test tests/conformance/runtime.c tests/conformance/world.c
     tests/conformance/granted.c
     tests/conformance/excused.c tests/conformance/emulate.c)
-  target_link_libraries(runtime_test PRIVATE ery)
+  target_link_libraries(runtime_test PRIVATE unkept ery)
   target_include_directories(runtime_test PRIVATE compiler)
   # Eight, so that a host at a third of the usual speed ends each in time.
   set(parts 8)
@@ -464,7 +474,7 @@ if(BUILD_TESTING)
   # The routines for sockets, followed in the same way, with changes of their own.
   add_executable(sockets_test tests/conformance/sockets.c tests/conformance/emulate.c
     tests/conformance/excused_network.c)
-  target_link_libraries(sockets_test PRIVATE ery)
+  target_link_libraries(sockets_test PRIVATE unkept ery)
   target_include_directories(sockets_test PRIVATE compiler)
   add_test(NAME sockets COMMAND sockets_test 0 2)
   add_test(NAME sockets_1 COMMAND sockets_test 1 2)
@@ -490,7 +500,7 @@ if(BUILD_TESTING)
   add_test(NAME inspect COMMAND inspect_test)
   set_tests_properties(inspect PROPERTIES TIMEOUT 120)
   add_executable(library_test tests/conformance/library.c)
-  target_link_libraries(library_test PRIVATE ery)
+  target_link_libraries(library_test PRIVATE unkept ery)
   target_include_directories(library_test PRIVATE compiler)
   add_test(NAME library COMMAND library_test)
   set_tests_properties(library PROPERTIES TIMEOUT 120)

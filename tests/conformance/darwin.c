@@ -14,6 +14,7 @@ int main(void) {
 }
 #else
 #include "backend/native/native.h"
+#include "unkept.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -269,6 +270,10 @@ static void find(void) {
   const Needs all = {.files = true, .network = true, .mode = MODE_APPLICATION};
   REQUIRE(x64_runtime(&l, all, OS_LINUX, 0, &entry, routine) &&
           x64_runtime(&d, all, OS_MACOS, 0, &entry, routine));
+  Kept last;
+  size_t whole = l.size;
+  REQUIRE(unkept(l.text, &whole, &last));
+  l.size = (uint32_t)whole;
   unsigned char *code = mmap(NULL, ROOM, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   REQUIRE(code != MAP_FAILED);

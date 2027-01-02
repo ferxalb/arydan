@@ -4,7 +4,11 @@ if(UNIX AND NOT CMAKE_CROSSCOMPILING)
   add_executable(minisign_test tests/conformance/minisign.c tests/conformance/signer.c
     driver/minisign.c driver/ed25519.c driver/digest64.c)
   add_test(NAME minisign COMMAND minisign_test)
-  set_tests_properties(minisign PROPERTIES TIMEOUT 60)
+  set(limit 60)
+  if(SANITIZE) # most of a minute there, with nothing else running
+    set(limit 170)
+  endif()
+  set_tests_properties(minisign PROPERTIES TIMEOUT ${limit})
   add_executable(release_test tests/conformance/release.c driver/release.c)
   add_test(NAME release COMMAND release_test)
   set_tests_properties(release PROPERTIES TIMEOUT 60)

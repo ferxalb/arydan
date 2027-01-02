@@ -92,7 +92,7 @@ A program carries one of eight runtimes, each the same bytes in every program bu
 | | Version 1 | Version 2 | Version 3 | Version 4 |
 | --- | --- | --- | --- | --- |
 | for programs | that allocate nothing | with a region or an owned buffer | as 1, with streams or as an application | as 2, with streams or as an application |
-| bytes | 223 | 916 | 389 | 1,082 |
+| bytes | 223 | 1,207 | 389 | 1,373 |
 | system calls | `write`, `exit_group` | also `mmap` and `munmap` | as 1 and `read`, `rt_sigaction` | as 2 and `read`, `rt_sigaction` |
 | state | none | 304 bytes at the bottom of the stack, which `r15` points to | none | as 2 |
 | routines | trap | trap, enter, leave, alloc, new, drop | as 1 and read, write, error | as 2 and read, write, error |
@@ -100,7 +100,7 @@ A program carries one of eight runtimes, each the same bytes in every program bu
 | | Version 5 | Version 6 |
 | --- | --- | --- |
 | for programs | with an operation on arguments | with one on files |
-| bytes | 1,215 | 1,603 |
+| bytes | 1,506 | 1,894 |
 | system calls | as version 4 | also `openat`, `fstat` and `close` |
 | state | as version 2, and one word for where the process's arguments are | as 5 |
 | routines | as version 4 and count, argument | as 5 and read file, create file |
@@ -108,12 +108,14 @@ A program carries one of eight runtimes, each the same bytes in every program bu
 | | Version 7 | Version 8 |
 | --- | --- | --- |
 | for programs | with an operation on sockets or the clock | with one on files too |
-| bytes | 2,588 | 2,976 |
+| bytes | 2,879 | 3,267 |
 | system calls | as version 5 and `clock_gettime`, `socket`, `setsockopt`, `bind`, `listen`, `getsockname`, `connect`, `accept4`, `ppoll`, `close` | also `openat` and `fstat` |
 | state | as version 5, and 8 bytes for each of 64 [sockets](#sockets) | as 7 |
 | routines | as version 5 and those for sockets and the clock | as 7 and read file, create file |
 
 Version 9 is that of a [library](#libraries).
+
+The versions with memory end in the same 291 bytes, which keep [mappings](#mappings-that-are-kept) for the next request.
 
 A program without allocations does no work for memory: no state, no mapping and no reserved register. Fixed arrays need no runtime. Versions 5 to 8 always have the state, as `r15` leads to the arguments through it.
 
@@ -167,7 +169,7 @@ A program that takes its buffers at the start and reuses them so makes no reques
 
 ### Memory
 
-The first allocation maps the **arena**: a table of 4,096 records and as many blocks of 1,024 bytes. A buffer of at most 1,024 bytes lies in the block of its record and is cleared when it is handed out. There is a block for every buffer that the budget allows, so blocks cannot run out while the budget has room, and no request is refused because of them. A larger buffer has an anonymous mapping of its own, which comes back to the system when it is released, at once on Linux and [with some kept](#mappings-that-are-kept) on macOS x86_64. All mappings are private, readable and writable and never executable.
+The first allocation maps the **arena**: a table of 4,096 records and as many blocks of 1,024 bytes. A buffer of at most 1,024 bytes lies in the block of its record and is cleared when it is handed out. There is a block for every buffer that the budget allows, so blocks cannot run out while the budget has room, and no request is refused because of them. A larger buffer has an anonymous mapping of its own, which comes back to the system when it is released, [with some kept](#mappings-that-are-kept) for the next request. All mappings are private, readable and writable and never executable.
 
 Blocks are there because of a measurement: a mapping made and returned costs about 3 microseconds and a block about 25 nanoseconds.
 
@@ -366,9 +368,9 @@ A program for `x86_64-macos` has the functions of the one for Linux, byte for by
 
 #### Mappings that are kept
 
-A mapping made and returned costs about 4 microseconds here, so the adapters of `mmap` and `munmap` keep some for the next request. A mapping of up to 256 KiB is made as large as its class, a power of two from 4 KiB, of which there are seven. At its release it goes on the list of its class if that has less than 256 KiB: 64 mappings of the first class and one of the last, so at most 1,792 KiB are kept. The next request of the class takes the one released last and clears every byte that was asked for. A larger mapping goes to the system both ways.
+A mapping made and returned costs about 4 microseconds here, and about 2 on Linux, so both keep some for the next request: the adapters of `mmap` and `munmap` here, and there two routines behind the runtime that stand in the place of the two system calls (native/x64/kept.c). A mapping of up to 256 KiB is made as large as its class, a power of two from 4 KiB, of which there are seven. At its release it goes on the list of its class if that has less than 256 KiB: 64 mappings of the first class and one of the last, so at most 1,792 KiB are kept. The next request of the class takes the one released last and clears every byte that was asked for. A larger mapping goes to the system both ways.
 
-The heads of the lists and their lengths are in a page behind the arena, which is mapped and returned with it. A mapping on a list has the address of the next in its first 8 bytes. When the arena is returned, at the end and before a trap is printed, all that is on the lists is returned first. A mapping that the system refuses is refused to the program as before, and the lists are not emptied for another try. What the runtime asks for is the same as on Linux, so its routines, their distances and their contracts are too. Linux keeps nothing. ARM64 has [its own classes](#macos-on-arm64).
+The heads of the lists and their lengths are in a page behind the arena, which is mapped and returned with it. A mapping on a list has the address of the next in its first 8 bytes. When the arena is returned, at the end and before a trap is printed, all that is on the lists is returned first. A mapping that the system refuses is refused to the program as before, and the lists are not emptied for another try. What the runtime asks for is the same on both systems, so its routines, their distances and their contracts are too. ARM64 has [its own classes](#macos-on-arm64).
 
 **The object** is a Mach-O relocatable file with one section of code, for macOS 13 or later. Calls within the text are complete in it. A relocation is there only for a call of the system. It has the global symbol `_main`, or `_ery_NAME` for each export of a library, and the undefined ones for what it calls. Before these it has a local symbol for the start of each function, `_ery_f0` and on, and of each routine. No name comes from the source but those of exports.
 
@@ -405,7 +407,7 @@ native/arm64/runtime.c, kept.c, access.c and network.c are a runtime of its own 
 
 ## Libraries
 
-What C sees is stated for [users](../language/library.md). The functions are made and judged as those of a program that allocates, whether they do or not, so `r15` is the state's in all of them. The text then has an entry for each exported function and the runtime, version 9 with 877 bytes. `main` has code and no entry.
+What C sees is stated for [users](../language/library.md). The functions are made and judged as those of a program that allocates, whether they do or not, so `r15` is the state's in all of them. The text then has an entry for each exported function and the runtime, version 9 with 1,168 bytes. `main` has code and no entry.
 
 **An entry**, which is all that is called from outside:
 

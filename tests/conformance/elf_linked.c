@@ -158,6 +158,32 @@ static void mapped(void) {
   changed(first + 4, 4, UINT32_MAX);
   changed(first + 8, 8, UINT64_MAX);
   changed(first + 16, 8, UINT64_MAX);
+  /* One that reaches into the page where the next begins. */
+  const size_t stored = get(image + first + 32, 8);
+  const uint64_t next = get(image + code + 16, 8);
+  put(image + first + 32, 8, next);
+  put(image + first + 40, 8, next);
+  REQUIRE(passes());
+  put(image + first + 32, 8, next + 1);
+  put(image + first + 40, 8, next + 1);
+  REQUIRE(!passes());
+  put(image + first + 32, 8, stored);
+  put(image + first + 40, 8, stored);
+  /* The same bytes at the start, from another place of the file, so that what
+     is mapped there are not the headers that were read. */
+  const size_t behind = (size + 4095) / 4096 * 4096, whole = size;
+  unsigned char *own = image, *longer = calloc(1, behind + stored);
+  REQUIRE(longer);
+  memcpy(longer, own, size);
+  memcpy(longer + behind, own, stored);
+  image = longer;
+  size = behind + stored;
+  REQUIRE(passes());
+  put(image + first + 8, 8, behind);
+  REQUIRE(!passes());
+  free(longer);
+  image = own;
+  size = whole;
   /* A word of the loader in the place of one that is harmless: code for the
      start and the end, libraries before others, places to look for them, leave
      to change the code, changes in a form that is not read here. */
@@ -173,6 +199,12 @@ static void mapped(void) {
   replaced(spare, 8, 5);             /* one that is there already */
   replaced(spare + 8, 8, 1 | 0x800); /* look nowhere but here */
   replaced(spare + 8, 8, 1 | 2);     /* for all to see */
+  /* One that is there already, with the same value. */
+  unsigned char was[16];
+  memcpy(was, image + spare, sizeof was);
+  memcpy(image + spare, image + word(11), sizeof was);
+  REQUIRE(!passes());
+  memcpy(image + spare, was, sizeof was);
   changed(word(5) + 8, 8, UINT64_MAX);
   changed(word(6) + 8, 8, UINT64_MAX);
   changed(word(11) + 8, 8, UINT64_MAX);
@@ -271,6 +303,10 @@ static void linked_program(const char *source_path) {
         static const unsigned char kinds[] = {5, 18, 37, 10, 2, 16, 24};
         for (unsigned i = 0; i < sizeof kinds; i++)
           replaced(c + 8, 4, kinds[i]);
+        if (get(image + c, 8) == slot) { /* kinds that are allowed elsewhere */
+          replaced(c + 8, 4, 1);
+          replaced(c + 8, 4, 8);
+        }
         replaced(c, 8, base);
         replaced(c, 8, get(image + segment(1, 6) + 16, 8) - 1);
         if (get(image + c, 8) != slot) {
@@ -290,6 +326,16 @@ static void linked_program(const char *source_path) {
         fills++;
       }
     REQUIRE(fills == 1);
+    /* What is protected begins behind that pointer. */
+    const size_t protects = segment(0x6474e552, 0);
+    const uint64_t from = get(image + protects + 16, 8),
+                   bytes = get(image + protects + 40, 8);
+    put(image + protects + 16, 8, slot + 8);
+    put(image + protects + 40, 8, from + bytes - (slot + 8));
+    REQUIRE(!passes());
+    put(image + protects + 16, 8, from);
+    put(image + protects + 40, 8, bytes);
+    REQUIRE(passes());
   }
   REQUIRE(netx >= 10 && prepares == 1);
   /* What is protected, who loads the file, and that it says how far it moved.
@@ -313,6 +359,8 @@ static void linked_program(const char *source_path) {
     const size_t text = place(told(5) + get(image + at + 8, 8));
     changed(text, 6, UINT64_MAX >> 16);
     changed(at + 8, 8, UINT64_MAX);
+    if (!strncmp((char *)image + text, "libssl", 6)) /* not a version */
+      replaced(text + strlen((char *)image + text) - 1, 1, 'x');
     libraries++;
   }
   REQUIRE(libraries);
@@ -356,6 +404,18 @@ static void linked_library(const char *path) {
     changed(code + k, 1, k % 7 ? 1 : 255);
   for (size_t k = own; k < get(image + segment(1, 5) + 32, 8); k++)
     changed(code + k, 1, 255);
+  /* More that can run behind it, where the file has nothing. */
+  const size_t runs = segment(1, 5), ends = code + get(image + runs + 32, 8);
+  const uint64_t runs_for = ends - code;
+  REQUIRE(ends % 4096 && ends % 4096 <= 4096 - 16);
+  put(image + runs + 32, 8, runs_for + 16);
+  put(image + runs + 40, 8, runs_for + 16);
+  REQUIRE(!passes());
+  memset(image + ends, 0xcc, 16);
+  REQUIRE(passes());
+  memset(image + ends, 0, 16);
+  put(image + runs + 32, 8, runs_for);
+  put(image + runs + 40, 8, runs_for);
   mapped();
   /* The names it offers: each at its place, and no other one. */
   const size_t table = place(told(4)), symbols = place(told(6));
@@ -373,6 +433,30 @@ static void linked_library(const char *path) {
       changed((size_t)((const unsigned char *)c - image), 1, 255);
   }
   changed(word(14) + 8, 8, UINT64_MAX);
+  replaced(segment(0x6474e552, 0), 4, 7); /* storage of threads */
+  /* A library that a program may have, in a file that is otherwise right: its
+     name goes behind the others, where the file has nothing. */
+  static const char also[] = "libssl.so.3";
+  const size_t first = segment(1, 4), spare = word(0x6ffffffb);
+  const uint64_t strings = told(10), stored = get(image + first + 32, 8);
+  const size_t end = place(told(5)) + strings;
+  REQUIRE(end == get(image + first + 8, 8) + stored &&
+          end + sizeof also <= get(image + segment(1, 5) + 8, 8));
+  memcpy(image + end, also, sizeof also);
+  put(image + first + 32, 8, stored + sizeof also);
+  put(image + first + 40, 8, stored + sizeof also);
+  put(image + word(10) + 8, 8, strings + sizeof also);
+  REQUIRE(passes());
+  unsigned char was[16];
+  memcpy(was, image + spare, sizeof was);
+  put(image + spare, 8, 1);
+  put(image + spare + 8, 8, strings);
+  REQUIRE(!passes());
+  memcpy(image + spare, was, sizeof was);
+  put(image + word(10) + 8, 8, strings);
+  put(image + first + 32, 8, stored);
+  put(image + first + 40, 8, stored);
+  memset(image + end, 0, sizeof also);
 }
 int main(int argc, char **argv) {
   REQUIRE(argc >= 4);

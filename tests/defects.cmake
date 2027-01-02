@@ -33,7 +33,7 @@ if(NOT parts)
   set(part 0)
   set(parts 1)
 endif()
-foreach(entry CMakeLists.txt tooling compiler interpreter include runtime driver tests examples benchmarks schemas)
+foreach(entry CMakeLists.txt cmake tooling compiler interpreter include runtime driver tests examples benchmarks schemas)
   file(COPY "${root}/${entry}" DESTINATION "${work}/src")
 endforeach()
 set(build "${work}/build")
@@ -56,8 +56,8 @@ set(targets context_test whole_test guard_test compose_test hostile_test separat
   access_test forged_access_test access_generated network_test forged_network_test network_generated
   library_test dylib_test bulk_test spared_test image_test http_test network_client netx_test
   wasm_test wasm_generated command_test stage)
-list(PREPEND code macho darwin arm64 inline) # they take a second or two
-list(APPEND targets macho_test darwin_test arm64_test inline_test)
+list(PREPEND code macho darwin kept arm64 inline) # they take a second or two
+list(APPEND targets macho_test darwin_test kept_test arm64_test inline_test)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND targets access_faults starved elf_linked_test)
   list(PREPEND code elf_linked)
@@ -1142,7 +1142,7 @@ set(needs "")
 # is mapped, what the loader is told, and where the code leads.
 set(f compiler/backend/check/linked.c)
 plant(${f} "(!x->loads && (s.address || s.offset)) ||" "")
-plant(${f} "(s.address & ~(uint64_t)(PAGE - 1)) < past" "false")
+plant(${f} "(s.address & ~(uint64_t)(PAGE - 1)) < past" "past == 1")
 plant(${f} "if (x->code || s.stored != s.taken)" "if (x->code)")
 plant(${f} "} else if (s.flags != PT_READ || s.stored != s.taken)" "} else if (s.stored != s.taken)")
 plant(${f} "memcmp(f->at + s.offset, loader, sizeof loader)" "false")
@@ -1170,7 +1170,7 @@ plant(${f} "if (where + 8 <= slot || where >= slot + 8)" "if (where != slot)")
 plant(${f} "(type != POINTER && type != LAZY) ||" "")
 plant(${f} "          get(&x->f, r + 16, 8) ||
 " "")
-plant(${f} "strcmp(said, name) || get(" "get(")
+plant(${f} "strcmp(said, name) || get(" "(false && strcmp(said, name)) || get(")
 plant(${f} " || get(&x->f, symbol + 6, 2) ||
           get(&x->f, symbol + 8, 8)" "")
 plant(${f} "return fills == 1;" "return fills < 2;")
@@ -1178,20 +1178,26 @@ plant(${f} "slot >= x->protected_at &&" "")
 plant(${f} "get(&x->f, at, 2) == 0x25ff &&" "")
 plant(${f} "(get(f, at + 4, 1) & 15) != 2 || " "")
 plant(${f} "address != to" "false")
-plant(${f} "!jumps_to(x, to, name)" "false")
+plant(${f} "!jumps_to(x, to, name)" "(false && jumps_to(x, to, name))")
 plant(${f} "if (to != base + c.to)" "if (false)")
 plant(${f} "return elf_same(o, &x->f, code, done, o->text.size);" "return true;")
 plant(${f} "!elf_same(o, &x->f, code, done, c.at)" "false")
 plant(${f} "count != globals + 1 ||" "")
 plant(${f} "get(f, s + 4, 2) != 0x12 ||" "")
-plant(${f} "!said || strcmp(said, name) || !offers" "!said || !offers")
+plant(${f} "!said || strcmp(said, name) || !offers" "!said || (false && strcmp(said, name)) || !offers")
 plant(${f} "    if (x.f.at[at] != 0xcc)
-      return false;" "")
+      return false;" "    (void)at;")
 set(f compiler/backend/check/runtimes.c)
 plant(${f} "found->main += PREPARES;" "")
 set(f compiler/backend/native/x64/linked.c)
 plant(${f} "0x50,                                     /* push %rax */" "")
 set(f compiler/backend/native/elf.c)
 plant(${f} "[EXTERNAL_NETX_SEND] = \"ery_netx_send\"" "[EXTERNAL_NETX_SEND] = \"ery_netx_recv\"")
+
+# The mappings that are kept on Linux. The suite `kept` changes each instruction of
+# the routines itself. Planted here, one would end the build of the compiler, whose
+# own parts are refused with such a runtime.
+set(f compiler/backend/native/x64/runtime.c)
+plant(${f} "r->routine[ROUTINE_NEW] && !x64_kept" "needs.streams && !x64_kept")
 
 finish()

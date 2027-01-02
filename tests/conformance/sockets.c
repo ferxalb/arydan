@@ -8,6 +8,7 @@
 #include "backend/native/x64/x64.h"
 #include "emulate.h"
 #include "excused_network.h"
+#include "unkept.h"
 #include <inttypes.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -29,7 +30,7 @@ enum {
   OLD_DROP = 0x307,
   DESCRIPTORS = 1024,
   RECORDS = 8,
-  CODE = 3072
+  CODE = 4096
 };
 #define BEGUN UINT32_C(0x80000000)
 enum {
@@ -906,7 +907,12 @@ static size_t runtime_of(bool network, bool files, Mode mode,
     exit(1);
   }
   memcpy(to, c.text, c.size);
-  const size_t n = c.size;
+  size_t n = c.size;
+  Kept kept;
+  if (!unkept(to, &n, &kept)) {
+    fprintf(stderr, "the runtime does not keep its mappings\n");
+    exit(1);
+  }
   free(c.text);
   free(c.links);
   return n;

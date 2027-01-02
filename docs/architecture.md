@@ -114,6 +114,7 @@ Each subsystem owns its data alone. "Writes" names everyone who may change it.
 | backend/native/x64/call.c, storage.c | how functions begin, end and call, storage with structs and owners |
 | backend/native/x64/runtime.c, memory.c, host.c, access.c, network.c | the runtime of programs without and with buffers, the same with streams or as applications, and those with arguments, files or sockets |
 | backend/native/x64/linked.c | how a program for Linux starts that has the C library, as `std::netx` needs |
+| backend/native/x64/kept.c | the mappings that a runtime of Linux keeps for the next request |
 | backend/native/x64/darwin.c, queue.c | what a runtime asks libSystem for instead of the kernel of Linux, and its wait with a kqueue |
 | backend/native/arm64/encode.c, bulk.c, export.c | the selected operations as instructions of ARM64, the operations on bytes, the entries of a library |
 | backend/native/arm64/runtime.c, kept.c, access.c, network.c | the runtime for macOS there: buffers and streams, mappings that are kept, arguments and files, sockets. host_source.c is their source in C, for the reader |

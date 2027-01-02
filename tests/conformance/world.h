@@ -23,7 +23,7 @@ enum {
   HEADER = 16,
   MAPS = 64,
   TEXT = 64,
-  CODE = 1664,
+  CODE = 2048,
   ANSWERS = 5 /* of the system in one transfer */
 };
 typedef struct {

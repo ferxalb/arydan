@@ -2,7 +2,7 @@
   "name": "erydan",
   "displayName": "Erydan",
   "description": "Syntax highlighting, snippets, formatting, and diagnostics for Erydan (Classic and Edition 2026).",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "publisher": "erydan-local",
   "engines": {
     "vscode": "^1.85.0"

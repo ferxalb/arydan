@@ -199,6 +199,10 @@ static void text(void) {
   STOPS(242, "b", "def f(t: Text)\n    t.len\nend\n"
                   "def main()\n    b = bytes[65]\n    f(b)\nend\n");
   STOPS(242, NULL, "def main()\n    t = \"abc\"\n    t[0] = 1\n    0\nend\n");
+  /* No name holds this one, and it is not lent for writing either. */
+  STOPS(225, "\"abc\"",
+        "def put(b: mut Bytes)\n    b[0] = 65\nend\n"
+        "def main()\n    put(\"abc\")\n    0\nend\n");
   STOPS(239, NULL, "def main()\n    \"abc\n    0\nend\n");
   STOPS(239, "\\q", "def main()\n    \"a\\q\".len\nend\n");
   STOPS(239, "\\xff", "def main()\n    \"\\xff\".len\nend\n");

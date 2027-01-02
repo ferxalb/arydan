@@ -294,7 +294,8 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     return false;
   }
   const bool arm64 = target->isa == ISA_AARCH64;
-  const bool with_netx = target->system == OS_MACOS;
+  /* Its runtime is an archive, so a program that has it needs a linker. */
+  const bool with_netx = !image;
   if (!in_profile(program, with_netx, e))
     return false;
   Exports x = {.root = root};
@@ -326,9 +327,11 @@ static bool emit(const Program *program, const Target *target, Mode mode,
     c.end = c.start + starts;
   for (unsigned k = 0; ok && k < p->nf; k++)
     ok = function(&w, s, witness, &c, k, arm64, o, e);
-  bool legacy_net = false;
-  for (unsigned j = 0; j < p->count; j++)
+  bool legacy_net = false, netx = false;
+  for (unsigned j = 0; j < p->count; j++) {
     legacy_net |= is_net(p->ins[j].op);
+    netx |= is_netx(p->ins[j].op);
+  }
   ok = ok && finish(&w, &c,
                     (Needs){.memory = w.stateful,
                             .streams = uses_streams(program),
@@ -336,7 +339,8 @@ static bool emit(const Program *program, const Target *target, Mode mode,
                             .arguments = uses_effect(program, EFFECT_ARGUMENTS),
                             .files = uses_effect(program, EFFECT_READ_FILE) ||
                                      uses_effect(program, EFFECT_CREATE_FILE),
-                            .network = legacy_net},
+                            .network = legacy_net,
+                            .linked = netx && target->system == OS_LINUX},
                     target, &x, out, image, o, e);
   begin(o, STAGES);
   if (!ok) {
@@ -393,9 +397,10 @@ bool matches_object(const Object *object, const unsigned char *image,
 }
 bool matches_library(const Object *object, const unsigned char *image,
                      size_t size, const char *install) {
-  return object->size && object->bytes[0] == 0xcf &&
-         witness_macho_dylib(object->bytes, object->size, image, size,
-                             install);
+  if (!object->size)
+    return false;
+  return (object->bytes[0] == 0xcf ? witness_macho_dylib : witness_elf_shared)(
+      object->bytes, object->size, image, size, install);
 }
 void free_object(Object *object) {
   free(object->bytes);

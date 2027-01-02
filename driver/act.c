@@ -30,11 +30,13 @@ static const char *permissions(const Build *b) {
                             : "";
 }
 #ifdef HOST_CC
-/* Version 8 is for every build for macOS on x86-64 but a dynamic library, which
-   has version 10, and says what was made. On ARM64 a program without
-   permissions has version 9, and everything else 12. */
-static void record_macos(const Build *b, const Object *o, const char *made,
-                         const Target *t) {
+/* What was made, by name. Version 8 is for every build for macOS on x86-64 but
+   a dynamic library, which has version 10. On ARM64 a program without
+   permissions has version 9, and everything else 12. A dynamic library for
+   Linux has version 14, and what else is made for Linux has records of its own.
+ */
+static void record_made(const Build *b, const Object *o, const char *made,
+                        const Target *t) {
   char digest[65];
   sha256_hex(o->bytes, o->size, digest);
   printf("{\"backend\":\"native\",");
@@ -48,9 +50,10 @@ static void record_macos(const Build *b, const Object *o, const char *made,
   printf("\"kind\":\"build\",%s\"object\":{\"bytes\":%zu,\"sha256\":\"%s\"},"
          "\"ok\":true,\"output\":\"%s\",%s\"target\":\"%s\",\"version\":%d}\n",
          application(b), o->size, digest, made, permissions(b), t->name,
-         t->isa == ISA_AARCH64 ? (b->header || b->files || b->net ? 12 : 9)
-         : b->dynamic          ? 10
-                               : 8);
+         t->system == OS_LINUX   ? 14
+         : t->isa == ISA_AARCH64 ? (b->header || b->files || b->net ? 12 : 9)
+         : b->dynamic            ? 10
+                                 : 8);
 }
 #endif
 static unsigned record_version(const Build *b, unsigned otherwise) {
@@ -109,7 +112,7 @@ static int build_direct(const Program *p, const Build *b,
   }
   Linked linked = link_native(&o, b->out, uses_netx(p));
   if (linked == LINK_DONE && b->record && t->system == OS_MACOS)
-    record_macos(b, &o, "program", t);
+    record_made(b, &o, "program", t);
   else if (linked == LINK_DONE && b->record) {
     char digest[65];
     sha256_hex(o.bytes, o.size, digest);
@@ -133,12 +136,12 @@ static int build_direct(const Program *p, const Build *b,
   return report(e, sources);
 }
 #ifdef HOST_CC
-/* A library that is loaded needs the linker of macOS, and is published only if
-   it is the object. */
+/* A library that is loaded needs the linker of its system, and is published
+   only if it is the object. */
 static int build_shared(const Program *p, const Build *b, const Target *t,
                         Object *o, const Source *sources) {
   Error e = {503, {0, 0}, "no linker for this native target on this host", 0};
-#ifdef HOST_MACOS_TOOLCHAIN
+#if defined(HOST_LD) || defined(HOST_MACOS_TOOLCHAIN)
   if (!strcmp(t->name, HOST_TARGET)) {
     unsigned char *image = NULL;
     size_t n = 0;
@@ -147,7 +150,7 @@ static int build_shared(const Program *p, const Build *b, const Target *t,
                       publish_library(p, sources, image, n, b->out, b->header);
     free(image);
     if (done && b->record)
-      record_macos(b, o, "dynamic", t);
+      record_made(b, o, "dynamic", t);
     free_object(o);
     if (done)
       return 0;
@@ -185,7 +188,7 @@ static int build_library(const Program *p, const Build *b,
   if (made != o.bytes)
     free(made);
   if (done && b->record && t->system == OS_MACOS)
-    record_macos(b, &o, b->object ? "object" : "archive", t);
+    record_made(b, &o, b->object ? "object" : "archive", t);
   else if (done && b->record) {
     char digest[65];
     sha256_hex(o.bytes, o.size, digest);

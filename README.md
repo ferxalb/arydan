@@ -84,7 +84,7 @@ app.get("/health", health)
 app.listen(8080)
 ```
 
-On macOS, run `ery run server.ery --allow-net` and request `GET /health` on local port 8080 to get `{"status":"ok"}`. On Linux, use the [C backend](docs/language/web.md) for web applications. See the [full API example](examples/edition/api.ery) for path parameters, typed JSON input and response headers.
+Run `ery run server.ery --allow-net` and request `GET /health` on local port 8080 to get `{"status":"ok"}`. See the [full API example](examples/edition/api.ery) for path parameters, typed JSON input and response headers.
 
 ### Buffers have one owner
 
@@ -182,7 +182,7 @@ Every module is [written in Erydan](compiler/std/).
 
 | System | Interpreter and C backend | Native backend |
 | --- | --- | --- |
-| Linux x86_64 | yes | yes, except `std::netx` |
+| Linux x86_64 | yes | yes |
 | Linux arm64 | yes | no |
 | macOS x86_64 | yes | yes |
 | macOS arm64 | yes | yes |

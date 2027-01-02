@@ -63,7 +63,7 @@ unsigned ensure_opt_type(Parser *p, unsigned char inner, Span at) {
   unsigned gid;
   char sname[32];
   snprintf(sname, sizeof sname, "__opt_%u", (unsigned)inner);
-  if (!known_name(p, sname, &gid))
+  if (!made_name(p, sname, &gid))
     return 0;
   Type *t = &r->types[k];
   *t = (Type){.name = at,
@@ -103,7 +103,7 @@ unsigned ensure_list_type(Parser *p, unsigned char inner, unsigned bound,
   unsigned gid;
   char sname[32];
   snprintf(sname, sizeof sname, "__list_%u_%u", (unsigned)inner, bound);
-  if (!known_name(p, sname, &gid))
+  if (!made_name(p, sname, &gid))
     return 0;
   Type *t = &r->types[k];
   *t = (Type){.name = at,

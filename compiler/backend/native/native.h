@@ -240,6 +240,7 @@ typedef struct {
   Mode mode;
   /* Any of these comes with the first two, and the others with the first. */
   bool arguments, files, network;
+  bool linked; /* on Linux, the archive of std::netx and the C library */
 } Needs;
 bool x64_runtime(Code *, Needs, System, uint32_t main_id, uint32_t *entry,
                  uint32_t routine[ROUTINES]);

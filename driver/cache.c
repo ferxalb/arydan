@@ -91,7 +91,7 @@ static const char *runtime_of(const Program *p, Backend actual) {
 #ifdef HOST_MACOS_TOOLCHAIN
   return uses_netx(p) ? "libery_netx.a" : "libSystem";
 #else
-  return "linux-static";
+  return uses_netx(p) ? "libery_netx.a" : "linux-static";
 #endif
 }
 static const char *verification_of(Backend actual) {
@@ -118,8 +118,8 @@ static const char *target_of(Backend actual) {
 /* Separates optimization profile from backend selection. Explicit requests
    never silently fall back. BACKEND_AUTO defaults compatible projects to native
    in both debug and release profiles. */
-static bool resolve_backend(const Program *p, const Plan *plan,
-                            Backend *actual, bool *fallback, Error *e) {
+static bool resolve_backend(const Plan *plan, Backend *actual, bool *fallback,
+                            Error *e) {
   *fallback = false;
   if (plan->backend == BACKEND_WASM) {
     *actual = BACKEND_WASM;
@@ -143,15 +143,6 @@ static bool resolve_backend(const Program *p, const Plan *plan,
     *fallback = true;
     return true;
   }
-#if defined(HOST_LD)
-  if (uses_netx(p)) {
-    *actual = BACKEND_C;
-    *fallback = true;
-    return true;
-  }
-#else
-  (void)p;
-#endif
   *actual = BACKEND_NATIVE;
   return true;
 }
@@ -199,7 +190,7 @@ bool make_program(const Program *p, const Plan *plan, const Source *sources,
                   const char *out, BuildInfo *info, Error *e) {
   Backend actual = BACKEND_C;
   bool fallback = false;
-  if (!resolve_backend(p, plan, &actual, &fallback, e))
+  if (!resolve_backend(plan, &actual, &fallback, e))
     return false;
   if (actual != BACKEND_WASM && !plan->files &&
       (uses_effect(p, EFFECT_READ_FILE) ||
@@ -338,7 +329,7 @@ bool cached_program(const Program *p, const Plan *plan, const Loaded *l,
   *reused = false;
   Backend actual = BACKEND_C;
   bool fallback = false;
-  if (!resolve_backend(p, plan, &actual, &fallback, e))
+  if (!resolve_backend(plan, &actual, &fallback, e))
     return false;
   if (actual != BACKEND_WASM && !plan->files &&
       (uses_effect(p, EFFECT_READ_FILE) ||

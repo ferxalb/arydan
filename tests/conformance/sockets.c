@@ -899,7 +899,7 @@ static size_t runtime_of(bool network, bool files, Mode mode,
                          unsigned char to[CODE], uint32_t found[ROUTINES]) {
   Code c = {0};
   uint32_t entry = 0;
-  const Needs needs = {true, true, mode, true, files, network};
+  const Needs needs = {true, true, mode, true, files, network, false};
   if (!x64_runtime(&c, needs, OS_LINUX, 0, &entry, found) || entry ||
       c.size > CODE) {
     fprintf(stderr, "the runtime has another form\n");

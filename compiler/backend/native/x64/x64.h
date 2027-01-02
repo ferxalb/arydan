@@ -182,4 +182,8 @@ extern const Part64 x64_queue_part[QUEUE_PARTS];
    begins at `from` and ends with the text. */
 bool x64_darwin_entry(Code *, bool with_network);
 bool x64_darwin(Code *, uint32_t from);
+/* linked.c. The same for Linux in a program that has the C library: what starts
+   it, and the one change to the runtime that begins at `from`. */
+bool x64_linked_entry(Code *);
+bool x64_linked(Code *, uint32_t from);
 #endif

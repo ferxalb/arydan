@@ -250,7 +250,61 @@ static const struct {
                      1308,
                      {0x2fb2e4cf, 0xbdcd7712, 0x4c92c7bb, 0xbf3fd299,
                       0x075accbc, 0x4720321d, 0x9314d786, 0x5596980b}}};
-/* The digest of a runtime for macOS, with its calls of the system. */
+/* The same runtimes for Linux in a program with std::netx, which has the C
+   library. Before them is the code that lets that prepare itself, whose call is
+   a part of the digest as above, and behind those with arguments is the routine
+   that reads where these are. Such a program always allocates. */
+enum { PREPARES = 36 };
+static const struct {
+  unsigned char like;
+  uint32_t size, digest[8];
+} known_linked[] = {
+    {1,
+     952,
+     {0x2f2eed67, 0x2b4c42d6, 0xda0b327e, 0x8d73420a, 0x2aced710, 0x4c335613,
+      0x2fc5f462, 0x6f661b1b}},
+    {4,
+     1118,
+     {0xddf5ce6e, 0xe9e16eae, 0x0785944d, 0xe2d8d300, 0x9f917d3d, 0xe6cde66d,
+      0x0601e9ed, 0xae6e7b8e}},
+    {5,
+     1118,
+     {0x1f483065, 0x4c67941c, 0x745f62f9, 0x3b54e22a, 0x742307f0, 0xa4206fbb,
+      0xb52a4940, 0xaebd2e80}},
+    {6,
+     1261,
+     {0x4b1aed8c, 0x864fbc13, 0x0ae4f24f, 0x85b5aeb0, 0xf5f94379, 0xa43938c4,
+      0x64db18e7, 0xefc4470c}},
+    {7,
+     1261,
+     {0x46b16db9, 0x91739266, 0x837a60ea, 0xcf73e81d, 0xcc04f528, 0x126fcf1b,
+      0xcf73b0b8, 0xbd516563}},
+    {8,
+     1649,
+     {0x9b2311be, 0xa8444e7b, 0xb1704bc7, 0x948faec9, 0x670eba5a, 0x22e5b7b4,
+      0xab69d9a6, 0x56ffba1e}},
+    {9,
+     1649,
+     {0x53c2230e, 0xaf5fa576, 0xecab0d35, 0xe71b9280, 0x684f0d11, 0x937b3bba,
+      0x20c4f47b, 0xf8ed4580}},
+    {10,
+     2634,
+     {0x0f2d243c, 0xcdd4daa1, 0xc751218c, 0x46065694, 0xa798ddde, 0x7d421414,
+      0x68e2ab26, 0x2cbdd784}},
+    {11,
+     2634,
+     {0xd877c1ce, 0x8651fc13, 0xb1498b99, 0xe599d260, 0xbb492300, 0xa419ab20,
+      0x78095b8b, 0xf7759c42}},
+    {12,
+     3022,
+     {0xe01508e3, 0x4a468e20, 0x0bb5c148, 0xb822e041, 0xc8366650, 0x84bf329f,
+      0xc44d8e53, 0x1d54a9d6}},
+    {13,
+     3022,
+     {0xc1b0bc95, 0x02108f6f, 0x5da80dbd, 0x2f5e2145, 0x3e40eb1a, 0x4b83304a,
+      0xad8e5d53, 0xdf4e0258}},
+};
+/* The digest of a runtime with its calls of what is outside of the text. */
 static bool with_calls(const Text *t, uint32_t is[8]) {
   unsigned char all[LONGEST + CALLS * CALL_BYTES];
   const uint32_t size = t->size - t->entry;
@@ -261,7 +315,7 @@ static bool with_calls(const Text *t, uint32_t is[8]) {
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const uint32_t at = t->links[k].at,
                    external = LINK_EXTERNAL(0) - t->links[k].target;
-    if (external >= EXTERNALS || is_external_netx(external))
+    if (external >= LINKED_EXTERNALS || is_external_netx(external))
       continue;
     if (at < t->entry || size < 4 || at - t->entry > size - 4 ||
         calls++ == CALLS)
@@ -429,6 +483,29 @@ static bool recognized_darwin(const Text *t, Known *found) {
     }
   return false;
 }
+static bool recognized_linked(const Text *t, Known *found) {
+  const uint32_t size = t->size - t->entry;
+  uint32_t is[8];
+  if (!with_calls(t, is))
+    return false;
+  for (unsigned k = 0; k < sizeof known_linked / sizeof *known_linked; k++)
+    if (size == known_linked[k].size &&
+        !memcmp(is, known_linked[k].digest, sizeof is)) {
+      *found = known_runtime[known_linked[k].like];
+      found->main += PREPARES;
+      for (unsigned j = 0; j < ROUTINES; j++)
+        found->routine[j] += found->routine[j] ? PREPARES : 0;
+      return true;
+    }
+  return false;
+}
+/* Whether the program has operations whose runtime is an archive. */
+static bool loads_library(const IR *p) {
+  for (unsigned j = 0; p && j < p->count; j++)
+    if (is_netx(p->ins[j].op))
+      return true;
+  return false;
+}
 bool witness_runtime(const Text *t, uint32_t routine[ROUTINES]) {
   const bool library = t->nexported, arm64 = t->isa == ISA_AARCH64;
   if (t->entry > t->size)
@@ -450,23 +527,29 @@ bool witness_runtime(const Text *t, uint32_t routine[ROUTINES]) {
   }
   Known here;
   const Known *runtime = &here;
-  if (t->system == OS_LINUX && !arm64)
+  const bool linked = t->system == OS_LINUX && loads_library(t->p);
+  if (t->system == OS_LINUX && !arm64 && !linked)
     runtime = recognized(t);
-  else if (t->system != OS_MACOS ||
-           !(arm64 ? recognized_arm64 : recognized_darwin)(t, &here))
+  else if (t->system == OS_LINUX && !arm64) {
+    if (!recognized_linked(t, &here))
+      return false;
+  } else if (t->system != OS_MACOS ||
+             !(arm64 ? recognized_arm64 : recognized_darwin)(t, &here))
     return false;
   /* One that ends the process in the other way is not what was asked for. */
   if (!runtime || runtime->mode != t->mode ||
       !runtime->routine[ROUTINE_RETURN] == library || !permitted(t->p, runtime))
     return false;
   /* The runtime calls main and nothing else of the program, and that of a
-     library nothing. Only a runtime calls the system. */
+     library nothing. Only a runtime calls the system, and the C library to
+     prepare it, and only the program calls std::netx. */
   uint32_t mains = 0;
   for (uint32_t k = 0; k < t->nlinks; k++) {
     const Link *l = &t->links[k];
-    if (LINK_EXTERNAL(0) - l->target < EXTERNALS) {
+    if (LINK_EXTERNAL(0) - l->target < LINKED_EXTERNALS) {
       const uint32_t ext = LINK_EXTERNAL(0) - l->target;
-      if (t->system != OS_MACOS)
+      if (linked ? ext != EXTERNAL_START && !is_external_netx(ext)
+                 : t->system != OS_MACOS || ext == EXTERNAL_START)
         return false;
       if (is_external_netx(ext)) {
         if (l->at >= t->entry)

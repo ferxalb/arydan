@@ -85,6 +85,7 @@ The version of a build record follows from what was built. The first row that fi
 | --- | --- |
 | `--backend wasm` | [build.v11](../schemas/build.v11.json) |
 | `--dynamic`, on macOS x86_64 | [build.v10](../schemas/build.v10.json) |
+| `--dynamic`, on Linux | [build.v14](../schemas/build.v14.json) |
 | native, for macOS on arm64, a library or with `--allow-files` or `--allow-net` | [build.v12](../schemas/build.v12.json) |
 | any other native build for macOS on arm64 | [build.v9](../schemas/build.v9.json) |
 | native, for macOS on x86_64 | [build.v8](../schemas/build.v8.json) |

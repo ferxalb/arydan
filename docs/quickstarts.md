@@ -36,7 +36,7 @@ Pass PKCS#12 identity bytes in memory under `--allow-net --allow-files`:
 ery run server.ery --allow-net --allow-files
 ```
 
-On macOS, in-memory key import requires macOS 15 or newer (`kSecImportToMemoryOnly`). Older macOS versions refuse `listen_tls` without writing keys to the login keychain. On Linux, TLS requires `--backend c` built against OpenSSL.
+On macOS, in-memory key import requires macOS 15 or newer (`kSecImportToMemoryOnly`). Older macOS versions refuse `listen_tls` without writing keys to the login keychain. On Linux, TLS requires an `erydan` that was built with OpenSSL.
 
 ## Typed JSON models
 

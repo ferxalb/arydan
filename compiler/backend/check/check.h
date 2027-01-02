@@ -55,9 +55,10 @@ enum {
   ROUTINE_RETURN,      /* of a library: the end of a call from outside */
   ROUTINES
 };
-/* What the runtime calls of the system where that is a library, as macOS has
-   it. Each is one function there, and only an adapter of the runtime has a link
-   to it. */
+/* What a link may reach outside of the text. First what the runtime calls of the
+   system where that is a library, as macOS has it. Each is one function there,
+   and only an adapter of the runtime has a link to it. Then the operations of
+   std::netx, which the code of a program calls. */
 enum {
   EXTERNAL_READ,
   EXTERNAL_WRITE,
@@ -91,7 +92,10 @@ enum {
   EXTERNAL_NETX_CTL,
   EXTERNAL_NETX_TLS_CONFIG,
   EXTERNAL_NETX_RESOLVE,
-  EXTERNALS
+  EXTERNALS,
+  /* Only for Linux, in a program that has the C library: what prepares it. */
+  EXTERNAL_START = EXTERNALS,
+  LINKED_EXTERNALS
 };
 static inline bool is_external_netx(uint32_t external) {
   return external >= EXTERNAL_NETX_BIND && external <= EXTERNAL_NETX_RESOLVE;
@@ -243,6 +247,16 @@ bool witness_entry_arm64(const Text *, uint32_t k, uint32_t *link);
    its entry, and in which nothing is both writable and executable. */
 bool witness_image(const unsigned char *object, size_t, const unsigned char *,
                    size_t);
+/* linked.c. The same for one with the runtime of std::netx, which a linker made
+   with that and with libraries that are loaded. Its executable bytes are the
+   text of the object, what the archive has and the jumps into the libraries. */
+bool witness_linked_image(const unsigned char *object, size_t,
+                          const unsigned char *, size_t);
+/* And for a library that is loaded itself: it has that text alone, offers
+   exactly the global symbols of the object, needs no other library and runs
+   nothing as it loads. `name` is the one it gives itself. */
+bool witness_elf_shared(const unsigned char *object, size_t,
+                        const unsigned char *, size_t, const char *name);
 /* The same for one that was made without a linker, of which there is only one
    form, so that no byte of the file is left unsaid. */
 bool witness_direct(const unsigned char *object, size_t, const unsigned char *,

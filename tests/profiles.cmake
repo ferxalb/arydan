@@ -51,6 +51,7 @@ set(suites
   darwin:fast:1:all
   macho_programs:fast:3:macos
   macho_netx:fast:3:macos
+  elf_linked:fast:5:direct
   spared:fast:1:all
   inline:fast:1:all
   forged:fast:1:all
@@ -173,7 +174,7 @@ endif()
 # cross-target checks, exhaustive campaigns and large generated workloads).
 set(local_suites
   core edition edition_web format project serve serve_conc stream_web json_models serve_tls minisign release update installer protocol control memory resource compose hostile separate
-  native_code reciprocal facts bulk image macho darwin macho_programs macho_netx
+  native_code reciprocal facts bulk image macho darwin macho_programs macho_netx elf_linked
   spared inline forged forged_memory forged_streams streams forged_access
   access forged_network network http backend_core reach heap library revision archive wasm wasm_modules wasm_host inspect command abi netx
   guard infer context whole types modules flow driver native modules_native

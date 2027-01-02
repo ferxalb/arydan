@@ -116,12 +116,13 @@ cmake -Dbuild=build-release -Dout=dist -Dtarget=x86_64-macos -P tooling/package.
 | --- | --- |
 | `x86_64-macos` | Apple developer tools (`xcrun`, `ld`, macOS SDK) resolved at runtime; C compiler only for `--backend c` |
 | `aarch64-macos` | Apple developer tools (`xcrun`, `ld`, macOS SDK) resolved at runtime; C compiler only for `--backend c` |
-| `x86_64-linux` | System linker (`ld`) for native builds; C17 compiler (and optional OpenSSL) for `--backend c` and `std::netx` |
+| `x86_64-linux` | System linker (`ld`) for native builds. A native program with `std::netx` is also linked with the C library and, where the compiler was built with OpenSSL, with that, so the files for developers of both are needed (`libc.so`, `libssl.so`). C17 compiler for `--backend c` |
 | `wasm32-core` | None |
 
 ## Troubleshooting
 
 - `ery doctor` reports resolved `cc`, `ld`, macOS SDK availability, and supported backends.
 - On macOS, `xcrun --sdk macosx --show-sdk-path` must succeed to link native binaries.
+- On Linux, a native build of a server that ends with E501 while `ery doctor` finds the linker and the network runtime lacks the files for developers of the C library or of OpenSSL.
 - On macOS versions before macOS 15, `app.listen_tls` fails closed because in-memory PKCS#12 import (`kSecImportToMemoryOnly`) is unavailable; login keychain persistence is never used.
-- For explicit `--backend native`, Erydan never falls back silently to C. Use `--backend c` when a target lacks native support for a feature (such as `std::netx` on `x86_64-linux`).
+- For explicit `--backend native`, Erydan never falls back silently to C. Use `--backend c` where a target has no native backend (such as `aarch64-linux`).

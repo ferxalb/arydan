@@ -51,7 +51,7 @@ The list in native/profile.c is written out. An operation or type that a later E
 | object check | check/object.c, digest.c | the file and what the witness saw | accepted or E505 |
 | link | driver/posix.c | the file | an executable, by the configured linker |
 | or image | native/image.c | text and links | an executable without a linker |
-| image check | check/object.c | the executable and the object | accepted or E505 |
+| image check | check/object.c, for what is loaded with something check/linked.c | the executable and the object | accepted or E505 |
 
 Functions go through the stages up to the witness one at a time. The workspace is one allocation for each of the allocator, the selection and the witness, sized to the largest function, so memory follows the largest function and the size of the text. Nothing refers to an address, a time or the host, so equal programs give equal objects, whichever compiler built Erydan. How an executable is laid out around that text is up to the configured linker.
 
@@ -324,6 +324,25 @@ The object is made and checked as always. The file then has to pass the check of
 
 The driver takes the option on every host with files, also where no linker for the target is there, and the bytes are the same. The [record](../../schemas/build.v7.json) has the digests of both.
 
+## `std::netx` on Linux
+
+The nine operations of EryIR 13 are calls of `ery_netx_*` by System V AMD64, in `libery_netx.a`, which is C and made with Erydan. The driver links the one that stands beside it, as it does [for macOS](#macos). A program without these operations is static and has nothing of what follows.
+
+**The start.** The archive stands on the C library, which has to be ready first. So the text begins at `_start` with 36 bytes (native/x64/linked.c) that call `__libc_start_main` by its documented interface, with what the kernel and the loader gave them. That calls `main` of the C library's view, which is two pushes: the count of the arguments is then where every runtime looks for it, and the same runtime as in a static program follows. Only the address of the arguments is one step further away, so the one instruction that reads it is a call of a routine of 10 bytes at the end. The runtime still enters the kernel by itself and ends the process with `exit_group`, so the C library runs nothing at the end. The distances of the routines from the entry grow by 36 and their contracts are unchanged.
+
+**The object** has undefined global symbols behind the entry for the functions that it calls, in the order of check.h, and their relocations are `R_X86_64_PLT32` like all others.
+
+**The executable** is one that the loader puts anywhere (`-pie`), linked without any file of the C compiler. It needs the C library and, if Erydan was built with OpenSSL, `libssl` and `libcrypto`. All pointers into them are filled in before the program starts and then protected (`-z now -z relro`).
+
+**The witness** has each of the eleven runtimes that such a program can have by a digest of its own, which also covers the place of the one call of `__libc_start_main`. Whether that form has to be there follows from EryIR. Of the file (check/linked.c) it requires:
+
+* segments on pages of their own, of which one can be run and another one written, a stack that is not executable, no storage of threads, and the loader of the system by its path;
+* a dynamic table with no entry but those that the list in check/linked.c has. So no code runs at the start or the end but that of the libraries, no place is named to look for them, and none changes the code. Every library is the C library, its threads or OpenSSL;
+* that the loader changes only pointers in the segment that is written, in four forms;
+* the text of the object, byte for byte but for its distances, each of which leads where the object says. The call of `__libc_start_main` leads to one jump through a pointer that is protected and that the loader fills with the address of the function of that name and with nothing else. Each call of `std::netx` leads to a function of that name in the symbol table, outside of the text and inside of the segment that runs.
+
+Not compared is the code of the archive, which the driver vouches for, as on macOS. `--no-linker` stays E504 for these programs.
+
 ## macOS
 
 A program for `x86_64-macos` has the functions of the one for Linux, byte for byte, and is judged by the same witness. What differs is what is around them.
@@ -405,6 +424,8 @@ For macOS the global symbols have one more underscore, as every name of C has th
 **On ARM64** the same holds with these differences. The entry keeps `x19` to `x30` in 96 bytes, takes 320 for the state and the address of the result, and points `x24` at them. C hands over eight integers in registers and lays each further one at a multiple of its own size, as Darwin has it and AAPCS64 does not. The functions take six, so the entry moves the others. The trap comes back in `x0` and `x1`. check/library_arm64.c says again what each instruction of an entry has to be.
 
 An entry goes down 368 bytes with its return address and the registers, and the pushes for arguments write each word, so the rule for the [guard](#the-stack-and-its-guard) holds from the caller's frame on.
+
+**A dynamic library** of Linux is made with `-shared` from the same object and needs no other library. check/linked.c requires a name that is that of the file, no loader, no library and no change by the loader at all, a segment that runs with exactly the text of the object, and a hash table by which each global symbol of the object is found at its place, and no other symbol.
 
 **A dynamic library** of macOS is compared with the object as an executable is ([above](#macos)), with these differences: it has no zero page, loader or entry, it has a name, its export trie offers exactly the global symbols at their code, and one whose code calls nothing of the system has no pointers and no jumps. Only check/macho.c decides.
 
